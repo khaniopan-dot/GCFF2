@@ -512,18 +512,21 @@ export const POTENTIAL_GAP_BY_ROLE: Record<string, [number, number]> = {
 };
 
 export const POSITION_WEIGHT: Record<string, number> = {
-  ST: 1.05,
-  CAM: 1.03,
-  LW: 1.02,
-  RW: 1.02,
-  CM: 1.02,
-  GK: 1.02,
-  LM: 1.02,
-  RM: 1.02,
-  CDM: 1.0,
-  CB: 1.0,
-  LB: 1.0,
-  RB: 1.0,
+  ST: 1.0,
+  CF: 1.0,
+  LW: 1.0,
+  RW: 1.0,
+  CAM: 0.95,
+  LM: 0.88,
+  RM: 0.88,
+  CM: 0.82,
+  CDM: 0.82,
+  LB: 0.72,
+  RB: 0.72,
+  LWB: 0.72,
+  RWB: 0.72,
+  CB: 0.68,
+  GK: 0.6,
 };
 
 export const CUP_PRESTIGE: Record<string, number> = {

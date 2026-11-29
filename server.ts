@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import type { Request, Response } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import type { NextFunction, Request, Response } from 'express';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,25 +47,59 @@ Style rules:
 - Ground EVERY name, club, position, scoreline, and stat strictly in the provided dossier. Never invent players, clubs, scores, or facts not present in the input.
 - Keep each take tight and punchy (2-3 crisp sentences for commentary, plus a sharp hook).`;
 
-function extractErrorDetails(err: unknown): { status: number; message: string } {
+function extractErrorDetails(err: unknown): { status: number; message: string; isInvalidKey?: boolean } {
   const anyErr = err as { status?: number; code?: number; message?: string; error?: { code?: number; message?: string; status?: string } };
-  const status =
+  let status =
     (typeof anyErr?.status === 'number' && anyErr.status >= 400 && anyErr.status < 600 && anyErr.status) ||
     (typeof anyErr?.code === 'number' && anyErr.code >= 400 && anyErr.code < 600 && anyErr.code) ||
     (typeof anyErr?.error?.code === 'number' && anyErr.error.code >= 400 && anyErr.error.code < 600 && anyErr.error.code) ||
     500;
-  const rawMessage = anyErr?.error?.message || anyErr?.message || 'Unknown error communicating with Gemini API.';
+  let rawMessage = anyErr?.error?.message || anyErr?.message || 'Unknown error communicating with Gemini API.';
 
+  // Unwrap stringified JSON error payloads returned by the SDK
+  if (typeof rawMessage === 'string' && rawMessage.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMessage) as { error?: { code?: number; message?: string; status?: string }; message?: string };
+      if (parsed?.error?.message) {
+        rawMessage = parsed.error.message;
+      } else if (parsed?.message) {
+        rawMessage = parsed.message;
+      }
+      if (typeof parsed?.error?.code === 'number' && parsed.error.code >= 400 && parsed.error.code < 600) {
+        status = parsed.error.code;
+      }
+    } catch {
+      // keep rawMessage as-is
+    }
+  }
+
+  if (
+    anyErr instanceof Error &&
+    (anyErr.name === 'TimeoutError' || anyErr.name === 'AbortError' || rawMessage.toLowerCase().includes('timed out'))
+  ) {
+    return {
+      status: 504,
+      message: 'Gemini API took too long to respond. Please click Retry.',
+    };
+  }
   if (status === 403 || rawMessage.includes('PERMISSION_DENIED')) {
     return {
       status: 403,
       message: 'Gemini API permission denied. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      isInvalidKey: true,
     };
   }
   if (status === 400 && (rawMessage.includes('API_KEY_INVALID') || rawMessage.toLowerCase().includes('api key'))) {
     return {
       status: 400,
       message: 'Invalid Gemini API key. Please check GEMINI_API_KEY in Settings > Secrets.',
+      isInvalidKey: true,
+    };
+  }
+  if (status === 404 || rawMessage.includes('NOT_FOUND')) {
+    return {
+      status: 404,
+      message: 'Requested Gemini model was not found or is unsupported.',
     };
   }
   if (status === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
@@ -77,59 +111,171 @@ function extractErrorDetails(err: unknown): { status: number; message: string } 
   return { status, message: rawMessage };
 }
 
-function generateLocalSeasonTalk(payload: SeasonTalkPayload): SeasonTalkData {
-  const dossier = payload.dossier;
-  const year = payload.year;
-  const d = dossier as any;
-  const champion =
-    d.champions?.championsCupWinner ||
-    d.champions?.leagueChampions?.[0]?.[1] ||
-    'Top Club';
-  const goldenBoot = d.awards?.goldenBoot || d.topScorers?.[0];
-  const bdor = d.ballonDor?.winner || d.ballonDor?.top_10?.[0]?.name;
+const QUOTA_COOLDOWN_MS = 60_000;
+const keyCooldownUntil = new Map<string, number>();
 
-  const takes = [];
-  if (bdor) {
-    takes.push({
-      hook: `${bdor} Claims Ballon d'Or Glory`,
-      commentary: `What an unforgettable campaign for ${bdor}, whose incredible consistency and decisive moments on the pitch earned them the ultimate individual accolade in Season ${year}.`,
-      subject: bdor,
-      subjectType: 'player' as const,
-    });
-  }
-  if (goldenBoot) {
-    const gbName = typeof goldenBoot === 'string' ? goldenBoot : goldenBoot.name || 'Star Striker';
-    const gbClub = typeof goldenBoot === 'object' && goldenBoot.club ? ` with ${goldenBoot.club}` : '';
-    takes.push({
-      hook: `Golden Boot Heroics from ${gbName}`,
-      commentary: `${gbName}${gbClub} terrorized defenses all season long, bagging goals with ruthless efficiency that left opposing managers completely shell-shocked.`,
-      subject: gbName,
-      subjectType: 'player' as const,
-    });
-  }
-  if (champion) {
-    takes.push({
-      hook: `${champion} Rule the Realm`,
-      commentary: `Through tactical mastery and unbreakable squad depth, ${champion} weathered every storm to lift the silverware in a truly legendary season run.`,
-      subject: champion,
-      subjectType: 'club' as const,
-    });
-  }
-  takes.push({
-    hook: `Tactical Evolution & Rising Stars`,
-    commentary: `Season ${year} proved that no club can rest on its laurels. Across every league, young academy newgens and daring tactical setups redefined the title race.`,
-  });
-
-  return {
-    year,
-    opener: `Season ${year} delivered absolute chaos, unforgettable drama, and statement performances from start to finish!`,
-    takes,
-    outro: `The dust is still settling on Season ${year}, but preparations for the next campaign are already underway. What a time to be alive!`,
-    generatedAt: new Date().toISOString(),
-  };
+function isPlaceholderOrInvalidKey(val: string): boolean {
+  const v = val.trim();
+  if (!v) return true;
+  if (v === 'MY_GEMINI_API_KEY' || v === 'YOUR_API_KEY' || v === 'your_api_key_here') return true;
+  if (/^(true|false|null|undefined)$/i.test(v)) return true;
+  if (/^https?:\/\//i.test(v)) return true;
+  return false;
 }
 
-async function generateSeasonTalkWithRetry(ai: GoogleGenAI, payload: SeasonTalkPayload) {
+function splitEnvKeys(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => !isPlaceholderOrInvalidKey(s));
+}
+
+function getConfiguredGeminiApiKeys(): string[] {
+  const orderedEnvNames: string[] = [];
+  const preferred = [
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEYS',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY2',
+    'GEMINI_SECOND_API_KEY',
+    'GEMINI_API_KEY_BACKUP',
+    'GEMINI_BACKUP_API_KEY',
+    'GEMINI_BACKUP_API_KEY_2',
+    'GEMINI_API_KEY_FALLBACK',
+    'GEMINI_FALLBACK_API_KEY',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY3',
+    'GEMINI_THIRD_API_KEY',
+    'GEMINI_BACKUP_API_KEY_3',
+    'GEMINI_API_KEY_BACKUP_3',
+    'GEMINI_FALLBACK_API_KEY_3',
+    'GOOGLE_GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_API_KEY_2',
+    'GOOGLE_API_KEY_3',
+  ];
+
+  for (const name of preferred) {
+    if (process.env[name]) orderedEnvNames.push(name);
+  }
+
+  const discovered = Object.keys(process.env)
+    .filter((name) => {
+      if (orderedEnvNames.includes(name)) return false;
+      if (/MAPS|OAUTH|CLIENT|FIREBASE|SQL|STORAGE|BUCKET|PROJECT/i.test(name)) return false;
+      if (
+        /^GEMINI.*KEY/i.test(name) ||
+        /^BACKUP.*GEMINI/i.test(name) ||
+        /^FALLBACK.*GEMINI/i.test(name) ||
+        /^SECOND.*GEMINI/i.test(name) ||
+        /^THIRD.*GEMINI/i.test(name) ||
+        /^GOOGLE_API_KEY/i.test(name)
+      ) {
+        return true;
+      }
+      // Fallback: pick up custom-named Gemini secrets (e.g. GEMINI_2, BACKUP_KEY) whose value matches Gemini AIza key format
+      const raw = process.env[name];
+      return typeof raw === 'string' && splitEnvKeys(raw).some((k) => /^AIza[0-9A-Za-z_-]{20,}$/.test(k));
+    })
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const uniqueKeys: string[] = [];
+  const seen = new Set<string>();
+
+  for (const envName of [...orderedEnvNames, ...discovered]) {
+    for (const key of splitEnvKeys(process.env[envName])) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueKeys.push(key);
+      }
+    }
+  }
+
+  const now = Date.now();
+  const ready: string[] = [];
+  const coolingDown: string[] = [];
+  for (const key of uniqueKeys) {
+    if ((keyCooldownUntil.get(key) || 0) > now) {
+      coolingDown.push(key);
+    } else {
+      ready.push(key);
+    }
+  }
+  return [...ready, ...coolingDown];
+}
+
+function createGeminiClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: 22000,
+      retryOptions: {
+        attempts: 1,
+      },
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function runWithGeminiFailover<T>(
+  keys: string[],
+  task: (ai: GoogleGenAI) => Promise<T>
+): Promise<T> {
+  let lastErr: unknown;
+  const startedAt = Date.now();
+
+  for (let i = 0; i < keys.length; i++) {
+    const apiKey = keys[i];
+    const maxAttemptsForKey = keys.length === 1 ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttemptsForKey; attempt++) {
+      try {
+        const ai = createGeminiClient(apiKey);
+        const result = await task(ai);
+        keyCooldownUntil.delete(apiKey);
+        return result;
+      } catch (err) {
+        lastErr = err;
+        const { status, isInvalidKey } = extractErrorDetails(err);
+
+        if (status === 429) {
+          keyCooldownUntil.set(apiKey, Date.now() + QUOTA_COOLDOWN_MS);
+          break; // Immediately move on to next configured API key
+        }
+
+        if (isInvalidKey) {
+          break; // Try next configured API key
+        }
+
+        const transientServerErr = status === 500 || status === 502 || status === 503;
+        if (transientServerErr) {
+          // Avoid stacking slow 15-20s failures across 3+ keys past the 60s proxy limit
+          if (Date.now() - startedAt > 35000) {
+            throw err;
+          }
+          if (attempt < maxAttemptsForKey - 1) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          if (i < keys.length - 1) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          break; // Try next key if available
+        }
+
+        // Non-key-related errors (e.g. 400 bad payload, 404 model, 504 timeout): fail fast
+        throw err;
+      }
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error('Gemini API request failed.');
+}
+
+async function generateSeasonTalk(ai: GoogleGenAI, payload: SeasonTalkPayload): Promise<SeasonTalkData> {
   const userPrompt = [
     `Scan all the extracted Season ${payload.year} universe files below and tell me the craziest, biggest, most interesting stories of the season.`,
     payload.seedOffset ? `(Fresh angle request #${payload.seedOffset} — spotlight different twists or angles if multiple wild stories exist.)` : '',
@@ -140,114 +286,123 @@ async function generateSeasonTalkWithRetry(ai: GoogleGenAI, payload: SeasonTalkP
     .filter(Boolean)
     .join('\n');
 
-  const maxAttempts = 3;
-  let lastErr: unknown;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: userPrompt,
-        config: {
-          systemInstruction: SEASON_TALK_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              opener: {
-                type: Type.STRING,
-                description: 'A lively 1-2 sentence opening reaction summing up the vibe of this season.',
-              },
-              takes: {
-                type: Type.ARRAY,
-                description: 'Between 4 and 6 standout talking points discovered across the season files.',
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    hook: {
-                      type: Type.STRING,
-                      description: 'Short, punchy headline/hook capturing the storyline.',
-                    },
-                    commentary: {
-                      type: Type.STRING,
-                      description: 'Conversational 2-3 sentence reaction with exact clubs, players, and numbers from the files.',
-                    },
-                    subject: {
-                      type: Type.STRING,
-                      description: 'Optional exact club or player name featured in this story so the UI can link to it.',
-                    },
-                    subjectType: {
-                      type: Type.STRING,
-                      description: 'Either "club" or "player" when subject is provided.',
-                    },
-                  },
-                  required: ['hook', 'commentary'],
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: userPrompt,
+    config: {
+      systemInstruction: SEASON_TALK_SYSTEM_INSTRUCTION,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      abortSignal: AbortSignal.timeout(22000),
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          opener: {
+            type: Type.STRING,
+            description: 'A lively 1-2 sentence opening reaction summing up the vibe of this season.',
+          },
+          takes: {
+            type: Type.ARRAY,
+            description: 'Between 4 and 6 standout talking points discovered across the season files.',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                hook: {
+                  type: Type.STRING,
+                  description: 'Short, punchy headline/hook capturing the storyline.',
+                },
+                commentary: {
+                  type: Type.STRING,
+                  description: 'Conversational 2-3 sentence reaction with exact clubs, players, and numbers from the files.',
+                },
+                subject: {
+                  type: Type.STRING,
+                  description: 'Optional exact club or player name featured in this story so the UI can link to it.',
+                },
+                subjectType: {
+                  type: Type.STRING,
+                  description: 'Either "club" or "player" when subject is provided.',
                 },
               },
-              outro: {
-                type: Type.STRING,
-                description: 'A short closing remark looking ahead to next season.',
-              },
+              required: ['hook', 'commentary'],
             },
-            required: ['opener', 'takes', 'outro'],
+          },
+          outro: {
+            type: Type.STRING,
+            description: 'A short closing remark looking ahead to next season.',
           },
         },
-      });
+        required: ['opener', 'takes', 'outro'],
+      },
+    },
+  });
 
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        throw new Error('Gemini returned an empty response for Season Talk.');
-      }
-      const parsed = JSON.parse(rawText) as {
-        opener?: string;
-        takes?: Array<{ hook: string; commentary: string; subject?: string; subjectType?: string }>;
-        outro?: string;
-      };
+  const rawText = (response.text ?? '').trim();
+  if (!rawText) {
+    throw new Error('Gemini returned an empty response for Season Talk.');
+  }
+  const parsed = JSON.parse(rawText) as {
+    opener?: string;
+    takes?: Array<{ hook: string; commentary: string; subject?: string; subjectType?: string }>;
+    outro?: string;
+  };
 
-      const takes = Array.isArray(parsed.takes)
-        ? parsed.takes
-            .filter((t) => t && typeof t.hook === 'string' && typeof t.commentary === 'string')
-            .map((t) => ({
-              hook: t.hook.trim(),
-              commentary: t.commentary.trim(),
-              subject: typeof t.subject === 'string' && t.subject.trim() ? t.subject.trim() : undefined,
-              subjectType:
-                t.subjectType === 'club' || t.subjectType === 'player' ? (t.subjectType as 'club' | 'player') : undefined,
-            }))
-        : [];
+  const takes = Array.isArray(parsed.takes)
+    ? parsed.takes
+        .filter((t) => t && typeof t.hook === 'string' && typeof t.commentary === 'string')
+        .map((t) => ({
+          hook: t.hook.trim(),
+          commentary: t.commentary.trim(),
+          subject: typeof t.subject === 'string' && t.subject.trim() ? t.subject.trim() : undefined,
+          subjectType:
+            t.subjectType === 'club' || t.subjectType === 'player' ? (t.subjectType as 'club' | 'player') : undefined,
+        }))
+    : [];
 
-      if (!parsed.opener || takes.length === 0) {
-        throw new Error('Gemini returned an incomplete Season Talk structure.');
-      }
-
-      return {
-        year: payload.year,
-        opener: parsed.opener.trim(),
-        takes,
-        outro: (parsed.outro || '').trim(),
-        generatedAt: new Date().toISOString(),
-      };
-    } catch (err) {
-      lastErr = err;
-      const { status } = extractErrorDetails(err);
-      const retryable = status === 429 || status >= 500;
-      if (!retryable || attempt === maxAttempts - 1) break;
-      await new Promise((r) => setTimeout(r, 600 * 2 ** attempt));
-    }
+  if (!parsed.opener || takes.length === 0) {
+    throw new Error('Gemini returned an incomplete Season Talk structure.');
   }
 
-  // Fallback to local procedural generator if AI quota or error occurs
-  console.warn('AI Season Talk unavailable or quota reached, using local procedural fallback.');
-  return generateLocalSeasonTalk(payload);
+  return {
+    year: payload.year,
+    opener: parsed.opener.trim(),
+    takes,
+    outro: (parsed.outro || '').trim(),
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeChatHistory(
+  rawHistory: Array<{ role?: string; text?: string }> | undefined
+): Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> {
+  const normalized: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+  for (const entry of rawHistory || []) {
+    const text = typeof entry?.text === 'string' ? entry.text.trim() : '';
+    if (!text) continue;
+    const role: 'user' | 'model' = entry.role === 'model' ? 'model' : 'user';
+    // Gemini chat history must begin with a user turn
+    if (normalized.length === 0 && role !== 'user') continue;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts.push({ text });
+    } else {
+      normalized.push({ role, parts: [{ text }] });
+    }
+  }
+  // Ensure history ends with a model turn before calling sendMessage(userMessage)
+  if (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
+    normalized.pop();
+  }
+  return normalized;
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   app.post('/api/season-talk', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const apiKeys = getConfiguredGeminiApiKeys();
+    if (apiKeys.length === 0) {
       res.status(503).json({
         error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to generate Season Talk.',
       });
@@ -260,162 +415,113 @@ async function startServer() {
       return;
     }
 
+    const talkPayload: SeasonTalkPayload = {
+      year: body.year,
+      seedOffset: typeof body.seedOffset === 'number' ? body.seedOffset : 0,
+      dossier: body.dossier,
+    };
+
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-      const talk = await generateSeasonTalkWithRetry(ai, {
-        year: body.year,
-        seedOffset: typeof body.seedOffset === 'number' ? body.seedOffset : 0,
-        dossier: body.dossier,
-      });
+      const talk = await runWithGeminiFailover(apiKeys, (ai) => generateSeasonTalk(ai, talkPayload));
       res.json(talk);
     } catch (err) {
       const { status, message } = extractErrorDetails(err);
-      res.status(status).json({ error: message });
+      const finalMessage =
+        status === 429 && apiKeys.length > 1
+          ? 'Gemini API rate limit or quota reached across all configured keys. Please wait a moment and try again.'
+          : message;
+      res.status(status).json({ error: finalMessage });
     }
   });
 
   app.post('/api/universe-chat', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKeys = getConfiguredGeminiApiKeys();
+    if (apiKeys.length === 0) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Add your key in Settings > Secrets to chat with the AI Football Desk.',
+      });
+      return;
+    }
+
     const body = req.body as {
       message?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
-      context?: any;
+      context?: Record<string, unknown>;
+      entityDossiers?: Record<string, unknown>;
     } | undefined;
 
-    if (!body || !body.message) {
+    if (!body || typeof body.message !== 'string' || !body.message.trim()) {
       res.status(400).json({ error: 'Message is required.' });
       return;
     }
 
     const userMessage = body.message.trim();
-    const facts = body.context;
+    const facts = body.context || {};
+    const dossiers = body.entityDossiers || {};
 
-    // Helper to generate local response if Gemini is unavailable
-    const getLocalResponse = () => {
-      if (!facts) return 'No universe facts provided.';
-      const p = userMessage.toLowerCase();
-      if (p.includes('oldest') && (p.includes('player') || p.includes('ever') || p.includes('history') || p.includes('who'))) {
-        const oldest = facts.oldestEverPlayers?.[0];
-        if (!oldest) return 'No player records found in the database yet.';
-        const runnerUps = facts.oldestEverPlayers?.slice(1, 3) || [];
-        const retiredNote = oldest.status === 'retired'
-          ? `retired at age **${oldest.age}** while playing for **${oldest.club}** in Season **${oldest.retiredYear || 'N/A'}**`
-          : `is currently active at age **${oldest.age}** playing for **${oldest.club}**`;
+    const systemInstruction = `You are the candid, sharp-minded AI Football Historian, Tactician, and Universe Oracle for GCFF Studio.
+The user is having a free, open-ended conversation with you about their simulated football universe.
 
-        let reply = `The oldest ever player in your football universe's history is **${oldest.name}** (${oldest.position}), who ${retiredNote}.\n\n`;
-        reply += `📊 **Career Highlights:**\n`;
-        reply += `- **Appearances:** ${oldest.apps?.toLocaleString()} matches\n`;
-        reply += `- **Career Goals:** ${oldest.goals?.toLocaleString()}\n`;
-        reply += `- **Peak Overall:** ${oldest.peakOvr} OVR\n`;
-        if (oldest.bdorWins > 0) reply += `- **Ballon d'Or Wins:** ${oldest.bdorWins}×\n`;
+VERIFIED UNIVERSE ARCHIVE:
+${JSON.stringify(facts)}
 
-        if (runnerUps.length > 0) {
-          reply += `\n**Close Contenders for Longevity:**\n`;
-          for (const r of runnerUps) {
-            reply += `- **${r.name}** (${r.position}, ${r.club}): Age ${r.age} (${r.status === 'retired' ? `Ret. ${r.retiredYear}` : 'Active'})\n`;
-          }
-        }
-        return reply;
-      }
-      if (p.includes('ballon') || p.includes('bdo') || (p.includes('gold') && p.includes('ball'))) {
-        if (!facts.ballonDorLeaders?.length) return 'No Ballon d\'Or winners have been crowned yet.';
-        const leader = facts.ballonDorLeaders[0];
-        let reply = `👑 **All-Time Ballon d'Or Leaders in Your Universe:**\n\n`;
-        reply += `The most decorated player is **${leader.name}** (${leader.position}, Peak ${leader.peakOvr} OVR), having won **${leader.wins}× Ballon d'Or${leader.wins > 1 ? 's' : ''}**${leader.years?.length ? ` in [${leader.years.join(', ')}]` : ''}!\n\n`;
-        reply += `**Top Ballon d'Or Laureates:**\n`;
-        for (const b of facts.ballonDorLeaders.slice(0, 5)) {
-          reply += `- **${b.name}** (${b.club}): **${b.wins}×** Winner · Peak ${b.peakOvr} OVR (${b.status})\n`;
-        }
-        return reply;
-      }
-      if ((p.includes('top') || p.includes('most') || p.includes('highest')) && (p.includes('goal') || p.includes('scorer'))) {
-        if (!facts.topGoalscorers?.length) return 'No historical goalscoring data recorded yet.';
-        const top = facts.topGoalscorers[0];
-        let reply = `⚽ **All-Time Top Goalscorer:**\n\n`;
-        reply += `The greatest finisher in your universe is **${top.name}**, who netted an astonishing **${top.goals?.toLocaleString()} goals** across **${top.apps?.toLocaleString()} appearances** (Peak ${top.peakOvr} OVR, ${top.status})!\n\n`;
-        reply += `**Top 5 All-Time Scorers:**\n`;
-        for (let i = 0; i < Math.min(5, facts.topGoalscorers.length); i++) {
-          const g = facts.topGoalscorers[i];
-          reply += `${i + 1}. **${g.name}** — **${g.goals?.toLocaleString()} goals** (${g.apps} apps) · ${g.club}\n`;
-        }
-        return reply;
-      }
-      if (p.includes('most title') || p.includes('most troph') || p.includes('best club') || p.includes('champions cup')) {
-        if (!facts.topClubsByTrophies?.length) return 'No club trophy records recorded yet.';
-        const topClub = facts.topClubsByTrophies[0];
-        let reply = `🏆 **Most Successful Club Dynasties:**\n\n`;
-        reply += `The most dominant club in universe history is **${topClub.name}** (${topClub.league}) with **${topClub.totalTrophies} major trophies** (${topClub.leagueTitles} League Titles, ${topClub.championsCupTitles} Champions Cups)!\n\n`;
-        for (const c of facts.topClubsByTrophies.slice(0, 5)) {
-          reply += `- **${c.name}** (${c.league}): **${c.totalTrophies} trophies** (${c.leagueTitles} Leagues, ${c.championsCupTitles} Champions Cups)\n`;
-        }
-        return reply;
-      }
-      return `Welcome to the AI Football Desk! In Season **${facts.currentYear}** (${facts.totalSeasonsSimulated} seasons simulated since ${facts.startYear}), the oldest player ever was **${facts.oldestEverPlayers?.[0]?.name || 'N/A'}** (Age ${facts.oldestEverPlayers?.[0]?.age || 'N/A'}), top goalscorer is **${facts.topGoalscorers?.[0]?.name || 'N/A'}** (${facts.topGoalscorers?.[0]?.goals || 0} goals), and Ballon d'Or leader is **${facts.ballonDorLeaders?.[0]?.name || 'N/A'}** (${facts.ballonDorLeaders?.[0]?.wins || 0}×).`;
-    };
+TARGETED PLAYER, CLUB & SEASON DOSSIERS (matched to the conversation):
+${JSON.stringify(dossiers)}
 
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      res.json({ reply: getLocalResponse(), source: 'local' });
-      return;
-    }
+How to converse:
+1. Respond like a genuine, intelligent football pundit and analyst—natural, thoughtful, conversational, and adaptable to whatever the user asks (open-ended tactical debates, hypothetical head-to-heads, scouting opinions, Ballon d'Or arguments, deep stat breakdowns, storytelling, follow-up questions, or casual football banter).
+2. Avoid canned or repetitive template openers. Answer the exact question asked, directly and engagingly.
+3. Ground every factual claim (player names, clubs, managers, formations, stats, scores, trophies, records, years) strictly in the VERIFIED UNIVERSE ARCHIVE and TARGETED DOSSIERS provided above. Never invent players, clubs, scores, or stats that aren't in the data.
+4. If the user asks about a specific player, club, or match detail that is not present in the provided archive/dossiers, say so transparently and offer what related data IS available in the archive.
+5. Use clean markdown (**bold** for emphasis and player/club names, bullet points for comparisons) when helpful, and keep normal replies crisp and readable (expand only when the user asks for a deep dive).`;
+
+    const normalizedHistory = normalizeChatHistory(body.history);
 
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
+      const replyText = await runWithGeminiFailover(apiKeys, async (ai) => {
+        const chat = ai.chats.create({
+          model: 'gemini-4-hydrogen',
+          history: normalizedHistory,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(22000),
           },
-        },
-      });
-
-      const systemInstruction = `You are the all-knowing AI Football Historian, Head Analyst, and Universe Oracle for GCFF Studio.
-You have the complete, verified historical archive of this simulated football universe at your fingertips.
-The user is freely chatting with you and asking questions about their universe.
-
-VERIFIED UNIVERSE KNOWLEDGE BASE:
-${JSON.stringify(facts || {}, null, 2)}
-
-Rules:
-1. Ground your answers strictly in the provided universe facts and data. Never invent fictional clubs, players, or stats not present in the data.
-2. If asked about "oldest ever player", answer directly and authoritatively referring to the oldestEverPlayers list in the facts (name, age, club, stats, retired status).
-3. If asked about Ballon d'Or winners, goal records, wonderkids, trophies, or club dominance, quote the exact figures from the facts.
-4. Be conversational, insightful, crisp, and enthusiastic, speaking in a charismatic football fan and expert tone.
-5. Use clean markdown formatting (**bolding**, bullet points) to make stats and player comparisons easy to read.`;
-
-      const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
-
-      for (const h of body.history || []) {
-        contents.push({
-          role: h.role === 'model' ? 'model' : 'user',
-          parts: [{ text: h.text }],
         });
-      }
 
-      contents.push({
-        role: 'user',
-        parts: [{ text: userMessage }],
+        const response = await chat.sendMessage({ message: userMessage });
+        const text = (response.text ?? '').trim();
+        if (!text) {
+          throw new Error('Gemini returned an empty response.');
+        }
+        return text;
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-        },
-      });
-
-      res.json({ reply: response.text || getLocalResponse(), source: 'gemini' });
+      res.json({ reply: replyText, source: 'gemini' });
     } catch (err) {
-      console.warn('Gemini API call failed, using local fallback:', err);
-      res.json({ reply: getLocalResponse(), source: 'local_fallback' });
+      const { status, message } = extractErrorDetails(err);
+      const finalMessage =
+        status === 429 && apiKeys.length > 1
+          ? 'Gemini API rate limit or quota reached across all configured keys. Please wait a moment and try again.'
+          : message;
+      res.status(status).json({ error: finalMessage });
     }
+  });
+
+  // Never let /api/* requests fall through to Vite or SPA HTML fallback
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Return JSON for Express body-parser / middleware errors on /api/*
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      const anyErr = err as { status?: number; statusCode?: number; message?: string };
+      const status = anyErr?.statusCode || anyErr?.status || 500;
+      res.status(status).json({ error: anyErr?.message || 'Internal server error.' });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {

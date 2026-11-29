@@ -1,6 +1,6 @@
 import { computeBallonDorFromState } from '../engine/ballonDor';
 import { marketValue, playerAvgRating } from '../engine/generator';
-import type { CustomDatabase, PlayerSeasonSnapshot, SaveSlot, SeasonBundle } from '../types/gcff';
+import type { AiChatMessage, CustomDatabase, PlayerSeasonSnapshot, SaveSlot, SeasonBundle } from '../types/gcff';
 
 const DB_NAME = 'gcff_studio_db';
 const DB_VERSION = 2;
@@ -8,6 +8,7 @@ const SAVES_STORE = 'saves';
 const SEASONS_STORE = 'seasons';
 const DATABASES_STORE = 'databases';
 const ACTIVE_SAVE_KEY = 'gcff_active_save_id';
+const AI_CHAT_KEY_PREFIX = 'gcff_ai_chat_';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -42,6 +43,35 @@ export function setActiveSaveId(id: string | null): void {
   try {
     if (id) localStorage.setItem(ACTIVE_SAVE_KEY, id);
     else localStorage.removeItem(ACTIVE_SAVE_KEY);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function loadAiChatMessages(saveId: string): AiChatMessage[] | null {
+  try {
+    const raw = localStorage.getItem(`${AI_CHAT_KEY_PREFIX}${saveId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as AiChatMessage[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAiChatMessages(saveId: string, messages: AiChatMessage[]): void {
+  try {
+    // Keep up to the most recent 100 messages so localStorage stays compact
+    const trimmed = messages.slice(-100);
+    localStorage.setItem(`${AI_CHAT_KEY_PREFIX}${saveId}`, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearAiChatMessages(saveId: string): void {
+  try {
+    localStorage.removeItem(`${AI_CHAT_KEY_PREFIX}${saveId}`);
   } catch {
     // ignore storage restriction
   }
@@ -391,6 +421,7 @@ export async function renameSave(saveId: string, newName: string): Promise<void>
 }
 
 export async function deleteSave(saveId: string): Promise<void> {
+  clearAiChatMessages(saveId);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE], 'readwrite');

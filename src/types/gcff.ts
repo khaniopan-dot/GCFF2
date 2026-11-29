@@ -693,6 +693,16 @@ export type InspectorTarget =
   | { kind: 'club'; name: string; league?: string }
   | { kind: 'match'; match: MatchResult; title: string; subtitle?: string };
 
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  timestamp: string;
+  isSystem?: boolean;
+  isError?: boolean;
+  retryPrompt?: string;
+}
+
 // ==========================================
 // SANDBOX / FM PRE-GAME EDITOR TYPES
 // ==========================================
