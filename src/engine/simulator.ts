@@ -38,8 +38,16 @@ import {
   STYLE_MODS,
   XG_BASE,
   XG_DEF_SLOPE,
+  classifyDnaFamily,
+  computeDeterministicAdaptability,
+  deriveManagerTacticalDNA,
+  getAggressiveDnaShift,
+  getProtectLeadDnaShift,
+  getRedCardTenManFormation,
+  getUnderdogPreMatchShift,
   registerCustomFormation,
   registerCustomTacticalStyle,
+  resolveFormationSlots,
 } from './constants';
 import { computeBallonDorFromState } from './ballonDor';
 import { simulateCustomCup } from './cupSimulator';
@@ -119,18 +127,37 @@ function adjustMorale(club: Club, delta: number) {
 function computeShotXg(shooter: Player, gkAttr: number, defPressure = 0.0): number {
   const attrs = shooter.attributes;
   const traits = shooter.traits || [];
+  const pos = shooter.position;
   const fin = attrs.Finishing ?? 65;
   const ls = attrs.Longshots ?? 65;
   const comp = attrs.Composure ?? 65;
+  const hdg = attrs.Heading ?? 60;
+  const jmp = attrs.Jumping_Reach ?? 60;
+
+  // Defenders get most chances via corners & set-piece headers where aerial ability replaces foot finishing
+  let effectiveFin = fin;
+  if (pos === 'CB') {
+    const aerialSkill = hdg * 0.72 + jmp * 0.28;
+    effectiveFin = Math.max(fin, aerialSkill * 0.94);
+  } else if (pos === 'LB' || pos === 'RB') {
+    const aerialSkill = hdg * 0.65 + jmp * 0.35;
+    effectiveFin = Math.max(fin, fin * 0.6 + aerialSkill * 0.4);
+  } else if (pos === 'GK') {
+    // Ultra-rare GK forward rush / stoppage-time corner header
+    effectiveFin = Math.max(fin, 52 + (hdg + jmp) * 0.14);
+  }
+
   let base =
     0.065 +
-    (fin - 65) * 0.0022 +
+    (effectiveFin - 65) * 0.0022 +
     (comp - 65) * 0.0008 -
     (gkAttr - 65) * 0.0025 -
     defPressure;
+  if (pos === 'CB') base += 0.012;
   if (traits.includes('Clinical Finisher')) base += 0.035;
   if (traits.includes('Finesse Shot')) base += 0.02;
   if (traits.includes('Long-Range Cannon')) base += Math.max(0.0, (ls - 70) * 0.001);
+  if (pos === 'CB' && traits.includes('Aerial Titan')) base += 0.015;
   return Math.max(0.015, Math.min(0.48, base));
 }
 
@@ -805,7 +832,8 @@ function selectStartingXi(
 }
 
 function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player]> {
-  const slots = FORMATIONS[outFormation] || FORMATIONS['4-4-2'];
+  const baseSlots = resolveFormationSlots(outFormation);
+  const slots = xi.length < baseSlots.length ? baseSlots.slice(0, Math.max(1, xi.length)) : baseSlots;
   const result: Array<Player | null> = new Array(slots.length).fill(null);
   const used = new Set<string>();
 
@@ -851,7 +879,11 @@ function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player
   return pairs;
 }
 
-function unitRating(pairs: Array<[string, Player]>, weights: Record<string, number>): number {
+function unitRating(
+  pairs: Array<[string, Player]>,
+  weights: Record<string, number>,
+  staminaMap?: Record<string, number>
+): number {
   if (!pairs.length) return 60.0;
   let total = 0;
   for (const [slot, p] of pairs) {
@@ -862,6 +894,9 @@ function unitRating(pairs: Array<[string, Player]>, weights: Record<string, numb
     }
     value -= slotFitPenalty(p, slot);
     if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
+    if (staminaMap && staminaMap[p.name] !== undefined && staminaMap[p.name] < 48) {
+      value -= (48 - staminaMap[p.name]) * 0.14;
+    }
     total += value;
   }
   return total / pairs.length;
@@ -887,7 +922,8 @@ function calcStrengths(
   outPairs: Array<[string, Player]>,
   style: string,
   managerBonus: { att?: number; mid?: number; def?: number } | undefined,
-  morale: number
+  morale: number,
+  staminaMap?: Record<string, number>
 ): [number, number, number, number] {
   const mod: { att: number; mid: number; def: number } = {
     att: STYLE_MODS[style]?.att ?? 0,
@@ -911,17 +947,17 @@ function calcStrengths(
   const screen = 0.6 * defPairs.filter(([slot]) => slot === 'CDM').length;
 
   const att =
-    unitRating(attPairs, { Finishing: 0.45, Dribbling: 0.3, Pace: 0.25 }) +
+    unitRating(attPairs, { Finishing: 0.45, Dribbling: 0.3, Pace: 0.25 }, staminaMap) +
     mod.att +
     moraleShift +
     (attPairs.length - 3) * ATT_SLOT_COEF;
   const mid =
-    unitRating(midPairs, { Passing: 0.4, Vision: 0.35, Tempo: 0.25 }) +
+    unitRating(midPairs, { Passing: 0.4, Vision: 0.35, Tempo: 0.25 }, staminaMap) +
     mod.mid +
     moraleShift +
     (midPairs.length - 3) * MID_SLOT_COEF;
   const defense =
-    unitRating(defPairs, { Tackling: 0.5, Composure: 0.25, Heading: 0.25 }) +
+    unitRating(defPairs, { Tackling: 0.5, Composure: 0.25, Heading: 0.25 }, staminaMap) +
     mod.def +
     moraleShift +
     (backLine + screen - 4.4) * DEF_SHIELD_COEF;
@@ -940,32 +976,52 @@ function attemptInjury(p: Player, rng: RNG): number {
 }
 
 function computeShotDist(xi: Player[]): [Player[], number[]] {
-  const outfield = xi.filter((p) => p.position !== 'GK');
+  const shooters = xi.filter((p) => p.position !== 'GK');
+  const gk = xi.find((p) => p.position === 'GK');
   const multMap: Record<string, number> = {
-    ST: 3.0,
-    LW: 1.8,
-    RW: 1.8,
-    CAM: 1.6,
-    CM: 0.8,
-    CDM: 0.4,
-    CB: 0.2,
-    LB: 0.5,
-    RB: 0.5,
-    LM: 0.9,
-    RM: 0.9,
+    ST: 3.15,
+    LW: 2.35,
+    RW: 2.35,
+    CAM: 2.1,
+    LM: 1.75,
+    RM: 1.75,
+    CM: 1.55,
+    CDM: 0.85,
+    LB: 0.54,
+    RB: 0.54,
+    CB: 0.4,
   };
-  const weights = outfield.map((p) => {
+  const weights = shooters.map((p) => {
     const attrs = p.attributes || {};
-    const mult = multMap[p.position] ?? 0.5;
+    const mult = multMap[p.position] ?? 0.6;
     const traits = p.traits || [];
-    const traitMult = traits.includes('Clinical Finisher') || traits.includes('Long-Range Cannon') ? 1.2 : 1.0;
+    const isDefender = p.position === 'CB' || p.position === 'LB' || p.position === 'RB';
+    const aerialContribution = isDefender
+      ? (attrs.Heading ?? 60) * 0.45 + (attrs.Jumping_Reach ?? 60) * 0.2
+      : 0;
+    const setPieceTraitBoost =
+      isDefender && (traits.includes('Aerial Titan') || traits.includes('Set-Piece Specialist'))
+        ? 1.28
+        : 1.0;
+    const traitMult =
+      (traits.includes('Clinical Finisher') || traits.includes('Long-Range Cannon') ? 1.18 : 1.0) *
+      setPieceTraitBoost;
     const score =
-      ((attrs.Finishing ?? 60) * 1.2 + (attrs.Longshots ?? 60) * 0.5 + (attrs.Composure ?? 60) * 0.3) *
+      ((attrs.Finishing ?? 60) * 1.05 +
+        (attrs.Longshots ?? 60) * 0.48 +
+        (attrs.Composure ?? 60) * 0.28 +
+        aerialContribution) *
       mult *
       traitMult;
-    return Math.max(1.0, score ** 2);
+    return Math.max(1.0, score ** 1.45);
   });
-  return [outfield, weights];
+
+  // Allow an extraordinarily rare goalkeeper forward venture (late corner / set piece)
+  if (gk) {
+    shooters.push(gk);
+    weights.push(6.0);
+  }
+  return [shooters, weights];
 }
 
 function penSkill(p: Player): number {
@@ -1056,6 +1112,7 @@ function chooseGoalType(
 ): GoalType {
   const attrs = shooter.attributes || {};
   const traits = shooter.traits || [];
+  const pos = shooter.position;
   const fin = attrs.Finishing ?? 65;
   const lng = attrs.Longshots ?? 65;
   const hdg = attrs.Heading ?? 65;
@@ -1066,14 +1123,23 @@ function chooseGoalType(
   const tech = attrs.Technique ?? 65;
   const cmp = attrs.Composure ?? 65;
 
+  const isCb = pos === 'CB';
+  const isFullback = pos === 'LB' || pos === 'RB';
+  const isGk = pos === 'GK';
+
   const w: Array<[GoalType, number]> = [
-    ['Open Play', 30 + Math.max(0, fin - 60) * 0.45 + (POSS_STYLES.has(attStyle) ? 10 : 0)],
+    [
+      'Open Play',
+      (30 + Math.max(0, fin - 60) * 0.45 + (POSS_STYLES.has(attStyle) ? 10 : 0)) *
+        (isCb ? 0.35 : isFullback ? 0.8 : isGk ? 0.1 : 1.0),
+    ],
     [
       'Counter',
-      11 +
+      (11 +
         Math.max(0, pac - 60) * 0.45 +
         (COUNTER_STYLES.has(attStyle) ? 14 : 0) +
-        (HIGH_LINE_STYLES.has(defStyle) ? 10 : 0),
+        (HIGH_LINE_STYLES.has(defStyle) ? 10 : 0)) *
+        (isCb ? 0.2 : isFullback ? 0.75 : isGk ? 0.05 : 1.0),
     ],
     [
       'Header',
@@ -1081,40 +1147,49 @@ function chooseGoalType(
         Math.max(0, (hdg + jmp) * 0.5 - 58) * 0.55 +
         ((shooter.height_cm ?? 180) > 186 ? 6 : 0) +
         (traits.includes('Aerial Titan') ? 10 : 0) +
-        (WING_STYLES.has(attStyle) ? 9 : 0),
+        (WING_STYLES.has(attStyle) ? 9 : 0) +
+        (isCb ? 44 : isFullback ? 11 : isGk ? 38 : 0),
     ],
     [
       'Long Shot',
-      (shotXg <= 0.14 ? 14 : 4) +
+      ((shotXg <= 0.14 ? 14 : 4) +
         Math.max(0, lng - 60) * 0.55 +
         (traits.includes('Long-Range Cannon') ? 12 : 0) +
-        (LOW_BLOCK_STYLES.has(defStyle) ? 5 : 0),
+        (LOW_BLOCK_STYLES.has(defStyle) ? 5 : 0)) *
+        (isCb ? 0.3 : isGk ? 0.1 : 1.0),
     ],
-    ['Penalty', (shotXg >= 0.25 ? 8 : 3.5) + (traits.includes('Clinical Finisher') ? 2 : 0)],
+    [
+      'Penalty',
+      ((shotXg >= 0.25 ? 8 : 3.5) + (traits.includes('Clinical Finisher') ? 2 : 0)) *
+        (isGk ? 1.8 : isCb ? 0.6 : 1.0),
+    ],
     [
       'Free Kick',
       3.5 +
         Math.max(0, (tech + lng) * 0.5 - 65) * 0.22 +
-        (traits.includes('Set-Piece Specialist') ? 8 : 0),
+        (traits.includes('Set-Piece Specialist') ? 8 : 0) +
+        (isCb ? 7 : isFullback ? 6.5 : isGk ? 6 : 0),
     ],
     [
       'Tap-In',
-      (shotXg >= 0.22 ? 15 : 6) +
+      ((shotXg >= 0.22 ? 15 : 6) +
         Math.max(0, cmp - 60) * 0.35 +
-        (POSS_STYLES.has(attStyle) || attStyle === 'Wing Play' ? 7 : 0),
+        (POSS_STYLES.has(attStyle) || attStyle === 'Wing Play' ? 7 : 0)) *
+        (isCb ? 0.85 : isGk ? 1.2 : 1.0),
     ],
     [
       'Solo Run',
-      5 +
+      (5 +
         Math.max(0, (drb + flr + pac) / 3 - 62) * 0.45 +
         (traits.includes('Dribble Wizard') ? 9 : 0) +
-        (attStyle === 'Samba Football' ? 6 : 0),
+        (attStyle === 'Samba Football' ? 6 : 0)) *
+        (isCb ? 0.12 : isGk ? 0.05 : 1.0),
     ],
   ];
 
   return rng.weightedChoice(
     w.map((x) => x[0]),
-    w.map((x) => Math.max(0.5, x[1]))
+    w.map((x) => Math.max(0.4, x[1]))
   );
 }
 
@@ -1173,46 +1248,17 @@ export function simulateMatch(
     neutralVenue?: boolean;
   }
 ): MatchResult {
-  const hInForm = hInfo.in_possession_formation || '4-3-3';
-  const aInForm = aInfo.in_possession_formation || '4-3-3';
-  const [hPairs, hBench] = selectStartingXi(hInfo.players || [], hInForm, rng);
-  const [aPairs, aBench] = selectStartingXi(aInfo.players || [], aInForm, rng);
+  const baseHInForm = hInfo.in_possession_formation || '4-3-3';
+  const baseAInForm = aInfo.in_possession_formation || '4-3-3';
+  const baseHOutForm = hInfo.out_of_possession_formation || '4-4-2';
+  const baseAOutForm = aInfo.out_of_possession_formation || '4-4-2';
+  const baseHStyle = hInfo.playing_style || 'Balanced';
+  const baseAStyle = aInfo.playing_style || 'Balanced';
+
+  const [hPairs, hBench] = selectStartingXi(hInfo.players || [], baseHInForm, rng);
+  const [aPairs, aBench] = selectStartingXi(aInfo.players || [], baseAInForm, rng);
   const hXi = hPairs.map(([, p]) => p);
   const aXi = aPairs.map(([, p]) => p);
-  const hOutPairs = remapToSlots(hXi, hInfo.out_of_possession_formation || '4-4-2');
-  const aOutPairs = remapToSlots(aXi, aInfo.out_of_possession_formation || '4-4-2');
-
-  const hStyle = hInfo.playing_style || 'Balanced';
-  const aStyle = aInfo.playing_style || 'Balanced';
-  let [hAtt, hMid, hDef] = calcStrengths(hPairs, hOutPairs, hStyle, hInfo.manager?.tactic_bonus, hInfo.morale ?? 75.0);
-  let [aAtt, aMid, aDef] = calcStrengths(aPairs, aOutPairs, aStyle, aInfo.manager?.tactic_bonus, aInfo.morale ?? 75.0);
-
-  // Subtle rock-paper-scissors tactical interaction preserved alongside zero-mean style mods
-  if (COUNTER_STYLES.has(hStyle) && HIGH_LINE_STYLES.has(aStyle)) hAtt += 1.0;
-  if (COUNTER_STYLES.has(aStyle) && HIGH_LINE_STYLES.has(hStyle)) aAtt += 1.0;
-  if (POSS_STYLES.has(hStyle) && LOW_BLOCK_STYLES.has(aStyle)) hMid += 0.9;
-  if (POSS_STYLES.has(aStyle) && LOW_BLOCK_STYLES.has(hStyle)) aMid += 0.9;
-
-  const homeEdge = matchOpts?.neutralVenue !== undefined ? !matchOpts.neutralVenue : !isKnockout;
-  const hPoss = Math.max(
-    30,
-    Math.min(
-      70,
-      50 + (hMid - aMid) * POSSESSION_SLOPE + (homeEdge ? HOME_POSSESSION : 0.0) + rng.uniform(-4, 4)
-    )
-  );
-
-  const shotMean = (att: number, oppDef: number, poss: number, boost: number) => {
-    const edge = Math.max(0.45, 1.0 + SHOT_ATT_SLOPE * (att - oppDef));
-    const flow = Math.max(0.6, 1.0 + SHOT_MID_SLOPE * (poss - 50));
-    return SHOT_BASE * edge * flow * boost;
-  };
-
-  const hShotsMean = shotMean(hAtt, aDef, hPoss, homeEdge ? HOME_SHOT_BOOST : 1.0);
-  const aShotsMean = shotMean(aAtt, hDef, 100 - hPoss, homeEdge ? 1.0 / HOME_SHOT_BOOST : 1.0);
-  const hShotN = Math.max(3, Math.round(rng.gauss(hShotsMean, SHOT_NOISE)));
-  const aShotN = Math.max(3, Math.round(rng.gauss(aShotsMean, SHOT_NOISE)));
-  const teamDef: Record<'H' | 'A', number> = { H: hDef, A: aDef };
 
   const track: Record<string, MatchTrack> = {};
   const playerSide: Record<string, 'H' | 'A'> = {};
@@ -1221,6 +1267,7 @@ export function simulateMatch(
   for (const p of aXi) onField.A[p.name] = p;
   const bench: Record<'H' | 'A', Player[]> = { H: [...hBench], A: [...aBench] };
   const onSince: Record<string, number> = {};
+  const staminaMap: Record<string, number> = {};
 
   const hStarterSet = new Set(hXi);
   const aStarterSet = new Set(aXi);
@@ -1247,9 +1294,119 @@ export function simulateMatch(
         goal_types: {},
       };
       playerSide[p.name] = side;
+      staminaMap[p.name] = starterSet.has(p) ? Math.min(100, 88 + (p.attributes?.Stamina ?? 68) * 0.12) : 98;
       if (starterSet.has(p)) onSince[p.name] = 0;
     }
   }
+
+  // ---------------- Smart Tactical AI Manager State ----------------
+  type MentalityMode =
+    | 'Park the Bus'
+    | 'Defensive'
+    | 'Control'
+    | 'Balanced'
+    | 'Attacking'
+    | 'All-Out Attack';
+  type LineHeight = 'Low' | 'Standard' | 'High';
+
+  interface TeamTacticalState {
+    side: 'H' | 'A';
+    info: Club;
+    dna: {
+      primary_style: string;
+      preferred_formation: string;
+      mentality_tendency: string;
+    };
+    dnaFamily: 'attacking_possession' | 'pragmatic_defensive';
+    adaptability: number; // 1..20
+    inForm: string;
+    outForm: string;
+    style: string;
+    mentality: MentalityMode;
+    pressing: number; // 0..100
+    tempo: number; // 0..100
+    lineHeight: LineHeight;
+    chaseStage: 0 | 1 | 2;
+    protectLeadApplied: boolean;
+    starRotationApplied: boolean;
+    redCardRebalanced: boolean;
+    stubbornHighRisk: boolean;
+    underdogAdapted: boolean;
+    tacticalSubCount: number;
+  }
+
+  const initManagerState = (side: 'H' | 'A', teamName: string, info: Club, inF: string, outF: string, st: string): TeamTacticalState => {
+    const mgr = info.manager;
+    const dna =
+      mgr?.tactical_dna ||
+      deriveManagerTacticalDNA(st, inF, mgr?.preferred_style);
+    const dnaFamily = classifyDnaFamily(dna, mgr?.preferred_style);
+    const adaptability =
+      typeof mgr?.adaptability === 'number'
+        ? Math.max(1, Math.min(20, Math.round(mgr.adaptability)))
+        : computeDeterministicAdaptability(mgr?.name || teamName || 'Manager', info.reputation, mgr?.preferred_style);
+
+    const initialMentality: MentalityMode =
+      st === 'Park the Bus' || st === 'Catenaccio'
+        ? 'Defensive'
+        : dnaFamily === 'attacking_possession'
+        ? 'Attacking'
+        : 'Balanced';
+
+    const initialLine: LineHeight = HIGH_LINE_STYLES.has(st)
+      ? 'High'
+      : LOW_BLOCK_STYLES.has(st)
+      ? 'Low'
+      : 'Standard';
+
+    return {
+      side,
+      info,
+      dna,
+      dnaFamily,
+      adaptability,
+      inForm: inF,
+      outForm: outF,
+      style: st,
+      mentality: initialMentality,
+      pressing: HIGH_LINE_STYLES.has(st) ? 74 : LOW_BLOCK_STYLES.has(st) ? 40 : 56,
+      tempo: POSS_STYLES.has(st) ? 58 : COUNTER_STYLES.has(st) ? 68 : 55,
+      lineHeight: initialLine,
+      chaseStage: 0,
+      protectLeadApplied: false,
+      starRotationApplied: false,
+      redCardRebalanced: false,
+      stubbornHighRisk: false,
+      underdogAdapted: false,
+      tacticalSubCount: 0,
+    };
+  };
+
+  const tacState: Record<'H' | 'A', TeamTacticalState> = {
+    H: initManagerState('H', homeName, hInfo, baseHInForm, baseHOutForm, baseHStyle),
+    A: initManagerState('A', awayName, aInfo, baseAInForm, baseAOutForm, baseAStyle),
+  };
+
+  const computeBaseUnitRatings = (side: 'H' | 'A') => {
+    const st = tacState[side];
+    const players = Object.values(onField[side]);
+    const inP = remapToSlots(players, st.inForm);
+    const outP = remapToSlots(players, st.outForm);
+    const [att, mid, def, gkR] = calcStrengths(
+      inP,
+      outP,
+      st.style,
+      st.info.manager?.tactic_bonus,
+      st.info.morale ?? 75.0,
+      staminaMap
+    );
+    return { att, mid, def, gkR, count: players.length };
+  };
+
+  const preH = computeBaseUnitRatings('H');
+  const preA = computeBaseUnitRatings('A');
+  const baseStrengthH = (preH.att + preH.mid + preH.def) / 3;
+  const baseStrengthA = (preA.att + preA.mid + preA.def) / 3;
 
   const baseSubLimit = matchOpts?.maxSubs ?? MAX_SUBSTITUTIONS;
   const subLimit: Record<'H' | 'A', number> = { H: baseSubLimit, A: baseSubLimit };
@@ -1263,22 +1420,172 @@ export function simulateMatch(
   let awayShotsTaken = 0;
   let homeXgTotal = 0;
   let awayXgTotal = 0;
-  let homeCorners = Math.max(
-    1,
-    Math.round(hShotN * 0.34 + (WING_STYLES.has(hStyle) ? 1.5 : 0) + rng.uniform(-1, 2))
-  );
-  let awayCorners = Math.max(
-    1,
-    Math.round(aShotN * 0.34 + (WING_STYLES.has(aStyle) ? 1.5 : 0) + rng.uniform(-1, 2))
-  );
-  let homeFouls = rng.randint(6, 12) + (HIGH_LINE_STYLES.has(hStyle) ? 2 : 0);
-  let awayFouls = rng.randint(6, 12) + (HIGH_LINE_STYLES.has(aStyle) ? 2 : 0);
+  let homeCorners = 0;
+  let awayCorners = 0;
+  let homeFouls = rng.randint(5, 10) + (HIGH_LINE_STYLES.has(baseHStyle) ? 2 : 0);
+  let awayFouls = rng.randint(5, 10) + (HIGH_LINE_STYLES.has(baseAStyle) ? 2 : 0);
   let homeBigChances = 0;
   let awayBigChances = 0;
   const matchGoalTypes: {
     H: Partial<Record<GoalType, number>>;
     A: Partial<Record<GoalType, number>>;
   } = { H: {}, A: {} };
+
+  const emitTacticalEvent = (
+    side: 'H' | 'A',
+    minute: number,
+    headline: string,
+    reason: string | null,
+    activeFormation: string
+  ) => {
+    rawEvents.push({
+      minute,
+      type: 'T',
+      team: side,
+      headline,
+      reason,
+      formation: activeFormation,
+    });
+  };
+
+  // Pre-match Heavy Favorite vs Underdog tactical check (1')
+  for (const [side, ownAvg, oppAvg, ownInfo, oppInfo] of [
+    ['H', baseStrengthH, baseStrengthA, hInfo, aInfo] as const,
+    ['A', baseStrengthA, baseStrengthH, aInfo, hInfo] as const,
+  ]) {
+    const st = tacState[side];
+    const strengthDiff = oppAvg - ownAvg;
+    const repDiff = (oppInfo.reputation ?? 3.5) - (ownInfo.reputation ?? 3.5);
+    const isUnderdog = strengthDiff >= 2.8 || (repDiff >= 0.8 && strengthDiff >= 1.4);
+    if (!isUnderdog) continue;
+
+    if (st.adaptability >= 13) {
+      const prevForm = st.inForm;
+      const shift = getUnderdogPreMatchShift(st.dnaFamily, st.inForm, st.dna.primary_style);
+      st.inForm = shift.nextInForm;
+      st.outForm = shift.nextOutForm;
+      st.style = shift.nextStyle;
+      st.lineHeight = 'Low';
+      st.mentality = st.dnaFamily === 'attacking_possession' ? 'Balanced' : 'Defensive';
+      st.pressing = st.dnaFamily === 'attacking_possession' ? 60 : 42;
+      st.underdogAdapted = true;
+      const formLabel = prevForm !== shift.nextInForm ? `${prevForm} → ${shift.nextInForm}` : shift.nextInForm;
+      emitTacticalEvent(
+        side,
+        1,
+        `${shift.mentalityLabel}: ${formLabel}`,
+        'Underdog Plan vs Heavy Favorite',
+        st.inForm
+      );
+    } else if (st.adaptability <= 7) {
+      st.stubbornHighRisk = true;
+    }
+  }
+
+  const homeEdge = matchOpts?.neutralVenue !== undefined ? !matchOpts.neutralVenue : !isKnockout;
+
+  // Dynamic tactical modifiers calculated from live manager state & opponent state
+  const getSideModifiers = (side: 'H' | 'A') => {
+    const own = tacState[side];
+    const oppSide: 'H' | 'A' = side === 'H' ? 'A' : 'H';
+    const opp = tacState[oppSide];
+
+    let attBonus = 0;
+    let midBonus = 0;
+    let defBonus = 0;
+    let shotRateMult = 1.0;
+    let oppShotMult = 1.0;
+    let xgMult = 1.0;
+    let oppXgMult = 1.0;
+    let possBonus = 0;
+    let staminaDrainMult = 1.0;
+
+    // Mentality directly impacts shot rates, defensive solidity, xG, possession, and stamina
+    if (own.mentality === 'All-Out Attack') {
+      attBonus += 1.9;
+      defBonus -= 2.2;
+      shotRateMult *= 1.24;
+      xgMult *= 1.08;
+      oppXgMult *= 1.12;
+      oppShotMult *= 1.16;
+      staminaDrainMult *= 1.26;
+    } else if (own.mentality === 'Attacking') {
+      attBonus += 0.9;
+      defBonus -= 0.5;
+      shotRateMult *= 1.07;
+      xgMult *= 1.03;
+      oppXgMult *= 1.03;
+      staminaDrainMult *= 1.12;
+    } else if (own.mentality === 'Control') {
+      midBonus += 1.6;
+      defBonus += 0.8;
+      possBonus += 3.8;
+      shotRateMult *= 0.95;
+      oppShotMult *= 0.92;
+      oppXgMult *= 0.95;
+      staminaDrainMult *= 0.86;
+    } else if (own.mentality === 'Defensive') {
+      defBonus += 1.1;
+      attBonus -= 0.5;
+      shotRateMult *= 0.95;
+      oppShotMult *= 0.96;
+      oppXgMult *= 0.97;
+      staminaDrainMult *= 0.93;
+    } else if (own.mentality === 'Park the Bus') {
+      defBonus += 2.2;
+      attBonus -= 1.3;
+      possBonus -= 3.5;
+      shotRateMult *= 0.89;
+      oppShotMult *= 0.90;
+      oppXgMult *= 0.94;
+      staminaDrainMult *= 0.89;
+    }
+
+    // Rock-paper-scissors tactical interaction (live, updates with shifts!)
+    if (COUNTER_STYLES.has(own.style) && (HIGH_LINE_STYLES.has(opp.style) || opp.lineHeight === 'High')) {
+      attBonus += 1.2;
+      xgMult *= 1.06;
+      shotRateMult *= 1.07;
+    }
+    if (POSS_STYLES.has(own.style) && (LOW_BLOCK_STYLES.has(opp.style) || opp.mentality === 'Park the Bus')) {
+      midBonus += 1.0;
+      possBonus += 2.2;
+    }
+
+    // Underdog adjustments & stubborn risk
+    if (own.underdogAdapted) {
+      defBonus += 1.3;
+      xgMult *= 1.04;
+    }
+    if (own.stubbornHighRisk) {
+      defBonus -= 1.3;
+      oppXgMult *= 1.05;
+    }
+
+    // Manager adaptability execution efficiency when shifted away from kickoff plan
+    const shifted =
+      own.inForm !== (side === 'H' ? baseHInForm : baseAInForm) ||
+      own.mentality === 'Control' ||
+      own.mentality === 'Park the Bus' ||
+      own.mentality === 'All-Out Attack';
+    if (shifted) {
+      const execBoost = (own.adaptability - 10) * 0.08;
+      midBonus += execBoost * 0.6;
+      defBonus += execBoost * 0.6;
+    }
+
+    return {
+      attBonus,
+      midBonus,
+      defBonus,
+      shotRateMult,
+      oppShotMult,
+      xgMult,
+      oppXgMult,
+      possBonus,
+      staminaDrainMult,
+    };
+  };
 
   type CombinedEvent =
     | { kind: 'shot'; minute: number; side: 'H' | 'A' }
@@ -1297,71 +1604,335 @@ export function simulateMatch(
     return p;
   };
 
-  const chooseReplacement = (side: 'H' | 'A', outgoing: Player | null) => {
+  const pickBestFitBenchPlayer = (
+    side: 'H' | 'A',
+    targetPositions: string[],
+    options?: {
+      preferYoungRotation?: boolean;
+      requireDirectOrCompat?: boolean;
+    }
+  ): { player: Player | null; isDirectOrCompat: boolean } => {
     const available = bench[side];
-    if (!available.length) return null;
-    const outPos = outgoing?.position;
-    const compat = outPos ? POSITION_COMPAT[outPos] || [outPos] : [];
-    let chosen = available[0];
+    if (!available.length) return { player: null, isDirectOrCompat: false };
+
+    let chosen: Player | null = null;
+    let chosenCompat = false;
     let bestScore = -Infinity;
+
     for (const p of available) {
-      let score = (p.overall ?? 60) + (p.attributes?.Stamina ?? 60) * 0.05;
-      if (p.position === outPos) score += 8;
-      else if (compat.includes(p.position)) score += 4;
+      const direct = targetPositions.includes(p.position);
+      const compat = targetPositions.some((tp) => (POSITION_COMPAT[tp] || [tp]).includes(p.position));
+      if (options?.requireDirectOrCompat && !direct && !compat) continue;
+      if (!targetPositions.includes('GK') && p.position === 'GK') continue;
+
+      let score = (p.overall ?? 60) + (p.attributes?.Stamina ?? 60) * 0.04;
+      if (direct) score += 10;
+      else if (compat) score += 4;
       else score -= 8;
-      if (outPos !== 'GK' && p.position === 'GK') score -= 40;
-      if (outPos === 'GK' && p.position !== 'GK') score -= 30;
-      score += rng.uniform(-1.5, 1.5);
+
+      if (options?.preferYoungRotation) {
+        if ((p.age ?? 25) <= 22) score += 11;
+        else if ((p.age ?? 25) <= 25) score += 5;
+        if ((p.overall ?? 70) <= 74) score += 2;
+      }
+      score += rng.uniform(-1.0, 1.0);
       if (score > bestScore) {
         bestScore = score;
         chosen = p;
+        chosenCompat = direct || compat;
       }
     }
-    const idx = available.indexOf(chosen);
-    if (idx !== -1) available.splice(idx, 1);
-    return chosen;
+
+    if (!chosen && !options?.requireDirectOrCompat) {
+      const nonGk = available.filter((p) => p.position !== 'GK');
+      const pool = nonGk.length ? nonGk : available;
+      chosen = pool[0] || null;
+      if (chosen) {
+        chosenCompat = targetPositions.some((tp) => tp === chosen!.position || (POSITION_COMPAT[tp] || []).includes(chosen!.position));
+      }
+    }
+
+    return { player: chosen, isDirectOrCompat: chosenCompat };
   };
 
-  const completeSub = (side: 'H' | 'A', minute: number, outgoingName?: string, injuryWeeks = 0) => {
-    if (!outgoingName && subsUsed[side] >= subLimit[side]) return false;
-    if (!outgoingName) {
-      const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
-      if (!activeOutfield.length) return false;
-      let minVal = Infinity;
-      let picked = activeOutfield[0];
-      for (const p of activeOutfield) {
-        const val = (p.attributes?.Stamina ?? 65) * 0.45 + (p.overall ?? 60) * 0.55 + rng.uniform(-2, 2);
-        if (val < minVal) {
-          minVal = val;
-          picked = p;
-        }
-      }
-      outgoingName = picked.name;
-    }
-    if (!onField[side][outgoingName]) return false;
-    const outgoing = removePlayer(side, outgoingName, minute);
+  const executeTargetedSub = (
+    side: 'H' | 'A',
+    minute: number,
+    outgoingPlayer: Player,
+    incomingPlayer: Player,
+    injuryWeeks = 0
+  ): boolean => {
+    if (!onField[side][outgoingPlayer.name]) return false;
+    const bIdx = bench[side].indexOf(incomingPlayer);
+    if (bIdx === -1) return false;
+    if (subsUsed[side] >= subLimit[side]) return false;
+
+    const outgoing = removePlayer(side, outgoingPlayer.name, minute);
     if (injuryWeeks > 0 && outgoing) {
       outgoing.season_stats = outgoing.season_stats || blankSeasonStats();
       outgoing.season_stats.injured_weeks = Math.max(outgoing.season_stats.injured_weeks || 0, injuryWeeks);
       outgoing.season_stats.injuries = (outgoing.season_stats.injuries || 0) + 1;
       outgoing.season_stats.injury_log = outgoing.season_stats.injury_log || [];
       outgoing.season_stats.injury_log.push({ weeks: injuryWeeks, competition: matchLabel || bucket });
-      rawEvents.push({ minute, type: 'I', team: side, player: outgoingName, weeks: injuryWeeks });
+      rawEvents.push({ minute, type: 'I', team: side, player: outgoingPlayer.name, weeks: injuryWeeks });
     }
-    const replacement = subsUsed[side] < subLimit[side] ? chooseReplacement(side, outgoing) : null;
-    if (replacement) {
-      subsUsed[side] += 1;
-      onField[side][replacement.name] = replacement;
-      onSince[replacement.name] = minute;
-      rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
-    }
+
+    bench[side].splice(bIdx, 1);
+    subsUsed[side] += 1;
+    onField[side][incomingPlayer.name] = incomingPlayer;
+    onSince[incomingPlayer.name] = minute;
+    rawEvents.push({
+      minute,
+      type: 'S',
+      team: side,
+      out: outgoingPlayer.name,
+      in: incomingPlayer.name,
+    });
     return true;
   };
 
-  const priority: Record<CombinedEvent['kind'], number> = { card: 0, injury: 1, sub: 2, shot: 3 };
-  const processEvents = (eventsList: CombinedEvent[]) => {
-    eventsList.sort((a, b) => a.minute - b.minute || priority[a.kind] - priority[b.kind]);
-    for (const ev of eventsList) {
+  const pickFatiguedCandidate = (side: 'H' | 'A', preferredPositions?: string[]): Player | null => {
+    const active = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+    if (!active.length) return null;
+    const subset = preferredPositions?.length
+      ? active.filter((p) => preferredPositions.includes(p.position))
+      : active;
+    const pool = subset.length ? subset : active;
+    let worst: Player | null = null;
+    let minScore = Infinity;
+    for (const p of pool) {
+      const staminaVal = staminaMap[p.name] ?? 70;
+      const val = staminaVal * 0.6 + (p.overall ?? 65) * 0.4 + rng.uniform(-2, 2);
+      if (val < minScore) {
+        minScore = val;
+        worst = p;
+      }
+    }
+    return worst;
+  };
+
+  // Reaction: Injury Tactical Reshape when bench lacks compatible replacement
+  const handleInjuryReaction = (side: 'H' | 'A', minute: number, outgoingName: string, injuryWeeks: number) => {
+    const outgoing = removePlayer(side, outgoingName, minute);
+    if (!outgoing) return;
+    outgoing.season_stats = outgoing.season_stats || blankSeasonStats();
+    outgoing.season_stats.injured_weeks = Math.max(outgoing.season_stats.injured_weeks || 0, injuryWeeks);
+    outgoing.season_stats.injuries = (outgoing.season_stats.injuries || 0) + 1;
+    outgoing.season_stats.injury_log = outgoing.season_stats.injury_log || [];
+    outgoing.season_stats.injury_log.push({ weeks: injuryWeeks, competition: matchLabel || bucket });
+    rawEvents.push({ minute, type: 'I', team: side, player: outgoingName, weeks: injuryWeeks });
+
+    const st = tacState[side];
+    let replacement: Player | null = null;
+    let isCompatFit = false;
+
+    if (subsUsed[side] < subLimit[side] && bench[side].length) {
+      const directAttempt = pickBestFitBenchPlayer(side, [outgoing.position], { requireDirectOrCompat: true });
+      if (directAttempt.player) {
+        replacement = directAttempt.player;
+        isCompatFit = true;
+      } else {
+        const fallbackAttempt = pickBestFitBenchPlayer(side, [outgoing.position]);
+        replacement = fallbackAttempt.player;
+        isCompatFit = fallbackAttempt.isDirectOrCompat;
+      }
+      if (replacement) {
+        const bIdx = bench[side].indexOf(replacement);
+        if (bIdx !== -1) bench[side].splice(bIdx, 1);
+        subsUsed[side] += 1;
+        onField[side][replacement.name] = replacement;
+        onSince[replacement.name] = minute;
+        rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
+      }
+    }
+
+    // If no direct or compatible replacement existed on bench (or out of subs), dynamically adapt formation
+    if (!isCompatFit && st.adaptability >= 7) {
+      const onCount = Object.keys(onField[side]).length;
+      if (onCount >= 11) {
+        const prevForm = st.inForm;
+        let reshaped = prevForm;
+        if (outgoing.position === 'ST') {
+          reshaped = st.dnaFamily === 'attacking_possession' ? '4-2-3-1' : '4-5-1';
+        } else if (outgoing.position === 'LW' || outgoing.position === 'RW') {
+          reshaped = '3-5-2';
+        } else if (outgoing.position === 'CB') {
+          reshaped = '4-1-4-1';
+        } else if (outgoing.position === 'CDM' || outgoing.position === 'CM') {
+          reshaped = '4-4-2';
+        }
+        if (reshaped !== prevForm) {
+          st.inForm = reshaped;
+          emitTacticalEvent(
+            side,
+            Math.min(matchEndLimitRef.current, minute),
+            `Injury Reshape: ${prevForm} → ${reshaped}`,
+            `No direct bench cover for ${outgoing.position} (${outgoingName})`,
+            st.inForm
+          );
+        }
+      }
+    }
+  };
+
+  // Reaction: Immediate Red Card Rebalance
+  const handleRedCardReaction = (side: 'H' | 'A', minute: number, sentOff: Player) => {
+    const st = tacState[side];
+    const adjustMin = Math.min(matchEndLimitRef.current, minute + 1);
+    const prevForm = st.inForm;
+    const onCount = Object.keys(onField[side]).length;
+
+    // If a CB was sent off (or <2 CBs remain), sub off an attacker for a backup CB if available
+    const activeCBs = Object.values(onField[side]).filter((p) => p.position === 'CB').length;
+    if ((sentOff.position === 'CB' || activeCBs < 2) && subsUsed[side] < subLimit[side]) {
+      const cbPick = pickBestFitBenchPlayer(side, ['CB'], { requireDirectOrCompat: true });
+      const expendable = pickFatiguedCandidate(side, ['CAM', 'LW', 'RW', 'ST', 'LM', 'RM']);
+      if (cbPick.player && expendable) {
+        executeTargetedSub(side, adjustMin, expendable, cbPick.player);
+      }
+    }
+
+    if (onCount <= 10) {
+      const tenManForm = getRedCardTenManFormation(st.dnaFamily, prevForm, sentOff.position);
+      st.inForm = tenManForm;
+      st.outForm = st.dnaFamily === 'attacking_possession' ? '4-4-1' : '5-3-1';
+      if (st.mentality !== 'All-Out Attack') {
+        st.mentality = st.dnaFamily === 'attacking_possession' ? 'Balanced' : 'Defensive';
+        st.lineHeight = st.dnaFamily === 'attacking_possession' ? 'Standard' : 'Low';
+      }
+      st.redCardRebalanced = true;
+      emitTacticalEvent(
+        side,
+        adjustMin,
+        `Red Card Rebalance: ${prevForm} → ${tenManForm}`,
+        `${sentOff.name} (${sentOff.position}) sent off`,
+        tenManForm
+      );
+    }
+  };
+
+  const completeNaturalSub = (side: 'H' | 'A', minute: number): boolean => {
+    if (subsUsed[side] >= subLimit[side] || !bench[side].length) return false;
+    const outgoing = pickFatiguedCandidate(side);
+    if (!outgoing) return false;
+    const { player: replacement } = pickBestFitBenchPlayer(side, [outgoing.position]);
+    if (!replacement) return false;
+    return executeTargetedSub(side, minute, outgoing, replacement);
+  };
+
+  const matchEndLimitRef = { current: MATCH_MINUTES };
+
+  // Dynamic Team Defense ref updated per window so shot xG responds to live shifts & fatigue
+  const teamDef: Record<'H' | 'A', number> = { H: preH.def, A: preA.def };
+
+  let possWeightedSum = 0;
+  let possMinutesTotal = 0;
+  const shotCarry: Record<'H' | 'A', number> = { H: 0, A: 0 };
+
+  const processWindow = (wStart: number, wEnd: number, isET: boolean) => {
+    const wLen = Math.max(1, wEnd - wStart + 1);
+    const curH = computeBaseUnitRatings('H');
+    const curA = computeBaseUnitRatings('A');
+    const modH = getSideModifiers('H');
+    const modA = getSideModifiers('A');
+
+    const hAtt = curH.att + modH.attBonus;
+    const hMid = curH.mid + modH.midBonus;
+    const hDef = curH.def + modH.defBonus;
+    const aAtt = curA.att + modA.attBonus;
+    const aMid = curA.mid + modA.midBonus;
+    const aDef = curA.def + modA.defBonus;
+
+    teamDef.H = hDef;
+    teamDef.A = aDef;
+
+    const segHPoss = clampFloat(
+      50 +
+        (hMid - aMid) * POSSESSION_SLOPE +
+        (modH.possBonus - modA.possBonus) +
+        (homeEdge ? HOME_POSSESSION : 0.0) +
+        rng.uniform(-2.5, 2.5),
+      28,
+      72
+    );
+    possWeightedSum += segHPoss * wLen;
+    possMinutesTotal += wLen;
+
+    const shotRate90 = (att: number, oppDef: number, poss: number, boost: number, ownModMult: number, oppAllowedMult: number) => {
+      const edge = Math.max(0.45, 1.0 + SHOT_ATT_SLOPE * (att - oppDef));
+      const flow = Math.max(0.6, 1.0 + SHOT_MID_SLOPE * (poss - 50));
+      return SHOT_BASE * edge * flow * boost * ownModMult * oppAllowedMult * (isET ? ET_SHOT_SCALE : 1.0);
+    };
+
+    const hWindowMean =
+      shotRate90(hAtt, aDef, segHPoss, homeEdge ? HOME_SHOT_BOOST : 1.0, modH.shotRateMult, modA.oppShotMult) *
+      (wLen / MATCH_MINUTES);
+    const aWindowMean =
+      shotRate90(aAtt, hDef, 100 - segHPoss, homeEdge ? 1.0 / HOME_SHOT_BOOST : 1.0, modA.shotRateMult, modH.oppShotMult) *
+      (wLen / MATCH_MINUTES);
+
+    const hNoise = Math.max(0, rng.gauss(hWindowMean, Math.sqrt(SHOT_NOISE * (wLen / MATCH_MINUTES))));
+    const aNoise = Math.max(0, rng.gauss(aWindowMean, Math.sqrt(SHOT_NOISE * (wLen / MATCH_MINUTES))));
+    const hTotalFloat = shotCarry.H + (wLen >= 30 ? hNoise : hWindowMean * rng.uniform(0.75, 1.25));
+    const aTotalFloat = shotCarry.A + (wLen >= 30 ? aNoise : aWindowMean * rng.uniform(0.75, 1.25));
+    const hSegShots = Math.max(0, Math.floor(hTotalFloat));
+    const aSegShots = Math.max(0, Math.floor(aTotalFloat));
+    shotCarry.H = hTotalFloat - hSegShots;
+    shotCarry.A = aTotalFloat - aSegShots;
+
+    if (hSegShots > 0) {
+      homeCorners += rng.random() < 0.34 * hSegShots + (WING_STYLES.has(tacState.H.style) ? 0.2 : 0) ? 1 : 0;
+    }
+    if (aSegShots > 0) {
+      awayCorners += rng.random() < 0.34 * aSegShots + (WING_STYLES.has(tacState.A.style) ? 0.2 : 0) ? 1 : 0;
+    }
+
+    const windowEvents: CombinedEvent[] = [];
+    for (let i = 0; i < hSegShots; i++) windowEvents.push({ kind: 'shot', minute: rng.randint(wStart, wEnd), side: 'H' });
+    for (let i = 0; i < aSegShots; i++) windowEvents.push({ kind: 'shot', minute: rng.randint(wStart, wEnd), side: 'A' });
+
+    // Cards & Injuries scaled proportionally to window duration
+    for (const side of ['H', 'A'] as const) {
+      const st = tacState[side];
+      const pressCardBoost = st.pressing >= 85 ? 1.12 : st.pressing <= 45 ? 0.90 : 1.0;
+      const expectedYellows = 1.05 * (wLen / MATCH_MINUTES) * pressCardBoost * (isET ? 0.85 : 1.0);
+      const yCount =
+        (rng.random() < Math.min(0.85, expectedYellows) ? 1 : 0) +
+        (expectedYellows > 0.35 && rng.random() < expectedYellows * 0.22 ? 1 : 0);
+      for (let i = 0; i < yCount; i++) {
+        windowEvents.push({ kind: 'card', minute: rng.randint(Math.max(wStart, 6), wEnd), side, cardType: 'Y' });
+      }
+      const redProb = (isET ? 0.004 : 0.015) * (wLen / (isET ? 30 : MATCH_MINUTES)) * pressCardBoost;
+      if (rng.random() < redProb) {
+        windowEvents.push({ kind: 'card', minute: rng.randint(Math.max(wStart, 12), wEnd), side, cardType: 'R' });
+      }
+
+      // Per-window injury check ONLY on active onField players (rotated-off stars cannot be injured!)
+      const activePlayers = Object.values(onField[side]);
+      rng.shuffle(activePlayers);
+      const injWindowScale = (wLen / MATCH_MINUTES) * (st.pressing >= 80 ? 1.15 : 1.0);
+      for (const p of activePlayers) {
+        const playerFatigueBoost = (staminaMap[p.name] ?? 80) < 35 ? 1.45 : 1.0;
+        if (rng.random() < injWindowScale * playerFatigueBoost * 2.5) {
+          const weeks = attemptInjury(p, rng);
+          if (weeks) {
+            windowEvents.push({
+              kind: 'injury',
+              minute: rng.randint(wStart, wEnd),
+              side,
+              player: p.name,
+              weeks,
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    const priority: Record<CombinedEvent['kind'], number> = { card: 0, injury: 1, sub: 2, shot: 3 };
+    windowEvents.sort((a, b) => a.minute - b.minute || priority[a.kind] - priority[b.kind]);
+
+    for (const ev of windowEvents) {
       const side = ev.side;
       if (ev.kind === 'card') {
         const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
@@ -1377,17 +1948,19 @@ export function simulateMatch(
           if (track[name].yellow >= 2) {
             track[name].red += 1;
             rawEvents.push({ minute: ev.minute, type: 'R', team: side, player: name });
-            removePlayer(side, name, ev.minute);
+            const sentOff = removePlayer(side, name, ev.minute);
+            if (sentOff) handleRedCardReaction(side, ev.minute, sentOff);
           }
         } else {
           track[name].red += 1;
           rawEvents.push({ minute: ev.minute, type: 'R', team: side, player: name });
-          removePlayer(side, name, ev.minute);
+          const sentOff = removePlayer(side, name, ev.minute);
+          if (sentOff) handleRedCardReaction(side, ev.minute, sentOff);
         }
       } else if (ev.kind === 'injury') {
-        completeSub(side, ev.minute, ev.player, ev.weeks);
+        handleInjuryReaction(side, ev.minute, ev.player, ev.weeks);
       } else if (ev.kind === 'sub') {
-        completeSub(side, ev.minute);
+        completeNaturalSub(side, ev.minute);
       } else if (ev.kind === 'shot') {
         const activePlayers = Object.values(onField[side]);
         const [outfield, weights] = computeShotDist(activePlayers);
@@ -1397,22 +1970,25 @@ export function simulateMatch(
         const defSide: 'H' | 'A' = side === 'H' ? 'A' : 'H';
         const oppGk = currentGk(defSide);
         const oppGkRating = goalkeeperRating(oppGk);
-        const attStyle = side === 'H' ? hStyle : aStyle;
-        const defStyle = defSide === 'H' ? hStyle : aStyle;
+        const attStyle = tacState[side].style;
+        const defStyle = tacState[defSide].style;
+        const attMod = side === 'H' ? modH : modA;
+        const defMod = defSide === 'H' ? modH : modA;
 
         track[shooterName].shots += 1;
         if (side === 'H') homeShotsTaken++;
         else awayShotsTaken++;
 
         let shotXg = computeShotXg(shooter, oppGkRating, (teamDef[defSide] - 72.0) * XG_DEF_SLOPE);
+        shotXg *= attMod.xgMult * defMod.oppXgMult;
         const menDown = Math.max(0, 11 - Object.keys(onField[side]).length);
         const oppMenDown = Math.max(0, 11 - Object.keys(onField[defSide]).length);
         shotXg *= Math.max(0.72, 1.0 - 0.07 * menDown + 0.035 * oppMenDown);
         if (homeEdge && side === 'H') shotXg *= HOME_XG_BOOST;
         if (ev.minute > MATCH_MINUTES) shotXg *= ET_XG_FATIGUE;
         if ((shooter.season_stats?.injured_weeks || 0) > 0) shotXg *= 0.82;
-        if (ev.minute >= 75 && (shooter.attributes?.Stamina ?? 65) < 60) {
-          shotXg *= 0.9;
+        if ((staminaMap[shooterName] ?? 80) < 42 || (ev.minute >= 75 && (shooter.attributes?.Stamina ?? 65) < 60)) {
+          shotXg *= 0.95;
         } else if (
           ev.minute >= 80 &&
           ((shooter.traits || []).includes('Big-Game Clutch') || (shooter.attributes?.Composure ?? 65) >= 85)
@@ -1498,39 +2074,186 @@ export function simulateMatch(
         }
       }
     }
+
+    // Drain stamina for all on-field players based on segment pressing & tactical drain multiplier
+    for (const side of ['H', 'A'] as const) {
+      const st = tacState[side];
+      const mod = side === 'H' ? modH : modA;
+      const pressFactor = 0.75 + (st.pressing / 100) * 0.5;
+      for (const p of Object.values(onField[side])) {
+        const res = Math.max(0.65, (p.attributes?.Stamina ?? 68) / 70);
+        const drain = (wLen / MATCH_MINUTES) * 38 * mod.staminaDrainMult * pressFactor / res;
+        staminaMap[p.name] = Math.max(12, (staminaMap[p.name] ?? 85) - drain);
+      }
+    }
+
+    // ---------------- End-of-Window Manager Decision Checkpoint ----------------
+    const checkpointMin = wEnd;
+    for (const side of ['H', 'A'] as const) {
+      const st = tacState[side];
+      const ownGoals = side === 'H' ? homeGoals : awayGoals;
+      const oppGoals = side === 'H' ? awayGoals : homeGoals;
+      const goalDiff = ownGoals - oppGoals;
+      const ownBaseStr = side === 'H' ? baseStrengthH : baseStrengthA;
+      const oppBaseStr = side === 'H' ? baseStrengthA : baseStrengthH;
+      const onCount = Object.keys(onField[side]).length;
+
+      // Reset defensive protect-lead lock if team falls behind
+      if (goalDiff < 0 && st.protectLeadApplied) {
+        st.protectLeadApplied = false;
+      }
+
+      // Adaptability thresholds determine how early the manager reads the match state
+      const chase2Min = st.adaptability >= 13 ? 55 : st.adaptability >= 8 ? 60 : 70;
+      const chase1Min = st.adaptability >= 13 ? 65 : st.adaptability >= 8 ? 70 : 76;
+      const protectMin = st.adaptability >= 13 ? 70 : st.adaptability >= 8 ? 75 : 82;
+      const rotateMin = st.adaptability >= 12 ? 65 : 70;
+
+      // 1. Leading by 3+ goals: Rotate key high-OVR stars to save stamina & prevent injuries
+      if (goalDiff >= 3 && checkpointMin >= rotateMin && !st.starRotationApplied) {
+        st.starRotationApplied = true;
+        st.mentality = st.dnaFamily === 'attacking_possession' ? 'Control' : 'Balanced';
+        st.pressing = 42;
+        st.tempo = 44;
+
+        let rotatedCount = 0;
+        const subBudget = Math.min(2, subLimit[side] - subsUsed[side]);
+        while (rotatedCount < subBudget && bench[side].length) {
+          const stars = Object.values(onField[side])
+            .filter((p) => p.position !== 'GK')
+            .sort((a, b) => (b.overall ?? 70) - (a.overall ?? 70) || (staminaMap[a.name] ?? 70) - (staminaMap[b.name] ?? 70));
+          const star = stars[0];
+          if (!star || (star.overall ?? 60) < 74) break;
+          const youthPick = pickBestFitBenchPlayer(side, [star.position], { preferYoungRotation: true });
+          if (!youthPick.player) break;
+          if (executeTargetedSub(side, checkpointMin, star, youthPick.player)) {
+            rotatedCount++;
+            st.tacticalSubCount++;
+          } else {
+            break;
+          }
+        }
+        emitTacticalEvent(
+          side,
+          checkpointMin,
+          `Squad Rotation: ${ownGoals}-${oppGoals} Lead`,
+          rotatedCount > 0 ? 'Rest key stars & give bench minutes' : 'Control tempo & preserve stamina',
+          st.inForm
+        );
+        continue;
+      }
+
+      // 2. Trailing by 2+ (after 55'/60') or trailing by 1 (after 65'/70') -> DNA-preserving Attacking Shift
+      const needChaseStage: 0 | 1 | 2 =
+        goalDiff <= -2 && checkpointMin >= chase2Min
+          ? 2
+          : goalDiff === -1 && checkpointMin >= chase1Min
+          ? 1
+          : 0;
+
+      if (needChaseStage > st.chaseStage) {
+        st.chaseStage = needChaseStage;
+        const prevForm = st.inForm;
+        const shift = getAggressiveDnaShift(st.dnaFamily, prevForm, st.dna.primary_style);
+        const nextForm = onCount >= 11 ? shift.nextInForm : prevForm;
+        st.inForm = nextForm;
+        st.outForm = onCount >= 11 ? shift.nextOutForm : st.outForm;
+        st.style = shift.nextStyle;
+        st.mentality = st.dnaFamily === 'attacking_possession' ? 'All-Out Attack' : 'Attacking';
+        st.pressing = st.dnaFamily === 'attacking_possession' ? 90 : 78;
+        st.tempo = 86;
+        st.lineHeight = 'High';
+
+        // Bring on fresh impact attacker, sacrificing tired CDM/CB (keep >=2 CBs)
+        if (subsUsed[side] < subLimit[side] && bench[side].length) {
+          const activeCBCount = Object.values(onField[side]).filter((p) => p.position === 'CB').length;
+          const sacPositions = activeCBCount >= 3 ? ['CDM', 'CB', 'CM'] : ['CDM', 'CM', 'LB', 'RB'];
+          const sacrifice = pickFatiguedCandidate(side, sacPositions);
+          const impactAtt = pickBestFitBenchPlayer(side, ['ST', 'CAM', 'LW', 'RW'], { requireDirectOrCompat: true });
+          if (sacrifice && impactAtt.player) {
+            executeTargetedSub(side, checkpointMin, sacrifice, impactAtt.player);
+            st.tacticalSubCount++;
+          }
+        }
+
+        const formPart = nextForm !== prevForm ? `${prevForm} → ${nextForm}` : nextForm;
+        emitTacticalEvent(
+          side,
+          checkpointMin,
+          `${shift.mentalityLabel}: ${formPart}`,
+          `Trailing ${ownGoals}-${oppGoals} · Chasing Goal`,
+          st.inForm
+        );
+        continue;
+      }
+
+      // 3. Leading by 1 late (70'+) vs stronger or equal opponent -> DNA-preserving Lead Protection
+      const vsStrongOrEqual = oppBaseStr >= ownBaseStr - 1.2;
+      if (goalDiff === 1 && checkpointMin >= protectMin && vsStrongOrEqual && !st.protectLeadApplied && st.adaptability > 5) {
+        st.protectLeadApplied = true;
+        const prevForm = st.inForm;
+        const shift = getProtectLeadDnaShift(st.dnaFamily, prevForm, st.dna.primary_style);
+        const nextForm = onCount >= 11 ? shift.nextInForm : prevForm;
+        st.inForm = nextForm;
+        st.outForm = onCount >= 11 ? shift.nextOutForm : st.outForm;
+        st.style = shift.nextStyle;
+
+        if (st.dnaFamily === 'attacking_possession') {
+          st.mentality = 'Control';
+          st.pressing = 60;
+          st.tempo = 44;
+          st.lineHeight = 'Standard';
+        } else {
+          st.mentality = 'Park the Bus';
+          st.pressing = 36;
+          st.tempo = 34;
+          st.lineHeight = 'Low';
+        }
+
+        // Bring on fresh defensive shield (CDM/CB) for tired winger/CAM/striker
+        if (subsUsed[side] < subLimit[side] && bench[side].length) {
+          const tiredAtt = pickFatiguedCandidate(side, ['LW', 'RW', 'CAM', 'ST', 'LM', 'RM']);
+          const freshDef = pickBestFitBenchPlayer(side, ['CDM', 'CB', 'CM'], { requireDirectOrCompat: true });
+          if (tiredAtt && freshDef.player) {
+            executeTargetedSub(side, checkpointMin, tiredAtt, freshDef.player);
+            st.tacticalSubCount++;
+          }
+        }
+
+        const formPart = nextForm !== prevForm ? `${prevForm} → ${nextForm}` : nextForm;
+        emitTacticalEvent(
+          side,
+          checkpointMin,
+          `${shift.mentalityLabel}: ${formPart}`,
+          `Protecting ${ownGoals}-${oppGoals} lead`,
+          st.inForm
+        );
+        continue;
+      }
+
+      // 4. Routine fresh-legs rotation at standard tactical windows (60', 75', 105')
+      if (
+        (checkpointMin === 60 || checkpointMin === 75 || checkpointMin === 105) &&
+        subsUsed[side] < Math.max(1, subLimit[side] - (checkpointMin < 75 ? 2 : 1))
+      ) {
+        completeNaturalSub(side, checkpointMin);
+      }
+    }
   };
 
   // ---------------- Regular time (90') ----------------
-  const regularEvents: CombinedEvent[] = [];
-  for (let i = 0; i < hShotN; i++) regularEvents.push({ kind: 'shot', minute: rng.randint(1, MATCH_MINUTES), side: 'H' });
-  for (let i = 0; i < aShotN; i++) regularEvents.push({ kind: 'shot', minute: rng.randint(1, MATCH_MINUTES), side: 'A' });
-  for (const side of ['H', 'A'] as const) {
-    const yc = rng.weightedChoice([0, 1, 2, 3], [30, 40, 22, 8]);
-    const rc = rng.random() < 0.015 ? 1 : 0;
-    for (let i = 0; i < yc; i++) regularEvents.push({ kind: 'card', minute: rng.randint(10, 88), side, cardType: 'Y' });
-    for (let i = 0; i < rc; i++) regularEvents.push({ kind: 'card', minute: rng.randint(15, 88), side, cardType: 'R' });
+  const regWindows: Array<[number, number]> = [
+    [1, 45],
+    [46, 60],
+    [61, 65],
+    [66, 70],
+    [71, 75],
+    [76, 82],
+    [83, 90],
+  ];
+  for (const [wStart, wEnd] of regWindows) {
+    processWindow(wStart, wEnd, false);
   }
-  for (const [side, starters] of [
-    ['H', hXi] as const,
-    ['A', aXi] as const,
-  ]) {
-    for (const minute of [20, 35, 50, 65, 78]) {
-      const cands = [...starters];
-      rng.shuffle(cands);
-      for (const p of cands) {
-        const weeks = attemptInjury(p, rng);
-        if (weeks) {
-          regularEvents.push({ kind: 'injury', minute, side, player: p.name, weeks });
-          break;
-        }
-      }
-    }
-  }
-  for (const side of ['H', 'A'] as const) {
-    regularEvents.push({ kind: 'sub', minute: rng.randint(58, 68), side });
-    regularEvents.push({ kind: 'sub', minute: rng.randint(72, 82), side });
-  }
-  processEvents(regularEvents);
   let matchEnd = MATCH_MINUTES;
 
   // ---------------- Extra Time (Knockouts level after 90') ----------------
@@ -1539,38 +2262,22 @@ export function simulateMatch(
   if (isKnockout && allowExtraTime && homeGoals === awayGoals && hXi.length && aXi.length) {
     wentExtraTime = true;
     matchEnd = EXTRA_TIME_MINUTES;
+    matchEndLimitRef.current = EXTRA_TIME_MINUTES;
     if (matchOpts?.extraSubInET ?? true) {
       subLimit.H += 1;
       subLimit.A += 1;
     }
-    const extraEvents: CombinedEvent[] = [];
-    for (const [side, mean] of [
-      ['H', hShotsMean] as const,
-      ['A', aShotsMean] as const,
-    ]) {
-      const n = Math.max(0, Math.round(rng.gauss(mean * ET_SHOT_SCALE, 1.3)));
-      for (let i = 0; i < n; i++) {
-        extraEvents.push({ kind: 'shot', minute: rng.randint(MATCH_MINUTES + 1, EXTRA_TIME_MINUTES), side });
-      }
+    for (const [wStart, wEnd] of [
+      [91, 105],
+      [106, 120],
+    ] as Array<[number, number]>) {
+      processWindow(wStart, wEnd, true);
     }
-    for (const side of ['H', 'A'] as const) {
-      if (rng.random() < 0.3) extraEvents.push({ kind: 'card', minute: rng.randint(92, 118), side, cardType: 'Y' });
-      if (rng.random() < 0.004) extraEvents.push({ kind: 'card', minute: rng.randint(95, 118), side, cardType: 'R' });
-      extraEvents.push({ kind: 'sub', minute: rng.randint(92, 105), side });
-      for (const minute of [100, 112]) {
-        const tired = Object.values(onField[side]);
-        rng.shuffle(tired);
-        for (const p of tired) {
-          const weeks = attemptInjury(p, rng);
-          if (weeks) {
-            extraEvents.push({ kind: 'injury', minute, side, player: p.name, weeks });
-            break;
-          }
-        }
-      }
-    }
-    processEvents(extraEvents);
   }
+
+  const hPoss = possMinutesTotal > 0 ? clampFloat(possWeightedSum / possMinutesTotal, 28, 72) : 50;
+  homeCorners = Math.max(1, homeCorners);
+  awayCorners = Math.max(1, awayCorners);
 
   for (const side of ['H', 'A'] as const) {
     for (const pname of Object.keys(onField[side])) {
@@ -1779,6 +2486,16 @@ export function simulateMatch(
     }
     if (e.type === 'Y' || e.type === 'R') return [e.minute, e.type, e.team, e.player as string, null];
     if (e.type === 'S') return [e.minute, 'S', e.team, e.out as string, e.in as string];
+    if (e.type === 'T') {
+      return [
+        e.minute,
+        'T',
+        e.team,
+        e.headline as string,
+        (e.reason as string | null) ?? null,
+        (e.formation as string | undefined) || undefined,
+      ];
+    }
     return [e.minute, 'I', e.team, e.player as string, e.weeks as number];
   });
 

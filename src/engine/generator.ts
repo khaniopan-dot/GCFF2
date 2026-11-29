@@ -19,6 +19,8 @@ import {
   SQUAD_POSITIONS_21,
   STADIUM_NAMES,
   STYLE_FORMS,
+  computeDeterministicAdaptability,
+  deriveManagerTacticalDNA,
   normalizeNationality,
 } from './constants';
 import { RNG } from './rng';
@@ -235,16 +237,23 @@ export function createInitialNationsMap(season = 2026, rngInput?: RNG): Record<s
       playing_style: style,
       in_possession_formation: forms.in,
       out_of_possession_formation: forms.out,
-      manager: {
-        name: `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`,
-        age: rng.randint(40, 67),
-        preferred_style: rng.choice(MANAGER_STYLES),
-        tactic_bonus: {
-          att: rng.randint(-1, 2),
-          mid: rng.randint(-1, 2),
-          def: rng.randint(-1, 2),
-        },
-      },
+      manager: (() => {
+        const mName = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`;
+        const mStyle = rng.choice(MANAGER_STYLES);
+        const repApprox = Math.min(5.0, Math.max(2.5, (spec.initialPoints - 1250) / 140));
+        return {
+          name: mName,
+          age: rng.randint(40, 67),
+          preferred_style: mStyle,
+          tactic_bonus: {
+            att: rng.randint(-1, 2),
+            mid: rng.randint(-1, 2),
+            def: rng.randint(-1, 2),
+          },
+          tactical_dna: deriveManagerTacticalDNA(style, forms.in, mStyle),
+          adaptability: Math.max(1, Math.min(20, Math.round(rng.gauss(8 + repApprox * 1.6, 3.2)))),
+        };
+      })(),
       morale: 75.0,
       ranking_points: spec.initialPoints,
       world_rank: rank,
@@ -522,16 +531,22 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
         in_possession_formation: forms.in,
         out_of_possession_formation: forms.out,
         stadium: { name: `${baseName} ${suffix}`, capacity },
-        manager: {
-          name: `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`,
-          age: rng.randint(38, 68),
-          preferred_style: rng.choice(MANAGER_STYLES),
-          tactic_bonus: {
-            att: rng.randint(-2, 3),
-            mid: rng.randint(-2, 3),
-            def: rng.randint(-2, 3),
-          },
-        },
+        manager: (() => {
+          const mName = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`;
+          const mStyle = rng.choice(MANAGER_STYLES);
+          return {
+            name: mName,
+            age: rng.randint(38, 68),
+            preferred_style: mStyle,
+            tactic_bonus: {
+              att: rng.randint(-2, 3),
+              mid: rng.randint(-2, 3),
+              def: rng.randint(-2, 3),
+            },
+            tactical_dna: deriveManagerTacticalDNA(style, forms.in, mStyle),
+            adaptability: Math.max(1, Math.min(20, Math.round(rng.gauss(7.5 + rep * 1.6, 3.3)))),
+          };
+        })(),
         academy_rating: Math.round(Math.min(1.0, Math.max(0.2, rep / 5.0 + rng.uniform(-0.15, 0.15))) * 100) / 100,
         colors: {
           primary: CLUB_COLORS[primary][0],
@@ -643,6 +658,24 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
       if (club.morale === undefined || club.morale === null) {
         club.morale = 75.0;
         migratedCount++;
+      }
+      if (club.manager) {
+        if (!club.manager.tactical_dna) {
+          club.manager.tactical_dna = deriveManagerTacticalDNA(
+            club.playing_style || 'Balanced',
+            club.in_possession_formation || '4-3-3',
+            club.manager.preferred_style
+          );
+          migratedCount++;
+        }
+        if (club.manager.adaptability === undefined || club.manager.adaptability === null) {
+          club.manager.adaptability = computeDeterministicAdaptability(
+            club.manager.name || cname,
+            club.reputation || 3.5,
+            club.manager.preferred_style
+          );
+          migratedCount++;
+        }
       }
 
       const players = club.players || [];
@@ -781,6 +814,28 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         cur.rank_history = cur.rank_history || {};
         if (cur.confederation === 'Europe' && !cur.nations_league_division) {
           cur.nations_league_division = defNat.nations_league_division;
+        } else if (cur.confederation !== 'Europe' && cur.nations_league_division) {
+          delete cur.nations_league_division;
+          migratedCount++;
+        }
+        if (cur.manager) {
+          if (!cur.manager.tactical_dna) {
+            cur.manager.tactical_dna = deriveManagerTacticalDNA(
+              cur.playing_style || 'Balanced',
+              cur.in_possession_formation || '4-3-3',
+              cur.manager.preferred_style
+            );
+            migratedCount++;
+          }
+          if (cur.manager.adaptability === undefined || cur.manager.adaptability === null) {
+            const natRep = Math.min(5.0, Math.max(2.5, ((cur.ranking_points || 1600) - 1250) / 140));
+            cur.manager.adaptability = computeDeterministicAdaptability(
+              cur.manager.name || natName,
+              natRep,
+              cur.manager.preferred_style
+            );
+            migratedCount++;
+          }
         }
       }
     }

@@ -7,7 +7,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
-import { LEAGUE_NATION_MAP, normalizeNationality } from '../../engine/constants';
+import { LEAGUE_NATION_MAP, deriveManagerTacticalDNA, normalizeNationality } from '../../engine/constants';
 import type {
   CustomClubTemplate,
   CustomDatabase,
@@ -46,6 +46,7 @@ export function SandboxClubsTab({
   const [formReputation, setFormReputation] = useState(3.5);
   const [formManagerName, setFormManagerName] = useState('New Manager');
   const [formManagerAge, setFormManagerAge] = useState(48);
+  const [formManagerAdaptability, setFormManagerAdaptability] = useState(12);
   const [formPlayingStyle, setFormPlayingStyle] = useState('Balanced');
   const [formInFormation, setFormInFormation] = useState('4-3-3');
   const [formOutFormation, setFormOutFormation] = useState('4-4-2');
@@ -89,6 +90,7 @@ export function SandboxClubsTab({
     setFormReputation(3.5);
     setFormManagerName('Head Coach');
     setFormManagerAge(48);
+    setFormManagerAdaptability(12);
     setFormPlayingStyle(availableStyles[0] || 'Balanced');
     setFormInFormation(availableFormations[0] || '4-3-3');
     setFormOutFormation('4-4-2');
@@ -110,6 +112,7 @@ export function SandboxClubsTab({
     setFormReputation(club.reputation || 3.5);
     setFormManagerName(club.manager?.name || 'Head Coach');
     setFormManagerAge(club.manager?.age || 50);
+    setFormManagerAdaptability(club.manager?.adaptability ?? 12);
     setFormPlayingStyle(club.playing_style || 'Balanced');
     setFormInFormation(club.in_possession_formation || '4-3-3');
     setFormOutFormation(club.out_of_possession_formation || '4-4-2');
@@ -154,6 +157,8 @@ export function SandboxClubsTab({
           age: formManagerAge,
           preferred_style: formPlayingStyle,
           tactic_bonus: origClub?.manager?.tactic_bonus || { att: 0, mid: 0, def: 0 },
+          tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
+          adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
         academy_rating: formAcademyRating,
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
@@ -175,6 +180,8 @@ export function SandboxClubsTab({
           age: formManagerAge,
           preferred_style: formPlayingStyle,
           tactic_bonus: { att: 0, mid: 0, def: 0 },
+          tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
+          adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
         academy_rating: formAcademyRating,
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
@@ -640,6 +647,23 @@ export function SandboxClubsTab({
                       ))}
                     </select>
                   </div>
+                </div>
+                <div className="pt-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Manager Adaptability (Tactical DNA Intelligence)</span>
+                    <span className="font-mono font-bold text-amber-400 tabular-nums">
+                      {formManagerAdaptability} / 20
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={20}
+                    step={1}
+                    value={formManagerAdaptability}
+                    onChange={(e) => setFormManagerAdaptability(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-amber-400 cursor-pointer"
+                  />
                 </div>
               </div>
 

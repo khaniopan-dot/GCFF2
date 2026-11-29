@@ -416,7 +416,7 @@ export function H2HExplorer({
         confederation: nat.confederation,
         domesticLeague: nat.domesticLeague || null,
         points: nat.ranking_points,
-        division: nat.nations_league_division || null,
+        division: nat.confederation === 'Europe' ? nat.nations_league_division || null : null,
         style: nat.playing_style,
         manager: nat.manager?.name || 'National Coach',
         morale: nat.morale ?? 75,
@@ -1693,9 +1693,23 @@ export function H2HExplorer({
                           win: null,
                         },
                         {
-                          label: 'Domestic League / ENL',
-                          a: nationAData.domesticLeague || (nationAData.division ? `ENL Div ${nationAData.division}` : '—'),
-                          b: nationBData.domesticLeague || (nationBData.division ? `ENL Div ${nationBData.division}` : '—'),
+                          label: 'Domestic / Regional League',
+                          a: [
+                            nationAData.domesticLeague,
+                            nationAData.confederation === 'Europe'
+                              ? `ENL Div ${nationAData.division || 'B'}`
+                              : 'Allover World League',
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+                          b: [
+                            nationBData.domesticLeague,
+                            nationBData.confederation === 'Europe'
+                              ? `ENL Div ${nationBData.division || 'B'}`
+                              : 'Allover World League',
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
                           win: null,
                         },
                         {

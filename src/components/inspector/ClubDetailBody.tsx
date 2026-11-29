@@ -715,7 +715,15 @@ export function ClubDetailBody({
               </div>
               <div className="mt-1.5 font-mono text-slate-300 tabular-nums">
                 Preferred: {club.manager?.preferred_style}
+                {club.manager?.adaptability !== undefined && (
+                  <span className="ml-2 text-amber-300">· Adaptability {club.manager.adaptability}/20</span>
+                )}
               </div>
+              {club.manager?.tactical_dna && (
+                <div className="mt-1 font-mono text-[11px] text-emerald-300/90 tabular-nums">
+                  DNA: {club.manager.tactical_dna.mentality_tendency} · {club.manager.tactical_dna.primary_style} ({club.manager.tactical_dna.preferred_formation})
+                </div>
+              )}
               <div className="mt-1 font-mono text-slate-400 tabular-nums">
                 Manager Boost: ATT {club.manager?.tactic_bonus?.att >= 0 ? '+' : ''}
                 {club.manager?.tactic_bonus?.att} · MID {club.manager?.tactic_bonus?.mid >= 0 ? '+' : ''}

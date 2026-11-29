@@ -4,6 +4,8 @@ import {
   NATIONAL_TEAMS_32,
   NATIONAL_TEAM_BY_NAME,
   STYLE_FORMS,
+  computeDeterministicAdaptability,
+  deriveManagerTacticalDNA,
 } from './constants';
 import {
   blankCareerInternationalStats,
@@ -62,11 +64,35 @@ function playerKey(p: Pick<Player, 'id' | 'name'>): string {
 }
 
 export function ensureNationsInitialized(state: StateFile, season: number, rng?: RNG): Record<string, NationalTeamState> {
+  const defaults = createInitialNationsMap(season, rng);
   if (!state.nations || Object.keys(state.nations).length < 32) {
-    const defaults = createInitialNationsMap(season, rng);
     state.nations = state.nations || {};
     for (const [name, spec] of Object.entries(defaults)) {
       if (!state.nations[name]) state.nations[name] = spec;
+    }
+  }
+  for (const [name, nat] of Object.entries(state.nations)) {
+    if (nat.confederation !== 'Europe' && nat.nations_league_division) {
+      delete nat.nations_league_division;
+    } else if (nat.confederation === 'Europe' && !nat.nations_league_division) {
+      nat.nations_league_division = defaults[name]?.nations_league_division || 'B';
+    }
+    if (nat.manager) {
+      if (!nat.manager.tactical_dna) {
+        nat.manager.tactical_dna = deriveManagerTacticalDNA(
+          nat.playing_style || 'Balanced',
+          nat.in_possession_formation || '4-3-3',
+          nat.manager.preferred_style
+        );
+      }
+      if (nat.manager.adaptability === undefined || nat.manager.adaptability === null) {
+        const natRep = Math.min(5.0, Math.max(2.5, ((nat.ranking_points || 1600) - 1250) / 140));
+        nat.manager.adaptability = computeDeterministicAdaptability(
+          nat.manager.name || name,
+          natRep,
+          nat.manager.preferred_style
+        );
+      }
     }
   }
   recomputeWorldRanks(state.nations, season);
@@ -1596,17 +1622,26 @@ export function buildYear1CycleSnapshots(state: StateFile): {
       cycleId: cycle.cycleId,
       phase: 'YEAR_1_GROUPS',
       leagueA: Object.fromEntries(
-        Object.entries(cycle.nationsLeague.leagueA).map(([k, v]) => [k, { standings: v.standings, matches: v.matches }])
+        Object.entries(cycle.nationsLeague.leagueA).map(([k, v]) => [
+          k,
+          { standings: v.standings, matches: v.matches, upcomingFixtures: v.fixtures.slice(v.playedCount) },
+        ])
       ),
       leagueB: Object.fromEntries(
-        Object.entries(cycle.nationsLeague.leagueB).map(([k, v]) => [k, { standings: v.standings, matches: v.matches }])
+        Object.entries(cycle.nationsLeague.leagueB).map(([k, v]) => [
+          k,
+          { standings: v.standings, matches: v.matches, upcomingFixtures: v.fixtures.slice(v.playedCount) },
+        ])
       ),
     },
     alloverLeague: {
       cycleId: cycle.cycleId,
       phase: 'YEAR_1_GROUPS',
       groups: Object.fromEntries(
-        Object.entries(cycle.alloverLeague.groups).map(([k, v]) => [k, { standings: v.standings, matches: v.matches }])
+        Object.entries(cycle.alloverLeague.groups).map(([k, v]) => [
+          k,
+          { standings: v.standings, matches: v.matches, upcomingFixtures: v.fixtures.slice(v.playedCount) },
+        ])
       ),
     },
   };
@@ -1648,7 +1683,7 @@ export function getFifaRankingRows(state: StateFile) {
       code: n.code,
       confederation: n.confederation,
       points: n.ranking_points,
-      division: n.nations_league_division,
+      division: n.confederation === 'Europe' ? n.nations_league_division : undefined,
       worldCupTitles: n.trophies?.world_cup_titles || 0,
     }));
 }

@@ -122,6 +122,7 @@ export interface UniverseFacts {
     worldCup?: string | null;
     nationsLeague?: string | null;
     alloverLeague?: string | null;
+    customCupChampions?: Record<string, string>;
     leagueWinners: Record<string, string>;
   }>;
 
@@ -133,7 +134,22 @@ export interface UniverseFacts {
     worldCup?: string | null;
     nationsLeague?: string | null;
     alloverLeague?: string | null;
+    customCupChampions?: Record<string, string>;
     leagueWinners: Record<string, string>;
+  }>;
+
+  fifaWorldRankings?: Array<{
+    rank: number;
+    name: string;
+    code: string;
+    confederation: string;
+    domesticLeague: string | null;
+    points: number;
+    division: string | null;
+    regionalLeague: string;
+    worldCupTitles: number;
+    nationsLeagueTitles: number;
+    alloverLeagueTitles: number;
   }>;
 
   fifaWorldRankingsTop15?: Array<{
@@ -144,6 +160,7 @@ export interface UniverseFacts {
     domesticLeague: string | null;
     points: number;
     division: string | null;
+    regionalLeague: string;
     worldCupTitles: number;
     nationsLeagueTitles: number;
     alloverLeagueTitles: number;
@@ -182,6 +199,8 @@ export interface UniverseFacts {
     inFormation: string;
     outFormation: string;
     manager: string;
+    managerAdaptability?: number;
+    managerDna?: string;
     trophies: number;
   }>;
 
@@ -228,6 +247,12 @@ export interface UniverseFacts {
     worldCup?: YearbookDigest['worldCupSummary'];
     nationsLeague?: YearbookDigest['nationsLeagueSummary'];
     alloverLeague?: YearbookDigest['alloverLeagueSummary'];
+    customCups?: Array<{
+      name: string;
+      shortName: string;
+      champion: string;
+      runnerUp: string;
+    }>;
     earlyInternationalRetirements?: YearbookDigest['internationalRetirements'];
   };
 }
@@ -255,11 +280,14 @@ export function buildUniverseFacts(
     inFormation: string;
     outFormation: string;
     manager: string;
+    managerAdaptability?: number;
+    managerDna?: string;
     trophies: { league_titles: number; champions_cup_titles: number; champions_cup_finals: number; cwc_titles: number };
   }> = [];
 
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
     for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+      const dna = club.manager?.tactical_dna;
       clubsList.push({
         name: cname,
         league: lgCode,
@@ -269,6 +297,8 @@ export function buildUniverseFacts(
         inFormation: club.in_possession_formation || '4-3-3',
         outFormation: club.out_of_possession_formation || '4-4-2',
         manager: club.manager?.name || 'Unknown',
+        managerAdaptability: club.manager?.adaptability,
+        managerDna: dna ? `${dna.mentality_tendency} · ${dna.primary_style} (${dna.preferred_formation})` : undefined,
         trophies: club.trophies || { league_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, cwc_titles: 0 },
       });
       for (const p of club.players || []) {
@@ -487,24 +517,25 @@ export function buildUniverseFacts(
     worldCup: h.world_cup_champion ?? null,
     nationsLeague: h.nations_league_champion ?? null,
     alloverLeague: h.allover_league_champion ?? null,
+    customCupChampions: h.custom_cup_champions,
     leagueWinners: h.league_champions || {},
   }));
   const recentSeasons = allSeasonsSummary.slice(0, 5);
 
-  const fifaWorldRankingsTop15 = computeWorldNationRankings(state)
-    .slice(0, 15)
-    .map((n) => ({
-      rank: n.rank,
-      name: n.name,
-      code: n.code,
-      confederation: n.confederation,
-      domesticLeague: n.domesticLeague,
-      points: n.points,
-      division: n.division,
-      worldCupTitles: n.worldCupTitles,
-      nationsLeagueTitles: n.nationsLeagueTitles,
-      alloverLeagueTitles: n.alloverLeagueTitles,
-    }));
+  const fifaWorldRankings = computeWorldNationRankings(state).map((n) => ({
+    rank: n.rank,
+    name: n.name,
+    code: n.code,
+    confederation: n.confederation,
+    domesticLeague: n.domesticLeague,
+    points: n.points,
+    division: n.division,
+    regionalLeague: n.regionalLeague,
+    worldCupTitles: n.worldCupTitles,
+    nationsLeagueTitles: n.nationsLeagueTitles,
+    alloverLeagueTitles: n.alloverLeagueTitles,
+  }));
+  const fifaWorldRankingsTop15 = fifaWorldRankings.slice(0, 15);
 
   const internationalRecentWinners = {
     worldCup: getWorldCupPastWinners(state).slice(0, 8).map((w) => ({
@@ -553,6 +584,8 @@ export function buildUniverseFacts(
       inFormation: c.inFormation,
       outFormation: c.outFormation,
       manager: c.manager,
+      managerAdaptability: c.managerAdaptability,
+      managerDna: c.managerDna,
       trophies: (c.trophies.league_titles || 0) + (c.trophies.champions_cup_titles || 0) + (c.trophies.cwc_titles || 0),
     }));
 
@@ -610,6 +643,14 @@ export function buildUniverseFacts(
     worldCup: digest?.worldCupSummary ?? null,
     nationsLeague: digest?.nationsLeagueSummary ?? null,
     alloverLeague: digest?.alloverLeagueSummary ?? null,
+    customCups: digest?.customCupAwards
+      ? Object.values(digest.customCupAwards).map((c) => ({
+          name: c.name,
+          shortName: c.shortName,
+          champion: c.champion,
+          runnerUp: c.runner_up,
+        }))
+      : undefined,
     earlyInternationalRetirements: (digest?.internationalRetirements || []).slice(0, 10),
   };
 
@@ -632,6 +673,7 @@ export function buildUniverseFacts(
     recordsSummary,
     recentSeasons,
     allSeasonsSummary,
+    fifaWorldRankings,
     fifaWorldRankingsTop15,
     internationalRecentWinners,
     leagueStandings,
@@ -1058,7 +1100,7 @@ export function buildQueryEntityDossiers(
         domesticLeague: nat.domesticLeague || null,
         worldRank: nat.world_rank,
         rankingPoints: nat.ranking_points,
-        nationsLeagueDivision: nat.nations_league_division || null,
+        nationsLeagueDivision: nat.confederation === 'Europe' ? nat.nations_league_division || null : null,
         playingStyle: nat.playing_style,
         inPossessionFormation: nat.in_possession_formation,
         outOfPossessionFormation: nat.out_of_possession_formation,

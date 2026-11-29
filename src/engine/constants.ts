@@ -694,7 +694,22 @@ export const FORMATIONS: Record<string, string[]> = {
   '4-4-1-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'CAM', 'ST'],
   '4-2-2-2': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'CDM', 'CAM', 'CAM', 'ST', 'ST'],
   '4-1-4-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'LM', 'CM', 'CM', 'RM', 'ST'],
+  '4-2-4': ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'LW', 'ST', 'ST', 'RW'],
+  '3-5-2': ['GK', 'CB', 'CB', 'CB', 'LM', 'CDM', 'CM', 'CM', 'RM', 'ST', 'ST'],
 };
+
+export const TEN_MAN_FORMATIONS: Record<string, string[]> = {
+  '4-4-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'ST'],
+  '4-3-2': ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CM', 'ST', 'ST'],
+  '4-2-3': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'CM', 'LW', 'ST', 'RW'],
+  '5-3-1': ['GK', 'LB', 'CB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CM', 'ST'],
+  '5-2-2': ['GK', 'LB', 'CB', 'CB', 'CB', 'RB', 'CM', 'CM', 'ST', 'ST'],
+  '3-4-2': ['GK', 'CB', 'CB', 'CB', 'LM', 'CM', 'CM', 'RM', 'ST', 'ST'],
+};
+
+export function resolveFormationSlots(formation: string): string[] {
+  return FORMATIONS[formation] || TEN_MAN_FORMATIONS[formation] || FORMATIONS['4-3-3'];
+}
 
 export const POSITION_COMPAT: Record<string, string[]> = {
   GK: ['GK'],
@@ -728,6 +743,209 @@ export const STYLE_FORMS: Record<string, { in: string; out: string }> = {
   'Vertical Tiki-Taka': { in: '4-2-1-3', out: '4-4-2' },
   'Samba Football': { in: '4-2-2-2', out: '4-4-2' },
 };
+
+export const STYLE_DNA_TENDENCY: Record<
+  string,
+  'Attacking' | 'Possession' | 'Balanced' | 'Pragmatic' | 'Defensive'
+> = {
+  'Tiki-Taka': 'Possession',
+  Possession: 'Possession',
+  'Vertical Tiki-Taka': 'Possession',
+  Gegenpress: 'Attacking',
+  'High Press': 'Attacking',
+  'Total Football': 'Attacking',
+  'Wing Play': 'Attacking',
+  'Samba Football': 'Attacking',
+  Balanced: 'Balanced',
+  'Counter-Attack': 'Pragmatic',
+  'Direct Football': 'Pragmatic',
+  'Long Ball': 'Pragmatic',
+  'Route One': 'Pragmatic',
+  Catenaccio: 'Defensive',
+  'Park the Bus': 'Defensive',
+};
+
+export function deriveManagerTacticalDNA(
+  playingStyle: string,
+  preferredFormation: string,
+  managerPreferredStyle?: string
+): {
+  primary_style: string;
+  preferred_formation: string;
+  mentality_tendency: 'Attacking' | 'Possession' | 'Balanced' | 'Pragmatic' | 'Defensive';
+} {
+  let tendency = STYLE_DNA_TENDENCY[playingStyle] || 'Balanced';
+  if (tendency === 'Balanced' && managerPreferredStyle) {
+    if (managerPreferredStyle === 'Attacking') tendency = 'Attacking';
+    else if (managerPreferredStyle === 'Defensive') tendency = 'Defensive';
+    else if (managerPreferredStyle === 'Pragmatic') tendency = 'Pragmatic';
+  }
+  return {
+    primary_style: playingStyle || 'Balanced',
+    preferred_formation: FORMATIONS[preferredFormation] ? preferredFormation : '4-3-3',
+    mentality_tendency: tendency,
+  };
+}
+
+export function classifyDnaFamily(
+  dna: { mentality_tendency?: string; primary_style?: string } | undefined,
+  fallbackManagerStyle?: string
+): 'attacking_possession' | 'pragmatic_defensive' {
+  const t = dna?.mentality_tendency || STYLE_DNA_TENDENCY[dna?.primary_style || ''] || 'Balanced';
+  if (t === 'Attacking' || t === 'Possession') return 'attacking_possession';
+  if (t === 'Pragmatic' || t === 'Defensive') return 'pragmatic_defensive';
+  if (fallbackManagerStyle === 'Attacking' || fallbackManagerStyle === 'Youth-Focused') {
+    return 'attacking_possession';
+  }
+  return 'pragmatic_defensive';
+}
+
+export function computeDeterministicAdaptability(
+  name: string,
+  reputation = 3.5,
+  managerStyle?: string
+): number {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  const jitter = ((Math.abs(hash) % 7) - 3);
+  const styleBonus = managerStyle === 'Pragmatic' || managerStyle === 'Balanced' ? 2 : 0;
+  const raw = Math.round(7 + reputation * 1.45 + styleBonus + jitter);
+  return Math.max(1, Math.min(20, raw));
+}
+
+export function getAggressiveDnaShift(
+  dnaFamily: 'attacking_possession' | 'pragmatic_defensive',
+  currentInForm: string,
+  primaryStyle: string
+): {
+  nextInForm: string;
+  nextOutForm: string;
+  nextStyle: string;
+  mentalityLabel: string;
+} {
+  if (dnaFamily === 'attacking_possession') {
+    const nextInForm =
+      currentInForm === '4-3-3' || currentInForm === '4-1-2-3' || currentInForm === '4-2-1-3'
+        ? '3-4-3'
+        : currentInForm === '3-4-3'
+        ? '4-2-4'
+        : currentInForm === '4-2-3-1' || currentInForm === '4-5-1' || currentInForm === '4-1-4-1'
+        ? '4-2-4'
+        : '4-2-4';
+    // Preserve high pressing / short passing DNA
+    const nextStyle = ['Tiki-Taka', 'Gegenpress', 'High Press', 'Total Football', 'Samba Football', 'Vertical Tiki-Taka', 'Wing Play'].includes(primaryStyle)
+      ? primaryStyle
+      : 'High Press';
+    return {
+      nextInForm,
+      nextOutForm: '4-3-3',
+      nextStyle,
+      mentalityLabel: 'All-Out Attack',
+    };
+  }
+  // Pragmatic/Defensive managers shift to direct/long-ball pressure — NEVER sudden Tiki-Taka
+  const nextInForm =
+    currentInForm === '5-4-1' || currentInForm === '5-3-2' || currentInForm === '4-5-1'
+      ? '4-4-2'
+      : currentInForm === '4-4-2' || currentInForm === '4-4-1-1'
+      ? '4-2-4'
+      : '4-2-4';
+  const nextStyle =
+    primaryStyle === 'Route One' || primaryStyle === 'Long Ball' ? primaryStyle : 'Direct Football';
+  return {
+    nextInForm,
+    nextOutForm: '4-4-2',
+    nextStyle,
+    mentalityLabel: 'Direct Pressure',
+  };
+}
+
+export function getProtectLeadDnaShift(
+  dnaFamily: 'attacking_possession' | 'pragmatic_defensive',
+  currentInForm: string,
+  primaryStyle: string
+): {
+  nextInForm: string;
+  nextOutForm: string;
+  nextStyle: string;
+  mentalityLabel: string;
+} {
+  if (dnaFamily === 'attacking_possession') {
+    // Shift to Control / Keep-Ball (rather than 5-4-1 low block)
+    const nextInForm =
+      currentInForm === '3-4-3' || currentInForm === '4-2-4'
+        ? '4-1-2-3'
+        : currentInForm === '4-2-2-2'
+        ? '4-2-3-1'
+        : currentInForm;
+    const nextStyle = ['Tiki-Taka', 'Possession', 'Vertical Tiki-Taka'].includes(primaryStyle)
+      ? primaryStyle
+      : 'Possession';
+    return {
+      nextInForm,
+      nextOutForm: '4-1-4-1',
+      nextStyle,
+      mentalityLabel: 'Control / Keep-Ball',
+    };
+  }
+  // Pragmatic/Defensive managers lock down into 5-3-2 / 5-4-1 / 4-5-1 Park the Bus
+  const nextInForm =
+    currentInForm === '4-3-3' || currentInForm === '4-2-3-1' || currentInForm === '4-2-2-2'
+      ? '4-5-1'
+      : currentInForm === '3-5-2' || currentInForm === '4-4-2'
+      ? '5-3-2'
+      : '5-4-1';
+  return {
+    nextInForm,
+    nextOutForm: '5-4-1',
+    nextStyle: 'Park the Bus',
+    mentalityLabel: 'Park the Bus',
+  };
+}
+
+export function getUnderdogPreMatchShift(
+  dnaFamily: 'attacking_possession' | 'pragmatic_defensive',
+  currentInForm: string,
+  primaryStyle: string
+): {
+  nextInForm: string;
+  nextOutForm: string;
+  nextStyle: string;
+  mentalityLabel: string;
+} {
+  if (dnaFamily === 'attacking_possession') {
+    const nextInForm =
+      currentInForm === '3-4-3' || currentInForm === '4-2-4'
+        ? '4-2-3-1'
+        : currentInForm === '4-3-3'
+        ? '4-1-4-1'
+        : currentInForm;
+    return {
+      nextInForm,
+      nextOutForm: '4-5-1',
+      nextStyle: primaryStyle === 'Tiki-Taka' ? 'Vertical Tiki-Taka' : primaryStyle,
+      mentalityLabel: 'Compact Press',
+    };
+  }
+  const nextInForm = currentInForm === '4-4-2' || currentInForm === '4-2-3-1' ? '5-3-2' : '5-4-1';
+  return {
+    nextInForm,
+    nextOutForm: '5-4-1',
+    nextStyle: 'Counter-Attack',
+    mentalityLabel: 'Compact Counter',
+  };
+}
+
+export function getRedCardTenManFormation(
+  dnaFamily: 'attacking_possession' | 'pragmatic_defensive',
+  currentForm: string,
+  sentOffPos: string
+): string {
+  if (sentOffPos === 'CB' || currentForm.startsWith('5-') || currentForm.startsWith('3-')) {
+    return dnaFamily === 'attacking_possession' ? '4-3-2' : '5-3-1';
+  }
+  return dnaFamily === 'attacking_possession' ? '4-2-3' : '4-4-1';
+}
 
 export function normaliseStyleMod(mod: { att?: number; mid?: number; def?: number }): {
   att: number;

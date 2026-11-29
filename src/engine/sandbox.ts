@@ -14,6 +14,8 @@ import {
   STADIUM_NAMES,
   STYLE_FORMS,
   STYLE_MODS,
+  computeDeterministicAdaptability,
+  deriveManagerTacticalDNA,
   normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
@@ -204,6 +206,32 @@ const DEFAULT_FORMATION_COORDS: Record<string, CustomFormationSlot[]> = {
     { slotPos: 'CM', x: 62, y: 46 },
     { slotPos: 'RM', x: 84, y: 42 },
     { slotPos: 'ST', x: 50, y: 16 },
+  ],
+  '4-2-4': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 14, y: 70 },
+    { slotPos: 'CB', x: 38, y: 72 },
+    { slotPos: 'CB', x: 62, y: 72 },
+    { slotPos: 'RB', x: 86, y: 70 },
+    { slotPos: 'CM', x: 36, y: 50 },
+    { slotPos: 'CM', x: 64, y: 50 },
+    { slotPos: 'LW', x: 16, y: 22 },
+    { slotPos: 'ST', x: 38, y: 14 },
+    { slotPos: 'ST', x: 62, y: 14 },
+    { slotPos: 'RW', x: 84, y: 22 },
+  ],
+  '3-5-2': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'CB', x: 26, y: 72 },
+    { slotPos: 'CB', x: 50, y: 74 },
+    { slotPos: 'CB', x: 74, y: 72 },
+    { slotPos: 'LM', x: 14, y: 46 },
+    { slotPos: 'CDM', x: 50, y: 56 },
+    { slotPos: 'CM', x: 36, y: 44 },
+    { slotPos: 'CM', x: 64, y: 44 },
+    { slotPos: 'RM', x: 86, y: 46 },
+    { slotPos: 'ST', x: 36, y: 16 },
+    { slotPos: 'ST', x: 64, y: 16 },
   ],
 };
 
@@ -551,12 +579,18 @@ export function getDefaultCustomDatabase(): CustomDatabase {
         in_possession_formation: forms.in,
         out_of_possession_formation: forms.out,
         stadium: { name: `${baseName} ${suffix}`, capacity },
-        manager: {
-          name: `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`,
-          age: rng.randint(38, 68),
-          preferred_style: rng.choice(MANAGER_STYLES),
-          tactic_bonus: { att: 0, mid: 0, def: 0 },
-        },
+        manager: (() => {
+          const mName = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`;
+          const mStyle = rng.choice(MANAGER_STYLES);
+          return {
+            name: mName,
+            age: rng.randint(38, 68),
+            preferred_style: mStyle,
+            tactic_bonus: { att: 0, mid: 0, def: 0 },
+            tactical_dna: deriveManagerTacticalDNA(style, forms.in, mStyle),
+            adaptability: Math.max(1, Math.min(20, Math.round(rng.gauss(7.5 + rep * 1.6, 3.2)))),
+          };
+        })(),
         academy_rating: Math.round(Math.min(1.0, Math.max(0.2, rep / 5.0)) * 100) / 100,
         colors: {
           primary: CLUB_COLORS[primary][0],
@@ -843,6 +877,20 @@ export function generateWorldFromDatabase(
           age: clubCopy.manager?.age || 50,
           preferred_style: clubCopy.manager?.preferred_style || clubCopy.playing_style || 'Balanced',
           tactic_bonus: clubCopy.manager?.tactic_bonus || { att: 0, mid: 0, def: 0 },
+          tactical_dna:
+            clubCopy.manager?.tactical_dna ||
+            deriveManagerTacticalDNA(
+              clubCopy.playing_style || 'Balanced',
+              clubCopy.in_possession_formation || '4-3-3',
+              clubCopy.manager?.preferred_style
+            ),
+          adaptability:
+            clubCopy.manager?.adaptability ??
+            computeDeterministicAdaptability(
+              clubCopy.manager?.name || cname,
+              clubCopy.reputation || 3.5,
+              clubCopy.manager?.preferred_style
+            ),
         },
         academy_rating: clubCopy.academy_rating ?? 0.7,
         colors: clubCopy.colors || { primary: '#1E293B', secondary: '#F8FAFC' },

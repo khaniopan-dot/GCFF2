@@ -672,7 +672,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
   const keyEventsForSkip = useMemo(() => {
     if (!script) return [];
     return script.events.filter((e) =>
-      ['G', 'SAVE', 'R', 'Y', 'S', 'PEN_GOAL', 'PEN_MISS'].includes(e.kind)
+      ['G', 'SAVE', 'R', 'Y', 'S', 'T', 'PEN_GOAL', 'PEN_MISS'].includes(e.kind)
     );
   }, [script]);
 
@@ -955,7 +955,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
                 <LiveFormationCard
                   clubName={script.homeClubName}
                   clubShort={script.homeShort}
-                  formation={script.homeFormation}
+                  formation={frame.homeFormation || script.homeFormation}
                   slots={frame.homeFormationSlots}
                   fillColor={kitColors.hFill}
                   borderColor={kitColors.hBorder}
@@ -1152,7 +1152,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
                                     ? 'text-yellow-300'
                                     : ev.kind === 'S'
                                     ? 'text-sky-300'
-                                    : ev.kind === 'SAVE'
+                                    : ev.kind === 'T' || ev.kind === 'SAVE'
                                     ? 'text-emerald-300'
                                     : 'text-slate-300'
                                 }`}
@@ -1228,7 +1228,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
                           ? 'border-red-400/60 bg-[#0B0F17]/95 text-red-300'
                           : frame.banner.kind === 'Y'
                           ? 'border-yellow-400/60 bg-[#0B0F17]/95 text-yellow-300'
-                          : frame.banner.kind === 'HT' || frame.banner.kind === 'FT'
+                          : frame.banner.kind === 'HT' || frame.banner.kind === 'FT' || frame.banner.kind === 'T'
                           ? 'border-emerald-400/50 bg-[#0B0F17]/95 text-emerald-300'
                           : 'border-white/20 bg-[#0B0F17]/95 text-slate-100'
                       }`}
@@ -1253,7 +1253,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
                 <LiveFormationCard
                   clubName={script.awayClubName}
                   clubShort={script.awayShort}
-                  formation={script.awayFormation}
+                  formation={frame.awayFormation || script.awayFormation}
                   slots={frame.awayFormationSlots}
                   fillColor={kitColors.aFill}
                   borderColor={kitColors.aBorder}

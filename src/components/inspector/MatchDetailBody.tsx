@@ -23,7 +23,7 @@ interface MatchDetailBodyProps {
 }
 
 type MatchTab = 'pitch' | 'stats' | 'ratings';
-type EventFilter = 'ALL' | 'G' | 'S' | 'C';
+type EventFilter = 'ALL' | 'G' | 'S' | 'T' | 'C';
 
 export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDetailBodyProps) {
   const [tab, setTab] = useState<MatchTab>('pitch');
@@ -158,9 +158,25 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
   const sideLeague = activeSide === 'H' ? homeLeague : awayLeague;
   const sideIsNation = activeSide === 'H' ? homeIsNation : awayIsNation;
   const sideName = activeSide === 'H' ? match.h : match.a;
+  const tacticalEventsForSide = useMemo(
+    () =>
+      (match.ev || []).filter(
+        (e): e is [number, 'T', 'H' | 'A', string, string | null, string?] =>
+          e[1] === 'T' && e[2] === activeSide
+      ),
+    [match.ev, activeSide]
+  );
+
+  const dynamicFinalFormation = useMemo(() => {
+    for (let i = tacticalEventsForSide.length - 1; i >= 0; i--) {
+      if (tacticalEventsForSide[i][5]) return tacticalEventsForSide[i][5]!;
+    }
+    return null;
+  }, [tacticalEventsForSide]);
+
   const formation =
     formationPhase === 'in'
-      ? sideClub?.in_possession_formation || '4-3-3'
+      ? (showAfterSubs && dynamicFinalFormation ? dynamicFinalFormation : sideClub?.in_possession_formation || '4-3-3')
       : sideClub?.out_of_possession_formation || '4-4-2';
 
   const pitchData = useMemo(() => {
@@ -249,6 +265,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
     if (eventFilter === 'ALL') return evs;
     if (eventFilter === 'G') return evs.filter((e) => e[1] === 'G');
     if (eventFilter === 'S') return evs.filter((e) => e[1] === 'S');
+    if (eventFilter === 'T') return evs.filter((e) => e[1] === 'T');
     return evs.filter((e) => e[1] === 'Y' || e[1] === 'R' || e[1] === 'I');
   }, [match.ev, eventFilter]);
 
@@ -570,6 +587,37 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                 )}
               </div>
 
+              {/* Tactical Shifts Summary */}
+              {tacticalEventsForSide.length > 0 && (
+                <div className="rounded-lg border border-emerald-400/20 bg-[#121824] p-4">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <h3 className="font-display text-sm font-semibold text-emerald-300">
+                      Tactical Shifts ({tacticalEventsForSide.length})
+                    </h3>
+                    {sideClub?.manager?.adaptability !== undefined && (
+                      <span className="font-mono text-[10px] text-slate-400">
+                        Adaptability {sideClub.manager.adaptability}/20
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2.5 space-y-2">
+                    {tacticalEventsForSide.map((te, i) => (
+                      <div key={i} className="rounded-md border border-white/10 bg-[#0B0F17]/75 px-2.5 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span className="text-emerald-300 font-semibold">{te[0]}&apos; · {te[3]}</span>
+                          {te[5] && (
+                            <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              {te[5]}
+                            </span>
+                          )}
+                        </div>
+                        {te[4] && <div className="mt-0.5 text-[11px] text-slate-400">{te[4]}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Unused Bench */}
               <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
                 <h3 className="font-display text-sm font-semibold text-slate-100 border-b border-white/10 pb-2">
@@ -717,13 +765,15 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                   const gType = type === 'G' ? ev[5] : undefined;
                   const pct = Math.min(97, Math.max(3, (min / 90) * 100));
                   const topClass = side === 'H' ? 'top-1' : 'bottom-1';
-                  const dotColor =
+                    const dotColor =
                     type === 'G'
                       ? 'bg-amber-400 text-[#0B0F17]'
                       : type === 'R'
                       ? 'bg-red-500 text-white'
                       : type === 'S'
                       ? 'bg-sky-400 text-[#0B0F17]'
+                      : type === 'T'
+                      ? 'bg-emerald-400 text-[#0B0F17]'
                       : type === 'I'
                       ? 'bg-rose-400 text-[#0B0F17]'
                       : 'bg-amber-200 text-[#0B0F17]';
@@ -752,6 +802,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                     ['ALL', 'All'],
                     ['G', 'Goals'],
                     ['S', 'Subs'],
+                    ['T', 'Tactics'],
                     ['C', 'Cards / Inj'],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -868,6 +919,17 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                               {p1}
                             </button>{' '}
                             ({p2} wks)
+                          </span>
+                        )}
+                        {type === 'T' && (
+                          <span className="text-emerald-300 truncate">
+                            Tactical Shift: <span className="font-semibold">{p1}</span>
+                            {ev[5] && (
+                              <span className="ml-1.5 rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+                                {ev[5]}
+                              </span>
+                            )}
+                            {p2 && <span className="font-normal text-slate-400"> · {p2}</span>}
                           </span>
                         )}
                       </div>
