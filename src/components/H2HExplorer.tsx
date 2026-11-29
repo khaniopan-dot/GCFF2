@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, CheckCircle2, ChevronDown, Play, Search, Square, X } from 'lucide-react';
 import { formatMarketValue } from '../engine/generator';
+import { NATIONAL_TEAMS_32 } from '../engine/constants';
 import type {
   InspectorTarget,
   MatchesDatabase,
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
+import { getNationFlag, resolveNationalTeamState } from '../utils/nationHelpers';
 import {
   buildAllPlayersCatalog,
   computeGlobalClubRankings,
   getPlayerPositionalRanks,
   scanClubH2H,
+  scanNationH2H,
   scanPlayerH2H,
   type ClubH2HResult,
   type GlobalClubRankRow,
@@ -360,13 +363,30 @@ function ScanControlBar({
   );
 }
 
+interface NationRankOption {
+  rank: number;
+  name: string;
+  code: string;
+  confederation: string;
+  domesticLeague: string | null;
+  points: number;
+  division: string | null;
+  style: string;
+  manager: string;
+  morale: number;
+  worldCupTitles: number;
+  worldCupFinals: number;
+  nationsLeagueTitles: number;
+  alloverLeagueTitles: number;
+}
+
 interface H2HExplorerProps {
   state: StateFile;
   matchesDb: MatchesDatabase | null;
   digest: YearbookDigest;
   saveId?: string;
   years?: number[];
-  initialH2H?: { mode: 'club' | 'player'; entityA: string; entityB?: string } | null;
+  initialH2H?: { mode: 'club' | 'player' | 'nation'; entityA: string; entityB?: string } | null;
   onInspect: (t: InspectorTarget) => void;
 }
 
@@ -379,13 +399,36 @@ export function H2HExplorer({
   initialH2H,
   onInspect,
 }: H2HExplorerProps) {
-  const [mode, setMode] = useState<'club' | 'player'>(initialH2H?.mode || 'club');
+  const [mode, setMode] = useState<'club' | 'player' | 'nation'>(initialH2H?.mode || 'club');
 
   const clubRankings = useMemo(
     () => computeGlobalClubRankings(state, digest),
     [state, digest]
   );
   const playerCatalog = useMemo(() => buildAllPlayersCatalog(state), [state]);
+  const nationRankings = useMemo<NationRankOption[]>(() => {
+    const list = NATIONAL_TEAMS_32.map((spec) => {
+      const nat = resolveNationalTeamState(spec.name, state)!;
+      return {
+        rank: nat.world_rank,
+        name: nat.name,
+        code: nat.code,
+        confederation: nat.confederation,
+        domesticLeague: nat.domesticLeague || null,
+        points: nat.ranking_points,
+        division: nat.nations_league_division || null,
+        style: nat.playing_style,
+        manager: nat.manager?.name || 'National Coach',
+        morale: nat.morale ?? 75,
+        worldCupTitles: nat.trophies?.world_cup_titles || 0,
+        worldCupFinals: nat.trophies?.world_cup_finals || 0,
+        nationsLeagueTitles: nat.trophies?.nations_league_titles || 0,
+        alloverLeagueTitles: nat.trophies?.allover_league_titles || 0,
+      };
+    });
+    list.sort((a, b) => a.rank - b.rank || b.points - a.points);
+    return list;
+  }, [state]);
 
   // Selection states
   const [clubA, setClubA] = useState<string>(
@@ -410,6 +453,17 @@ export function H2HExplorer({
       : playerCatalog[1]?.name || ''
   );
 
+  const [nationA, setNationA] = useState<string>(
+    initialH2H?.mode === 'nation' && initialH2H.entityA
+      ? initialH2H.entityA
+      : nationRankings[0]?.name || 'France'
+  );
+  const [nationB, setNationB] = useState<string>(
+    initialH2H?.mode === 'nation' && initialH2H.entityB
+      ? initialH2H.entityB
+      : nationRankings[1]?.name || 'Argentina'
+  );
+
   const [scanState, setScanState] = useState<'idle' | 'scanning' | 'paused' | 'done'>('idle');
   const [scanProgress, setScanProgress] = useState<{ scanned: number; total: number; found: number; currentYear: number } | null>(null);
   const [scanTrigger, setScanTrigger] = useState(0);
@@ -417,6 +471,7 @@ export function H2HExplorer({
 
   const [clubH2H, setClubH2H] = useState<ClubH2HResult | null>(null);
   const [playerH2H, setPlayerH2H] = useState<PlayerH2HResult | null>(null);
+  const [nationH2H, setNationH2H] = useState<ClubH2HResult | null>(null);
 
   // Sync incoming deep-link from Inspector
   useEffect(() => {
@@ -446,8 +501,20 @@ export function H2HExplorer({
           ) || playerCatalog.find((p) => p.name !== initialH2H.entityA);
         if (peer) setPlayerB(peer.name);
       }
+    } else if (initialH2H.mode === 'nation' && initialH2H.entityA) {
+      setNationA(initialH2H.entityA);
+      if (initialH2H.entityB) {
+        setNationB(initialH2H.entityB);
+      } else {
+        const pickedA = nationRankings.find((n) => n.name === initialH2H.entityA);
+        const rival =
+          nationRankings.find(
+            (n) => n.name !== initialH2H.entityA && n.confederation === pickedA?.confederation
+          ) || nationRankings.find((n) => n.name !== initialH2H.entityA);
+        if (rival) setNationB(rival.name);
+      }
     }
-  }, [initialH2H, clubRankings, playerCatalog]);
+  }, [initialH2H, clubRankings, playerCatalog, nationRankings]);
 
   const handleStopScan = () => {
     abortControllerRef.current?.abort();
@@ -538,10 +605,54 @@ export function H2HExplorer({
     };
   }, [mode, playerA, playerB, saveId, years, state, matchesDb, scanTrigger]);
 
+  // Run Nation H2H scan across seasons
+  useEffect(() => {
+    if (mode !== 'nation' || !nationA || !nationB || nationA === nationB) {
+      setNationH2H(null);
+      if (mode === 'nation') {
+        setScanState('idle');
+        setScanProgress(null);
+      }
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const ac = new AbortController();
+    abortControllerRef.current = ac;
+
+    setScanState('scanning');
+    setScanProgress({ scanned: 0, total: Math.max(1, years.length), found: 0, currentYear: state.meta.year });
+
+    scanNationH2H(nationA, nationB, saveId, years, state.meta.year, matchesDb, {
+      signal: ac.signal,
+      onProgress: (p) => {
+        if (!ac.signal.aborted) setScanProgress(p);
+      },
+    })
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setNationH2H(res);
+          setScanState('done');
+        }
+      })
+      .catch((err) => {
+        if (!ac.signal.aborted) {
+          console.warn('Nation H2H scan error:', err);
+          setScanState('done');
+        }
+      });
+
+    return () => {
+      ac.abort();
+    };
+  }, [mode, nationA, nationB, saveId, years, state.meta.year, matchesDb, scanTrigger]);
+
   const clubAData = clubRankings.find((c) => c.name === clubA);
   const clubBData = clubRankings.find((c) => c.name === clubB);
   const playerAData = playerCatalog.find((p) => p.name === playerA);
   const playerBData = playerCatalog.find((p) => p.name === playerB);
+  const nationAData = nationRankings.find((n) => n.name === nationA);
+  const nationBData = nationRankings.find((n) => n.name === nationB);
 
   const playerARanks = useMemo(
     () =>
@@ -578,8 +689,13 @@ export function H2HExplorer({
       p.club,
       p.position,
       p.league,
+      p.nationality,
       p.status === 'retired' ? 'retired' : 'active',
     ],
+    []
+  );
+  const getNationSearchFields = useMemo(
+    () => (n: NationRankOption) => [n.name, n.code, n.confederation, n.domesticLeague || '', n.manager],
     []
   );
 
@@ -592,15 +708,15 @@ export function H2HExplorer({
             Head-to-Head Matchup &amp; Tale-of-the-Tape Explorer
           </h2>
           <p className="text-xs text-slate-400">
-            Compares ratings, career output, and scans all simulated seasons ({years.length || 1} saved) for direct meetings.
+            Compares ratings, career &amp; international output, and scans all simulated seasons ({years.length || 1} saved) for direct meetings.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-1 text-xs">
+        <div className="flex flex-wrap items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-1 text-xs">
           <button
             type="button"
             onClick={() => setMode('club')}
-            className={`rounded px-3.5 py-1.5 font-semibold transition-colors ${
+            className={`rounded px-3.5 py-1.5 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               mode === 'club' ? 'bg-amber-400 text-[#0B0F17]' : 'text-slate-300 hover:text-white'
             }`}
           >
@@ -608,8 +724,17 @@ export function H2HExplorer({
           </button>
           <button
             type="button"
+            onClick={() => setMode('nation')}
+            className={`rounded px-3.5 py-1.5 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'nation' ? 'bg-amber-400 text-[#0B0F17]' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Nation vs Nation
+          </button>
+          <button
+            type="button"
             onClick={() => setMode('player')}
-            className={`rounded px-3.5 py-1.5 font-semibold transition-colors ${
+            className={`rounded px-3.5 py-1.5 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               mode === 'player' ? 'bg-amber-400 text-[#0B0F17]' : 'text-slate-300 hover:text-white'
             }`}
           >
@@ -1232,6 +1357,34 @@ export function H2HExplorer({
                           win: playerAData.xg > playerBData.xg ? 'A' : playerBData.xg > playerAData.xg ? 'B' : null,
                         },
                         {
+                          label: 'Nationality',
+                          a: `${getNationFlag(playerAData.nationality)} ${playerAData.nationality}`,
+                          b: `${getNationFlag(playerBData.nationality)} ${playerBData.nationality}`,
+                          win: null,
+                        },
+                        {
+                          label: 'Int’l Caps · Goals',
+                          a: `${playerAData.intlCaps} · ${playerAData.intlGoals}G`,
+                          b: `${playerBData.intlCaps} · ${playerBData.intlGoals}G`,
+                          win:
+                            playerAData.intlCaps > playerBData.intlCaps
+                              ? 'A'
+                              : playerBData.intlCaps > playerAData.intlCaps
+                              ? 'B'
+                              : null,
+                        },
+                        {
+                          label: 'Int’l Trophies / Avg',
+                          a: `${playerAData.intlTrophies} · ${playerAData.intlAvgRating > 0 ? playerAData.intlAvgRating.toFixed(2) : '—'}`,
+                          b: `${playerBData.intlTrophies} · ${playerBData.intlAvgRating > 0 ? playerBData.intlAvgRating.toFixed(2) : '—'}`,
+                          win:
+                            playerAData.intlTrophies > playerBData.intlTrophies
+                              ? 'A'
+                              : playerBData.intlTrophies > playerAData.intlTrophies
+                              ? 'B'
+                              : null,
+                        },
+                        {
                           label: 'MOTM / ChCup / BdO',
                           a: `${playerAData.motm} · ${playerAData.chCupWins} · ${playerAData.bdorWins}`,
                           b: `${playerBData.motm} · ${playerBData.chCupWins} · ${playerBData.bdorWins}`,
@@ -1315,6 +1468,360 @@ export function H2HExplorer({
                                 {row.goalsB > 0 ? ` · ${row.goalsB}G` : ''}
                                 {row.assistsB > 0 ? ` · ${row.assistsB}A` : ''}
                               </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </>
+            )
+          )}
+        </div>
+      )}
+
+      {/* NATION VS NATION */}
+      {mode === 'nation' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-11 items-center">
+            <div className="md:col-span-5">
+              <SearchableEntityInput<NationRankOption>
+                label="Nation A"
+                accentClass="text-amber-400"
+                items={nationRankings}
+                value={nationA}
+                onSelect={setNationA}
+                getKey={(n) => n.code}
+                getValue={(n) => n.name}
+                getSearchFields={getNationSearchFields}
+                selectedSummary={
+                  nationAData
+                    ? `${getNationFlag(nationAData.name)} #${nationAData.rank} · ${nationAData.confederation} · ${Math.round(nationAData.points)} pts`
+                    : undefined
+                }
+                placeholder="Type any of 32 national teams..."
+                renderRow={(n, isSelected) => (
+                  <>
+                    <div className="min-w-0">
+                      <div className={`truncate font-semibold ${isSelected ? 'text-amber-400' : 'text-slate-100'}`}>
+                        {getNationFlag(n.name)} #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {n.confederation}{n.domesticLeague ? ` · ${n.domesticLeague}` : ''} · {n.manager}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-[11px] text-slate-300 tabular-nums">
+                      <div>{Math.round(n.points)} pts</div>
+                      <div className="text-slate-500">WC {n.worldCupTitles}</div>
+                    </div>
+                  </>
+                )}
+              />
+            </div>
+
+            <div className="md:col-span-1 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  const tmp = nationA;
+                  setNationA(nationB);
+                  setNationB(tmp);
+                }}
+                className="rounded-md border border-white/15 bg-[#121824] p-2.5 text-slate-300 hover:border-amber-400 hover:text-amber-400"
+                title="Swap nations"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="md:col-span-5">
+              <SearchableEntityInput<NationRankOption>
+                label="Nation B"
+                accentClass="text-sky-400"
+                items={nationRankings}
+                value={nationB}
+                onSelect={setNationB}
+                getKey={(n) => n.code}
+                getValue={(n) => n.name}
+                getSearchFields={getNationSearchFields}
+                selectedSummary={
+                  nationBData
+                    ? `${getNationFlag(nationBData.name)} #${nationBData.rank} · ${nationBData.confederation} · ${Math.round(nationBData.points)} pts`
+                    : undefined
+                }
+                placeholder="Type any of 32 national teams..."
+                renderRow={(n, isSelected) => (
+                  <>
+                    <div className="min-w-0">
+                      <div className={`truncate font-semibold ${isSelected ? 'text-sky-400' : 'text-slate-100'}`}>
+                        {getNationFlag(n.name)} #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {n.confederation}{n.domesticLeague ? ` · ${n.domesticLeague}` : ''} · {n.manager}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-[11px] text-slate-300 tabular-nums">
+                      <div>{Math.round(n.points)} pts</div>
+                      <div className="text-slate-500">WC {n.worldCupTitles}</div>
+                    </div>
+                  </>
+                )}
+              />
+            </div>
+          </div>
+
+          {nationA !== nationB && nationAData && nationBData && (
+            <ScanControlBar
+              state={scanState}
+              progress={scanProgress}
+              matchesCount={nationH2H?.matches.length || 0}
+              totalYears={years.length}
+              onStop={handleStopScan}
+              onResume={handleResumeOrRestart}
+            />
+          )}
+
+          {nationA === nationB ? (
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
+              Select two different national teams to compare World Cup, ENL, and Allover League head-to-head history.
+            </div>
+          ) : (
+            nationAData &&
+            nationBData && (
+              <>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <section className="lg:col-span-5 rounded-lg border border-white/10 bg-[#121824] p-5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span>All-Time International Series</span>
+                        <span className="font-mono tabular-nums">
+                          {scanState === 'scanning' ? 'Scanning seasons...' : `${nationH2H?.scannedSeasons || 0} seasons scanned`}
+                        </span>
+                      </div>
+
+                      <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+                        <div className="rounded-md border border-amber-400/25 bg-[#0B0F17] p-3">
+                          <div className="font-mono text-2xl font-bold text-amber-400 tabular-nums">
+                            {nationH2H?.winsA ?? 0}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-200">
+                            {getNationFlag(nationAData.name)} {nationAData.name}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                          <div className="font-mono text-2xl font-bold text-slate-300 tabular-nums">
+                            {nationH2H?.draws ?? 0}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">Draws</div>
+                        </div>
+                        <div className="rounded-md border border-sky-400/25 bg-[#0B0F17] p-3">
+                          <div className="font-mono text-2xl font-bold text-sky-400 tabular-nums">
+                            {nationH2H?.winsB ?? 0}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-200">
+                            {getNationFlag(nationBData.name)} {nationBData.name}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 space-y-2 border-t border-white/10 pt-3 text-xs">
+                      <div className="flex items-center justify-between font-mono tabular-nums">
+                        <span className="text-slate-400 font-sans">Aggregate Goals</span>
+                        <span className="text-slate-100">
+                          <strong className="text-amber-400">{nationH2H?.goalsA ?? 0}</strong> –{' '}
+                          <strong className="text-sky-400">{nationH2H?.goalsB ?? 0}</strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between font-mono tabular-nums">
+                        <span className="text-slate-400 font-sans">Biggest {nationAData.name} Win</span>
+                        <span className="text-slate-200">
+                          {nationH2H?.biggestWinA
+                            ? `${nationH2H.biggestWinA.score} (${nationH2H.biggestWinA.year})`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between font-mono tabular-nums">
+                        <span className="text-slate-400 font-sans">Biggest {nationBData.name} Win</span>
+                        <span className="text-slate-200">
+                          {nationH2H?.biggestWinB
+                            ? `${nationH2H.biggestWinB.score} (${nationH2H.biggestWinB.year})`
+                            : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="lg:col-span-7 rounded-lg border border-white/10 bg-[#121824] p-5">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                      <button
+                        type="button"
+                        onClick={() => onInspect({ kind: 'nation', name: nationAData.name })}
+                        className="font-display text-sm font-bold text-amber-400 hover:underline text-left"
+                      >
+                        {getNationFlag(nationAData.name)} {nationAData.name} ({nationAData.code})
+                      </button>
+                      <span className="text-[11px] font-mono text-slate-500">NATIONAL TALE OF THE TAPE</span>
+                      <button
+                        type="button"
+                        onClick={() => onInspect({ kind: 'nation', name: nationBData.name })}
+                        className="font-display text-sm font-bold text-sky-400 hover:underline text-right"
+                      >
+                        {getNationFlag(nationBData.name)} {nationBData.name} ({nationBData.code})
+                      </button>
+                    </div>
+
+                    <div className="mt-3 divide-y divide-white/5 text-xs">
+                      {[
+                        {
+                          label: 'FIFA World Rank',
+                          a: `#${nationAData.rank}`,
+                          b: `#${nationBData.rank}`,
+                          win: nationAData.rank < nationBData.rank ? 'A' : nationBData.rank < nationAData.rank ? 'B' : null,
+                        },
+                        {
+                          label: 'FIFA Elo Points',
+                          a: String(Math.round(nationAData.points)),
+                          b: String(Math.round(nationBData.points)),
+                          win: nationAData.points > nationBData.points ? 'A' : nationBData.points > nationAData.points ? 'B' : null,
+                        },
+                        {
+                          label: 'Confederation',
+                          a: nationAData.confederation,
+                          b: nationBData.confederation,
+                          win: null,
+                        },
+                        {
+                          label: 'Domestic League / ENL',
+                          a: nationAData.domesticLeague || (nationAData.division ? `ENL Div ${nationAData.division}` : '—'),
+                          b: nationBData.domesticLeague || (nationBData.division ? `ENL Div ${nationBData.division}` : '—'),
+                          win: null,
+                        },
+                        {
+                          label: 'Head Coach · Style',
+                          a: `${nationAData.manager} (${nationAData.style})`,
+                          b: `${nationBData.manager} (${nationBData.style})`,
+                          win: null,
+                        },
+                        {
+                          label: 'World Cup Titles (Finals)',
+                          a: `${nationAData.worldCupTitles} (${nationAData.worldCupFinals})`,
+                          b: `${nationBData.worldCupTitles} (${nationBData.worldCupFinals})`,
+                          win: nationAData.worldCupTitles > nationBData.worldCupTitles ? 'A' : nationBData.worldCupTitles > nationAData.worldCupTitles ? 'B' : null,
+                        },
+                        {
+                          label: 'Regional Titles (ENL/AWL)',
+                          a: String(nationAData.nationsLeagueTitles + nationAData.alloverLeagueTitles),
+                          b: String(nationBData.nationsLeagueTitles + nationBData.alloverLeagueTitles),
+                          win:
+                            nationAData.nationsLeagueTitles + nationAData.alloverLeagueTitles >
+                            nationBData.nationsLeagueTitles + nationBData.alloverLeagueTitles
+                              ? 'A'
+                              : nationBData.nationsLeagueTitles + nationBData.alloverLeagueTitles >
+                                nationAData.nationsLeagueTitles + nationAData.alloverLeagueTitles
+                              ? 'B'
+                              : null,
+                        },
+                      ].map((row) => (
+                        <div key={row.label} className="grid grid-cols-3 items-center py-2 font-mono tabular-nums">
+                          <span className={`truncate ${row.win === 'A' ? 'font-bold text-amber-400' : 'text-slate-300'}`}>
+                            {row.a}
+                          </span>
+                          <span className="text-center font-sans text-slate-400">{row.label}</span>
+                          <span className={`truncate text-right ${row.win === 'B' ? 'font-bold text-sky-400' : 'text-slate-300'}`}>
+                            {row.b}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+
+                <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Recorded International Meetings ({nationH2H?.matches.length ?? 0})
+                  </h3>
+                  {!nationH2H || nationH2H.matches.length === 0 ? (
+                    <p className="mt-3 text-xs text-slate-500">
+                      {scanState === 'scanning'
+                        ? 'Scanning saved seasons for international fixtures...'
+                        : 'No direct World Cup, Nations League, or Allover League meetings recorded across saved seasons.'}
+                    </p>
+                  ) : (
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/10 text-slate-400">
+                            <th className="py-2 pr-3">Season</th>
+                            <th className="py-2 pr-3">Competition · Stage</th>
+                            <th className="py-2 text-right pr-3">Home</th>
+                            <th className="py-2 text-center px-2">Score</th>
+                            <th className="py-2 pl-3">Away</th>
+                            <th className="py-2 text-right">xG</th>
+                            <th className="py-2 pl-4">MOTM</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                          {nationH2H.matches.map((nm, idx) => (
+                            <tr
+                              key={`${nm.year}_${nm.stage}_${idx}`}
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'match',
+                                  match: nm.match,
+                                  title: `${nm.year} · ${nm.compLabel} · ${nm.stage}`,
+                                  subtitle: nm.match.motm ? `MOTM: ${nm.match.motm}` : undefined,
+                                })
+                              }
+                              className="cursor-pointer hover:bg-white/[0.04]"
+                            >
+                              <td className="py-2 pr-3 font-mono font-bold text-amber-400 tabular-nums">
+                                {nm.year}
+                              </td>
+                              <td className="py-2 pr-3 text-slate-300">
+                                {nm.compLabel} · <span className="font-mono text-slate-400">{nm.stage}</span>
+                              </td>
+                              <td className={`py-2 pr-3 text-right ${nm.match.hg > nm.match.ag ? 'font-semibold text-slate-100' : 'text-slate-300'}`}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspect({ kind: 'nation', name: nm.match.h });
+                                  }}
+                                  className="hover:text-amber-400 hover:underline"
+                                >
+                                  {getNationFlag(nm.match.h)} {nm.match.h}
+                                </button>
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono font-bold text-amber-400 tabular-nums">
+                                  {nm.match.sc}
+                                </span>
+                                {nm.match.pens && (
+                                  <span className="ml-1 font-mono text-[10px] text-slate-400">
+                                    ({nm.match.pens.H}-{nm.match.pens.A}p)
+                                  </span>
+                                )}
+                              </td>
+                              <td className={`py-2 pl-3 ${nm.match.ag > nm.match.hg ? 'font-semibold text-slate-100' : 'text-slate-300'}`}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspect({ kind: 'nation', name: nm.match.a });
+                                  }}
+                                  className="hover:text-amber-400 hover:underline"
+                                >
+                                  {getNationFlag(nm.match.a)} {nm.match.a}
+                                </button>
+                              </td>
+                              <td className="py-2 text-right font-mono text-slate-400 tabular-nums">
+                                {nm.match.xg[0] + nm.match.xg[1] > 0
+                                  ? `${nm.match.xg[0].toFixed(1)}–${nm.match.xg[1].toFixed(1)}`
+                                  : '—'}
+                              </td>
+                              <td className="py-2 pl-4 text-slate-300">{nm.match.motm || '—'}</td>
                             </tr>
                           ))}
                         </tbody>

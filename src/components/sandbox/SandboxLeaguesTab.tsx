@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Edit2, Plus, Search, Shield, Trash2, Globe, Trophy } from 'lucide-react';
+import { Edit2, Plus, Search, Trash2 } from 'lucide-react';
+import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP } from '../../engine/constants';
 import type { CustomDatabase, CustomLeagueTemplate } from '../../types/gcff';
+import { getNationFlag } from '../../utils/nationHelpers';
 
 interface SandboxLeaguesTabProps {
   database: CustomDatabase;
@@ -54,7 +56,7 @@ export function SandboxLeaguesTab({
     setEditingCode(lg.code);
     setFormCode(lg.code);
     setFormName(lg.name);
-    setFormCountry(lg.country || 'International');
+    setFormCountry(lg.country || LEAGUE_NATION_MAP[lg.code] || 'International');
     setFormReputation(lg.reputation || 4.0);
     setFormTier(lg.tier || 1);
     setFormError(null);
@@ -166,7 +168,10 @@ export function SandboxLeaguesTab({
                           {lg.name}
                         </h3>
                         <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                          <span>{lg.country || 'International'}</span>
+                          <span>
+                            {getNationFlag(lg.country || LEAGUE_NATION_MAP[lg.code])}{' '}
+                            {lg.country || LEAGUE_NATION_MAP[lg.code] || 'International'}
+                          </span>
                           <span>·</span>
                           <span>Tier {lg.tier || 1}</span>
                         </div>
@@ -286,11 +291,18 @@ export function SandboxLeaguesTab({
                   <label className="block font-medium text-slate-300">Nation / Region</label>
                   <input
                     type="text"
-                    placeholder="e.g. United States"
+                    list="sandbox-nations-list"
+                    placeholder="e.g. England, Italy, Spain..."
                     value={formCountry}
                     onChange={(e) => setFormCountry(e.target.value)}
                     className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                   />
+                  <datalist id="sandbox-nations-list">
+                    <option value="International" />
+                    {ALL_32_NATION_NAMES.map((nat) => (
+                      <option key={nat} value={nat} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-300">Pyramid Tier</label>

@@ -7,7 +7,9 @@ import type {
   YearbookDigest,
 } from '../types/gcff';
 import { ClubDetailBody } from './inspector/ClubDetailBody';
+import { LeagueDetailBody } from './inspector/LeagueDetailBody';
 import { MatchDetailBody } from './inspector/MatchDetailBody';
+import { NationDetailBody } from './inspector/NationDetailBody';
 import { ActivePlayerDetailBody, RetiredPlayerDetailBody } from './inspector/PlayerDetailBody';
 
 interface InspectorDrawerProps {
@@ -17,7 +19,7 @@ interface InspectorDrawerProps {
   digest?: YearbookDigest | null;
   onClose: () => void;
   onInspect: (target: InspectorTarget) => void;
-  onCompareH2H?: (kind: 'club' | 'player', name: string) => void;
+  onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
 export function InspectorDrawer({
@@ -58,6 +60,20 @@ export function InspectorDrawer({
           if (found) return { kind: 'active_player' as const, player: found, club: cname, league: lgCode };
         }
       }
+      // Fallback check national reserve players
+      for (const nat of Object.values(state.nations || {})) {
+        const res = (nat.reserve_players || []).find(
+          (rp) => (target.id && rp.id === target.id) || rp.name === target.name
+        );
+        if (res) {
+          return {
+            kind: 'active_player' as const,
+            player: res,
+            club: res.domestic_club_label || `${nat.name} Domestic XI`,
+            league: nat.domesticLeague || 'NAT',
+          };
+        }
+      }
       return null;
     }
 
@@ -77,6 +93,14 @@ export function InspectorDrawer({
       return null;
     }
 
+    if (target.kind === 'nation') {
+      return { kind: 'nation' as const, name: target.name };
+    }
+
+    if (target.kind === 'league') {
+      return { kind: 'league' as const, code: target.code };
+    }
+
     return { kind: 'match' as const, match: target.match, title: target.title, subtitle: target.subtitle };
   }, [target, state]);
 
@@ -89,6 +113,10 @@ export function InspectorDrawer({
       ? `rp-${resolved.player.id || resolved.player.name}`
       : resolved?.kind === 'club'
       ? `club-${resolved.league}-${resolved.name}`
+      : resolved?.kind === 'nation'
+      ? `nation-${resolved.name}`
+      : resolved?.kind === 'league'
+      ? `league-${resolved.code}`
       : resolved?.kind === 'match'
       ? `match-${resolved.title}-${resolved.match.h}-${resolved.match.a}-${resolved.match.sc}`
       : 'missing';
@@ -108,6 +136,10 @@ export function InspectorDrawer({
               ? 'Retired Legend Archive'
               : resolved?.kind === 'club'
               ? 'Club Dossier'
+              : resolved?.kind === 'nation'
+              ? 'National Team Dossier'
+              : resolved?.kind === 'league'
+              ? 'League Profile'
               : resolved?.kind === 'match'
               ? resolved.title
               : 'Record Not Found'}
@@ -166,6 +198,28 @@ export function InspectorDrawer({
               digest={digest}
               onInspect={onInspect}
               onCompareH2H={onCompareH2H}
+            />
+          )}
+
+          {resolved?.kind === 'nation' && (
+            <NationDetailBody
+              key={resolvedKey}
+              nationName={resolved.name}
+              state={state}
+              matchesDb={matchesDb}
+              digest={digest}
+              onInspect={onInspect}
+              onCompareH2H={onCompareH2H}
+            />
+          )}
+
+          {resolved?.kind === 'league' && (
+            <LeagueDetailBody
+              key={resolvedKey}
+              leagueCode={resolved.code}
+              state={state}
+              digest={digest}
+              onInspect={onInspect}
             />
           )}
 

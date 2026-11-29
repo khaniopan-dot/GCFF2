@@ -139,7 +139,7 @@ export default function App() {
   const [dbSearch, setDbSearch] = useState('');
   const [dbInitialMode, setDbInitialMode] = useState<DbMode | undefined>(undefined);
   const [initialH2H, setInitialH2H] = useState<{
-    mode: 'club' | 'player';
+    mode: 'club' | 'player' | 'nation';
     entityA: string;
     entityB?: string;
   } | null>(null);

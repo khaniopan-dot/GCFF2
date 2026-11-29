@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
 import type { Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
-import { blankCareerStats, blankSeasonStats } from '../../engine/generator';
+import { ALL_32_NATION_NAMES, STYLE_FORMS, normalizeNationality } from '../../engine/constants';
+import {
+  blankCareerInternationalStats,
+  blankCareerStats,
+  blankSeasonInternationalStats,
+  blankSeasonStats,
+} from '../../engine/generator';
+import { getNationFlag } from '../../utils/nationHelpers';
 
 interface LiveEditorModalProps {
   open: boolean;
@@ -29,7 +36,8 @@ export function LiveEditorModal({
   const [editPos, setEditPos] = useState('CM');
   const [editOvr, setEditOvr] = useState(75);
   const [editAge, setEditAge] = useState(24);
-  const [editNat, setEditNat] = useState('ENG');
+  const [editNat, setEditNat] = useState('England');
+  const [editIntlRetired, setEditIntlRetired] = useState(false);
   const [editPace, setEditPace] = useState(75);
   const [editAcc, setEditAcc] = useState(75);
   const [editStam, setEditStam] = useState(75);
@@ -49,7 +57,7 @@ export function LiveEditorModal({
   const [newPos, setNewPos] = useState('ST');
   const [newOvr, setNewOvr] = useState(78);
   const [newAge, setNewAge] = useState(21);
-  const [newNat, setNewNat] = useState('ENG');
+  const [newNat, setNewNat] = useState('England');
   const [newPace, setNewPace] = useState(82);
   const [newAcc, setNewAcc] = useState(82);
   const [newStam, setNewStam] = useState(78);
@@ -85,13 +93,14 @@ export function LiveEditorModal({
     clubName.toLowerCase().includes(playerSearch.toLowerCase())
   );
 
-  const handleSelectPlayerForEdit = (clubName: string, p: Player) => {
+  const handleSelectPlayerForEdit = (clubName: string, p: Player, lgCode?: string) => {
     setSelectedPlayerKey(`${clubName}::${p.name}`);
     setEditName(p.name);
     setEditPos(p.position || 'CM');
     setEditOvr(p.overall || 75);
     setEditAge(p.age || 24);
-    setEditNat(p.nationality || 'ENG');
+    setEditNat(normalizeNationality(p.nationality, lgCode, p.id || p.name));
+    setEditIntlRetired(Boolean(p.internationalRetired));
     setEditPace(p.attributes?.Pace ?? 75);
     setEditAcc(p.attributes?.Acceleration ?? 75);
     setEditStam(p.attributes?.Stamina ?? 75);
@@ -153,7 +162,11 @@ export function LiveEditorModal({
               position: editPos,
               overall: Number(editOvr),
               age: Number(editAge),
-              nationality: editNat.trim() || 'ENG',
+              nationality: editNat.trim() || 'England',
+              internationalRetired: editIntlRetired,
+              internationalRetiredYear: editIntlRetired
+                ? c.players[idx].internationalRetiredYear || state.meta.year
+                : undefined,
               market_value: Number(editVal),
               attributes: buildAttributes(editPace, editAcc, editStam, editDrib, editPass, editFin, editTack, editGk),
             };
@@ -231,9 +244,9 @@ export function LiveEditorModal({
     const newPlayer: Player = {
       id: `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newName.trim(),
-      nationality: newNat.trim() || 'ENG',
+      nationality: newNat.trim() || 'England',
       position: newPos,
-      squad_role: 'Rotation',
+      squad_role: 'Squad',
       overall: Number(newOvr),
       potential: Math.min(99, Number(newOvr) + 4),
       age: Number(newAge),
@@ -245,6 +258,9 @@ export function LiveEditorModal({
       traits: [],
       career_stats: blankCareerStats(),
       season_stats: blankSeasonStats(),
+      internationalRetired: false,
+      seasonInternationalStats: blankSeasonInternationalStats(),
+      internationalStats: blankCareerInternationalStats(),
     };
 
     const newState: StateFile = JSON.parse(JSON.stringify(state));
@@ -385,14 +401,14 @@ export function LiveEditorModal({
                   );
                 })
               ) : (
-                filteredPlayers.map(({ clubName, player }) => {
+                filteredPlayers.map(({ leagueCode, clubName, player }) => {
                   const key = `${clubName}::${player.name}`;
                   const isSelected = selectedPlayerKey === key;
                   return (
                     <button
                       key={key}
                       type="button"
-                      onClick={() => handleSelectPlayerForEdit(clubName, player)}
+                      onClick={() => handleSelectPlayerForEdit(clubName, player, leagueCode)}
                       className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
                         isSelected
                           ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 font-semibold'
@@ -482,12 +498,17 @@ export function LiveEditorModal({
                     </div>
                     <div>
                       <label className="block text-slate-400 mb-1">Nationality</label>
-                      <input
-                        type="text"
+                      <select
                         value={editNat}
                         onChange={(e) => setEditNat(e.target.value)}
-                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100 uppercase"
-                      />
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      >
+                        {ALL_32_NATION_NAMES.map((nat) => (
+                          <option key={nat} value={nat}>
+                            {getNationFlag(nat)} {nat}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="block text-slate-400 mb-1">Market Value ($)</label>
@@ -500,6 +521,16 @@ export function LiveEditorModal({
                       />
                     </div>
                   </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={editIntlRetired}
+                      onChange={(e) => setEditIntlRetired(e.target.checked)}
+                      className="rounded accent-amber-400 cursor-pointer"
+                    />
+                    <span>Retired from International Duty (remains active for club)</span>
+                  </label>
 
                   <div className="pt-2 border-t border-white/10">
                     <span className="text-xs font-semibold text-slate-300 block mb-2.5">
@@ -657,12 +688,17 @@ export function LiveEditorModal({
                   </div>
                   <div>
                     <label className="block text-slate-400 mb-1">Nationality</label>
-                    <input
-                      type="text"
+                    <select
                       value={newNat}
                       onChange={(e) => setNewNat(e.target.value)}
-                      className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100 uppercase"
-                    />
+                      className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                    >
+                      {ALL_32_NATION_NAMES.map((nat) => (
+                        <option key={nat} value={nat}>
+                          {getNationFlag(nat)} {nat}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -744,7 +780,7 @@ export function LiveEditorModal({
                         onChange={(e) => setEditStyle(e.target.value)}
                         className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                       >
-                        {['Balanced', 'Tiki-Taka', 'Counter-Attack', 'Gegenpress', 'Park the Bus', 'Direct Long Ball'].map((st) => (
+                        {Object.keys(STYLE_FORMS).map((st) => (
                           <option key={st} value={st}>{st}</option>
                         ))}
                       </select>

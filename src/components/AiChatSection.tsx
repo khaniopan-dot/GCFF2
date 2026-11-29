@@ -18,12 +18,14 @@ interface AiChatSectionProps {
 }
 
 const PRESET_PROMPTS = [
+  'Who won the last World Cup and holds the Golden Ball?',
+  'Show the FIFA World Rankings top 10 and confederation leaders.',
+  'Who holds the all-time international caps and goals records?',
   'Who was the oldest ever player in universe history?',
   'Who has won the most Ballon d\'Or awards?',
   'Who is the all-time top goalscorer across all seasons?',
   'Which club has won the most Champions Cups and league titles?',
   'Who are the highest rated active wonderkids right now?',
-  'What are the wildest records currently held in our universe?',
 ];
 
 export function AiChatSection({
@@ -156,7 +158,7 @@ export function AiChatSection({
               type="button"
               disabled={loading}
               onClick={() => handleSend(prompt)}
-              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#121824] px-3 py-1 text-[11px] text-slate-300 hover:border-amber-400 hover:text-amber-300 transition-colors shrink-0 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#121824] px-3 py-1 text-[11px] text-slate-300 hover:border-amber-400 hover:text-amber-300 transition-colors shrink-0 disabled:opacity-50"
             >
               <span>{prompt}</span>
               <ArrowRight className="h-3 w-3 opacity-60" />

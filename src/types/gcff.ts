@@ -163,6 +163,79 @@ export interface CareerStats {
   season_history?: PlayerSeasonSnapshot[];
 }
 
+export type Confederation =
+  | 'Europe'
+  | 'South America'
+  | 'Africa'
+  | 'Asia'
+  | 'North/Central America';
+
+export type InternationalTournamentKind =
+  | 'WORLD_CUP'
+  | 'EUROPEAN_NATIONS_LEAGUE'
+  | 'ALLOVER_WORLD_LEAGUE';
+
+export interface InternationalCallUpEntry {
+  year: number;
+  nation: string;
+  tournament: string;
+  apps: number;
+  goals: number;
+  assists: number;
+  avg_rating: number;
+}
+
+export interface SeasonInternationalStats {
+  apps: number;
+  starts: number;
+  sub_apps: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  key_passes: number;
+  yellow_cards: number;
+  red_cards: number;
+  saves: number;
+  clean_sheets: number;
+  goals_conceded: number;
+  motm: number;
+  rating_sum: number;
+  rating_count: number;
+  xg: number;
+  trophies_won?: string[];
+  world_cup: CompetitionStats;
+  nations_league: CompetitionStats;
+  allover_league: CompetitionStats;
+}
+
+export interface CareerInternationalStats {
+  caps: number;
+  starts: number;
+  sub_apps: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  key_passes: number;
+  yellow_cards: number;
+  red_cards: number;
+  saves: number;
+  clean_sheets: number;
+  goals_conceded: number;
+  motm: number;
+  rating_sum: number;
+  rating_count: number;
+  xg: number;
+  world_cup_apps: number;
+  world_cup_goals: number;
+  world_cup_wins: number;
+  nations_league_wins: number;
+  allover_league_wins: number;
+  tournament_trophies: number;
+  call_up_history: InternationalCallUpEntry[];
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -183,6 +256,12 @@ export interface Player {
   market_value: number;
   career_stats: CareerStats;
   season_stats: SeasonStats;
+  internationalRetired?: boolean;
+  internationalRetiredYear?: number;
+  seasonInternationalStats?: SeasonInternationalStats;
+  internationalStats?: CareerInternationalStats;
+  is_national_reserve?: boolean;
+  domestic_club_label?: string;
   _milestones_seen?: Record<string, boolean>;
 }
 
@@ -200,6 +279,9 @@ export interface RetiredPlayer {
   nationality: string;
   career_stats: CareerStats;
   retired_year: number;
+  internationalRetired?: boolean;
+  internationalRetiredYear?: number;
+  internationalStats?: CareerInternationalStats;
 }
 
 export interface ClubTrophies {
@@ -208,6 +290,16 @@ export interface ClubTrophies {
   champions_cup_finals: number;
   cwc_titles: number;
   custom_cups_titles?: Record<string, number>;
+}
+
+export interface NationTrophies {
+  world_cup_titles: number;
+  world_cup_finals: number;
+  world_cup_third_place: number;
+  nations_league_titles: number;
+  nations_league_finals: number;
+  allover_league_titles: number;
+  allover_league_finals: number;
 }
 
 export interface ClubManager {
@@ -231,6 +323,40 @@ export interface Club {
   squad_size?: number;
   morale?: number;
   players: Player[];
+}
+
+export interface NationalTeamState {
+  id: string;
+  name: string;
+  code: string;
+  confederation: Confederation;
+  domesticLeague?: string;
+  colors: { primary: string; secondary: string };
+  playing_style: string;
+  in_possession_formation: string;
+  out_of_possession_formation: string;
+  manager: ClubManager;
+  morale: number;
+  ranking_points: number;
+  world_rank: number;
+  rank_history?: Record<string, number>;
+  nations_league_division?: 'A' | 'B';
+  trophies: NationTrophies;
+  current_squad_ids?: string[];
+  reserve_players?: Player[];
+}
+
+export interface WorldCupAwards {
+  golden_ball: { name: string; nation: string; r: number; g: number; a: number } | null;
+  golden_boot: { name: string; nation: string; g: number; a: number } | null;
+  golden_glove: { name: string; nation: string; cs: number; saves: number } | null;
+  best_young_player: { name: string; nation: string; age: number; r: number; g: number } | null;
+}
+
+export interface RegionalTournamentAwards {
+  mvp: { name: string; nation: string; r: number; g: number; a: number } | null;
+  top_scorer: { name: string; nation: string; g: number; a: number } | null;
+  golden_glove?: { name: string; nation: string; cs: number } | null;
 }
 
 export interface LeagueEntry {
@@ -282,6 +408,9 @@ export interface SeasonAwardWinnersSummary {
   champions_mvp?: { name: string; club: string; r: number } | null;
   champions_golden_glove?: { name: string; club: string; cs: number } | null;
   cwc_golden_boot?: { name: string; club: string; g: number } | null;
+  world_cup_awards?: WorldCupAwards | null;
+  nations_league_awards?: RegionalTournamentAwards | null;
+  allover_league_awards?: RegionalTournamentAwards | null;
   ballon_dor_podium?: Array<{
     rank: number;
     name: string;
@@ -309,6 +438,10 @@ export interface SeasonHistoryEntry {
   champions_cup_runner_up?: string | null;
   cup_champion?: string | null;
   cup_runner_up?: string | null;
+  world_cup_champion?: string | null;
+  world_cup_runner_up?: string | null;
+  nations_league_champion?: string | null;
+  allover_league_champion?: string | null;
   custom_cup_champions?: Record<string, string>;
   custom_cup_runners_up?: Record<string, string>;
   ballon_dor?: string | null;
@@ -317,6 +450,46 @@ export interface SeasonHistoryEntry {
 }
 
 export type ClubHistories = Record<string, Record<string, Record<string, number>>>;
+
+export interface CyclePlayerAccum {
+  id: string;
+  name: string;
+  nation: string;
+  pos: string;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  clean_sheets: number;
+  saves: number;
+  rating_sum: number;
+  rating_count: number;
+}
+
+export interface CycleGroupBucket {
+  division?: 'A' | 'B';
+  teams: string[];
+  standings: StandingRow[];
+  matches: MatchResult[];
+  fixtures: Array<[string, string]>;
+  playedCount: number;
+}
+
+export interface InternationalCycleState {
+  cycleId: string;
+  startYear: number;
+  endYear: number;
+  active: boolean;
+  nationsLeague: {
+    leagueA: Record<string, CycleGroupBucket>;
+    leagueB: Record<string, CycleGroupBucket>;
+    playerStats: Record<string, CyclePlayerAccum>;
+  };
+  alloverLeague: {
+    groups: Record<string, CycleGroupBucket>;
+    playerStats: Record<string, CyclePlayerAccum>;
+  };
+}
 
 export interface StateFile {
   meta: {
@@ -336,6 +509,8 @@ export interface StateFile {
     string,
     { att?: number; mid?: number; def?: number; in?: string; out?: string }
   >;
+  nations?: Record<string, NationalTeamState>;
+  international_cycle?: InternationalCycleState | null;
 }
 
 export type MatchEventTuple =
@@ -420,6 +595,56 @@ export interface CupData {
   champion: string;
 }
 
+export interface WorldCupData {
+  year: number;
+  groups: Record<string, StandingRow[]>;
+  group_results: Record<string, MatchResult[][]>;
+  knockout: {
+    R16: ChampionsKnockoutMatch[];
+    QF: ChampionsKnockoutMatch[];
+    SF: ChampionsKnockoutMatch[];
+    THIRD_PLACE: ChampionsKnockoutMatch[];
+    FINAL: ChampionsKnockoutMatch[];
+  };
+  champion: string;
+  runner_up: string;
+  third_place: string;
+  fourth_place: string;
+  awards: WorldCupAwards;
+  squads?: Record<string, string[]>;
+}
+
+export interface NationsLeagueSeasonData {
+  cycleId: string;
+  phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
+  leagueA: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
+  leagueB: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
+  finalFour?: {
+    semis: ChampionsKnockoutMatch[];
+    third_place?: ChampionsKnockoutMatch;
+    final: ChampionsKnockoutMatch;
+  };
+  champion?: string | null;
+  runner_up?: string | null;
+  promoted?: string[];
+  relegated?: string[];
+  awards?: RegionalTournamentAwards | null;
+}
+
+export interface AlloverLeagueSeasonData {
+  cycleId: string;
+  phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
+  groups: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
+  knockout?: {
+    QF: ChampionsKnockoutMatch[];
+    SF: ChampionsKnockoutMatch[];
+    FINAL: ChampionsKnockoutMatch[];
+  };
+  champion?: string | null;
+  runner_up?: string | null;
+  awards?: RegionalTournamentAwards | null;
+}
+
 export interface MatchesDatabase {
   year: number;
   leagues: Record<
@@ -433,6 +658,9 @@ export interface MatchesDatabase {
   champions_cup: ChampionsData | null;
   cup: CupData | null;
   custom_cups?: Record<string, DynamicCupData>;
+  world_cup?: WorldCupData | null;
+  nations_league?: NationsLeagueSeasonData | null;
+  allover_league?: AlloverLeagueSeasonData | null;
 }
 
 export interface BallonDorCandidate {
@@ -455,6 +683,10 @@ export interface BallonDorCandidate {
   cup_run: string | null;
   champions_run: string | null;
   league_pos: number | undefined;
+  intl_run?: string | null;
+  intl_caps?: number;
+  intl_goals?: number;
+  intl_assists?: number;
 }
 
 export interface BallonDorResult {
@@ -531,6 +763,7 @@ export interface TrajectoryEntry {
 export interface YearbookDigest {
   year: number;
   isCupYear: boolean;
+  isWorldCupYear?: boolean;
   hasMatchesDb: boolean;
   activeCount: number;
   retiredTotalCount: number;
@@ -556,6 +789,47 @@ export interface YearbookDigest {
   preSeasonPredictions: Record<string, Record<string, number>>;
   championsAwards: ChampionsAwards | null;
   cupAwards: { golden_boot: { name: string; club: string; g: number }; champion: string } | null;
+  worldCupSummary?: {
+    champion: string;
+    runner_up: string;
+    third_place: string;
+    fourth_place: string;
+    awards: WorldCupAwards;
+  } | null;
+  nationsLeagueSummary?: {
+    cycleId: string;
+    phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
+    champion?: string | null;
+    runner_up?: string | null;
+    promoted?: string[];
+    relegated?: string[];
+    awards?: RegionalTournamentAwards | null;
+  } | null;
+  alloverLeagueSummary?: {
+    cycleId: string;
+    phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
+    champion?: string | null;
+    runner_up?: string | null;
+    awards?: RegionalTournamentAwards | null;
+  } | null;
+  fifaRankings?: Array<{
+    rank: number;
+    nation: string;
+    code: string;
+    confederation: Confederation;
+    points: number;
+    division?: 'A' | 'B';
+    worldCupTitles: number;
+  }>;
+  internationalRetirements?: Array<{
+    name: string;
+    nation: string;
+    age: number;
+    overall: number;
+    caps: number;
+    goals: number;
+    club: string;
+  }>;
   customCupAwards?: Record<
     string,
     {
@@ -691,6 +965,8 @@ export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | '
 export type InspectorTarget =
   | { kind: 'player'; name: string; club?: string; league?: string; retired?: boolean; id?: string }
   | { kind: 'club'; name: string; league?: string }
+  | { kind: 'nation'; name: string }
+  | { kind: 'league'; code: string }
   | { kind: 'match'; match: MatchResult; title: string; subtitle?: string };
 
 export interface AiChatMessage {

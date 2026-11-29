@@ -32,6 +32,9 @@ export interface PlayerOvrForecast {
   peakExpectedOvr: number;
   peakExpectedAge: number;
   retirementRiskNextPct: number;
+  intlRetireChanceNextPct?: number;
+  projectedIntlRetirementAge?: number | null;
+  internationalStatusSummary?: string;
   points: OvrForecastPoint[];
 }
 
@@ -55,6 +58,17 @@ export function retireChanceForAge(age: number): number {
   if (age >= 38) return 100;
   const probs: Record<number, number> = { 33: 5, 34: 15, 35: 30, 36: 55, 37: 75 };
   return probs[age] ?? 0;
+}
+
+export function intlRetireChanceForAge(age: number, overall: number, position?: string): number {
+  if (age < 30) return 0;
+  const isGk = position === 'GK';
+  if (age >= 35) return isGk && overall >= 85 ? 65 : 100;
+  if (age === 34) return isGk && overall >= 85 ? 45 : 78;
+  if (age === 33) return 52;
+  if (age === 32) return 28;
+  if (age === 31) return 14;
+  return 4;
 }
 
 function stepProjection(
@@ -99,7 +113,8 @@ function stepProjection(
  * potential ceiling damping, and retirement odds of the match simulator.
  */
 export function computePlayerOvrForecast(
-  player: Pick<Player, 'overall' | 'potential' | 'age'>,
+  player: Pick<Player, 'overall' | 'potential' | 'age'> &
+    Partial<Pick<Player, 'position' | 'nationality' | 'internationalRetired' | 'internationalRetiredYear' | 'internationalStats'>>,
   currentYear: number
 ): PlayerOvrForecast {
   const curOvr = player.overall;
@@ -191,6 +206,32 @@ export function computePlayerOvrForecast(
         : `Entering steep physical decline (${nextDelta} OVR/yr expected); likely to shed ~${Math.max(1, curOvr - threeYearExpected)} OVR within 3 years.`;
   }
 
+  const nextAge = curAge + 1;
+  const intlRetireNextPct = player.internationalRetired
+    ? 100
+    : intlRetireChanceForAge(nextAge, points[0].expected, player.position);
+  let projectedIntlRetirementAge: number | null = player.internationalRetired ? curAge : null;
+  if (!player.internationalRetired) {
+    if (curAge >= 35) projectedIntlRetirementAge = curAge;
+    else {
+      for (const pt of points) {
+        if (intlRetireChanceForAge(pt.age, pt.expected, player.position) >= 50) {
+          projectedIntlRetirementAge = pt.age;
+          break;
+        }
+      }
+      if (projectedIntlRetirementAge === null) {
+        projectedIntlRetirementAge = player.position === 'GK' ? 34 : 33;
+      }
+    }
+  }
+  const caps = player.internationalStats?.caps || 0;
+  const internationalStatusSummary = player.internationalRetired
+    ? `Retired from ${player.nationality || 'international'} duty${player.internationalRetiredYear ? ` in ${player.internationalRetiredYear}` : ''} (${caps} caps) while remaining active at club level.`
+    : curAge >= 31
+    ? `Active international (${caps} caps) — ${intlRetireNextPct}% chance of stepping away from national duty next year to focus on club football.`
+    : `Eligible for ${player.nationality || 'national team'} selection (${caps} caps); typically retires internationally around age ${projectedIntlRetirementAge}.`;
+
   return {
     status,
     shortLabel,
@@ -204,6 +245,9 @@ export function computePlayerOvrForecast(
     peakExpectedOvr,
     peakExpectedAge,
     retirementRiskNextPct: retireChanceForAge(curAge + 1),
+    intlRetireChanceNextPct: intlRetireNextPct,
+    projectedIntlRetirementAge,
+    internationalStatusSummary,
     points,
   };
 }

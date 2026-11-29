@@ -1,3 +1,5 @@
+import type { Confederation } from '../types/gcff';
+
 export const SIM_VERSION = '2.0';
 export const MATCH_MINUTES = 90;
 export const EXTRA_TIME_MINUTES = 120;
@@ -26,13 +28,498 @@ export const NEWGEN_POT_SIGMA = 4.5;
 export const NEWGEN_WONDERKID_CHANCE = 0.012;
 export const MAX_GENERATIONAL_PLAYERS = 4;
 
-export const LEAGUE_HOME_NAT: Record<string, string> = {
-  RPL: 'ENG',
-  EPL: 'ENG',
-  GNL: 'GER',
-  FNL: 'FRA',
-  SFD: 'ESP',
+export const LEAGUE_NATION_MAP: Record<string, string> = {
+  RPL: 'Italy',
+  EPL: 'England',
+  EFL: 'Saudi Arabia',
+  GNL: 'Germany',
+  FNL: 'France',
+  SFD: 'Spain',
 };
+
+export const NATION_LEAGUE_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(LEAGUE_NATION_MAP).map(([lg, nation]) => [nation, lg])
+);
+
+export const LEAGUE_HOME_NAT: Record<string, string> = { ...LEAGUE_NATION_MAP };
+
+export interface NationSpec {
+  name: string;
+  code: string;
+  confederation: Confederation;
+  domesticLeague?: string;
+  colors: { primary: string; secondary: string };
+  initialPoints: number;
+  defaultStyle: string;
+  genWeight: number;
+  firstNames: string[];
+  lastNames: string[];
+}
+
+export const NATIONAL_TEAMS_32: NationSpec[] = [
+  // ================= EUROPE (14) =================
+  {
+    name: 'France',
+    code: 'FRA',
+    confederation: 'Europe',
+    domesticLeague: 'FNL',
+    colors: { primary: '#002395', secondary: '#ED2939' },
+    initialPoints: 1845,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 10,
+    firstNames: ['Kylian', 'Antoine', 'Ousmane', 'Aurélien', 'Eduardo', 'Théo', 'Jules', 'Ibrahima', 'Lucas', 'Bastien', 'Clément', 'Rémy', 'Mathis', 'Damien', 'Randal', 'Adrien', 'Olivier', 'Marcus'],
+    lastNames: ['Mbappé', 'Griezmann', 'Dembélé', 'Tchouaméni', 'Camavinga', 'Hernández', 'Koundé', 'Konaté', 'Fontaine', 'Bouchard', 'Moreau', 'Delacroix', 'Beaumont', 'Laurent', 'Garnier', 'Bernard', 'Valmont', 'Rabiot'],
+  },
+  {
+    name: 'Spain',
+    code: 'ESP',
+    confederation: 'Europe',
+    domesticLeague: 'SFD',
+    colors: { primary: '#AA151B', secondary: '#F1BF00' },
+    initialPoints: 1835,
+    defaultStyle: 'Tiki-Taka',
+    genWeight: 10,
+    firstNames: ['Lamine', 'Pedri', 'Gavi', 'Rodri', 'Dani', 'Álvaro', 'Ferran', 'Nico', 'Mikel', 'Unai', 'Pablo', 'Carlos', 'Javier', 'Andrés', 'Alejandro', 'Sergio', 'Marc', 'Iñaki'],
+    lastNames: ['Yamal', 'González', 'Hernández', 'Olmo', 'Morata', 'Torres', 'Williams', 'Merino', 'Navarro', 'Ruiz', 'Sánchez', 'Gómez', 'Castro', 'Vega', 'Fuentes', 'Reyes', 'Carvajal', 'Cucurella'],
+  },
+  {
+    name: 'England',
+    code: 'ENG',
+    confederation: 'Europe',
+    domesticLeague: 'EPL',
+    colors: { primary: '#F8FAFC', secondary: '#002366' },
+    initialPoints: 1820,
+    defaultStyle: 'High Press',
+    genWeight: 10,
+    firstNames: ['Jude', 'Harry', 'Bukayo', 'Phil', 'Declan', 'Cole', 'Trent', 'John', 'Jordan', 'Kyle', 'Liam', 'Noah', 'Callum', 'Kieran', 'Ethan', 'Marcus', 'Mason', 'Oliver'],
+    lastNames: ['Bellingham', 'Kane', 'Saka', 'Foden', 'Rice', 'Palmer', 'Alexander', 'Stones', 'Pickford', 'Walker', 'Hayes', 'Brooks', 'Reid', 'Mercer', 'Thorne', 'Blackwell', 'Sterling', 'Gallagher'],
+  },
+  {
+    name: 'Germany',
+    code: 'GER',
+    confederation: 'Europe',
+    domesticLeague: 'GNL',
+    colors: { primary: '#F8FAFC', secondary: '#111827' },
+    initialPoints: 1805,
+    defaultStyle: 'Gegenpress',
+    genWeight: 10,
+    firstNames: ['Jamal', 'Florian', 'Kai', 'Joshua', 'Toni', 'Antonio', 'Ilkay', 'Leon', 'Nico', 'Jonas', 'Lukas', 'Timo', 'Felix', 'Maximilian', 'Bastian', 'Emil', 'Benedikt', 'Lorenz'],
+    lastNames: ['Musiala', 'Wirtz', 'Havertz', 'Kimmich', 'Kroos', 'Rüdiger', 'Gündoğan', 'Goretzka', 'Schlotterbeck', 'Lindemann', 'Becker', 'Weber', 'Richter', 'Sommer', 'Wagner', 'Werner', 'Brandt', 'Hoffmann'],
+  },
+  {
+    name: 'Italy',
+    code: 'ITA',
+    confederation: 'Europe',
+    domesticLeague: 'RPL',
+    colors: { primary: '#0066CC', secondary: '#FFFFFF' },
+    initialPoints: 1795,
+    defaultStyle: 'Catenaccio',
+    genWeight: 10,
+    firstNames: ['Nicolò', 'Federico', 'Alessandro', 'Gianluigi', 'Lorenzo', 'Matteo', 'Marco', 'Riccardo', 'Davide', 'Sandro', 'Andrea', 'Francesco', 'Giacomo', 'Enzo', 'Filippo', 'Leonardo', 'Stefano', 'Simone'],
+    lastNames: ['Barella', 'Chiesa', 'Bastoni', 'Donnarumma', 'Pellegrini', 'Retegui', 'Verratti', 'Calafiori', 'Frattesi', 'Tonali', 'Rossi', 'Moretti', 'Marchetti', 'Bianchi', 'Romano', 'Ferraro', 'Di Lorenzo', 'Dimarco'],
+  },
+  {
+    name: 'Portugal',
+    code: 'POR',
+    confederation: 'Europe',
+    colors: { primary: '#C8102E', secondary: '#006600' },
+    initialPoints: 1775,
+    defaultStyle: 'Vertical Tiki-Taka',
+    genWeight: 5,
+    firstNames: ['Rafael', 'Bruno', 'Bernardo', 'Rúben', 'Vitinha', 'João', 'Diogo', 'Pedro', 'Gonçalo', 'Nuno', 'Tiago', 'André', 'Francisco', 'Matheus', 'Miguel', 'Renato'],
+    lastNames: ['Leão', 'Fernandes', 'Silva', 'Dias', 'Félix', 'Cancelo', 'Jota', 'Neto', 'Ramos', 'Mendes', 'Costa', 'Neves', 'Almeida', 'Carvalho', 'Ferreira', 'Pereira'],
+  },
+  {
+    name: 'Netherlands',
+    code: 'NED',
+    confederation: 'Europe',
+    colors: { primary: '#FF6B00', secondary: '#111827' },
+    initialPoints: 1765,
+    defaultStyle: 'Total Football',
+    genWeight: 5,
+    firstNames: ['Virgil', 'Frenkie', 'Cody', 'Xavi', 'Memphis', 'Tijjani', 'Matthijs', 'Denzel', 'Jeremie', 'Jurriën', 'Micky', 'Nathan', 'Teun', 'Donyell', 'Bart', 'Quinten'],
+    lastNames: ['van Dijk', 'de Jong', 'Gakpo', 'Simons', 'Depay', 'Reijnders', 'de Ligt', 'Dumfries', 'Frimpong', 'Timber', 'van de Ven', 'Aké', 'Jansen', 'Visser', 'Bakker', 'Koster'],
+  },
+  {
+    name: 'Belgium',
+    code: 'BEL',
+    confederation: 'Europe',
+    colors: { primary: '#C8102E', secondary: '#FACC15' },
+    initialPoints: 1745,
+    defaultStyle: 'Possession',
+    genWeight: 4,
+    firstNames: ['Kevin', 'Romelu', 'Jérémy', 'Amadou', 'Youri', 'Leandro', 'Thibaut', 'Loïs', 'Arthur', 'Charles', 'Wout', 'Timothy', 'Zeno', 'Johan', 'Maxim', 'Dodi'],
+    lastNames: ['De Bruyne', 'Lukaku', 'Doku', 'Onana', 'Tielemans', 'Trossard', 'Courtois', 'Openda', 'Theate', 'De Ketelaere', 'Faes', 'Castagne', 'Debast', 'Bakayoko', 'De Cuyper', 'Vermeeren'],
+  },
+  {
+    name: 'Croatia',
+    code: 'CRO',
+    confederation: 'Europe',
+    colors: { primary: '#E11D48', secondary: '#FFFFFF' },
+    initialPoints: 1715,
+    defaultStyle: 'Possession',
+    genWeight: 3.5,
+    firstNames: ['Luka', 'Mateo', 'Joško', 'Marcelo', 'Ivan', 'Andrej', 'Dominik', 'Lovro', 'Mario', 'Martin', 'Petar', 'Bruno', 'Borna', 'Ante', 'Marko', 'Zlatko'],
+    lastNames: ['Modrić', 'Kovačić', 'Gvardiol', 'Brozović', 'Perišić', 'Kramarić', 'Livaković', 'Majer', 'Pašalić', 'Baturina', 'Sučić', 'Petković', 'Sosa', 'Horvat', 'Kovačević', 'Babić'],
+  },
+  {
+    name: 'Denmark',
+    code: 'DEN',
+    confederation: 'Europe',
+    colors: { primary: '#C8102E', secondary: '#FFFFFF' },
+    initialPoints: 1685,
+    defaultStyle: 'High Press',
+    genWeight: 3,
+    firstNames: ['Christian', 'Rasmus', 'Pierre-Emile', 'Morten', 'Joachim', 'Andreas', 'Kasper', 'Mikkel', 'Jonas', 'Jesper', 'Yussuf', 'Victor', 'Patrick', 'Alexander', 'Henrik', 'Soren'],
+    lastNames: ['Eriksen', 'Højlund', 'Højbjerg', 'Hjulmand', 'Andersen', 'Christensen', 'Schmeichel', 'Damsgaard', 'Wind', 'Lindstrøm', 'Poulsen', 'Kristiansen', 'Dorgu', 'Bah', 'Larsen', 'Lindholm'],
+  },
+  {
+    name: 'Switzerland',
+    code: 'SUI',
+    confederation: 'Europe',
+    colors: { primary: '#DC2626', secondary: '#FFFFFF' },
+    initialPoints: 1675,
+    defaultStyle: 'Balanced',
+    genWeight: 3,
+    firstNames: ['Granit', 'Manuel', 'Yann', 'Breel', 'Dan', 'Denis', 'Remo', 'Fabian', 'Ruben', 'Michel', 'Zeki', 'Gregor', 'Silvan', 'Nico', 'Noah', 'Ardon'],
+    lastNames: ['Xhaka', 'Akanji', 'Sommer', 'Embolo', 'Ndoye', 'Zakaria', 'Freuler', 'Schär', 'Vargas', 'Aebischer', 'Amdouni', 'Kobel', 'Widmer', 'Elvedi', 'Okafor', 'Jashari'],
+  },
+  {
+    name: 'Poland',
+    code: 'POL',
+    confederation: 'Europe',
+    colors: { primary: '#F8FAFC', secondary: '#DC2626' },
+    initialPoints: 1630,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3,
+    firstNames: ['Robert', 'Piotr', 'Wojciech', 'Nicola', 'Sebastian', 'Jakub', 'Jan', 'Karol', 'Kacper', 'Przemysław', 'Paweł', 'Matty', 'Łukasz', 'Bartosz', 'Marek', 'Tomasz'],
+    lastNames: ['Lewandowski', 'Zieliński', 'Szczęsny', 'Zalewski', 'Szymański', 'Kiwior', 'Bednarek', 'Świderski', 'Urbański', 'Frankowski', 'Dawidowicz', 'Moder', 'Skorupski', 'Bereszyński', 'Nowak', 'Kowalczyk'],
+  },
+  {
+    name: 'Serbia',
+    code: 'SRB',
+    confederation: 'Europe',
+    colors: { primary: '#B91C1C', secondary: '#1E3A8A' },
+    initialPoints: 1615,
+    defaultStyle: 'Direct Football',
+    genWeight: 3,
+    firstNames: ['Dušan', 'Aleksandar', 'Sergej', 'Nikola', 'Strahinja', 'Lazar', 'Predrag', 'Filip', 'Saša', 'Andrija', 'Nemanja', 'Ivan', 'Miloš', 'Stefan', 'Marko', 'Vuk'],
+    lastNames: ['Vlahović', 'Mitrović', 'Milinković', 'Milenković', 'Pavlović', 'Samardžić', 'Rajković', 'Kostić', 'Lukić', 'Živković', 'Gudelj', 'Ilić', 'Veljković', 'Petrović', 'Todorović', 'Jović'],
+  },
+  {
+    name: 'Scotland',
+    code: 'SCO',
+    confederation: 'Europe',
+    colors: { primary: '#00247D', secondary: '#FFFFFF' },
+    initialPoints: 1595,
+    defaultStyle: 'Wing Play',
+    genWeight: 2.8,
+    firstNames: ['Andrew', 'Scott', 'John', 'Billy', 'Kieran', 'Aaron', 'Ryan', 'Lewis', 'Callum', 'Che', 'Lyndon', 'Ben', 'Grant', 'Angus', 'Craig', 'Alistair'],
+    lastNames: ['Robertson', 'McTominay', 'McGinn', 'Gilmour', 'Tierney', 'Hickey', 'Christie', 'Ferguson', 'McGregor', 'Adams', 'Dykes', 'Doak', 'Hanley', 'Gunn', 'Hendry', 'MacLeod'],
+  },
+
+  // ================= SOUTH AMERICA (6) =================
+  {
+    name: 'Argentina',
+    code: 'ARG',
+    confederation: 'South America',
+    colors: { primary: '#38BDF8', secondary: '#FFFFFF' },
+    initialPoints: 1860,
+    defaultStyle: 'Vertical Tiki-Taka',
+    genWeight: 7.5,
+    firstNames: ['Julián', 'Lautaro', 'Alexis', 'Enzo', 'Rodrigo', 'Cristian', 'Lisandro', 'Emiliano', 'Nahuel', 'Nicolás', 'Alejandro', 'Thiago', 'Franco', 'Valentín', 'Santiago', 'Mateo'],
+    lastNames: ['Álvarez', 'Martínez', 'Mac Allister', 'Fernández', 'De Paul', 'Romero', 'Tagliafico', 'Molina', 'González', 'Garnacho', 'Almada', 'Mastantuono', 'Barco', 'Paz', 'Dybala', 'Lo Celso'],
+  },
+  {
+    name: 'Brazil',
+    code: 'BRA',
+    confederation: 'South America',
+    colors: { primary: '#FACC15', secondary: '#15803D' },
+    initialPoints: 1830,
+    defaultStyle: 'Samba Football',
+    genWeight: 8,
+    firstNames: ['Vinícius', 'Rodrygo', 'Raphinha', 'Bruno', 'Lucas', 'Gabriel', 'Marquinhos', 'Alisson', 'Ederson', 'Endrick', 'Estêvão', 'Savinho', 'Danilo', 'Éder', 'Matheus', 'João'],
+    lastNames: ['Júnior', 'Goes', 'Guimarães', 'Paquetá', 'Magalhães', 'Martinelli', 'Becker', 'Militão', 'Cunha', 'Gomes', 'Santos', 'Oliveira', 'Silva', 'Costa', 'Barbosa', 'Ribeiro'],
+  },
+  {
+    name: 'Uruguay',
+    code: 'URU',
+    confederation: 'South America',
+    colors: { primary: '#60A5FA', secondary: '#1E293B' },
+    initialPoints: 1755,
+    defaultStyle: 'High Press',
+    genWeight: 4,
+    firstNames: ['Federico', 'Darwin', 'Ronald', 'Manuel', 'Rodrigo', 'José', 'Maximiliano', 'Facundo', 'Sergio', 'Nicolás', 'Mathías', 'Nahitan', 'Giorgian', 'Matías', 'Sebastián', 'Lucas'],
+    lastNames: ['Valverde', 'Núñez', 'Araújo', 'Ugarte', 'Bentancur', 'Giménez', 'Pellistri', 'Rochet', 'De la Cruz', 'Olivera', 'Nández', 'De Arrascaeta', 'Viña', 'Cáceres', 'Rodríguez', 'Suárez'],
+  },
+  {
+    name: 'Colombia',
+    code: 'COL',
+    confederation: 'South America',
+    colors: { primary: '#FACC15', secondary: '#1D4ED8' },
+    initialPoints: 1720,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3.5,
+    firstNames: ['Luis', 'James', 'Jhon', 'Richard', 'Daniel', 'Jefferson', 'Davinson', 'Camilo', 'Yáser', 'Jhon', 'Mateus', 'Rafael', 'Carlos', 'Kevin', 'Santiago', 'Juan'],
+    lastNames: ['Díaz', 'Rodríguez', 'Durán', 'Ríos', 'Muñoz', 'Lerma', 'Sánchez', 'Vargas', 'Asprilla', 'Arias', 'Uribe', 'Borré', 'Cuesta', 'Castaño', 'Lucumí', 'Quintero'],
+  },
+  {
+    name: 'Ecuador',
+    code: 'ECU',
+    confederation: 'South America',
+    colors: { primary: '#EAB308', secondary: '#1E3A8A' },
+    initialPoints: 1640,
+    defaultStyle: 'High Press',
+    genWeight: 2.5,
+    firstNames: ['Moisés', 'Piero', 'Pervis', 'Willian', 'Kendry', 'Gonzalo', 'Enner', 'Jeremy', 'Ángelo', 'Félix', 'Alan', 'Carlos', 'Hernán', 'Kevin', 'Pedro', 'Joao'],
+    lastNames: ['Caicedo', 'Hincapié', 'Estupiñán', 'Pacho', 'Páez', 'Plata', 'Valencia', 'Sarmiento', 'Preciado', 'Torres', 'Franco', 'Gruezo', 'Galíndez', 'Rodríguez', 'Vite', 'Méndez'],
+  },
+  {
+    name: 'Chile',
+    code: 'CHI',
+    confederation: 'South America',
+    colors: { primary: '#DC2626', secondary: '#1D4ED8' },
+    initialPoints: 1580,
+    defaultStyle: 'Wing Play',
+    genWeight: 2.5,
+    firstNames: ['Alexis', 'Eduardo', 'Ben', 'Darío', 'Marcelino', 'Erick', 'Paulo', 'Guillermo', 'Gabriel', 'Mauricio', 'Brayan', 'Rodrigo', 'Vicente', 'Felipe', 'Lucas', 'Diego'],
+    lastNames: ['Sánchez', 'Vargas', 'Brereton', 'Osorio', 'Núñez', 'Pulgar', 'Díaz', 'Maripán', 'Suazo', 'Isla', 'Cortés', 'Echeverría', 'Pizarro', 'Loyola', 'Cepeda', 'Valdés'],
+  },
+
+  // ================= AFRICA (5) =================
+  {
+    name: 'Morocco',
+    code: 'MAR',
+    confederation: 'Africa',
+    colors: { primary: '#B91C1C', secondary: '#15803D' },
+    initialPoints: 1710,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3.5,
+    firstNames: ['Achraf', 'Brahim', 'Youssef', 'Sofyan', 'Noussair', 'Nayef', 'Yassine', 'Azzedine', 'Bilal', 'Eliesse', 'Amine', 'Soufiane', 'Hakim', 'Ismael', 'Abde', 'Adam'],
+    lastNames: ['Hakimi', 'Díaz', 'En-Nesyri', 'Amrabat', 'Mazraoui', 'Aguerd', 'Bounou', 'Ounahi', 'El Khannouss', 'Ben Seghir', 'Adli', 'Rahimi', 'Ziyech', 'Saibari', 'Ezzalzouli', 'Dari'],
+  },
+  {
+    name: 'Senegal',
+    code: 'SEN',
+    confederation: 'Africa',
+    colors: { primary: '#16A34A', secondary: '#FACC15' },
+    initialPoints: 1680,
+    defaultStyle: 'Direct Football',
+    genWeight: 3.2,
+    firstNames: ['Sadio', 'Nicolas', 'Pape', 'Idrissa', 'Kalidou', 'Édouard', 'Ismaïla', 'Iliman', 'Lamine', 'Habib', 'Moussa', 'Abdoulaye', 'Pape Matar', 'Cheikhou', 'Boulaye', 'Ibrahima'],
+    lastNames: ['Mané', 'Jackson', 'Gueye', 'Koulibaly', 'Mendy', 'Sarr', 'Ndiaye', 'Camara', 'Diarra', 'Niakhaté', 'Seck', 'Diallo', 'Kouyaté', 'Dia', 'Sabaly', 'Mbaye'],
+  },
+  {
+    name: 'Nigeria',
+    code: 'NGA',
+    confederation: 'Africa',
+    colors: { primary: '#15803D', secondary: '#FFFFFF' },
+    initialPoints: 1645,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3.5,
+    firstNames: ['Victor', 'Ademola', 'Alex', 'Wilfred', 'Calvin', 'Ola', 'Samuel', 'Taiwo', 'Kelechi', 'Frank', 'Stanley', 'Semi', 'Raphael', 'Chidozie', 'Chukwubuike', 'Tunde'],
+    lastNames: ['Osimhen', 'Lookman', 'Iwobi', 'Ndidi', 'Bassey', 'Aina', 'Chukwueze', 'Awoniyi', 'Iheanacho', 'Onyeka', 'Nwabali', 'Ajayi', 'Onyedika', 'Okafor', 'Boniface', 'Sanusi'],
+  },
+  {
+    name: 'Egypt',
+    code: 'EGY',
+    confederation: 'Africa',
+    colors: { primary: '#DC2626', secondary: '#111827' },
+    initialPoints: 1625,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3,
+    firstNames: ['Mohamed', 'Omar', 'Mostafa', 'Trezeguet', 'Emam', 'Marwan', 'Hamdy', 'Ahmed', 'Ramy', 'Ibrahim', 'Zizo', 'Tarek', 'Hossam', 'Karim', 'Mahmoud', 'Nabil'],
+    lastNames: ['Salah', 'Marmoush', 'Mohamed', 'Ashour', 'Attia', 'Fathy', 'El Shenawy', 'Rabia', 'Abdelmonem', 'Adel', 'Hamed', 'Hegazi', 'Sobhi', 'Kouka', 'Elneny', 'Hamdi'],
+  },
+  {
+    name: 'Ivory Coast',
+    code: 'CIV',
+    confederation: 'Africa',
+    colors: { primary: '#EA580C', secondary: '#16A34A' },
+    initialPoints: 1620,
+    defaultStyle: 'Wing Play',
+    genWeight: 3,
+    firstNames: ['Franck', 'Sébastien', 'Amad', 'Simon', 'Evan', 'Odilon', 'Seko', 'Nicolas', 'Oumar', 'Wilfried', 'Jean', 'Karim', 'Yahia', 'Ibrahim', 'Guéla', 'Evann'],
+    lastNames: ['Kessié', 'Haller', 'Diallo', 'Adingra', 'Ndicka', 'Kossounou', 'Fofana', 'Pépé', 'Diakité', 'Singo', 'Seri', 'Konaté', 'Fofana', 'Sangaré', 'Doué', 'Guessand'],
+  },
+
+  // ================= ASIA (4) =================
+  {
+    name: 'Japan',
+    code: 'JPN',
+    confederation: 'Asia',
+    colors: { primary: '#1D4ED8', secondary: '#FFFFFF' },
+    initialPoints: 1690,
+    defaultStyle: 'High Press',
+    genWeight: 3.5,
+    firstNames: ['Takefusa', 'Kaoru', 'Wataru', 'Takehiro', 'Ko', 'Ao', 'Hidemasa', 'Ayase', 'Ritsu', 'Takumi', 'Daizen', 'Kyogo', 'Zion', 'Yukinari', 'Keito', 'Kenji'],
+    lastNames: ['Kubo', 'Mitoma', 'Endo', 'Tomiyasu', 'Itakura', 'Tanaka', 'Morita', 'Ueda', 'Doan', 'Minamino', 'Maeda', 'Furuhashi', 'Suzuki', 'Sugawara', 'Nakamura', 'Watanabe'],
+  },
+  {
+    name: 'South Korea',
+    code: 'KOR',
+    confederation: 'Asia',
+    colors: { primary: '#E11D48', secondary: '#1E293B' },
+    initialPoints: 1650,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 3,
+    firstNames: ['Heung-min', 'Kang-in', 'Min-jae', 'Hwang', 'Jae-sung', 'In-beom', 'Young-woo', 'Hyun-woo', 'Hee-chan', 'Gue-sung', 'Seung-ho', 'Jun-ho', 'Ji-sung', 'Seo-jun', 'Min-jun', 'Hyun-seok'],
+    lastNames: ['Son', 'Lee', 'Kim', 'Hwang', 'Park', 'Cho', 'Seol', 'Jung', 'Paik', 'Bae', 'Hong', 'Kang', 'Choi', 'Yoon', 'Jang', 'Lim'],
+  },
+  {
+    name: 'Australia',
+    code: 'AUS',
+    confederation: 'Asia',
+    colors: { primary: '#FACC15', secondary: '#15803D' },
+    initialPoints: 1585,
+    defaultStyle: 'Long Ball',
+    genWeight: 2.5,
+    firstNames: ['Mathew', 'Harry', 'Jackson', 'Aziz', 'Craig', 'Aiden', 'Keanu', 'Jordan', 'Riley', 'Mitchell', 'Nestory', 'Cameron', 'Connor', 'Kye', 'Nathaniel', 'Martin'],
+    lastNames: ['Ryan', 'Souttar', 'Irvine', 'Behich', 'Goodwin', 'O’Neill', 'Baccus', 'Bos', 'McGree', 'Duke', 'Irankunda', 'Burgess', 'Metcalfe', 'Rowles', 'Atkinson', 'Boyle'],
+  },
+  {
+    name: 'Saudi Arabia',
+    code: 'KSA',
+    confederation: 'Asia',
+    domesticLeague: 'EFL',
+    colors: { primary: '#15803D', secondary: '#FFFFFF' },
+    initialPoints: 1560,
+    defaultStyle: 'Possession',
+    genWeight: 6,
+    firstNames: ['Salem', 'Firas', 'Saud', 'Hassan', 'Mohamed', 'Ali', 'Nasser', 'Saleh', 'Abdulelah', 'Yasir', 'Sultan', 'Faisal', 'Nawaf', 'Musab', 'Abdullah', 'Ayman'],
+    lastNames: ['Al-Dawsari', 'Al-Buraikan', 'Abdulhamid', 'Tambakti', 'Kanno', 'Al-Bulayhi', 'Al-Shahrani', 'Al-Shehri', 'Al-Malki', 'Al-Ghannam', 'Al-Ghamdi', 'Al-Aqidi', 'Al-Juwayr', 'Al-Khaibari', 'Yahya', 'Radif'],
+  },
+
+  // ================= NORTH/CENTRAL AMERICA (3) =================
+  {
+    name: 'USA',
+    code: 'USA',
+    confederation: 'North/Central America',
+    colors: { primary: '#1E3A8A', secondary: '#DC2626' },
+    initialPoints: 1670,
+    defaultStyle: 'High Press',
+    genWeight: 3.5,
+    firstNames: ['Christian', 'Weston', 'Tyler', 'Giovanni', 'Antonee', 'Folarin', 'Timothy', 'Yunus', 'Chris', 'Sergiño', 'Matt', 'Ricardo', 'Josh', 'Johnny', 'Brenden', 'Tanner'],
+    lastNames: ['Pulisic', 'McKennie', 'Adams', 'Reyna', 'Robinson', 'Balogun', 'Weah', 'Musah', 'Richards', 'Dest', 'Turner', 'Pepi', 'Sargent', 'Cardoso', 'Aaronson', 'Tessmann'],
+  },
+  {
+    name: 'Mexico',
+    code: 'MEX',
+    confederation: 'North/Central America',
+    colors: { primary: '#15803D', secondary: '#DC2626' },
+    initialPoints: 1655,
+    defaultStyle: 'Wing Play',
+    genWeight: 3.5,
+    firstNames: ['Edson', 'Santiago', 'Hirving', 'Raúl', 'Johan', 'César', 'Luis', 'Orbelín', 'Julián', 'Guillermo', 'Alexis', 'Roberto', 'Erick', 'Jesús', 'Carlos', 'Diego'],
+    lastNames: ['Álvarez', 'Giménez', 'Lozano', 'Jiménez', 'Vásquez', 'Montes', 'Chávez', 'Pineda', 'Quiñones', 'Ochoa', 'Vega', 'Alvarado', 'Sánchez', 'Gallardo', 'Romo', 'Lainez'],
+  },
+  {
+    name: 'Canada',
+    code: 'CAN',
+    confederation: 'North/Central America',
+    colors: { primary: '#DC2626', secondary: '#FFFFFF' },
+    initialPoints: 1590,
+    defaultStyle: 'Counter-Attack',
+    genWeight: 2.5,
+    firstNames: ['Alphonso', 'Jonathan', 'Stephen', 'Cyle', 'Tajon', 'Alistair', 'Moïse', 'Derek', 'Ismaël', 'Jacob', 'Maxime', 'Liam', 'Richie', 'Kamal', 'Mathieu', 'Theo'],
+    lastNames: ['Davies', 'David', 'Eustáquio', 'Larin', 'Buchanan', 'Johnston', 'Bombito', 'Cornelius', 'Koné', 'Shaffelburg', 'Crépeau', 'Millar', 'Laryea', 'Miller', 'Choinière', 'Bair'],
+  },
+];
+
+export const NATIONAL_TEAM_BY_NAME: Record<string, NationSpec> = Object.fromEntries(
+  NATIONAL_TEAMS_32.map((n) => [n.name, n])
+);
+
+export const NATIONAL_TEAM_BY_CODE: Record<string, NationSpec> = Object.fromEntries(
+  NATIONAL_TEAMS_32.map((n) => [n.code, n])
+);
+
+export const ALL_32_NATION_NAMES: string[] = NATIONAL_TEAMS_32.map((n) => n.name);
+
+export const NATION_NAME_POOLS: Record<string, { first: string[]; last: string[] }> = Object.fromEntries(
+  NATIONAL_TEAMS_32.map((n) => [n.name, { first: n.firstNames, last: n.lastNames }])
+);
+
+const LEGACY_NAT_CODE_MAP: Record<string, string> = {
+  ENG: 'England',
+  ITA: 'Italy',
+  GER: 'Germany',
+  FRA: 'France',
+  ESP: 'Spain',
+  KSA: 'Saudi Arabia',
+  SAU: 'Saudi Arabia',
+  POR: 'Portugal',
+  NED: 'Netherlands',
+  BEL: 'Belgium',
+  CRO: 'Croatia',
+  DEN: 'Denmark',
+  SUI: 'Switzerland',
+  POL: 'Poland',
+  SRB: 'Serbia',
+  SCO: 'Scotland',
+  BRA: 'Brazil',
+  ARG: 'Argentina',
+  URU: 'Uruguay',
+  COL: 'Colombia',
+  CHI: 'Chile',
+  ECU: 'Ecuador',
+  MAR: 'Morocco',
+  SEN: 'Senegal',
+  NGA: 'Nigeria',
+  EGY: 'Egypt',
+  CIV: 'Ivory Coast',
+  JPN: 'Japan',
+  KOR: 'South Korea',
+  AUS: 'Australia',
+  USA: 'USA',
+  MEX: 'Mexico',
+  CAN: 'Canada',
+};
+
+const LEGACY_REGION_MAP: Record<string, string[]> = {
+  AFR: ['Morocco', 'Senegal', 'Nigeria', 'Egypt', 'Ivory Coast'],
+  ASI: ['Japan', 'South Korea', 'Saudi Arabia', 'Australia'],
+  EAS: ['Croatia', 'Serbia', 'Poland', 'Denmark'],
+};
+
+function deterministicHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function normalizeNationality(
+  rawNat?: string | null,
+  leagueCodeHint?: string | null,
+  playerSeedHint?: string
+): string {
+  const trimmed = (rawNat || '').trim();
+  if (trimmed && NATIONAL_TEAM_BY_NAME[trimmed]) return trimmed;
+  const upper = trimmed.toUpperCase();
+  if (upper && LEGACY_NAT_CODE_MAP[upper]) return LEGACY_NAT_CODE_MAP[upper];
+  if (upper && LEGACY_REGION_MAP[upper]) {
+    const options = LEGACY_REGION_MAP[upper];
+    const idx = deterministicHash(playerSeedHint || trimmed) % options.length;
+    return options[idx];
+  }
+  if (leagueCodeHint && LEAGUE_NATION_MAP[leagueCodeHint]) {
+    return LEAGUE_NATION_MAP[leagueCodeHint];
+  }
+  if (playerSeedHint) {
+    return NATIONAL_TEAMS_32[deterministicHash(playerSeedHint) % NATIONAL_TEAMS_32.length].name;
+  }
+  return 'England';
+}
+
+export const BALLON_DOR_MULTIPLIERS = {
+  WORLD_CUP_WINNER: 1.32,
+  WORLD_CUP_FINALIST: 1.18,
+  CWC_WINNER: 1.26,
+  REGIONAL_LEAGUE_WINNER: 1.10,
+} as const;
 
 export const STARTER_NEED: Record<string, number> = {
   GK: 1,

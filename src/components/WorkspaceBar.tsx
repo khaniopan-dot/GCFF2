@@ -8,6 +8,8 @@ import {
   ChevronDown,
   X,
 } from 'lucide-react';
+import { NATIONAL_TEAMS_32 } from '../engine/constants';
+import { getLeagueNationName, getNationFlag, resolveNationalTeamState } from '../utils/nationHelpers';
 import type {
   InspectorTarget,
   MatchesDatabase,
@@ -39,7 +41,7 @@ interface WorkspaceBarProps {
 }
 
 interface QuickHit {
-  kind: 'player' | 'retired' | 'club';
+  kind: 'player' | 'retired' | 'club' | 'nation' | 'league';
   label: string;
   sub: string;
   ovr?: number;
@@ -103,7 +105,39 @@ export function WorkspaceBar({
     if (!q || !state) return [];
     const hits: QuickHit[] = [];
 
+    for (const spec of NATIONAL_TEAMS_32) {
+      const nat = resolveNationalTeamState(spec.name, state);
+      if (!nat) continue;
+      if (
+        nat.name.toLowerCase().includes(q) ||
+        nat.code.toLowerCase().includes(q) ||
+        nat.confederation.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          kind: 'nation',
+          label: `${getNationFlag(nat.name)} ${nat.name} (${nat.code})`,
+          sub: `FIFA #${nat.world_rank} · ${nat.confederation} · ${nat.ranking_points.toFixed(0)} pts`,
+          ovr: 105 - (nat.world_rank || 32),
+          target: { kind: 'nation', name: nat.name },
+        });
+      }
+    }
+
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      const mappedNation = getLeagueNationName(lgCode);
+      if (
+        lgCode.toLowerCase().includes(q) ||
+        lgInfo.name.toLowerCase().includes(q) ||
+        (mappedNation && mappedNation.toLowerCase().includes(q))
+      ) {
+        hits.push({
+          kind: 'league',
+          label: `${lgCode} — ${lgInfo.name}`,
+          sub: `${mappedNation ? `${getNationFlag(mappedNation)} ${mappedNation} · ` : ''}${Object.keys(lgInfo.clubs || {}).length} clubs`,
+          ovr: 96,
+          target: { kind: 'league', code: lgCode },
+        });
+      }
       for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
         if (
           cname.toLowerCase().includes(q) ||
@@ -154,7 +188,7 @@ export function WorkspaceBar({
     }
 
     hits.sort((a, b) => (b.ovr ?? 100) - (a.ovr ?? 100));
-    return hits.slice(0, 10);
+    return hits.slice(0, 12);
   }, [query, state]);
 
   if (!state || !activeSave) return null;
@@ -194,7 +228,7 @@ export function WorkspaceBar({
             >
               {activeSave.years.map((y) => (
                 <option key={y} value={y}>
-                  {y} {y % 4 === 0 ? '(CWC)' : ''}
+                  {y} {y % 4 === 0 ? '(CWC)' : y % 4 === 2 ? '(WC)' : ''}
                 </option>
               ))}
             </select>
@@ -259,7 +293,7 @@ export function WorkspaceBar({
                   setSearchFocused(false);
                 }
               }}
-              placeholder="Search players, retired legends, clubs, traits... ( / )"
+              placeholder="Search players, clubs, nations, leagues, traits... ( / )"
               className="w-full rounded-md border border-white/10 bg-[#0B0F17] py-1.5 pl-8 pr-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
             {query && (
@@ -299,7 +333,15 @@ export function WorkspaceBar({
                           <div className="truncate text-[11px] text-slate-400">{hit.sub}</div>
                         </div>
                         <span className="shrink-0 text-[11px] font-medium text-amber-400">
-                          {hit.kind === 'club' ? 'Club' : hit.kind === 'retired' ? 'Retired' : 'Active'}
+                          {hit.kind === 'nation'
+                            ? 'Nation'
+                            : hit.kind === 'league'
+                            ? 'League'
+                            : hit.kind === 'club'
+                            ? 'Club'
+                            : hit.kind === 'retired'
+                            ? 'Retired'
+                            : 'Active'}
                         </span>
                       </button>
                     ))}

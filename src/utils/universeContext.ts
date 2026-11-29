@@ -1,5 +1,11 @@
 import type { Player, RetiredPlayer, StateFile, YearbookDigest } from '../types/gcff';
 import { formatMarketValue, playerAvgRating } from '../engine/generator';
+import {
+  computeWorldNationRankings,
+  getAlloverLeaguePastWinners,
+  getNationsLeaguePastWinners,
+  getWorldCupPastWinners,
+} from './worldAnalytics';
 
 export interface OldestPlayerFact {
   name: string;
@@ -113,6 +119,9 @@ export interface UniverseFacts {
     championsCup?: string | null;
     cup?: string | null;
     ballonDor?: string | null;
+    worldCup?: string | null;
+    nationsLeague?: string | null;
+    alloverLeague?: string | null;
     leagueWinners: Record<string, string>;
   }>;
 
@@ -121,8 +130,30 @@ export interface UniverseFacts {
     championsCup?: string | null;
     cup?: string | null;
     ballonDor?: string | null;
+    worldCup?: string | null;
+    nationsLeague?: string | null;
+    alloverLeague?: string | null;
     leagueWinners: Record<string, string>;
   }>;
+
+  fifaWorldRankingsTop15?: Array<{
+    rank: number;
+    name: string;
+    code: string;
+    confederation: string;
+    domesticLeague: string | null;
+    points: number;
+    division: string | null;
+    worldCupTitles: number;
+    nationsLeagueTitles: number;
+    alloverLeagueTitles: number;
+  }>;
+
+  internationalRecentWinners?: {
+    worldCup: Array<{ year: number; champion: string; runnerUp: string | null }>;
+    nationsLeague: Array<{ year: number; champion: string }>;
+    alloverLeague: Array<{ year: number; champion: string }>;
+  };
 
   leagueStandings: Record<
     string,
@@ -193,6 +224,11 @@ export interface UniverseFacts {
       bdorWins: number;
     }>;
     headlines: string[];
+    isWorldCupYear?: boolean;
+    worldCup?: YearbookDigest['worldCupSummary'];
+    nationsLeague?: YearbookDigest['nationsLeagueSummary'];
+    alloverLeague?: YearbookDigest['alloverLeagueSummary'];
+    earlyInternationalRetirements?: YearbookDigest['internationalRetirements'];
   };
 }
 
@@ -448,9 +484,43 @@ export function buildUniverseFacts(
     championsCup: h.champions_cup_champion,
     cup: h.cup_champion,
     ballonDor: h.ballon_dor,
+    worldCup: h.world_cup_champion ?? null,
+    nationsLeague: h.nations_league_champion ?? null,
+    alloverLeague: h.allover_league_champion ?? null,
     leagueWinners: h.league_champions || {},
   }));
   const recentSeasons = allSeasonsSummary.slice(0, 5);
+
+  const fifaWorldRankingsTop15 = computeWorldNationRankings(state)
+    .slice(0, 15)
+    .map((n) => ({
+      rank: n.rank,
+      name: n.name,
+      code: n.code,
+      confederation: n.confederation,
+      domesticLeague: n.domesticLeague,
+      points: n.points,
+      division: n.division,
+      worldCupTitles: n.worldCupTitles,
+      nationsLeagueTitles: n.nationsLeagueTitles,
+      alloverLeagueTitles: n.alloverLeagueTitles,
+    }));
+
+  const internationalRecentWinners = {
+    worldCup: getWorldCupPastWinners(state).slice(0, 8).map((w) => ({
+      year: w.year,
+      champion: w.champion,
+      runnerUp: w.runnerUp,
+    })),
+    nationsLeague: getNationsLeaguePastWinners(state).slice(0, 8).map((w) => ({
+      year: w.year,
+      champion: w.champion,
+    })),
+    alloverLeague: getAlloverLeaguePastWinners(state).slice(0, 8).map((w) => ({
+      year: w.year,
+      champion: w.champion,
+    })),
+  };
 
   // 11. League standings from digest
   const leagueStandings: UniverseFacts['leagueStandings'] = {};
@@ -536,6 +606,11 @@ export function buildUniverseFacts(
       bdorWins: r.career_ballon_dor_wins,
     })),
     headlines: (digest?.headlines || []).slice(0, 12),
+    isWorldCupYear: digest?.isWorldCupYear ?? currentYear % 4 === 2,
+    worldCup: digest?.worldCupSummary ?? null,
+    nationsLeague: digest?.nationsLeagueSummary ?? null,
+    alloverLeague: digest?.alloverLeagueSummary ?? null,
+    earlyInternationalRetirements: (digest?.internationalRetirements || []).slice(0, 10),
   };
 
   return {
@@ -557,6 +632,8 @@ export function buildUniverseFacts(
     recordsSummary,
     recentSeasons,
     allSeasonsSummary,
+    fifaWorldRankingsTop15,
+    internationalRecentWinners,
     leagueStandings,
     clubsDirectory,
     currentSeasonDigest,
@@ -599,6 +676,29 @@ export interface QueryEntityDossiers {
       championsCupWins: number;
       transfers: Array<{ year: number; from: string; to: string; ovr: number }>;
     };
+    internationalRetired?: boolean;
+    internationalRetiredYear?: number;
+    seasonInternationalStats?: {
+      apps: number;
+      goals: number;
+      assists: number;
+      motm: number;
+      avgRating: number;
+      cleanSheets: number;
+    };
+    internationalStats?: {
+      caps: number;
+      goals: number;
+      assists: number;
+      motm: number;
+      avgRating: number;
+      worldCupApps: number;
+      worldCupGoals: number;
+      worldCupWins: number;
+      nationsLeagueWins: number;
+      alloverLeagueWins: number;
+      tournamentTrophies: number;
+    };
     retiredYear?: number;
   }>;
   matchedClubs: Array<{
@@ -628,12 +728,47 @@ export interface QueryEntityDossiers {
       rating: number;
     }>;
   }>;
+  matchedNations?: Array<{
+    name: string;
+    code: string;
+    confederation: string;
+    domesticLeague?: string | null;
+    worldRank: number;
+    rankingPoints: number;
+    nationsLeagueDivision?: string | null;
+    playingStyle: string;
+    inPossessionFormation: string;
+    outOfPossessionFormation: string;
+    manager: string;
+    morale: number;
+    trophies: {
+      worldCupTitles: number;
+      worldCupFinals: number;
+      worldCupThirdPlace: number;
+      nationsLeagueTitles: number;
+      alloverLeagueTitles: number;
+    };
+    topEligiblePlayers: Array<{
+      name: string;
+      pos: string;
+      age: number;
+      ovr: number;
+      club: string;
+      league: string;
+      caps: number;
+      intlGoals: number;
+    }>;
+  }>;
   matchedSeasons: Array<{
     year: number;
     leagueChampions: Record<string, string>;
     championsCupChampion?: string | null;
     championsCupRunnerUp?: string | null;
     cupChampion?: string | null;
+    worldCupChampion?: string | null;
+    worldCupRunnerUp?: string | null;
+    nationsLeagueChampion?: string | null;
+    alloverLeagueChampion?: string | null;
     ballonDor?: string | null;
     awardWinners?: unknown;
   }>;
@@ -715,6 +850,39 @@ export function buildQueryEntityDossiers(
           ovr: t.overall_at_transfer,
         })),
       },
+      internationalRetired: Boolean(p.internationalRetired),
+      internationalRetiredYear: p.internationalRetiredYear,
+      seasonInternationalStats: p.seasonInternationalStats
+        ? {
+            apps: p.seasonInternationalStats.apps || 0,
+            goals: p.seasonInternationalStats.goals || 0,
+            assists: p.seasonInternationalStats.assists || 0,
+            motm: p.seasonInternationalStats.motm || 0,
+            avgRating:
+              (p.seasonInternationalStats.rating_count || 0) > 0
+                ? Math.round((p.seasonInternationalStats.rating_sum / p.seasonInternationalStats.rating_count) * 100) / 100
+                : 0,
+            cleanSheets: p.seasonInternationalStats.clean_sheets || 0,
+          }
+        : undefined,
+      internationalStats: p.internationalStats
+        ? {
+            caps: p.internationalStats.caps || 0,
+            goals: p.internationalStats.goals || 0,
+            assists: p.internationalStats.assists || 0,
+            motm: p.internationalStats.motm || 0,
+            avgRating:
+              (p.internationalStats.rating_count || 0) > 0
+                ? Math.round((p.internationalStats.rating_sum / p.internationalStats.rating_count) * 100) / 100
+                : 0,
+            worldCupApps: p.internationalStats.world_cup_apps || 0,
+            worldCupGoals: p.internationalStats.world_cup_goals || 0,
+            worldCupWins: p.internationalStats.world_cup_wins || 0,
+            nationsLeagueWins: p.internationalStats.nations_league_wins || 0,
+            alloverLeagueWins: p.internationalStats.allover_league_wins || 0,
+            tournamentTrophies: p.internationalStats.tournament_trophies || 0,
+          }
+        : undefined,
     };
   };
 
@@ -730,6 +898,26 @@ export function buildQueryEntityDossiers(
     peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
     peakYear: rp.peak_overall_year,
     retiredYear: rp.retired_year,
+    internationalRetired: rp.internationalRetired,
+    internationalRetiredYear: rp.internationalRetiredYear,
+    internationalStats: rp.internationalStats
+      ? {
+          caps: rp.internationalStats.caps || 0,
+          goals: rp.internationalStats.goals || 0,
+          assists: rp.internationalStats.assists || 0,
+          motm: rp.internationalStats.motm || 0,
+          avgRating:
+            (rp.internationalStats.rating_count || 0) > 0
+              ? Math.round((rp.internationalStats.rating_sum / rp.internationalStats.rating_count) * 100) / 100
+              : 0,
+          worldCupApps: rp.internationalStats.world_cup_apps || 0,
+          worldCupGoals: rp.internationalStats.world_cup_goals || 0,
+          worldCupWins: rp.internationalStats.world_cup_wins || 0,
+          nationsLeagueWins: rp.internationalStats.nations_league_wins || 0,
+          alloverLeagueWins: rp.internationalStats.allover_league_wins || 0,
+          tournamentTrophies: rp.internationalStats.tournament_trophies || 0,
+        }
+      : undefined,
     careerStats: {
       apps: rp.career_stats?.apps || 0,
       goals: rp.career_stats?.goals || 0,
@@ -824,6 +1012,70 @@ export function buildQueryEntityDossiers(
     }
   }
 
+  // Match national teams
+  const matchedNations: NonNullable<QueryEntityDossiers['matchedNations']> = [];
+  for (const nat of Object.values(state.nations || {})) {
+    const nLower = nat.name.toLowerCase();
+    const codeLower = nat.code.toLowerCase();
+    const isNationMatch =
+      combinedText.includes(nLower) ||
+      new RegExp(`\\b${codeLower}\\b`).test(combinedText);
+
+    if (isNationMatch && matchedNations.length < 8) {
+      const eligible: Array<{
+        name: string;
+        pos: string;
+        age: number;
+        ovr: number;
+        club: string;
+        league: string;
+        caps: number;
+        intlGoals: number;
+      }> = [];
+      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+        for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+          for (const p of club.players || []) {
+            if (p.nationality === nat.name && !p.internationalRetired) {
+              eligible.push({
+                name: p.name,
+                pos: p.position,
+                age: p.age,
+                ovr: p.overall,
+                club: cname,
+                league: lgCode,
+                caps: p.internationalStats?.caps || 0,
+                intlGoals: p.internationalStats?.goals || 0,
+              });
+            }
+          }
+        }
+      }
+      eligible.sort((a, b) => b.ovr - a.ovr);
+      matchedNations.push({
+        name: nat.name,
+        code: nat.code,
+        confederation: nat.confederation,
+        domesticLeague: nat.domesticLeague || null,
+        worldRank: nat.world_rank,
+        rankingPoints: nat.ranking_points,
+        nationsLeagueDivision: nat.nations_league_division || null,
+        playingStyle: nat.playing_style,
+        inPossessionFormation: nat.in_possession_formation,
+        outOfPossessionFormation: nat.out_of_possession_formation,
+        manager: nat.manager?.name || 'National Coach',
+        morale: nat.morale ?? 75,
+        trophies: {
+          worldCupTitles: nat.trophies?.world_cup_titles || 0,
+          worldCupFinals: nat.trophies?.world_cup_finals || 0,
+          worldCupThirdPlace: nat.trophies?.world_cup_third_place || 0,
+          nationsLeagueTitles: nat.trophies?.nations_league_titles || 0,
+          alloverLeagueTitles: nat.trophies?.allover_league_titles || 0,
+        },
+        topEligiblePlayers: eligible.slice(0, 15),
+      });
+    }
+  }
+
   // Match specific years mentioned (e.g., 2026, 2031)
   const yearMatches = combinedText.match(/\b(19|20|21)\d{2}\b/g);
   if (yearMatches) {
@@ -836,6 +1088,10 @@ export function buildQueryEntityDossiers(
           championsCupChampion: h.champions_cup_champion,
           championsCupRunnerUp: h.champions_cup_runner_up,
           cupChampion: h.cup_champion,
+          worldCupChampion: h.world_cup_champion ?? null,
+          worldCupRunnerUp: h.world_cup_runner_up ?? null,
+          nationsLeagueChampion: h.nations_league_champion ?? null,
+          alloverLeagueChampion: h.allover_league_champion ?? null,
           ballonDor: h.ballon_dor,
           awardWinners: h.award_winners,
         });
@@ -882,6 +1138,7 @@ export function buildQueryEntityDossiers(
   return {
     matchedPlayers,
     matchedClubs,
+    matchedNations: matchedNations.length ? matchedNations : undefined,
     matchedSeasons,
     topActivePlayersByPos,
   };

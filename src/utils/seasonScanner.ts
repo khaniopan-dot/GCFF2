@@ -1,4 +1,5 @@
 import { playerAvgRating } from '../engine/generator';
+import { getFifaRankingRows } from '../engine/international';
 import type {
   ChampionsKnockoutMatch,
   MatchResult,
@@ -7,6 +8,28 @@ import type {
 
 function isFullMatch(m: unknown): m is MatchResult {
   return Boolean(m && typeof m === 'object' && 'ev' in m && 'pos' in m && 'xg' in m);
+}
+
+function knockoutToScanMatch(km: ChampionsKnockoutMatch): MatchResult | null {
+  if (!km.ev || !km.xg) return null;
+  const [hg, ag] = km.score.split('-').map((v) => Number.parseInt(v || '0', 10) || 0);
+  return {
+    h: km.home,
+    a: km.away,
+    sc: km.score,
+    hg,
+    ag,
+    pos: km.pos ?? [50, 50],
+    shots: km.shots ?? [0, 0],
+    sot: km.sot ?? [0, 0],
+    xg: km.xg,
+    ev: km.ev,
+    motm: km.motm ?? null,
+    ratings: km.ratings ?? {},
+    et: km.et,
+    pens: km.pens ?? undefined,
+    winner: km.winner,
+  };
 }
 
 export function scanSeasonFilesForTalk(
@@ -483,24 +506,64 @@ export function scanSeasonFilesForTalk(
       }
       for (const [r, kms] of Object.entries(matchesDb.cup.knockout || {})) {
         for (const km of kms) {
-          if (km.ev && km.xg) {
-            const [hg, ag] = km.score.split('-').map((v) => Number.parseInt(v || '0', 10) || 0);
-            scanMatch(`CWC ${r}`, {
-              h: km.home,
-              a: km.away,
-              sc: km.score,
-              hg,
-              ag,
-              pos: km.pos ?? [50, 50],
-              shots: km.shots ?? [0, 0],
-              sot: km.sot ?? [0, 0],
-              xg: km.xg,
-              ev: km.ev,
-              motm: km.motm ?? null,
-              ratings: km.ratings ?? {},
-              pens: km.pens ?? undefined,
-              winner: km.winner,
-            });
+          const parsed = knockoutToScanMatch(km);
+          if (parsed) scanMatch(`CWC ${r}`, parsed);
+        }
+      }
+    }
+    if (matchesDb.world_cup) {
+      const wc = matchesDb.world_cup;
+      for (const [letter, weeks] of Object.entries(wc.group_results || {})) {
+        weeks.forEach((wk, wIdx) => {
+          for (const m of wk) {
+            if (isFullMatch(m)) scanMatch(`World Cup Group ${letter} MD${wIdx + 1}`, m);
+          }
+        });
+      }
+      for (const r of ['R16', 'QF', 'SF', 'THIRD_PLACE', 'FINAL'] as const) {
+        for (const km of wc.knockout[r] || []) {
+          const parsed = knockoutToScanMatch(km);
+          if (parsed) scanMatch(`World Cup ${r}`, parsed);
+        }
+      }
+    }
+    if (matchesDb.nations_league) {
+      const nl = matchesDb.nations_league;
+      for (const [grp, data] of Object.entries(nl.leagueA || {})) {
+        for (const m of data.matches || []) {
+          if (isFullMatch(m)) scanMatch(`Nations League A ${grp}`, m);
+        }
+      }
+      for (const [grp, data] of Object.entries(nl.leagueB || {})) {
+        for (const m of data.matches || []) {
+          if (isFullMatch(m)) scanMatch(`Nations League B ${grp}`, m);
+        }
+      }
+      if (nl.finalFour) {
+        nl.finalFour.semis.forEach((km, idx) => {
+          const parsed = knockoutToScanMatch(km);
+          if (parsed) scanMatch(`Nations League SF${idx + 1}`, parsed);
+        });
+        if (nl.finalFour.third_place) {
+          const parsed = knockoutToScanMatch(nl.finalFour.third_place);
+          if (parsed) scanMatch('Nations League 3rd Place', parsed);
+        }
+        const parsedFinal = knockoutToScanMatch(nl.finalFour.final);
+        if (parsedFinal) scanMatch('Nations League FINAL', parsedFinal);
+      }
+    }
+    if (matchesDb.allover_league) {
+      const al = matchesDb.allover_league;
+      for (const [grp, data] of Object.entries(al.groups || {})) {
+        for (const m of data.matches || []) {
+          if (isFullMatch(m)) scanMatch(`Allover World League Group ${grp}`, m);
+        }
+      }
+      if (al.knockout) {
+        for (const r of ['QF', 'SF', 'FINAL'] as const) {
+          for (const km of al.knockout[r] || []) {
+            const parsed = knockoutToScanMatch(km);
+            if (parsed) scanMatch(`Allover World League ${r}`, parsed);
           }
         }
       }
@@ -567,15 +630,19 @@ export function scanSeasonFilesForTalk(
   const bdorTop5 = (digest.ballonDor?.top_10 || []).slice(0, 5);
   const bdorMargin = bdorTop5.length >= 2 ? bdorTop5[0].votes - bdorTop5[1].votes : null;
 
+  const fifaRankingsTop10 = (digest.fifaRankings?.length ? digest.fifaRankings : getFifaRankingRows(state)).slice(0, 10);
+
   return {
     seasonYear: year,
     isCupYear: digest.isCupYear,
+    isWorldCupYear: digest.isWorldCupYear ?? year % 4 === 2,
     leagueStandingsSummary: standingsSummary,
     biggestYearOverYearClimbers: biggestClimbers.filter((c) => c.delta >= 4),
     biggestYearOverYearCollapses: biggestCollapses.filter((c) => c.delta <= -4),
     preSeasonPredictionShocks: predictionShocks.slice(0, 8),
     droughtsAndDynasties: droughtOrDynastyNotes.slice(0, 8),
     retirementsThisYear: retiredThisYear.slice(0, 10),
+    earlyInternationalRetirements: (digest.internationalRetirements || []).slice(0, 10),
     ballonDor: {
       top5: bdorTop5,
       winningMarginVotes: bdorMargin,
@@ -589,6 +656,37 @@ export function scanSeasonFilesForTalk(
     cwcChampionRep: matchesDb?.cup?.champion ? clubMeta[matchesDb.cup.champion]?.rep : undefined,
     cwcNotableKnockouts: cwcKnockoutUpsets.slice(0, 10),
     cwcAwards: digest.cupAwards,
+    worldCup: matchesDb?.world_cup
+      ? {
+          champion: matchesDb.world_cup.champion,
+          runnerUp: matchesDb.world_cup.runner_up,
+          thirdPlace: matchesDb.world_cup.third_place,
+          finalScore: matchesDb.world_cup.knockout.FINAL?.[0]?.score,
+          finalPens: matchesDb.world_cup.knockout.FINAL?.[0]?.pens,
+          awards: matchesDb.world_cup.awards,
+        }
+      : digest.worldCupSummary || null,
+    nationsLeague: matchesDb?.nations_league
+      ? {
+          cycleId: matchesDb.nations_league.cycleId,
+          phase: matchesDb.nations_league.phase,
+          champion: matchesDb.nations_league.champion ?? null,
+          runnerUp: matchesDb.nations_league.runner_up ?? null,
+          promoted: matchesDb.nations_league.promoted,
+          relegated: matchesDb.nations_league.relegated,
+          awards: matchesDb.nations_league.awards ?? null,
+        }
+      : digest.nationsLeagueSummary || null,
+    alloverLeague: matchesDb?.allover_league
+      ? {
+          cycleId: matchesDb.allover_league.cycleId,
+          phase: matchesDb.allover_league.phase,
+          champion: matchesDb.allover_league.champion ?? null,
+          runnerUp: matchesDb.allover_league.runner_up ?? null,
+          awards: matchesDb.allover_league.awards ?? null,
+        }
+      : digest.alloverLeagueSummary || null,
+    fifaRankingsTop10,
     xgRobberies: xgRobberies.slice(0, 6),
     wildThrillersAndComebacks: wildThrillers.slice(0, 6),
     leagueUpsets: leagueUpsets.slice(0, 6),

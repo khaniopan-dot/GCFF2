@@ -12,14 +12,15 @@ import type {
   PlayerAttributes,
 } from '../../types/gcff';
 import {
+  ALL_32_NATION_NAMES,
   ATTRIBUTE_GROUPS,
   GK_TRAITS,
-  NAME_GROUPS,
   OUTFIELD_TRAITS,
-  REQUIRED_ATTRS,
+  normalizeNationality,
 } from '../../engine/constants';
 import { formatMarketValue } from '../../engine/generator';
 import { calculatePlayerAttributes } from '../../engine/sandbox';
+import { getNationFlag } from '../../utils/nationHelpers';
 
 interface SandboxPlayersTabProps {
   database: CustomDatabase;
@@ -31,7 +32,7 @@ interface SandboxPlayersTabProps {
 
 const POSITIONS = ['GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 const SQUAD_ROLES = ['Generational', 'Star', 'Important', 'Starting', 'Squad', 'Fringe'];
-const NATIONALITIES = ['ENG', 'ESP', 'FRA', 'GER', 'ITA', 'BRA', 'ARG', 'POR', 'NED', 'AFR', 'ASI', 'EAS'];
+const NATIONALITIES = ALL_32_NATION_NAMES;
 
 export function SandboxPlayersTab({
   database,
@@ -44,6 +45,7 @@ export function SandboxPlayersTab({
   const [leagueFilter, setLeagueFilter] = useState('ALL');
   const [clubFilter, setClubFilter] = useState('ALL');
   const [posFilter, setPosFilter] = useState('ALL');
+  const [natFilter, setNatFilter] = useState('ALL');
 
   // Modal State
   const [modalOpen, setModalOpen] = useState(Boolean(initialPlayer));
@@ -55,7 +57,11 @@ export function SandboxPlayersTab({
   const [formLeague, setFormLeague] = useState(initialPlayer?.lgCode || Object.keys(database.leagues)[0] || '');
   const [formClub, setFormClub] = useState(initialPlayer?.clubName || '');
   const [formPos, setFormPos] = useState(initialPlayer?.player?.position || 'ST');
-  const [formNat, setFormNat] = useState(initialPlayer?.player?.nationality || 'ENG');
+  const [formNat, setFormNat] = useState(
+    initialPlayer?.player?.nationality
+      ? normalizeNationality(initialPlayer.player.nationality, initialPlayer.lgCode)
+      : 'England'
+  );
   const [formRole, setFormRole] = useState(initialPlayer?.player?.squad_role || 'Starting');
   const [formAge, setFormAge] = useState(initialPlayer?.player?.age || 24);
   const [formHeight, setFormHeight] = useState(initialPlayer?.player?.height_cm || 182);
@@ -95,14 +101,16 @@ export function SandboxPlayersTab({
   }
 
   const filtered = allRows.filter((row) => {
+    const normNat = normalizeNationality(row.player.nationality, row.lgCode, row.player.id || row.player.name);
     if (leagueFilter !== 'ALL' && row.lgCode !== leagueFilter) return false;
     if (clubFilter !== 'ALL' && row.clubName !== clubFilter) return false;
     if (posFilter !== 'ALL' && row.player.position !== posFilter) return false;
+    if (natFilter !== 'ALL' && normNat !== natFilter) return false;
     const q = search.toLowerCase();
     return (
       row.player.name.toLowerCase().includes(q) ||
       row.clubName.toLowerCase().includes(q) ||
-      row.player.nationality.toLowerCase().includes(q)
+      normNat.toLowerCase().includes(q)
     );
   });
 
@@ -119,7 +127,7 @@ export function SandboxPlayersTab({
     setFormLeague(firstLg);
     setFormClub(firstClub);
     setFormPos('ST');
-    setFormNat('ENG');
+    setFormNat('England');
     setFormRole('Starting');
     setFormAge(23);
     setFormHeight(182);
@@ -141,7 +149,7 @@ export function SandboxPlayersTab({
     setFormLeague(lgCode);
     setFormClub(clubName);
     setFormPos(p.position);
-    setFormNat(p.nationality);
+    setFormNat(normalizeNationality(p.nationality, lgCode, p.id || p.name));
     setFormRole(p.squad_role);
     setFormAge(p.age);
     setFormHeight(p.height_cm || 182);
@@ -243,6 +251,20 @@ export function SandboxPlayersTab({
             ))}
           </select>
 
+          {/* Nation Filter */}
+          <select
+            value={natFilter}
+            onChange={(e) => setNatFilter(e.target.value)}
+            className="rounded-md border border-white/10 bg-[#121824] px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
+          >
+            <option value="ALL">All Nations</option>
+            {NATIONALITIES.map((n) => (
+              <option key={n} value={n}>
+                {getNationFlag(n)} {n}
+              </option>
+            ))}
+          </select>
+
           {/* Search Bar */}
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -295,7 +317,9 @@ export function SandboxPlayersTab({
                   <td className="px-3.5 py-2.5">
                     <div className="font-semibold text-slate-100">{player.name}</div>
                     <div className="text-[11px] text-slate-400">
-                      {player.nationality} · {player.height_cm}cm · {player.preferred_foot} foot
+                      {getNationFlag(player.nationality, lgCode)}{' '}
+                      {normalizeNationality(player.nationality, lgCode, player.id || player.name)} ·{' '}
+                      {player.height_cm}cm · {player.preferred_foot} foot
                     </div>
                   </td>
 
@@ -499,7 +523,7 @@ export function SandboxPlayersTab({
                   >
                     {NATIONALITIES.map((n) => (
                       <option key={n} value={n}>
-                        {n}
+                        {getNationFlag(n)} {n}
                       </option>
                     ))}
                   </select>

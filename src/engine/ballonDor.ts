@@ -1,6 +1,6 @@
 import {
+  BALLON_DOR_MULTIPLIERS,
   CHAMPIONS_CUP_PRESTIGE,
-  CUP_PRESTIGE,
   LEAGUE_POSITION_PRESTIGE,
   POSITION_WEIGHT,
 } from './constants';
@@ -19,6 +19,8 @@ export interface BallonDorContextOverrides {
   leaguePositions?: Record<string, Record<string, number>>;
   championsRuns?: Record<string, string>;
   cupRuns?: Record<string, string>;
+  worldCupRuns?: Record<string, string>;
+  regionalRuns?: Record<string, string>;
 }
 
 function playerKey(p: Pick<Player, 'id' | 'name'>): string {
@@ -129,6 +131,59 @@ function deriveCupRuns(matchesDb: MatchesDatabase | null): Record<string, string
   return runs;
 }
 
+function deriveWorldCupRuns(state: StateFile, matchesDb: MatchesDatabase | null): Record<string, string> {
+  const runs: Record<string, string> = {};
+  const wc = matchesDb?.world_cup;
+  if (wc) {
+    for (const rows of Object.values(wc.groups || {})) {
+      for (const r of rows) runs[r.club] = 'GROUP';
+    }
+    for (const m of wc.knockout?.R16 || []) {
+      runs[m.home] = 'R16';
+      runs[m.away] = 'R16';
+    }
+    for (const m of wc.knockout?.QF || []) {
+      runs[m.home] = 'QF';
+      runs[m.away] = 'QF';
+    }
+    for (const m of wc.knockout?.SF || []) {
+      runs[m.home] = 'SF';
+      runs[m.away] = 'SF';
+    }
+    if (wc.third_place) runs[wc.third_place] = 'THIRD_PLACE';
+    if (wc.runner_up) runs[wc.runner_up] = 'RUNNER-UP';
+    if (wc.champion) runs[wc.champion] = 'WINNER';
+    return runs;
+  }
+
+  const yr = state.meta?.year;
+  const hist = (state.history || []).find((h) => h.year === yr);
+  if (hist?.world_cup_runner_up) runs[hist.world_cup_runner_up] = 'RUNNER-UP';
+  if (hist?.world_cup_champion) runs[hist.world_cup_champion] = 'WINNER';
+  return runs;
+}
+
+function deriveRegionalRuns(state: StateFile, matchesDb: MatchesDatabase | null): Record<string, string> {
+  const runs: Record<string, string> = {};
+  const enl = matchesDb?.nations_league;
+  if (enl && enl.phase === 'YEAR_2_FINALS') {
+    if (enl.runner_up) runs[enl.runner_up] = 'RUNNER-UP';
+    if (enl.champion) runs[enl.champion] = 'WINNER';
+  }
+  const ao = matchesDb?.allover_league;
+  if (ao && ao.phase === 'YEAR_2_FINALS') {
+    if (ao.runner_up) runs[ao.runner_up] = 'RUNNER-UP';
+    if (ao.champion) runs[ao.champion] = 'WINNER';
+  }
+  if (!enl && !ao) {
+    const yr = state.meta?.year;
+    const hist = (state.history || []).find((h) => h.year === yr);
+    if (hist?.nations_league_champion) runs[hist.nations_league_champion] = 'WINNER';
+    if (hist?.allover_league_champion) runs[hist.allover_league_champion] = 'WINNER';
+  }
+  return runs;
+}
+
 export function computeBallonDorFromState(
   state: StateFile,
   matchesDb: MatchesDatabase | null,
@@ -140,6 +195,7 @@ export function computeBallonDorFromState(
   const db = state.players || {};
   const season = state.meta?.year || 2026;
   const isCupYear = season % 4 === 0;
+  const isWorldCupYear = season % 4 === 2;
   const rng = new RNG(seedOverride ?? state.meta?.seed ?? season * 7919);
 
   const allActive: Array<{ club: string; league: string; player: Player }> = [];
@@ -160,6 +216,8 @@ export function computeBallonDorFromState(
   const leaguePositions = overrides?.leaguePositions || deriveLeaguePositions(state, matchesDb);
   const championsRuns = overrides?.championsRuns || deriveChampionsRuns(matchesDb);
   const cupRuns = overrides?.cupRuns || (isCupYear ? deriveCupRuns(matchesDb) : {});
+  const worldCupRuns = overrides?.worldCupRuns || (isWorldCupYear ? deriveWorldCupRuns(state, matchesDb) : {});
+  const regionalRuns = overrides?.regionalRuns || deriveRegionalRuns(state, matchesDb);
 
   const computePrestige = (
     player: Player,
@@ -168,17 +226,99 @@ export function computeBallonDorFromState(
     championsRun: string | null,
     leaguePos: number | undefined,
     gamesForLeague: number
-  ): number | null => {
+  ): { prestige: number; intlRun: string | null } | null => {
     const s = player.season_stats;
     const apps = s?.apps || 0;
     if (apps < 0.4 * gamesForLeague) return null;
     const avgR = playerAvgRating(player);
     const posW = POSITION_WEIGHT[player.position] ?? 1.0;
-    const ratingScore = (avgR - 6.0) * 10.0 * posW;
+
+    // 1. Primary Individual Merit (club rating, G+A, key passes, MOTM, capped defensive merit)
+    const ratingScore = Math.max(0, (avgR - 6.0) * 10.0) * posW;
     const contrib =
       ((s.goals * 0.18 + s.assists * 0.30 + (s.motm || 0) * 0.25) / Math.max(1, apps)) * 8.0 +
-      Math.min(5.0, (s.goals || 0) * 0.11);
+      Math.min(5.2, (s.goals || 0) * 0.11);
 
+    const cs = s.clean_sheets || 0;
+    const csRate = cs / Math.max(1, apps);
+    let defBonus = 0.0;
+    if (player.position === 'GK') {
+      const savesPerApp = (s.saves || 0) / Math.max(1, apps);
+      const ratingGate = avgR >= 7.1 ? Math.min(1.0, (avgR - 7.0) / 0.4) : 0.3;
+      defBonus =
+        Math.min(
+          4.2,
+          Math.max(0, csRate - 0.40) * 14.0 +
+            Math.max(0, cs - 20) * 0.22 +
+            Math.max(0, savesPerApp - 3.2) * 1.1
+        ) * ratingGate;
+    } else if (player.position === 'CB') {
+      const ratingGate = avgR >= 7.15 ? 1.0 : 0.45;
+      defBonus =
+        Math.min(
+          3.8,
+          Math.max(0, csRate - 0.40) * 12.0 +
+            Math.max(0, cs - 19) * 0.18 +
+            (avgR >= 7.4 ? (avgR - 7.4) * 6.5 : 0)
+        ) * ratingGate;
+    } else if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
+      defBonus = Math.min(1.8, Math.max(0, csRate - 0.40) * 7.0 + Math.max(0, cs - 19) * 0.12);
+    } else if (['CDM', 'CM'].includes(player.position)) {
+      defBonus = Math.min(1.8, Math.max(0, csRate - 0.42) * 5.0 + (avgR >= 7.65 ? (avgR - 7.65) * 3.0 : 0));
+    }
+
+    let playmakerBonus = 0.0;
+    if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
+      playmakerBonus = Math.min(4.0, Math.max(0, (s.assists || 0) - 8) * 0.45);
+    } else if (['CAM', 'CM', 'LM', 'RM', 'LW', 'RW'].includes(player.position)) {
+      const kpPerApp = (s.key_passes || 0) / Math.max(1, apps);
+      const cap = player.position === 'CM' ? 2.0 : 2.5;
+      playmakerBonus = Math.min(cap, (s.assists || 0) * 0.11 + kpPerApp * 0.65);
+    }
+    const motmBonus = Math.min(4.2, (s.motm || 0) * 0.32);
+
+    // International individual merit (earned through actual international match performances)
+    const si = player.seasonInternationalStats;
+    let intlIndividualMerit = 0.0;
+    if (si && si.apps >= 2) {
+      const intlAvgR = (si.rating_count || 0) > 0 ? si.rating_sum / si.rating_count : 6.0;
+      const wcGoals = si.world_cup?.goals || 0;
+      const wcAssists = si.world_cup?.assists || 0;
+      const wcMotm = si.world_cup?.motm || 0;
+      const otherGoals = Math.max(0, si.goals - wcGoals);
+      const otherAssists = Math.max(0, si.assists - wcAssists);
+      const otherMotm = Math.max(0, si.motm - wcMotm);
+      intlIndividualMerit =
+        Math.max(0, intlAvgR - 6.45) * 2.5 * posW +
+        Math.min(3.5, wcGoals * 0.45 + wcAssists * 0.35 + wcMotm * 0.5 + otherGoals * 0.22 + otherAssists * 0.18 + otherMotm * 0.25);
+    }
+
+    const individualMerit =
+      ratingScore + contrib + defBonus + playmakerBonus + motmBonus + intlIndividualMerit;
+
+    // 2. Percentage Multipliers on Individual Merit (NO flat point dumps for WC / CWC / Regional League)
+    const wcRun = isWorldCupYear ? worldCupRuns[player.nationality] ?? null : null;
+    const regRun = regionalRuns[player.nationality] ?? null;
+    const wcApps = si?.world_cup?.apps || 0;
+    const regApps = (si?.nations_league?.apps || 0) + (si?.allover_league?.apps || 0);
+    const cupApps = s.cup?.apps || 0;
+
+    let majorMult = 1.0;
+    if (wcRun === 'WINNER' && wcApps >= 2) {
+      majorMult = BALLON_DOR_MULTIPLIERS.WORLD_CUP_WINNER; // 1.32x
+    } else if (wcRun === 'RUNNER-UP' && wcApps >= 2) {
+      majorMult = BALLON_DOR_MULTIPLIERS.WORLD_CUP_FINALIST; // 1.18x
+    } else if (isCupYear && cupRun === 'CHAMPION' && cupApps >= 2) {
+      majorMult = BALLON_DOR_MULTIPLIERS.CWC_WINNER; // 1.26x
+    }
+
+    const regMult = regRun === 'WINNER' && regApps >= 2 ? BALLON_DOR_MULTIPLIERS.REGIONAL_LEAGUE_WINNER : 1.0; // 1.10x
+    const meritMultiplier =
+      majorMult === 1.0
+        ? regMult
+        : Math.min(1.38, majorMult + (regMult - 1.0) * 0.5);
+
+    // 3. Modest domestic league & Champions Cup context bonuses (scaled by position weight)
     let leagueBonus = 0.0;
     if (leaguePos !== undefined && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
       leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / 20.0);
@@ -190,64 +330,29 @@ export function computeBallonDorFromState(
         championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 6.0);
       }
     }
-    let cupBonus = 0.0;
-    if (isCupYear && cupRun) {
-      const cupApps = s.cup?.apps || 0;
-      if (cupApps >= 2) {
-        cupBonus = (CUP_PRESTIGE[cupRun] ?? 0) * Math.min(1.0, cupApps / 6.0);
-      }
-    }
+
     const trophyMult = 0.55 + 0.45 * posW;
-    const weightedTrophies = (leagueBonus + championsBonus + cupBonus) * trophyMult;
-    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 2.0 * trophyMult;
+    const weightedContextTrophies = (leagueBonus + championsBonus) * trophyMult;
+    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 1.6 * trophyMult;
 
-    const cs = s.clean_sheets || 0;
-    const csRate = cs / Math.max(1, apps);
-    let defBonus = 0.0;
-    if (player.position === 'GK') {
-      const savesPerApp = (s.saves || 0) / Math.max(1, apps);
-      const historicBoost = csRate >= 0.45 && (championsRun === 'WINNER' || cupRun === 'CHAMPION') ? 2.0 : 0.0;
-      defBonus = Math.min(
-        6.0,
-        Math.max(0, csRate - 0.38) * 18.0 +
-          Math.max(0, cs - 19) * 0.30 +
-          Math.max(0, savesPerApp - 3.1) * 1.3 +
-          historicBoost
-      );
-    } else if (player.position === 'CB') {
-      defBonus = Math.min(
-        5.0,
-        Math.max(0, csRate - 0.38) * 15.0 +
-          Math.max(0, cs - 18) * 0.25 +
-          (avgR >= 7.4 ? (avgR - 7.4) * 8.0 : 0)
-      );
-    } else if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
-      defBonus = Math.min(2.0, Math.max(0, csRate - 0.38) * 8.0 + Math.max(0, cs - 18) * 0.15);
-    } else if (['CDM', 'CM'].includes(player.position)) {
-      defBonus = Math.min(2.0, Math.max(0, csRate - 0.40) * 6.0 + (avgR >= 7.65 ? (avgR - 7.65) * 3.5 : 0));
-    }
+    let intlRunLabel: string | null = null;
+    if (wcRun && wcApps > 0) intlRunLabel = `WC ${wcRun}`;
+    else if (regRun && regApps > 0) intlRunLabel = `REG ${regRun}`;
 
-    let playmakerBonus = 0.0;
-    if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
-      playmakerBonus = Math.min(4.5, Math.max(0, (s.assists || 0) - 8) * 0.50);
-    } else if (['CAM', 'CM', 'LM', 'RM', 'LW', 'RW'].includes(player.position)) {
-      const kpPerApp = (s.key_passes || 0) / Math.max(1, apps);
-      const cap = player.position === 'CM' ? 2.0 : 2.5;
-      playmakerBonus = Math.min(cap, (s.assists || 0) * 0.11 + kpPerApp * 0.65);
-    }
-    const motmBonus = Math.min(4.0, (s.motm || 0) * 0.3);
-    return (
-      ratingScore +
-      contrib +
-      weightedTrophies +
-      clubBonus +
-      defBonus +
-      playmakerBonus +
-      motmBonus
-    );
+    return {
+      prestige: individualMerit * meritMultiplier + weightedContextTrophies + clubBonus,
+      intlRun: intlRunLabel,
+    };
   };
 
-  const entries: Array<{ key: string; club: string; league: string; player: Player; prestige: number }> = [];
+  const entries: Array<{
+    key: string;
+    club: string;
+    league: string;
+    player: Player;
+    prestige: number;
+    intlRun: string | null;
+  }> = [];
   for (const e of allActive) {
     const p = e.player;
     const cupRun = isCupYear ? cupRuns[e.club] ?? null : null;
@@ -256,9 +361,9 @@ export function computeBallonDorFromState(
     const games = seasonGames[e.league] ?? 30;
     const clubObj = db[e.league]?.clubs?.[e.club];
     if (!clubObj) continue;
-    const prestige = computePrestige(p, clubObj, cupRun, champRun, lgPos, games);
-    if (prestige === null) continue;
-    entries.push({ key: playerKey(p), ...e, prestige });
+    const res = computePrestige(p, clubObj, cupRun, champRun, lgPos, games);
+    if (!res) continue;
+    entries.push({ key: playerKey(p), ...e, prestige: res.prestige, intlRun: res.intlRun });
   }
   if (!entries.length) {
     if (existingTop10 && existingTop10.length > 0) {
@@ -287,7 +392,7 @@ export function computeBallonDorFromState(
     [0.04, 3],
     [0.12, 2],
   ];
-  const NOISE_SIGMA = 2.8;
+  const NOISE_SIGMA = 2.6;
   for (let c = 0; c < numCoaches; c++) {
     const perceptions = entries.map((e) => [e.key, e.prestige + rng.gauss(0, NOISE_SIGMA)] as const);
     perceptions.sort((a, b) => b[1] - a[1]);
@@ -309,6 +414,7 @@ export function computeBallonDorFromState(
     const entry = entryByKey[key];
     const p = entry.player;
     const s = p.season_stats;
+    const si = p.seasonInternationalStats;
     return {
       id: p.id,
       rank: idx + 1,
@@ -329,12 +435,15 @@ export function computeBallonDorFromState(
       cup_run: isCupYear ? cupRuns[entry.club] ?? null : null,
       champions_run: championsRuns[entry.club] ?? null,
       league_pos: leaguePositions[entry.league]?.[entry.club],
+      intl_run: entry.intlRun,
+      intl_caps: si?.apps || 0,
+      intl_goals: si?.goals || 0,
+      intl_assists: si?.assists || 0,
     };
   };
 
   let top100 = ranked.slice(0, 100).map(mapCandidate);
 
-  // Preserve an already-crowned historical top 10 when backfilling older saves to Top 100
   if (existingTop10 && existingTop10.length > 0) {
     const officialTop = existingTop10.map((c, idx) => ({ ...c, rank: idx + 1 }));
     const seenIds = new Set(officialTop.map((c) => c.id).filter(Boolean) as string[]);

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
-import { ATTRIBUTE_GROUPS } from '../../engine/constants';
+import { ArrowLeftRight, Award, Calendar, Flag, Globe, Shield, Trophy } from 'lucide-react';
+import { ATTRIBUTE_GROUPS, normalizeNationality } from '../../engine/constants';
 import {
   careerWithSeason,
   competitionAvgRating,
@@ -8,6 +8,11 @@ import {
   playerAvgRating,
   posSuffix,
 } from '../../engine/generator';
+import {
+  getNationCode,
+  getNationFlag,
+  scanSeasonInternationalMatches,
+} from '../../utils/nationHelpers';
 import { getPlayerPositionalRanks } from '../../utils/worldAnalytics';
 import {
   computePlayerOvrForecast,
@@ -16,6 +21,7 @@ import {
   type PlayerOvrForecast,
 } from '../../utils/playerForecast';
 import type {
+  CareerInternationalStats,
   ChampionsKnockoutMatch,
   Club,
   InspectorTarget,
@@ -24,6 +30,7 @@ import type {
   Player,
   PlayerSeasonSnapshot,
   RetiredPlayer,
+  SeasonInternationalStats,
   StateFile,
   YearbookDigest,
 } from '../../types/gcff';
@@ -36,18 +43,18 @@ interface ActivePlayerDetailProps {
   matchesDb?: MatchesDatabase | null;
   digest?: YearbookDigest | null;
   onInspect: (t: InspectorTarget) => void;
-  onCompareH2H?: (kind: 'club' | 'player', name: string) => void;
+  onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
 interface RetiredPlayerDetailProps {
   player: RetiredPlayer;
   state: StateFile;
   onInspect: (t: InspectorTarget) => void;
-  onCompareH2H?: (kind: 'club' | 'player', name: string) => void;
+  onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
-type ActivePlayerTab = 'overview' | 'attributes' | 'career' | 'compare';
-type RetiredPlayerTab = 'summary' | 'legacy';
+type ActivePlayerTab = 'overview' | 'attributes' | 'career' | 'compare' | 'international';
+type RetiredPlayerTab = 'summary' | 'international' | 'legacy';
 type CompSplit = 'total' | 'league' | 'cup' | 'champions';
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
@@ -1149,6 +1156,12 @@ export function ActivePlayerDetailBody({
     };
   }, [state, league, club, player.id, player.name, player.position, role]);
 
+  const normalizedNation = normalizeNationality(
+    player.nationality,
+    league,
+    player.id || player.name
+  );
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -1156,21 +1169,45 @@ export function ActivePlayerDetailBody({
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-100">{player.name}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <button
-              type="button"
-              onClick={() => onInspect({ kind: 'club', name: club, league })}
-              className="font-medium text-amber-400 hover:underline"
-            >
-              {club}
-            </button>
+            {state.players?.[league]?.clubs?.[club] ? (
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'club', name: club, league })}
+                className="font-medium text-amber-400 hover:underline"
+              >
+                {club}
+              </button>
+            ) : (
+              <span className="font-medium text-slate-300">{club}</span>
+            )}
             <span>·</span>
-            <span>{league}</span>
+            {state.players?.[league] ? (
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'league', code: league })}
+                className="font-mono text-sky-400 hover:underline"
+              >
+                {league}
+              </button>
+            ) : (
+              <span>{league}</span>
+            )}
             <span>·</span>
             <span className="font-mono text-slate-200">{player.position}</span>
             <span>·</span>
             <span>{player.squad_role}</span>
             <span>·</span>
-            <span>{player.nationality}</span>
+            <button
+              type="button"
+              onClick={() => onInspect({ kind: 'nation', name: normalizedNation })}
+              className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+            >
+              <span>{getNationFlag(normalizedNation)}</span>
+              <span>{normalizedNation}</span>
+            </button>
+            <span className="font-mono text-[11px] text-slate-500">
+              ({player.internationalStats?.caps || 0} caps)
+            </span>
           </div>
           <div className="mt-1.5 text-xs text-slate-400 tabular-nums">
             {player.age}yo · {player.height_cm}cm · {player.preferred_foot} foot · Contract{' '}
@@ -1247,6 +1284,7 @@ export function ActivePlayerDetailBody({
         {(
           [
             ['overview', 'Overview'],
+            ['international', `International (${player.internationalStats?.caps || 0})`],
             ['attributes', 'Attributes & Radar'],
             ['career', 'Career & Transfers'],
             ['compare', 'Club & League Rank'],
@@ -2259,6 +2297,331 @@ export function ActivePlayerDetailBody({
           </section>
         </div>
       )}
+
+      {/* SUB-PAGE 5: INTERNATIONAL */}
+      {tab === 'international' && (
+        <PlayerInternationalTab
+          playerName={player.name}
+          playerId={player.id}
+          position={player.position}
+          nationName={normalizedNation}
+          isRetiredPlayer={false}
+          internationalRetired={Boolean(player.internationalRetired)}
+          internationalRetiredYear={player.internationalRetiredYear}
+          careerIntl={player.internationalStats}
+          seasonIntl={player.seasonInternationalStats}
+          forecast={forecast}
+          state={state}
+          matchesDb={matchesDb}
+          onInspect={onInspect}
+        />
+      )}
+    </div>
+  );
+}
+
+function PlayerInternationalTab({
+  playerName,
+  playerId,
+  position,
+  nationName,
+  isRetiredPlayer,
+  internationalRetired,
+  internationalRetiredYear,
+  careerIntl,
+  seasonIntl,
+  forecast,
+  state,
+  matchesDb,
+  onInspect,
+}: {
+  playerName: string;
+  playerId?: string;
+  position: string;
+  nationName: string;
+  isRetiredPlayer: boolean;
+  internationalRetired: boolean;
+  internationalRetiredYear?: number;
+  careerIntl?: CareerInternationalStats;
+  seasonIntl?: SeasonInternationalStats;
+  forecast?: PlayerOvrForecast;
+  state: StateFile;
+  matchesDb?: MatchesDatabase | null;
+  onInspect: (t: InspectorTarget) => void;
+}) {
+  const nationObj = state.nations?.[nationName];
+  const inCurrentSquad = Boolean(
+    nationObj?.current_squad_ids?.some((id) => id === playerId || id === playerName)
+  );
+  const caps = careerIntl?.caps || 0;
+  const starts = careerIntl?.starts || 0;
+  const goals = careerIntl?.goals || 0;
+  const assists = careerIntl?.assists || 0;
+  const cs = careerIntl?.clean_sheets || 0;
+  const saves = careerIntl?.saves || 0;
+  const motm = careerIntl?.motm || 0;
+  const wcApps = careerIntl?.world_cup_apps || 0;
+  const wcGoals = careerIntl?.world_cup_goals || 0;
+  const avgRating =
+    careerIntl && (careerIntl.rating_count || 0) > 0
+      ? (careerIntl.rating_sum / careerIntl.rating_count).toFixed(2)
+      : '—';
+
+  const callUps = useMemo(
+    () => [...(careerIntl?.call_up_history || [])].sort((a, b) => b.year - a.year),
+    [careerIntl]
+  );
+  const seasonIntlMatches = useMemo(
+    () => scanSeasonInternationalMatches(matchesDb || null, playerName, 'player'),
+    [matchesDb, playerName]
+  );
+
+  const statusHeadline = isRetiredPlayer
+    ? internationalRetired
+      ? `Retired from International Duty${internationalRetiredYear ? ` (${internationalRetiredYear})` : ''}`
+      : caps > 0
+      ? `Former ${nationName} International`
+      : `Uncapped · ${nationName}`
+    : internationalRetired
+    ? `Retired from International Duty${internationalRetiredYear ? ` (${internationalRetiredYear})` : ''} · Active for Club`
+    : caps === 0
+    ? `Uncapped · Eligible for ${nationName}`
+    : inCurrentSquad
+    ? `Active Senior Squad · ${nationName}`
+    : `Capped International · ${nationName}`;
+
+  return (
+    <div className="space-y-5">
+      {/* Status Banner */}
+      <div className="rounded-lg border border-white/10 bg-[#121824] p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <span className="text-2xl">{getNationFlag(nationName)}</span>
+          <div>
+            <div className="text-sm font-semibold text-slate-100">{statusHeadline}</div>
+            <div className="mt-0.5 text-xs text-slate-400">
+              National Eligibility:{' '}
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'nation', name: nationName })}
+                className="font-medium text-amber-400 hover:underline"
+              >
+                {nationName} ({getNationCode(nationName)})
+              </button>
+              {nationObj && (
+                <span className="ml-2 font-mono text-slate-400">
+                  · FIFA #{nationObj.world_rank} · {nationObj.confederation}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {!isRetiredPlayer && forecast && (
+          <div className="text-right text-xs">
+            <div className="text-slate-400">{forecast.internationalStatusSummary}</div>
+            {!internationalRetired && forecast.projectedIntlRetirementAge && (
+              <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                Est. Intl Retirement ~age {forecast.projectedIntlRetirementAge} · Next yr risk{' '}
+                {forecast.intlRetireChanceNextPct}%
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Career International Stats */}
+      <section>
+        <h3 className="font-display text-sm font-semibold text-slate-100 mb-2.5">
+          Senior International Totals
+        </h3>
+        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+          {[
+            ['Caps', String(caps)],
+            ['Starts', String(starts)],
+            ['Goals', String(goals)],
+            ['Assists', String(assists)],
+            [position === 'GK' ? 'Clean Sheets' : 'MOTM', String(position === 'GK' ? cs : motm)],
+            ['Avg Rating', avgRating],
+          ].map(([lbl, val]) => (
+            <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
+              <div className="text-[11px] text-slate-400">{lbl}</div>
+              <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+          <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+            <span className="text-slate-400">World Cup Apps</span>
+            <span className="font-mono font-bold text-amber-400 tabular-nums">{wcApps}</span>
+          </div>
+          <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+            <span className="text-slate-400">World Cup Goals</span>
+            <span className="font-mono font-bold text-amber-300 tabular-nums">{wcGoals}</span>
+          </div>
+          <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+            <span className="text-slate-400">{position === 'GK' ? 'Saves' : 'Key Passes'}</span>
+            <span className="font-mono font-bold text-slate-200 tabular-nums">
+              {position === 'GK' ? saves : careerIntl?.key_passes || 0}
+            </span>
+          </div>
+          <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+            <span className="text-slate-400">Debut Year</span>
+            <span className="font-mono font-bold text-sky-400 tabular-nums">
+              {callUps.length ? callUps[callUps.length - 1].year : '—'}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* International Trophy Cabinet */}
+      <section className="border-t border-white/10 pt-4">
+        <div className="flex items-center gap-2 mb-2.5">
+          <Trophy className="h-3.5 w-3.5 text-amber-400" />
+          <h3 className="font-display text-sm font-semibold text-slate-100">
+            International Trophy Cabinet
+          </h3>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {[
+            ['World Cup Titles', careerIntl?.world_cup_wins || 0, 'text-amber-400'],
+            ['Nations League Titles', careerIntl?.nations_league_wins || 0, 'text-sky-400'],
+            ['Allover League Titles', careerIntl?.allover_league_wins || 0, 'text-emerald-400'],
+            ['Total Int\'l Trophies', careerIntl?.tournament_trophies || 0, 'text-slate-100'],
+          ].map(([lbl, val, tone]) => (
+            <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-3 text-center">
+              <div className="text-[11px] text-slate-400">{lbl}</div>
+              <div className={`mt-1 font-mono text-lg font-bold tabular-nums ${tone}`}>{val}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Current Season International Split */}
+      {seasonIntl && seasonIntl.apps > 0 && (
+        <section className="border-t border-white/10 pt-4">
+          <h3 className="font-display text-sm font-semibold text-slate-100 mb-2.5">
+            Season {state.meta.year} International Competition Split
+          </h3>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {(
+              [
+                ['World Cup', seasonIntl.world_cup],
+                ['European Nations League', seasonIntl.nations_league],
+                ['Allover World League', seasonIntl.allover_league],
+              ] as const
+            ).map(([compName, block]) => (
+              <div key={compName} className="rounded border border-white/10 bg-[#121824] p-3 text-xs">
+                <div className="font-medium text-slate-200">{compName}</div>
+                <div className="mt-1 font-mono text-slate-400 tabular-nums">
+                  {block.apps} apps · {block.goals}G · {block.assists}A · Avg{' '}
+                  {((block.rating_count ?? 0) > 0
+                    ? (block.rating_sum ?? 0) / (block.rating_count ?? 1)
+                    : 0
+                  ).toFixed(2)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Season International Match Log */}
+      {seasonIntlMatches.length > 0 && (
+        <section className="border-t border-white/10 pt-4">
+          <div className="flex items-center gap-2 mb-2.5">
+            <Calendar className="h-3.5 w-3.5 text-sky-400" />
+            <h3 className="font-display text-sm font-semibold text-slate-100">
+              Season {state.meta.year} International Match Log ({seasonIntlMatches.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824]">
+            {seasonIntlMatches.map((row, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() =>
+                  onInspect({
+                    kind: 'match',
+                    match: row.match,
+                    title: `${row.compLabel} · ${row.stage}`,
+                    subtitle: `${row.year}`,
+                  })
+                }
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs hover:bg-white/[0.04]"
+              >
+                <div className="truncate text-left">
+                  <span className="text-slate-400 mr-2">
+                    {row.compLabel} · {row.stage}
+                  </span>
+                  <span className="font-medium text-slate-100">
+                    {getNationFlag(row.match.h)} {row.match.h} {row.match.sc} {getNationFlag(row.match.a)}{' '}
+                    {row.match.a}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 font-mono shrink-0 ml-2 tabular-nums">
+                  {(row.goals || 0) > 0 && <span className="text-amber-400">{row.goals}G</span>}
+                  {(row.assists || 0) > 0 && <span className="text-sky-400">{row.assists}A</span>}
+                  {row.rating !== undefined && (
+                    <span className="font-bold text-emerald-400">{row.rating.toFixed(2)}</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Tournament Call-Up History */}
+      <section className="border-t border-white/10 pt-4">
+        <div className="flex items-center gap-2 mb-2.5">
+          <Flag className="h-3.5 w-3.5 text-amber-400" />
+          <h3 className="font-display text-sm font-semibold text-slate-100">
+            International Call-Up &amp; Tournament History ({callUps.length})
+          </h3>
+        </div>
+        {callUps.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {caps === 0
+              ? `No senior national team call-ups recorded yet for ${playerName}.`
+              : 'Historical call-up breakdown unavailable for legacy records.'}
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-md border border-white/10 bg-[#121824]">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                  <th className="py-2 px-3">Year</th>
+                  <th className="py-2 px-3">Tournament</th>
+                  <th className="py-2 px-3 text-right">Apps</th>
+                  <th className="py-2 px-3 text-right">Goals</th>
+                  <th className="py-2 px-3 text-right">Assists</th>
+                  <th className="py-2 px-3 text-right">Avg Rating</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {callUps.map((cu, idx) => (
+                  <tr key={`${cu.year}-${cu.tournament}-${idx}`} className="hover:bg-white/[0.03]">
+                    <td className="py-2 px-3 font-mono text-slate-300 tabular-nums">{cu.year}</td>
+                    <td className="py-2 px-3 text-slate-100">{cu.tournament}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-200 tabular-nums">
+                      {cu.apps}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-amber-400 tabular-nums">
+                      {cu.goals}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-sky-400 tabular-nums">
+                      {cu.assists}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-emerald-400 tabular-nums">
+                      {cu.avg_rating > 0 ? cu.avg_rating.toFixed(2) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -2364,14 +2727,20 @@ export function RetiredPlayerDetailBody({
     ...(c.season_history || []).map((sh) => sh.overall)
   );
 
+  const normalizedNation = normalizeNationality(
+    player.nationality,
+    player.league_at_retirement,
+    player.id || player.name
+  );
+
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-100">{player.name}</h2>
-          <div className="mt-1 text-xs text-slate-400">
-            Retired {player.retired_year} at age {player.age_at_retirement} · Last club:{' '}
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+            <span>Retired {player.retired_year} at age {player.age_at_retirement} · Last club:</span>
             <button
               type="button"
               onClick={() =>
@@ -2384,8 +2753,30 @@ export function RetiredPlayerDetailBody({
               className="text-amber-400 hover:underline font-medium"
             >
               {player.club_at_retirement}
-            </button>{' '}
-            ({player.league_at_retirement}) · {player.position} · {player.nationality}
+            </button>
+            {state.players?.[player.league_at_retirement] ? (
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'league', code: player.league_at_retirement })}
+                className="font-mono text-sky-400 hover:underline"
+              >
+                ({player.league_at_retirement})
+              </button>
+            ) : (
+              <span>({player.league_at_retirement})</span>
+            )}
+            <span>· {player.position} ·</span>
+            <button
+              type="button"
+              onClick={() => onInspect({ kind: 'nation', name: normalizedNation })}
+              className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+            >
+              <span>{getNationFlag(normalizedNation)}</span>
+              <span>{normalizedNation}</span>
+            </button>
+            <span className="font-mono text-[11px] text-slate-500">
+              ({player.internationalStats?.caps || 0} caps)
+            </span>
           </div>
           {player.peak_club && (
             <div className="mt-1 text-[11px] text-slate-400">
@@ -2433,10 +2824,11 @@ export function RetiredPlayerDetailBody({
       </div>
 
       {/* Sub-page Tabs */}
-      <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1 w-fit">
+      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1 w-fit">
         {(
           [
             ['summary', 'Career Summary'],
+            ['international', `International (${player.internationalStats?.caps || 0})`],
             ['legacy', 'Transfers & Legacy'],
           ] as const
         ).map(([k, lbl]) => (
@@ -2695,6 +3087,22 @@ export function RetiredPlayerDetailBody({
             )}
           </section>
         </div>
+      )}
+
+      {/* SUB-PAGE 3: INTERNATIONAL */}
+      {tab === 'international' && (
+        <PlayerInternationalTab
+          playerName={player.name}
+          playerId={player.id}
+          position={player.position}
+          nationName={normalizedNation}
+          isRetiredPlayer={true}
+          internationalRetired={Boolean(player.internationalRetired)}
+          internationalRetiredYear={player.internationalRetiredYear}
+          careerIntl={player.internationalStats}
+          state={state}
+          onInspect={onInspect}
+        />
       )}
     </div>
   );

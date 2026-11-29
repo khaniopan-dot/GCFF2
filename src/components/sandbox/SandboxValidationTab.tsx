@@ -1,6 +1,8 @@
 import { AlertTriangle, CheckCircle2, Play, Wand2 } from 'lucide-react';
+import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP, normalizeNationality } from '../../engine/constants';
 import type { CustomDatabase } from '../../types/gcff';
 import { validateCustomDatabase, autoFillClubRoster } from '../../engine/sandbox';
+import { getNationFlag } from '../../utils/nationHelpers';
 
 interface SandboxValidationTabProps {
   database: CustomDatabase;
@@ -17,15 +19,30 @@ export function SandboxValidationTab({
 
   const handleFixAllUnderstaffed = () => {
     const cloned = JSON.parse(JSON.stringify(database)) as CustomDatabase;
-    for (const lg of Object.values(cloned.leagues || {})) {
+    for (const [lgCode, lg] of Object.entries(cloned.leagues || {})) {
+      const homeNation =
+        lg.country && lg.country !== 'International' ? lg.country : LEAGUE_NATION_MAP[lgCode];
       for (const club of Object.values(lg.clubs || {})) {
         if (!club.players || club.players.length < 20) {
-          autoFillClubRoster(club, 20);
+          autoFillClubRoster(club, 20, undefined, homeNation);
         }
       }
     }
     onUpdateDatabase(cloned);
   };
+
+  const nationPoolCounts: Record<string, number> = {};
+  for (const [lgCode, lg] of Object.entries(database.leagues || {})) {
+    for (const club of Object.values(lg.clubs || {})) {
+      for (const p of club.players || []) {
+        const nat = normalizeNationality(p.nationality, lgCode, p.id || p.name);
+        nationPoolCounts[nat] = (nationPoolCounts[nat] || 0) + 1;
+      }
+    }
+  }
+  const fullPoolNationsCount = ALL_32_NATION_NAMES.filter(
+    (n) => (nationPoolCounts[n] || 0) >= 25
+  ).length;
 
   const understaffedCount = Object.values(database.leagues || {}).reduce((acc, lg) => {
     return (
@@ -134,7 +151,7 @@ export function SandboxValidationTab({
         )}
 
         {/* Database Inventory Breakdown */}
-        <div className="rounded-xl border border-white/10 bg-[#121824] p-5 space-y-3">
+        <div className="rounded-xl border border-white/10 bg-[#121824] p-5 space-y-4">
           <h4 className="font-bold text-xs text-slate-200 uppercase tracking-wide">
             Database Elements Inventory
           </h4>
@@ -174,6 +191,43 @@ export function SandboxValidationTab({
                 {result.stats.styles}
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5">Tactics</div>
+            </div>
+          </div>
+
+          <div className="border-t border-white/10 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-xs">
+              <span className="font-semibold text-slate-200">
+                32-Nation International Eligibility Coverage
+              </span>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {fullPoolNationsCount}/32 nations at 25+ club players (reserve backfill active for others)
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-1.5 text-[11px]">
+              {ALL_32_NATION_NAMES.map((nat) => {
+                const count = nationPoolCounts[nat] || 0;
+                return (
+                  <div
+                    key={nat}
+                    className={`flex items-center justify-between rounded border px-2 py-1 ${
+                      count >= 25
+                        ? 'border-emerald-500/25 bg-emerald-500/5 text-slate-200'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-400'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {getNationFlag(nat)} {nat}
+                    </span>
+                    <span
+                      className={`ml-1 font-mono font-semibold tabular-nums ${
+                        count >= 25 ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -1,7 +1,9 @@
 import {
+  ALL_32_NATION_NAMES,
   CLUB_COLORS,
   FORMATIONS,
   LEAGUES_CLUBS,
+  LEAGUE_NATION_MAP,
   MANAGER_FIRST,
   MANAGER_LAST,
   MANAGER_STYLES,
@@ -12,15 +14,20 @@ import {
   STADIUM_NAMES,
   STYLE_FORMS,
   STYLE_MODS,
+  normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
 } from './constants';
 import {
+  blankCareerInternationalStats,
   blankCareerStats,
   blankClubTrophies,
+  blankSeasonInternationalStats,
   blankSeasonStats,
   clamp,
+  createInitialNationsMap,
   marketValue,
+  pickNameWithNationality,
 } from './generator';
 import { RNG } from './rng';
 import type {
@@ -564,7 +571,7 @@ export function getDefaultCustomDatabase(): CustomDatabase {
     leagues[lgCode] = {
       code: lgCode,
       name: lgData.name,
-      country: lgCode === 'EPL' ? 'England' : lgCode === 'SFD' ? 'Spain' : lgCode === 'GNL' ? 'Germany' : lgCode === 'FNL' ? 'France' : 'International',
+      country: LEAGUE_NATION_MAP[lgCode] || 'International',
       reputation: 4.5,
       tier: 1,
       clubs,
@@ -689,13 +696,19 @@ const DEFAULT_POSITIONS_20 = [
 /**
  * Fills out a club roster with balanced, generated players up to targetCount (usually 20).
  */
-export function autoFillClubRoster(club: CustomClubTemplate, targetCount = 20, seed?: number): void {
+export function autoFillClubRoster(
+  club: CustomClubTemplate,
+  targetCount = 20,
+  seed?: number,
+  homeNation?: string
+): void {
   const rng = new RNG(seed ?? Date.now() + Math.random() * 1000);
   const existing = club.players || [];
   if (existing.length >= targetCount) return;
 
   const neededCount = targetCount - existing.length;
   const existingPositions = new Set(existing.map((p) => p.position));
+  const usedNames = new Set(existing.map((p) => p.name));
 
   // Determine needed positions
   const templateSlots = [...DEFAULT_POSITIONS_20];
@@ -713,7 +726,7 @@ export function autoFillClubRoster(club: CustomClubTemplate, targetCount = 20, s
     const baseOvr = Math.round(clamp(club.reputation * 14 + 10 + rng.randint(-3, 3), 50, 90));
     const potBonus = rng.randint(2, 8);
     const age = rng.randint(18, 30);
-    const name = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`;
+    const [name, nat] = pickNameWithNationality(usedNames, rng, homeNation, Boolean(homeNation && rng.random() < 0.55));
     const id = `${club.id}_AUTO_${Date.now()}_${i + 1}`;
     const role = i === 0 && club.reputation >= 4.0 ? 'Star' : i < 4 ? 'Starting' : 'Squad';
     const attrs = calculatePlayerAttributes(baseOvr, pos, role, rng.randint(1, 999999));
@@ -723,7 +736,7 @@ export function autoFillClubRoster(club: CustomClubTemplate, targetCount = 20, s
       id,
       name,
       shortName: name.split(' ').pop(),
-      nationality: 'ENG',
+      nationality: nat,
       position: pos,
       squad_role: role,
       overall: baseOvr,
@@ -769,19 +782,27 @@ export function generateWorldFromDatabase(
   for (const [lgCode, lgTemplate] of Object.entries(customDb.leagues)) {
     playersDb[lgCode] = { name: lgTemplate.name, clubs: {} };
     clubHistories[lgCode] = {};
+    const homeNation = lgTemplate.country && lgTemplate.country !== 'International'
+      ? lgTemplate.country
+      : LEAGUE_NATION_MAP[lgCode];
 
     for (const [cname, cTemplate] of Object.entries(lgTemplate.clubs)) {
       const clubCopy: CustomClubTemplate = JSON.parse(JSON.stringify(cTemplate));
       if (!clubCopy.players || clubCopy.players.length < 18) {
-        autoFillClubRoster(clubCopy, 20, rng.randint(1, 999999));
+        autoFillClubRoster(clubCopy, 20, rng.randint(1, 999999), homeNation);
       }
 
       const livePlayers: Player[] = clubCopy.players.map((p, idx) => {
         const ovr = p.overall || 75;
+        const resolvedNat = normalizeNationality(
+          p.nationality || homeNation,
+          lgCode,
+          p.name || `${clubCopy.id}_${idx}`
+        );
         return {
           id: p.id || `${clubCopy.id}_P${String(idx + 1).padStart(2, '0')}`,
           name: p.name,
-          nationality: p.nationality || 'ENG',
+          nationality: resolvedNat,
           position: p.position || 'CM',
           squad_role: p.squad_role || 'Squad',
           overall: ovr,
@@ -798,6 +819,9 @@ export function generateWorldFromDatabase(
           market_value: p.market_value || marketValue(ovr, p.potential || 79, p.age || 24, p.squad_role || 'Squad'),
           career_stats: blankCareerStats(),
           season_stats: blankSeasonStats(),
+          internationalRetired: false,
+          seasonInternationalStats: blankSeasonInternationalStats(),
+          internationalStats: blankCareerInternationalStats(),
         };
       });
 
@@ -846,6 +870,8 @@ export function generateWorldFromDatabase(
     cups: JSON.parse(JSON.stringify(customDb.cups || {})),
     custom_formations: customFormationsMap,
     custom_tactical_styles: customStylesMap,
+    nations: createInitialNationsMap(season, rng),
+    international_cycle: null,
   };
 }
 
@@ -881,6 +907,12 @@ export function validateCustomDatabase(customDb: CustomDatabase): {
     if (clubsInLg < 2) {
       warnings.push(`League "${lg.name}" (${lgCode}) has only ${clubsInLg} club. Round-robin schedules recommend 4+ clubs.`);
     }
+    const expectedNation = LEAGUE_NATION_MAP[lgCode];
+    if (expectedNation && lg.country && lg.country !== expectedNation && lg.country !== 'International') {
+      warnings.push(
+        `League "${lgCode}" maps domestically to ${expectedNation} for international selection, but its country is set to "${lg.country}".`
+      );
+    }
 
     for (const [cname, club] of Object.entries(lg.clubs || {})) {
       const pCount = (club.players || []).length;
@@ -894,6 +926,24 @@ export function validateCustomDatabase(customDb: CustomDatabase): {
       if (pCount > 0 && !hasGk) {
         warnings.push(`Club "${cname}" has no Goalkeeper (GK). An emergency keeper will be created.`);
       }
+    }
+  }
+
+  if (playersCount > 0) {
+    const natCounts: Record<string, number> = {};
+    for (const lg of Object.values(customDb.leagues || {})) {
+      for (const c of Object.values(lg.clubs || {})) {
+        for (const p of c.players || []) {
+          const n = normalizeNationality(p.nationality);
+          natCounts[n] = (natCounts[n] || 0) + 1;
+        }
+      }
+    }
+    const thinNations = ALL_32_NATION_NAMES.filter((n) => (natCounts[n] || 0) < 25).length;
+    if (thinNations > 0) {
+      warnings.push(
+        `${thinNations} of 32 national teams currently have fewer than 25 club-based players and will receive automatic domestic reserve call-ups during international windows.`
+      );
     }
   }
 

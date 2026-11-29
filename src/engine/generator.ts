@@ -1,17 +1,17 @@
 import {
   AGE_BY_ROLE,
   CLUB_COLORS,
-  FIRST_NAMES,
   GEN_GK_ATTRS,
   GEN_STYLE_MODS,
   GK_TRAITS,
   HEIGHT_RANGE,
-  LAST_NAMES,
   LEAGUES_CLUBS,
+  LEAGUE_HOME_NAT,
   MANAGER_FIRST,
   MANAGER_LAST,
   MANAGER_STYLES,
-  NAME_GROUPS,
+  NATIONAL_TEAMS_32,
+  NATIONAL_TEAM_BY_NAME,
   OUTFIELD_TRAITS,
   POTENTIAL_GAP_BY_ROLE,
   ROLE_BASE_OVR,
@@ -19,15 +19,20 @@ import {
   SQUAD_POSITIONS_21,
   STADIUM_NAMES,
   STYLE_FORMS,
+  normalizeNationality,
 } from './constants';
 import { RNG } from './rng';
 import type {
+  CareerInternationalStats,
   CareerStats,
   ClubTrophies,
   CompetitionStats,
   LeagueEntry,
+  NationTrophies,
+  NationalTeamState,
   Player,
   PlayerAttributes,
+  SeasonInternationalStats,
   SeasonStats,
   StateFile,
 } from '../types/gcff';
@@ -134,6 +139,125 @@ export function blankClubTrophies(): ClubTrophies {
   };
 }
 
+export function blankNationTrophies(): NationTrophies {
+  return {
+    world_cup_titles: 0,
+    world_cup_finals: 0,
+    world_cup_third_place: 0,
+    nations_league_titles: 0,
+    nations_league_finals: 0,
+    allover_league_titles: 0,
+    allover_league_finals: 0,
+  };
+}
+
+export function blankSeasonInternationalStats(): SeasonInternationalStats {
+  return {
+    apps: 0,
+    starts: 0,
+    sub_apps: 0,
+    minutes: 0,
+    goals: 0,
+    assists: 0,
+    shots: 0,
+    key_passes: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    saves: 0,
+    clean_sheets: 0,
+    goals_conceded: 0,
+    motm: 0,
+    rating_sum: 0.0,
+    rating_count: 0,
+    xg: 0.0,
+    trophies_won: [],
+    world_cup: blankCompetitionStats(),
+    nations_league: blankCompetitionStats(),
+    allover_league: blankCompetitionStats(),
+  };
+}
+
+export function blankCareerInternationalStats(): CareerInternationalStats {
+  return {
+    caps: 0,
+    starts: 0,
+    sub_apps: 0,
+    minutes: 0,
+    goals: 0,
+    assists: 0,
+    shots: 0,
+    key_passes: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    saves: 0,
+    clean_sheets: 0,
+    goals_conceded: 0,
+    motm: 0,
+    rating_sum: 0.0,
+    rating_count: 0,
+    xg: 0.0,
+    world_cup_apps: 0,
+    world_cup_goals: 0,
+    world_cup_wins: 0,
+    nations_league_wins: 0,
+    allover_league_wins: 0,
+    tournament_trophies: 0,
+    call_up_history: [],
+  };
+}
+
+export function createInitialNationsMap(season = 2026, rngInput?: RNG): Record<string, NationalTeamState> {
+  const rng = rngInput || new RNG(season * 997 + 31);
+  const sortedByPts = [...NATIONAL_TEAMS_32].sort((a, b) => b.initialPoints - a.initialPoints);
+  const rankByNation: Record<string, number> = {};
+  sortedByPts.forEach((n, idx) => {
+    rankByNation[n.name] = idx + 1;
+  });
+
+  const euroSorted = sortedByPts.filter((n) => n.confederation === 'Europe');
+  const euroLeagueAByName: Record<string, 'A' | 'B'> = {};
+  euroSorted.forEach((n, idx) => {
+    euroLeagueAByName[n.name] = idx < 8 ? 'A' : 'B';
+  });
+
+  const nations: Record<string, NationalTeamState> = {};
+  for (const spec of NATIONAL_TEAMS_32) {
+    const style = spec.defaultStyle || 'Balanced';
+    const forms = STYLE_FORMS[style] || STYLE_FORMS.Balanced;
+    const rank = rankByNation[spec.name] || 16;
+    nations[spec.name] = {
+      id: `NAT_${spec.code}`,
+      name: spec.name,
+      code: spec.code,
+      confederation: spec.confederation,
+      domesticLeague: spec.domesticLeague,
+      colors: { ...spec.colors },
+      playing_style: style,
+      in_possession_formation: forms.in,
+      out_of_possession_formation: forms.out,
+      manager: {
+        name: `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`,
+        age: rng.randint(40, 67),
+        preferred_style: rng.choice(MANAGER_STYLES),
+        tactic_bonus: {
+          att: rng.randint(-1, 2),
+          mid: rng.randint(-1, 2),
+          def: rng.randint(-1, 2),
+        },
+      },
+      morale: 75.0,
+      ranking_points: spec.initialPoints,
+      world_rank: rank,
+      rank_history: { [String(season)]: rank },
+      nations_league_division: spec.confederation === 'Europe' ? euroLeagueAByName[spec.name] : undefined,
+      trophies: blankNationTrophies(),
+      current_squad_ids: [],
+      reserve_players: [],
+    };
+  }
+  return nations;
+}
+
 export function careerWithSeason(p: Player): CareerStats {
   const c: CareerStats = { ...(p.career_stats || blankCareerStats()) };
   const s = p.season_stats || blankSeasonStats();
@@ -191,48 +315,51 @@ export function marketValue(ovr: number, potential: number, age: number, role: s
   return Math.round(value / 100_000) * 100_000;
 }
 
-const nameToNat: Record<string, string> = {};
-for (const [nat, names] of Object.entries(NAME_GROUPS)) {
-  for (const n of names) {
-    if (!nameToNat[n]) nameToNat[n] = nat;
-  }
-}
-
-function pickNameWithNationality(usedNames: Set<string>, rng: RNG): [string, string] {
-  const natKeys = Object.keys(NAME_GROUPS);
-  for (let attempt = 0; attempt < 60; attempt++) {
-    let first: string;
-    let last: string;
-    if (rng.random() < 0.7) {
-      const nat = rng.choice(natKeys);
-      first = rng.choice(NAME_GROUPS[nat]);
-      last = rng.choice(NAME_GROUPS[nat]);
-    } else {
-      first = rng.choice(FIRST_NAMES);
-      last = rng.choice(LAST_NAMES);
+export function pickNameWithNationality(
+  usedNames: Set<string>,
+  rng: RNG,
+  preferredNation?: string | null,
+  forcePreferred = false
+): [string, string] {
+  const chooseNation = (): string => {
+    if (forcePreferred && preferredNation && NATIONAL_TEAM_BY_NAME[preferredNation]) {
+      return preferredNation;
     }
+    if (preferredNation && NATIONAL_TEAM_BY_NAME[preferredNation] && rng.random() < 0.44) {
+      return preferredNation;
+    }
+    const weights = NATIONAL_TEAMS_32.map((n) => n.genWeight);
+    return rng.weightedChoice(NATIONAL_TEAMS_32, weights).name;
+  };
+
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const nat = chooseNation();
+    const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+    const first = rng.choice(spec.firstNames);
+    const last = rng.choice(spec.lastNames);
     const full = `${first} ${last}`;
     if (!usedNames.has(full)) {
       usedNames.add(full);
-      const nationality = nameToNat[last] || nameToNat[first] || 'ENG';
-      return [full, nationality];
+      return [full, spec.name];
     }
   }
-  const baseFirst = rng.choice(FIRST_NAMES);
-  const baseLast = rng.choice(LAST_NAMES);
-  for (const suffix of ['II', 'III', 'IV', 'V', 'VI', 'Jr', 'Jr.', 'II Jr', 'III Jr']) {
+
+  const nat = chooseNation();
+  const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+  const baseFirst = rng.choice(spec.firstNames);
+  const baseLast = rng.choice(spec.lastNames);
+  for (const suffix of ['II', 'III', 'IV', 'Jr', 'Jr.', 'V']) {
     const candidate = `${baseFirst} ${baseLast} ${suffix}`;
     if (!usedNames.has(candidate)) {
       usedNames.add(candidate);
-      const nationality = nameToNat[baseLast] || nameToNat[baseFirst] || 'ENG';
-      return [candidate, nationality];
+      return [candidate, spec.name];
     }
   }
   let i = 2;
   while (usedNames.has(`${baseFirst} ${baseLast} ${i}`)) i++;
   const candidate = `${baseFirst} ${baseLast} ${i}`;
   usedNames.add(candidate);
-  return [candidate, nameToNat[baseLast] || 'ENG'];
+  return [candidate, spec.name];
 }
 
 function applyStyle(attrs: PlayerAttributes, style: string, isGk: boolean): PlayerAttributes {
@@ -245,7 +372,7 @@ function applyStyle(attrs: PlayerAttributes, style: string, isGk: boolean): Play
   return attrs;
 }
 
-function generatePlayer(
+export function generatePlayer(
   clubId: string,
   clubName: string,
   season: number,
@@ -330,6 +457,9 @@ function generatePlayer(
     market_value: marketValue(ovr, potential, age, role),
     career_stats: blankCareerStats(),
     season_stats: blankSeasonStats(),
+    internationalStats: blankCareerInternationalStats(),
+    seasonInternationalStats: blankSeasonInternationalStats(),
+    internationalRetired: false,
   };
 }
 
@@ -459,7 +589,7 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
         const role = i < roles.length ? roles[i] : 'Fringe';
         const [ageLo, ageHi] = AGE_BY_ROLE[role] || [18, 23];
         const age = rng.randint(ageLo, ageHi);
-        const [name, nat] = pickNameWithNationality(usedNames, rng);
+        const [name, nat] = pickNameWithNationality(usedNames, rng, LEAGUE_HOME_NAT[lgCode] ?? null);
         roster.push(generatePlayer(cinfo.id, cname, season, i + 1, name, nat, pos, age, role, cinfo.playing_style, rng));
       }
 
@@ -481,6 +611,8 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     history: [],
     retired_players: [],
     club_histories: {},
+    nations: createInitialNationsMap(season, rng),
+    international_cycle: null,
   };
 }
 
@@ -496,7 +628,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
   state.club_histories = state.club_histories || {};
 
   let migratedCount = 0;
-  for (const lg of Object.values(state.players || {})) {
+  for (const [lgCode, lg] of Object.entries(state.players || {})) {
     for (const [cname, club] of Object.entries(lg.clubs || {})) {
       if (!club.trophies) {
         club.trophies = blankClubTrophies();
@@ -551,9 +683,19 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
           changed = true;
         }
-        if (!p.nationality) {
-          p.nationality = 'ENG';
+        const normalizedNat = normalizeNationality(p.nationality, lgCode, p.id || p.name);
+        if (p.nationality !== normalizedNat) {
+          p.nationality = normalizedNat;
           changed = true;
+        }
+        if (p.internationalRetired === undefined) {
+          p.internationalRetired = false;
+        }
+        if (!p.internationalStats) {
+          p.internationalStats = blankCareerInternationalStats();
+        }
+        if (!p.seasonInternationalStats) {
+          p.seasonInternationalStats = blankSeasonInternationalStats();
         }
         if (p.contract_years_remaining === undefined || p.contract_years_remaining <= 0) {
           p.contract_years_remaining = rng.randint(1, 5);
@@ -619,6 +761,28 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
     }
     if (rp.career_stats && !rp.career_stats.season_history) {
       rp.career_stats.season_history = [];
+    }
+    rp.nationality = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
+  }
+
+  const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
+  if (!state.nations || typeof state.nations !== 'object') {
+    state.nations = defaultNations;
+    migratedCount++;
+  } else {
+    for (const [natName, defNat] of Object.entries(defaultNations)) {
+      if (!state.nations[natName]) {
+        state.nations[natName] = defNat;
+        migratedCount++;
+      } else {
+        const cur = state.nations[natName];
+        cur.trophies = cur.trophies || blankNationTrophies();
+        cur.reserve_players = cur.reserve_players || [];
+        cur.rank_history = cur.rank_history || {};
+        if (cur.confederation === 'Europe' && !cur.nations_league_division) {
+          cur.nations_league_division = defNat.nations_league_division;
+        }
+      }
     }
   }
 

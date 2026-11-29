@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, Check, Download, FileText, MessageSquare, Play, RefreshCw, Sparkles } from 'lucide-react';
+import { Copy, Check, Download, FileText, Globe, MessageSquare, Play, RefreshCw, Sparkles } from 'lucide-react';
 import { AiChatSection } from './AiChatSection';
 import type {
   AiChatMessage,
@@ -14,6 +14,12 @@ import type {
 } from '../types/gcff';
 import { posSuffix } from '../engine/generator';
 import { exportYearbookTxt } from '../utils/exportFiles';
+import {
+  getInternationalCycleStatus,
+  getLeagueNationName,
+  getNationFlag,
+} from '../utils/nationHelpers';
+import { computeWorldNationRankings } from '../utils/worldAnalytics';
 
 interface OverviewViewProps {
   state: StateFile;
@@ -127,19 +133,25 @@ export function OverviewView({
     }
   };
 
+  const intlStatus = useMemo(
+    () => getInternationalCycleStatus(digest.year, state, digest, matchesDb),
+    [digest, state, matchesDb]
+  );
+  const top5Nations = useMemo(() => computeWorldNationRankings(state).slice(0, 5), [state]);
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-8">
       {/* Season Header & Bootstrap Banner */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div>
           <p className="text-xs font-medium text-amber-400">
-            GCFF Season Almanac · {digest.isCupYear ? 'League, Champions Cup & Club World Cup Year' : 'League & Champions Cup Year'}
+            GCFF Season Almanac · {digest.isCupYear ? 'League, Champions Cup & Club World Cup Year' : 'League & Champions Cup Year'} · {intlStatus.cycleLabel}
           </p>
           <h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
             Season {digest.year} Executive Yearbook
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            96 clubs across 6 divisions · {digest.activeCount.toLocaleString()} active players ·{' '}
+            96 clubs across 6 divisions · 32 National Teams · {digest.activeCount.toLocaleString()} active players ·{' '}
             {digest.retiredTotalCount.toLocaleString()} retired players archived
           </p>
         </div>
@@ -338,8 +350,26 @@ export function OverviewView({
                   className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-4"
                 >
                   <div className="flex items-center justify-between text-xs text-slate-400">
-                    <span className="font-mono font-semibold text-slate-300">{lgCode}</span>
-                    <span>{data.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onInspect({ kind: 'league', code: lgCode })}
+                      className="font-mono font-semibold text-sky-400 hover:underline"
+                    >
+                      {lgCode} · {data.name}
+                    </button>
+                    {getLeagueNationName(lgCode) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({ kind: 'nation', name: getLeagueNationName(lgCode)! })
+                        }
+                        className="hover:text-amber-400"
+                      >
+                        {getNationFlag(getLeagueNationName(lgCode)!)} {getLeagueNationName(lgCode)}
+                      </button>
+                    ) : (
+                      <span>{data.name}</span>
+                    )}
                   </div>
                   {champ && champ.P > 0 ? (
                     <>
@@ -529,6 +559,156 @@ export function OverviewView({
               )}
             </div>
           </div>
+        </section>
+      </div>
+
+      {/* International Football & National Teams Spotlight */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400">
+              <Globe className="h-3.5 w-3.5" />
+              International Cycle ({digest.year})
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('competitions')}
+              className="text-xs text-amber-400 hover:underline"
+            >
+              Brackets →
+            </button>
+          </div>
+          {intlStatus.worldCupChampion ? (
+            <div>
+              <div className="text-[11px] text-slate-400">World Cup {digest.year} Champion</div>
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'nation', name: intlStatus.worldCupChampion! })}
+                className="mt-0.5 font-display text-lg font-bold text-amber-300 hover:underline"
+              >
+                {getNationFlag(intlStatus.worldCupChampion)} {intlStatus.worldCupChampion}
+              </button>
+              {digest.worldCupSummary?.awards?.golden_ball && (
+                <div className="mt-1 text-xs text-slate-400">
+                  Golden Ball:{' '}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'player',
+                        name: digest.worldCupSummary!.awards.golden_ball!.name,
+                      })
+                    }
+                    className="text-slate-200 hover:text-amber-400 hover:underline"
+                  >
+                    {digest.worldCupSummary.awards.golden_ball.name}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs text-slate-300">
+              {intlStatus.cycleLabel} · Next World Cup in{' '}
+              <span className="font-mono font-bold text-amber-400">{intlStatus.nextWorldCupYear}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-xs">
+            <div>
+              <div className="text-[10px] text-slate-500">Nations League</div>
+              {intlStatus.enlChampion ? (
+                <button
+                  type="button"
+                  onClick={() => onInspect({ kind: 'nation', name: intlStatus.enlChampion! })}
+                  className="font-semibold text-sky-300 hover:underline"
+                >
+                  {getNationFlag(intlStatus.enlChampion)} {intlStatus.enlChampion}
+                </button>
+              ) : (
+                <span className="text-slate-400">Group Cycle</span>
+              )}
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-500">Allover League</div>
+              {intlStatus.alloverChampion ? (
+                <button
+                  type="button"
+                  onClick={() => onInspect({ kind: 'nation', name: intlStatus.alloverChampion! })}
+                  className="font-semibold text-emerald-300 hover:underline"
+                >
+                  {getNationFlag(intlStatus.alloverChampion)} {intlStatus.alloverChampion}
+                </button>
+              ) : (
+                <span className="text-slate-400">Group Cycle</span>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              FIFA World Rankings Top 5
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('database')}
+              className="text-xs text-sky-400 hover:underline"
+            >
+              All 32 →
+            </button>
+          </div>
+          <div className="divide-y divide-white/5 text-xs">
+            {top5Nations.map((n) => (
+              <button
+                key={n.name}
+                type="button"
+                onClick={() => onInspect({ kind: 'nation', name: n.name })}
+                className="flex w-full items-center justify-between py-1.5 hover:bg-white/[0.03] px-1 rounded"
+              >
+                <span className="truncate text-slate-200">
+                  <span className="font-mono font-bold text-amber-400 mr-2">#{n.rank}</span>
+                  {getNationFlag(n.name)} {n.name}
+                </span>
+                <span className="font-mono text-slate-400 tabular-nums">
+                  {Math.round(n.points)} pts
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Early International Retirements
+            </h2>
+            <span className="font-mono text-[11px] text-slate-500">
+              {digest.internationalRetirements?.length || 0}
+            </span>
+          </div>
+          {!digest.internationalRetirements || digest.internationalRetirements.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Veterans step down from national duty (typically ages 31–34) while continuing club careers.
+            </p>
+          ) : (
+            <div className="divide-y divide-white/5 max-h-40 overflow-y-auto text-xs">
+              {digest.internationalRetirements.slice(0, 6).map((ir) => (
+                <button
+                  key={`${ir.name}-${ir.nation}`}
+                  type="button"
+                  onClick={() => onInspect({ kind: 'player', name: ir.name, club: ir.club })}
+                  className="flex w-full items-center justify-between py-1.5 hover:bg-white/[0.03] px-1 rounded"
+                >
+                  <span className="truncate text-slate-200 text-left">
+                    {getNationFlag(ir.nation)} {ir.name} ({ir.age}yo)
+                  </span>
+                  <span className="font-mono text-slate-400 tabular-nums shrink-0 ml-2">
+                    {ir.caps} caps · {ir.goals}G
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
       </div>
 

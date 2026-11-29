@@ -1,5 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { posSuffix } from '../engine/generator';
+import { getNationFlag } from '../utils/nationHelpers';
+import {
+  computeAllTimeInternationalLeaders,
+  computeWorldNationRankings,
+  getWorldCupPastWinners,
+} from '../utils/worldAnalytics';
 import type { CareerLeaderEntry, InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
 
 interface RecordsViewProps {
@@ -8,8 +14,16 @@ interface RecordsViewProps {
   onInspect: (target: InspectorTarget) => void;
 }
 
-type RecordsTab = 'leaders' | 'records' | 'trophies' | 'trajectories' | 'chronicle' | 'world_health';
+type RecordsTab =
+  | 'leaders'
+  | 'international'
+  | 'records'
+  | 'trophies'
+  | 'trajectories'
+  | 'chronicle'
+  | 'world_health';
 type LeaderMetric = 'goals' | 'apps' | 'assists' | 'motm' | 'clean_sheets' | 'xg' | 'ballon_dor';
+type IntlLeaderMetric = 'mostCaps' | 'topScorers' | 'topAssists' | 'mostCleanSheets' | 'youngestDebutants' | 'mostTrophies';
 
 const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof CareerLeaderEntry['career']; isFloat?: boolean }> = [
   { key: 'goals', label: 'Career Goals', statField: 'goals' },
@@ -24,9 +38,13 @@ const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof 
 export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
   const [tab, setTab] = useState<RecordsTab>('leaders');
   const [leaderMetric, setLeaderMetric] = useState<LeaderMetric>('goals');
+  const [intlMetric, setIntlMetric] = useState<IntlLeaderMetric>('mostCaps');
 
   const activeMetric = METRIC_LABELS.find((m) => m.key === leaderMetric)!;
   const activeLeaders = digest.leaderboards[leaderMetric] || [];
+  const intlLeaders = useMemo(() => computeAllTimeInternationalLeaders(state), [state]);
+  const nationRankings = useMemo(() => computeWorldNationRankings(state), [state]);
+  const wcPastWinners = useMemo(() => getWorldCupPastWinners(state), [state]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -36,7 +54,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
             All-Time Hall of Fame &amp; Historical Archive
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            Career leaderboards (active + retired) · Record book · Trophy cabinet · Club trajectories
+            Career &amp; international leaderboards · Record book · Trophy cabinet · Club trajectories
           </p>
         </div>
 
@@ -44,6 +62,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
           {(
             [
               ['leaders', 'Career Leaders'],
+              ['international', 'International Records'],
               ['records', 'Record Book'],
               ['trophies', 'Trophy Cabinet'],
               ['trajectories', 'Club Trajectories'],
@@ -177,6 +196,191 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* TAB: INTERNATIONAL RECORDS & WORLD RANKINGS */}
+      {tab === 'international' && (
+        <div className="space-y-6">
+          {/* Metric Selector */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['mostCaps', 'Most Caps'],
+                ['topScorers', 'All-Time Top Scorers'],
+                ['topAssists', 'Most Int\'l Assists'],
+                ['mostCleanSheets', 'Most Clean Sheets'],
+                ['youngestDebutants', 'Youngest Debutants'],
+                ['mostTrophies', 'Most Int\'l Trophies'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setIntlMetric(k)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                  intlMetric === k
+                    ? 'bg-white/15 text-amber-400 border border-amber-400/40'
+                    : 'border border-white/10 bg-[#121824] text-slate-300 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+            <section className="lg:col-span-8 overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+              <div className="border-b border-white/10 px-5 py-3.5">
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  All-Time International Leaders
+                </h2>
+              </div>
+              {intlLeaders[intlMetric].length === 0 ? (
+                <div className="px-5 py-10 text-center text-xs text-slate-500">
+                  No senior international caps recorded yet. Simulate an international break or World Cup season to populate international records.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2.5 px-3">#</th>
+                        <th className="py-2.5 px-3">Player</th>
+                        <th className="py-2.5 px-3">Nation</th>
+                        <th className="py-2.5 px-3 text-right">Caps</th>
+                        <th className="py-2.5 px-3 text-right">Goals</th>
+                        <th className="py-2.5 px-3 text-right">Assists</th>
+                        <th className="py-2.5 px-3 text-right">
+                          {intlMetric === 'youngestDebutants'
+                            ? 'Debut Age'
+                            : intlMetric === 'mostCleanSheets'
+                            ? 'Clean Sheets'
+                            : intlMetric === 'mostTrophies'
+                            ? 'Trophies'
+                            : 'Avg R'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {intlLeaders[intlMetric].map((r, idx) => (
+                        <tr
+                          key={`${r.id || r.name}-${idx}`}
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: r.name,
+                              club: r.club,
+                              league: r.league,
+                              retired: r.status === 'retired',
+                              id: r.id,
+                            })
+                          }
+                          className="cursor-pointer hover:bg-white/[0.04]"
+                        >
+                          <td className="py-2.5 px-3 font-mono font-bold text-amber-400 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-100">{r.name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {r.position} · {r.status === 'retired' ? 'Retired' : r.club}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onInspect({ kind: 'nation', name: r.nation });
+                              }}
+                              className="hover:text-amber-400 hover:underline"
+                            >
+                              {getNationFlag(r.nation)} {r.nation}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono text-slate-200 tabular-nums">
+                            {r.caps}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono text-amber-300 tabular-nums">
+                            {r.goals}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono text-sky-300 tabular-nums">
+                            {r.assists}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400 tabular-nums">
+                            {intlMetric === 'youngestDebutants'
+                              ? `${r.debutAge ?? '—'}yo (${r.debutYear ?? ''})`
+                              : intlMetric === 'mostCleanSheets'
+                              ? r.cleanSheets
+                              : intlMetric === 'mostTrophies'
+                              ? `${r.trophies} (${r.worldCupWins} WC)`
+                              : r.avgRating > 0
+                              ? r.avgRating.toFixed(2)
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Right Sidebar: Top 10 FIFA Rankings + WC Winners */}
+            <div className="lg:col-span-4 space-y-4">
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                <h3 className="font-display text-sm font-semibold text-slate-100 mb-2.5">
+                  FIFA World Rankings Top 10
+                </h3>
+                <div className="divide-y divide-white/5 text-xs">
+                  {nationRankings.slice(0, 10).map((n) => (
+                    <button
+                      key={n.name}
+                      type="button"
+                      onClick={() => onInspect({ kind: 'nation', name: n.name })}
+                      className="flex w-full items-center justify-between py-2 hover:bg-white/[0.03] px-1 rounded"
+                    >
+                      <span className="truncate text-slate-200">
+                        <span className="font-mono text-amber-400 mr-2">#{n.rank}</span>
+                        {getNationFlag(n.name)} {n.name}
+                      </span>
+                      <span className="font-mono text-slate-400 tabular-nums">
+                        {Math.round(n.points)} pts
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                <h3 className="font-display text-sm font-semibold text-slate-100 mb-2.5">
+                  World Cup Winners ({wcPastWinners.length})
+                </h3>
+                {wcPastWinners.length === 0 ? (
+                  <p className="text-xs text-slate-500">No World Cup winners crowned yet.</p>
+                ) : (
+                  <div className="divide-y divide-white/5 text-xs">
+                    {wcPastWinners.map((w) => (
+                      <div key={w.year} className="flex items-center justify-between py-2">
+                        <span className="font-mono text-amber-400 font-bold">{w.year}</span>
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'nation', name: w.champion })}
+                          className="font-semibold text-slate-100 hover:text-amber-400"
+                        >
+                          {getNationFlag(w.champion)} {w.champion}
+                        </button>
+                        <span className="text-slate-500">
+                          {w.runnerUp ? `vs ${w.runnerUp}` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
         </div>
       )}
 
@@ -436,6 +640,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                       <th className="px-3 py-2.5">League Champions</th>
                       <th className="px-3 py-2.5">Champions Cup</th>
                       <th className="px-3 py-2.5">CWC</th>
+                      <th className="px-3 py-2.5">International</th>
                       <th className="px-3 py-2.5">Custom Cups</th>
                       <th className="px-4 py-2.5">Ballon d&apos;Or</th>
                     </tr>
@@ -450,7 +655,13 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                           <div className="flex flex-wrap gap-x-3 gap-y-1">
                             {Object.entries(h.league_champions || {}).map(([lg, club]) => (
                               <span key={lg}>
-                                <span className="font-mono text-slate-500">{lg}:</span>{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'league', code: lg })}
+                                  className="font-mono text-slate-500 hover:text-amber-400 hover:underline"
+                                >
+                                  {lg}:
+                                </button>{' '}
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'club', name: club, league: lg })}
@@ -484,6 +695,50 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                             >
                               {h.cup_champion}
                             </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-300">
+                          {h.world_cup_champion || h.nations_league_champion || h.allover_league_champion ? (
+                            <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+                              {h.world_cup_champion && (
+                                <span>
+                                  <span className="font-mono text-[10px] text-amber-400">WC:</span>{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspect({ kind: 'nation', name: h.world_cup_champion! })}
+                                    className="font-semibold text-amber-300 hover:underline"
+                                  >
+                                    {getNationFlag(h.world_cup_champion)} {h.world_cup_champion}
+                                  </button>
+                                </span>
+                              )}
+                              {h.nations_league_champion && (
+                                <span>
+                                  <span className="font-mono text-[10px] text-sky-400">ENL:</span>{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspect({ kind: 'nation', name: h.nations_league_champion! })}
+                                    className="text-sky-300 hover:underline"
+                                  >
+                                    {getNationFlag(h.nations_league_champion)} {h.nations_league_champion}
+                                  </button>
+                                </span>
+                              )}
+                              {h.allover_league_champion && (
+                                <span>
+                                  <span className="font-mono text-[10px] text-emerald-400">AWL:</span>{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspect({ kind: 'nation', name: h.allover_league_champion! })}
+                                    className="text-emerald-300 hover:underline"
+                                  >
+                                    {getNationFlag(h.allover_league_champion)} {h.allover_league_champion}
+                                  </button>
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             '—'
                           )}

@@ -1,10 +1,12 @@
 import { careerWithSeason, formatMarketValue, playerAvgRating } from '../engine/generator';
+import { getNationalTeamClubProxy } from '../engine/international';
 import { loadSeasonBundle } from '../storage/db';
 import type {
   Club,
   MatchesDatabase,
   MatchEventTuple,
   MatchResult,
+  NationalTeamState,
   Player,
   RetiredPlayer,
   SeasonBundle,
@@ -20,13 +22,17 @@ import {
   buildAllPlayersCatalog,
   computeGlobalClubRankings,
   computePositionalRankings,
+  computeWorldNationRankings,
   extractAllMatchesFromDb,
+  getAlloverLeaguePastWinners,
   getAwardPastWinners,
   getChampionsCupPastWinners,
   getCustomCupPastWinners,
   getCwcPastWinners,
   getLeaguePastWinners,
+  getNationsLeaguePastWinners,
   getPlayerPositionalRanks,
+  getWorldCupPastWinners,
   knockoutToMatch,
   scanClubH2H,
   scanPlayerH2H,
@@ -218,6 +224,25 @@ function resolveClubMatches(
   return results;
 }
 
+function resolveNationMatches(
+  state: StateFile,
+  nationQuery: string
+): Array<{ name: string; nation: NationalTeamState; score: number }> {
+  const q = norm(nationQuery);
+  const out: Array<{ name: string; nation: NationalTeamState; score: number }> = [];
+  for (const nat of Object.values(state.nations || {})) {
+    const nn = norm(nat.name);
+    const cn = norm(nat.code);
+    let score = 0;
+    if (nn === q || cn === q) score = 100;
+    else if (nn.startsWith(q)) score = 80;
+    else if (nn.includes(q)) score = 60;
+    if (score > 0) out.push({ name: nat.name, nation: nat, score });
+  }
+  out.sort((a, b) => b.score - a.score || a.nation.world_rank - b.nation.world_rank);
+  return out;
+}
+
 interface PlayerMatchCandidate {
   kind: 'active' | 'retired';
   name: string;
@@ -249,6 +274,21 @@ function resolvePlayerMatches(state: StateFile, playerQuery: string): PlayerMatc
         if (sc > 0) {
           out.push({ kind: 'active', name: p.name, club: cname, league: lgCode, active: p, score: sc + 5 });
         }
+      }
+    }
+  }
+  for (const nat of Object.values(state.nations || {})) {
+    for (const rp of nat.reserve_players || []) {
+      const sc = scoreName(rp.name);
+      if (sc > 0) {
+        out.push({
+          kind: 'active',
+          name: rp.name,
+          club: rp.domestic_club_label || `${nat.name} Domestic Reserve`,
+          league: nat.domesticLeague || nat.code,
+          active: rp,
+          score: sc + 2,
+        });
       }
     }
   }
@@ -318,6 +358,9 @@ function execSearchUniverse(ctx: UniverseToolContext, args: Record<string, unkno
       assists: number;
       avgRating: number;
       bdorWins: number;
+      intlCaps: number;
+      intlGoals: number;
+      intlRetired: boolean;
       retiredYear?: number;
       traits?: string[];
     }
@@ -359,6 +402,9 @@ function execSearchUniverse(ctx: UniverseToolContext, args: Record<string, unkno
             assists: career.assists || 0,
             avgRating: playerAvgRating(p),
             bdorWins: career.ballon_dor_wins || 0,
+            intlCaps: p.internationalStats?.caps || 0,
+            intlGoals: p.internationalStats?.goals || 0,
+            intlRetired: Boolean(p.internationalRetired),
             traits: p.traits || [],
           });
         }
@@ -395,6 +441,9 @@ function execSearchUniverse(ctx: UniverseToolContext, args: Record<string, unkno
           assists: rp.career_stats?.assists || 0,
           avgRating: 0,
           bdorWins: rp.career_stats?.ballon_dor_wins || 0,
+          intlCaps: rp.internationalStats?.caps || 0,
+          intlGoals: rp.internationalStats?.goals || 0,
+          intlRetired: Boolean(rp.internationalRetired ?? true),
           retiredYear: rp.retired_year,
         });
       }
@@ -422,6 +471,10 @@ function execSearchUniverse(ctx: UniverseToolContext, args: Record<string, unkno
           return b.age - a.age || b.ovr - a.ovr;
         case 'ballon_dor_wins':
           return b.bdorWins - a.bdorWins || b.peakOvr - a.peakOvr;
+        case 'intl_caps':
+          return b.intlCaps - a.intlCaps || b.ovr - a.ovr;
+        case 'intl_goals':
+          return b.intlGoals - a.intlGoals || b.intlCaps - a.intlCaps;
         default:
           return b.ovr - a.ovr || b.peakOvr - a.peakOvr;
       }
@@ -459,6 +512,32 @@ function execSearchUniverse(ctx: UniverseToolContext, args: Record<string, unkno
       style: c.style,
       manager: c.manager,
     }));
+  }
+
+  if (entityType === 'nations' || entityType === 'national_teams' || entityType === 'all') {
+    const nationRows = computeWorldNationRankings(ctx.state).filter((n) => {
+      if (qNorm && !norm(n.name).includes(qNorm) && !norm(n.code).includes(qNorm) && !norm(n.manager).includes(qNorm)) {
+        return false;
+      }
+      if (natNorm && !norm(n.name).includes(natNorm)) return false;
+      if (league && n.domesticLeague?.toUpperCase() !== league && !norm(n.confederation).includes(norm(league))) {
+        return false;
+      }
+      return true;
+    });
+    if (sortBy === 'trophies') {
+      nationRows.sort(
+        (a, b) =>
+          b.worldCupTitles * 5 +
+          b.nationsLeagueTitles * 2 +
+          b.alloverLeagueTitles * 2 -
+          (a.worldCupTitles * 5 + a.nationsLeagueTitles * 2 + a.alloverLeagueTitles * 2)
+      );
+    } else if (sortBy === 'morale') {
+      nationRows.sort((a, b) => b.morale - a.morale);
+    }
+    response.totalMatchingNations = nationRows.length;
+    response.nations = nationRows.slice(0, limit);
   }
 
   if (entityType === 'leagues' || entityType === 'all') {
@@ -601,6 +680,9 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
         threeYearExpectedOvr: forecast.threeYearExpected,
         fiveYearExpectedOvr: forecast.fiveYearExpected,
         retirementRiskNextSeasonPct: forecast.retirementRiskNextPct,
+        intlRetireChanceNextPct: forecast.intlRetireChanceNextPct,
+        projectedIntlRetirementAge: forecast.projectedIntlRetirementAge,
+        internationalStatusSummary: forecast.internationalStatusSummary,
         yearlyProjection: forecast.points,
       },
       tacticalFit,
@@ -612,6 +694,10 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
         avgRating: playerAvgRating(p),
       },
       careerTotals,
+      internationalRetired: Boolean(p.internationalRetired),
+      internationalRetiredYear: p.internationalRetiredYear,
+      seasonInternationalStats: p.seasonInternationalStats || null,
+      internationalStats: p.internationalStats || null,
       transfers: p.career_stats?.transfers || [],
       seasonHistory: p.career_stats?.season_history || [],
       seasonMatchLog: seasonMatchLog?.slice(0, 60),
@@ -639,6 +725,9 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
     peakClub: rp.peak_club,
     positionalRanks: posRanks,
     careerStats: rp.career_stats,
+    internationalRetired: Boolean(rp.internationalRetired ?? true),
+    internationalRetiredYear: rp.internationalRetiredYear,
+    internationalStats: rp.internationalStats || null,
     transfers: rp.career_stats?.transfers || [],
     seasonHistory: rp.career_stats?.season_history || [],
     otherNameMatches: otherMatches.length ? otherMatches : undefined,
@@ -656,7 +745,63 @@ async function execGetClubProfile(ctx: UniverseToolContext, args: Record<string,
 
   const matches = resolveClubMatches(resolved.state, clubName);
   if (matches.length === 0) {
-    return { error: `No club matching "${clubName}" found in Season ${resolved.year}.` };
+    const nationMatches = resolveNationMatches(resolved.state, clubName);
+    if (nationMatches.length > 0) {
+      const topNat = nationMatches[0].nation;
+      const proxy = getNationalTeamClubProxy(topNat.name, resolved.state);
+      const squad = [...(proxy?.players || [])]
+        .sort((a, b) => b.overall - a.overall)
+        .map((p) => ({
+          name: p.name,
+          pos: p.position,
+          age: p.age,
+          ovr: p.overall,
+          pot: p.potential,
+          caps: p.internationalStats?.caps || 0,
+          intlGoals: p.internationalStats?.goals || 0,
+          intlAssists: p.internationalStats?.assists || 0,
+          seasonIntlApps: p.seasonInternationalStats?.apps || 0,
+          seasonIntlGoals: p.seasonInternationalStats?.goals || 0,
+          isReserve: Boolean(p.is_national_reserve),
+        }));
+      const seasonResults =
+        includeSeasonResults && resolved.matchesDb
+          ? extractAllMatchesFromDb(resolved.matchesDb, resolved.year)
+              .filter((nm) => nm.match.h === topNat.name || nm.match.a === topNat.name)
+              .map((nm) => ({
+                comp: nm.compLabel,
+                stage: nm.stage,
+                home: nm.match.h,
+                away: nm.match.a,
+                score: nm.match.sc,
+                xg: nm.match.xg,
+                winner: nm.match.winner || (nm.match.hg > nm.match.ag ? nm.match.h : nm.match.ag > nm.match.hg ? nm.match.a : 'Draw'),
+                motm: nm.match.motm,
+              }))
+          : undefined;
+      return {
+        inspectedYear: resolved.year,
+        isNationalTeam: true,
+        name: topNat.name,
+        code: topNat.code,
+        confederation: topNat.confederation,
+        domesticLeague: topNat.domesticLeague || null,
+        worldRank: topNat.world_rank,
+        rankingPoints: topNat.ranking_points,
+        nationsLeagueDivision: topNat.nations_league_division || null,
+        morale: topNat.morale,
+        playingStyle: topNat.playing_style,
+        inPossessionFormation: topNat.in_possession_formation,
+        outOfPossessionFormation: topNat.out_of_possession_formation,
+        manager: topNat.manager,
+        trophies: topNat.trophies,
+        squadCount: squad.length,
+        squad,
+        hasFullMatchesDb: Boolean(resolved.matchesDb),
+        seasonResults,
+      };
+    }
+    return { error: `No club or national team matching "${clubName}" found in Season ${resolved.year}.` };
   }
 
   const top = matches[0];
@@ -795,6 +940,9 @@ async function execGetMatchdayMatches(ctx: UniverseToolContext, args: Record<str
     })),
     hasChampionsCup: Boolean(db.champions_cup),
     hasClubWorldCup: Boolean(db.cup),
+    hasWorldCup: Boolean(db.world_cup),
+    hasNationsLeague: Boolean(db.nations_league),
+    hasAlloverLeague: Boolean(db.allover_league),
     customCups: Object.values(db.custom_cups || {}).map((c) => ({
       id: c.id,
       name: c.name,
@@ -958,6 +1106,129 @@ async function execGetMatchdayMatches(ctx: UniverseToolContext, args: Record<str
     }
   }
 
+  if (
+    (competition === 'world_cup' || competition === 'wc' || competition === 'international' || competition === 'all') &&
+    db.world_cup
+  ) {
+    const wc = db.world_cup;
+    meta.worldCupChampion = wc.champion;
+    meta.worldCupRunnerUp = wc.runner_up;
+    meta.worldCupThirdPlace = wc.third_place;
+    meta.worldCupAwards = wc.awards;
+    for (const [letter, weeks] of Object.entries(wc.group_results || {})) {
+      weeks.forEach((wk, wIdx) => {
+        if (matchweek !== undefined && matchweek !== wIdx + 1) return;
+        const stageLabel = `Group ${letter} MD${wIdx + 1}`;
+        if (stageNorm && !norm(stageLabel).includes(stageNorm) && stageNorm !== 'groups' && stageNorm !== 'group') {
+          return;
+        }
+        for (const m of wk) {
+          if (clubMatchesFilter(m)) {
+            collected.push({ year: resolved.year, comp: 'World Cup', stage: stageLabel, match: m });
+          }
+        }
+      });
+    }
+    for (const round of ['R16', 'QF', 'SF', 'THIRD_PLACE', 'FINAL'] as const) {
+      if (stageNorm && !norm(round).includes(stageNorm)) continue;
+      for (const km of wc.knockout[round] || []) {
+        const mr = knockoutToMatch(km);
+        if (clubMatchesFilter(mr)) {
+          collected.push({
+            year: resolved.year,
+            comp: 'World Cup',
+            stage: round === 'THIRD_PLACE' ? '3rd Place' : round,
+            match: mr,
+          });
+        }
+      }
+    }
+  }
+
+  if (
+    (competition === 'nations_league' ||
+      competition === 'enl' ||
+      competition === 'european_nations_league' ||
+      competition === 'international' ||
+      competition === 'all') &&
+    db.nations_league
+  ) {
+    const nl = db.nations_league;
+    meta.nationsLeaguePhase = nl.phase;
+    meta.nationsLeagueChampion = nl.champion ?? null;
+    for (const [grp, data] of Object.entries(nl.leagueA || {})) {
+      const stageLabel = `League A ${grp}`;
+      if (stageNorm && !norm(stageLabel).includes(stageNorm)) continue;
+      for (const m of data.matches || []) {
+        if (clubMatchesFilter(m)) {
+          collected.push({ year: resolved.year, comp: 'European Nations League', stage: stageLabel, match: m });
+        }
+      }
+    }
+    for (const [grp, data] of Object.entries(nl.leagueB || {})) {
+      const stageLabel = `League B ${grp}`;
+      if (stageNorm && !norm(stageLabel).includes(stageNorm)) continue;
+      for (const m of data.matches || []) {
+        if (clubMatchesFilter(m)) {
+          collected.push({ year: resolved.year, comp: 'European Nations League', stage: stageLabel, match: m });
+        }
+      }
+    }
+    if (nl.finalFour) {
+      nl.finalFour.semis.forEach((km, idx) => {
+        const stageLabel = `SF ${idx + 1}`;
+        if (stageNorm && !norm(stageLabel).includes(stageNorm)) return;
+        const mr = knockoutToMatch(km);
+        if (clubMatchesFilter(mr)) {
+          collected.push({ year: resolved.year, comp: 'European Nations League', stage: stageLabel, match: mr });
+        }
+      });
+      if (nl.finalFour.third_place) {
+        const mr = knockoutToMatch(nl.finalFour.third_place);
+        if ((!stageNorm || norm('3rd Place').includes(stageNorm)) && clubMatchesFilter(mr)) {
+          collected.push({ year: resolved.year, comp: 'European Nations League', stage: '3rd Place', match: mr });
+        }
+      }
+      const fmr = knockoutToMatch(nl.finalFour.final);
+      if ((!stageNorm || norm('Final').includes(stageNorm)) && clubMatchesFilter(fmr)) {
+        collected.push({ year: resolved.year, comp: 'European Nations League', stage: 'Final', match: fmr });
+      }
+    }
+  }
+
+  if (
+    (competition === 'allover_league' ||
+      competition === 'allover' ||
+      competition === 'allover_world_league' ||
+      competition === 'international' ||
+      competition === 'all') &&
+    db.allover_league
+  ) {
+    const al = db.allover_league;
+    meta.alloverLeaguePhase = al.phase;
+    meta.alloverLeagueChampion = al.champion ?? null;
+    for (const [grp, data] of Object.entries(al.groups || {})) {
+      const stageLabel = `Group ${grp}`;
+      if (stageNorm && !norm(stageLabel).includes(stageNorm)) continue;
+      for (const m of data.matches || []) {
+        if (clubMatchesFilter(m)) {
+          collected.push({ year: resolved.year, comp: 'Allover World League', stage: stageLabel, match: m });
+        }
+      }
+    }
+    if (al.knockout) {
+      for (const round of ['QF', 'SF', 'FINAL'] as const) {
+        if (stageNorm && !norm(round).includes(stageNorm)) continue;
+        for (const km of al.knockout[round] || []) {
+          const mr = knockoutToMatch(km);
+          if (clubMatchesFilter(mr)) {
+            collected.push({ year: resolved.year, comp: 'Allover World League', stage: round, match: mr });
+          }
+        }
+      }
+    }
+  }
+
   const includeDetails = asBool(args.includeEventsAndRatings, collected.length <= 16);
   const capped = collected.slice(0, 40);
 
@@ -1015,11 +1286,17 @@ async function execSearchMatches(ctx: UniverseToolContext, args: Record<string, 
       if (competitionFilter && competitionFilter !== 'all') {
         const compNorm = nm.compKind.toLowerCase();
         const labelNorm = nm.compLabel.toLowerCase();
+        const isIntl =
+          compNorm === 'world_cup' || compNorm === 'nations_league' || compNorm === 'allover_league';
         if (
           compNorm !== competitionFilter &&
           !labelNorm.includes(competitionFilter) &&
           !(competitionFilter === 'champions_cup' && compNorm === 'champions') &&
-          !(competitionFilter === 'cwc' && compNorm === 'cup')
+          !(competitionFilter === 'cwc' && compNorm === 'cup') &&
+          !(competitionFilter === 'wc' && compNorm === 'world_cup') &&
+          !(competitionFilter === 'enl' && compNorm === 'nations_league') &&
+          !(competitionFilter === 'allover' && compNorm === 'allover_league') &&
+          !((competitionFilter === 'international' || competitionFilter === 'intl') && isIntl)
         ) {
           continue;
         }
@@ -1148,21 +1425,25 @@ async function execGetHeadToHead(ctx: UniverseToolContext, args: Record<string, 
 
   const clubA = resolveClubMatches(ctx.state, rawA)[0];
   const clubB = resolveClubMatches(ctx.state, rawB)[0];
-  if (!clubA) return { error: `Club "${rawA}" not found.` };
-  if (!clubB) return { error: `Club "${rawB}" not found.` };
+  const natA = !clubA ? resolveNationMatches(ctx.state, rawA)[0] : undefined;
+  const natB = !clubB ? resolveNationMatches(ctx.state, rawB)[0] : undefined;
+  const nameA = clubA?.name || natA?.name;
+  const nameB = clubB?.name || natB?.name;
+  if (!nameA) return { error: `Club or nation "${rawA}" not found.` };
+  if (!nameB) return { error: `Club or nation "${rawB}" not found.` };
 
   const res = await scanClubH2H(
-    clubA.name,
-    clubB.name,
+    nameA,
+    nameB,
     ctx.saveId,
     years,
     curYear,
     ctx.matchesDb
   );
   return {
-    mode: 'club',
-    clubA: clubA.name,
-    clubB: clubB.name,
+    mode: natA && natB ? 'nation' : 'club',
+    clubA: nameA,
+    clubB: nameB,
     scannedSeasons: res.scannedSeasons,
     totalMatches: res.matches.length,
     winsA: res.winsA,
@@ -1239,6 +1520,38 @@ async function execGetSeasonStandingsAndAwards(ctx: UniverseToolContext, args: R
           awards: d?.cupAwards || null,
         }
       : { awards: d?.cupAwards || null },
+    worldCup: resolved.matchesDb?.world_cup
+      ? {
+          champion: resolved.matchesDb.world_cup.champion,
+          runnerUp: resolved.matchesDb.world_cup.runner_up,
+          thirdPlace: resolved.matchesDb.world_cup.third_place,
+          fourthPlace: resolved.matchesDb.world_cup.fourth_place,
+          groups: resolved.matchesDb.world_cup.groups,
+          knockout: resolved.matchesDb.world_cup.knockout,
+          awards: resolved.matchesDb.world_cup.awards,
+        }
+      : d?.worldCupSummary || null,
+    nationsLeague: resolved.matchesDb?.nations_league
+      ? {
+          cycleId: resolved.matchesDb.nations_league.cycleId,
+          phase: resolved.matchesDb.nations_league.phase,
+          champion: resolved.matchesDb.nations_league.champion ?? null,
+          runnerUp: resolved.matchesDb.nations_league.runner_up ?? null,
+          promoted: resolved.matchesDb.nations_league.promoted,
+          relegated: resolved.matchesDb.nations_league.relegated,
+          awards: resolved.matchesDb.nations_league.awards ?? null,
+        }
+      : d?.nationsLeagueSummary || null,
+    alloverLeague: resolved.matchesDb?.allover_league
+      ? {
+          cycleId: resolved.matchesDb.allover_league.cycleId,
+          phase: resolved.matchesDb.allover_league.phase,
+          champion: resolved.matchesDb.allover_league.champion ?? null,
+          runnerUp: resolved.matchesDb.allover_league.runner_up ?? null,
+          awards: resolved.matchesDb.allover_league.awards ?? null,
+        }
+      : d?.alloverLeagueSummary || null,
+    fifaRankings: d?.fifaRankings || computeWorldNationRankings(resolved.state),
     customCupAwards: d?.customCupAwards || null,
     ballonDor: {
       winner: d?.ballonDor?.winner || histEntry?.ballon_dor || null,
@@ -1265,6 +1578,7 @@ async function execGetSeasonStandingsAndAwards(ctx: UniverseToolContext, args: R
       : undefined,
     notableInjuries: includeInjuriesAndRetirements ? (d?.significantInjuries || []).slice(0, 15) : undefined,
     retirements: includeInjuriesAndRetirements ? (d?.retiredThisYear || []).slice(0, 20) : undefined,
+    internationalRetirements: includeInjuriesAndRetirements ? (d?.internationalRetirements || []).slice(0, 20) : undefined,
     worldHealth: d?.worldHealth || histEntry?.world || null,
     headlines: d?.headlines || [],
   };
@@ -1273,6 +1587,15 @@ async function execGetSeasonStandingsAndAwards(ctx: UniverseToolContext, args: R
 function execGetRecordsAndRankings(ctx: UniverseToolContext, args: Record<string, unknown>) {
   const category = (asStr(args.category) || 'records').toLowerCase();
   const limit = Math.min(50, Math.max(5, asNum(args.limit) ?? 25));
+
+  if (category === 'fifa_rankings' || category === 'world_rankings' || category === 'nation_rankings') {
+    const rankings = computeWorldNationRankings(ctx.state);
+    return {
+      year: ctx.state.meta?.year,
+      totalNations: rankings.length,
+      rankings: rankings.slice(0, limit),
+    };
+  }
 
   if (category === 'club_power_rankings') {
     const rankings = computeGlobalClubRankings(ctx.state, ctx.digest);
@@ -1301,6 +1624,74 @@ function execGetRecordsAndRankings(ctx: UniverseToolContext, args: Record<string
 
   if (category === 'career_leaderboard') {
     const stat = (asStr(args.stat) || 'goals').toLowerCase();
+    if (stat === 'intl_caps' || stat === 'intl_goals' || stat === 'intl_assists' || stat === 'world_cup_wins') {
+      const intlRows: Array<{
+        name: string;
+        status: 'active' | 'retired';
+        nation: string;
+        pos: string;
+        club: string;
+        caps: number;
+        goals: number;
+        assists: number;
+        worldCupApps: number;
+        worldCupGoals: number;
+        worldCupWins: number;
+        tournamentTrophies: number;
+      }> = [];
+      for (const lgInfo of Object.values(ctx.state.players || {})) {
+        for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+          for (const p of club.players || []) {
+            const is = p.internationalStats;
+            if (!is || is.caps === 0) continue;
+            intlRows.push({
+              name: p.name,
+              status: 'active',
+              nation: p.nationality,
+              pos: p.position,
+              club: cname,
+              caps: is.caps || 0,
+              goals: is.goals || 0,
+              assists: is.assists || 0,
+              worldCupApps: is.world_cup_apps || 0,
+              worldCupGoals: is.world_cup_goals || 0,
+              worldCupWins: is.world_cup_wins || 0,
+              tournamentTrophies: is.tournament_trophies || 0,
+            });
+          }
+        }
+      }
+      for (const rp of ctx.state.retired_players || []) {
+        const is = rp.internationalStats;
+        if (!is || is.caps === 0) continue;
+        intlRows.push({
+          name: rp.name,
+          status: 'retired',
+          nation: rp.nationality,
+          pos: rp.position,
+          club: rp.club_at_retirement,
+          caps: is.caps || 0,
+          goals: is.goals || 0,
+          assists: is.assists || 0,
+          worldCupApps: is.world_cup_apps || 0,
+          worldCupGoals: is.world_cup_goals || 0,
+          worldCupWins: is.world_cup_wins || 0,
+          tournamentTrophies: is.tournament_trophies || 0,
+        });
+      }
+      intlRows.sort((a, b) => {
+        if (stat === 'intl_caps') return b.caps - a.caps || b.goals - a.goals;
+        if (stat === 'intl_assists') return b.assists - a.assists || b.caps - a.caps;
+        if (stat === 'world_cup_wins') return b.worldCupWins - a.worldCupWins || b.worldCupGoals - a.worldCupGoals;
+        return b.goals - a.goals || b.caps - a.caps;
+      });
+      return {
+        year: ctx.state.meta?.year,
+        stat,
+        leaders: intlRows.slice(0, limit),
+      };
+    }
+
     if (stat === 'clean_sheets') {
       const gkList: Array<{
         name: string;
@@ -1395,6 +1786,15 @@ function execGetRecordsAndRankings(ctx: UniverseToolContext, args: Record<string
     }
     if (lower === 'cwc' || lower === 'club_world_cup' || lower === 'cup') {
       return { competition: 'Club World Cup', winners: getCwcPastWinners(ctx.state) };
+    }
+    if (lower === 'world_cup' || lower === 'wc') {
+      return { competition: 'World Cup', winners: getWorldCupPastWinners(ctx.state) };
+    }
+    if (lower === 'nations_league' || lower === 'enl' || lower === 'european_nations_league') {
+      return { competition: 'European Nations League', winners: getNationsLeaguePastWinners(ctx.state) };
+    }
+    if (lower === 'allover_league' || lower === 'allover' || lower === 'allover_world_league') {
+      return { competition: 'Allover World League', winners: getAlloverLeaguePastWinners(ctx.state) };
     }
     if (lower === 'ballon_dor' || lower === 'awards') {
       return { competition: 'Awards', ...getAwardPastWinners(ctx.state) };

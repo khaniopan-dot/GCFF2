@@ -1,4 +1,5 @@
 import { FORMATIONS, POSITION_COMPAT } from './constants';
+import { getNationalTeamClubProxy } from './international';
 import { RNG } from './rng';
 import type { Club, GoalType, MatchEventTuple, MatchResult, Player, StateFile } from '../types/gcff';
 
@@ -721,6 +722,23 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
       for (const p of c.players || []) {
         allPlayersMap.set(p.name, p);
       }
+    }
+  }
+  for (const nat of Object.values(state.nations || {})) {
+    for (const rp of nat.reserve_players || []) {
+      allPlayersMap.set(rp.name, rp);
+    }
+  }
+  if (!homeClub) {
+    homeClub = getNationalTeamClubProxy(match.h, state);
+    if (homeClub) {
+      for (const p of homeClub.players || []) allPlayersMap.set(p.name, p);
+    }
+  }
+  if (!awayClub) {
+    awayClub = getNationalTeamClubProxy(match.a, state);
+    if (awayClub) {
+      for (const p of awayClub.players || []) allPlayersMap.set(p.name, p);
     }
   }
 

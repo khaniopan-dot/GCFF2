@@ -99,7 +99,7 @@ export function WelcomeView({
           Simulate your football universe or explore any saved season state
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
-          Launch a universe using the official 96-club GCFF database or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run 5th-generation seasons with Champions Cup, Club World Cup, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
+          Launch a universe using the official 96-club &amp; 32-nation GCFF database or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with Champions Cup, Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
         </p>
       </div>
 

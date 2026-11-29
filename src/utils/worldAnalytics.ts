@@ -1,4 +1,5 @@
 import { careerWithSeason, playerAvgRating } from '../engine/generator';
+import { normalizeNationality } from '../engine/constants';
 import { loadSeasonBundle } from '../storage/db';
 import type {
   ChampionsKnockoutMatch,
@@ -60,7 +61,7 @@ export interface PositionalRankRow {
 export interface NormalizedSeasonMatch {
   year: number;
   compLabel: string;
-  compKind: 'league' | 'champions' | 'cup' | 'custom';
+  compKind: 'league' | 'champions' | 'cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
   stage: string;
   match: MatchResult;
 }
@@ -224,6 +225,115 @@ export function extractAllMatchesFromDb(
           stage: roundName,
           match: knockoutToMatch(km),
         });
+      }
+    }
+  }
+
+  if (matchesDb.world_cup) {
+    const wc = matchesDb.world_cup;
+    for (const [letter, weeks] of Object.entries(wc.group_results || {})) {
+      weeks.forEach((wk, wIdx) => {
+        for (const m of wk) {
+          out.push({
+            year,
+            compLabel: 'World Cup',
+            compKind: 'world_cup',
+            stage: `Group ${letter} MD${wIdx + 1}`,
+            match: m,
+          });
+        }
+      });
+    }
+    for (const round of ['R16', 'QF', 'SF', 'THIRD_PLACE', 'FINAL'] as const) {
+      for (const km of wc.knockout[round] || []) {
+        out.push({
+          year,
+          compLabel: 'World Cup',
+          compKind: 'world_cup',
+          stage: round === 'THIRD_PLACE' ? '3rd Place' : round,
+          match: knockoutToMatch(km),
+        });
+      }
+    }
+  }
+
+  if (matchesDb.nations_league) {
+    const nl = matchesDb.nations_league;
+    for (const [grp, data] of Object.entries(nl.leagueA || {})) {
+      for (const m of data.matches || []) {
+        out.push({
+          year,
+          compLabel: 'European Nations League',
+          compKind: 'nations_league',
+          stage: `League A ${grp}`,
+          match: m,
+        });
+      }
+    }
+    for (const [grp, data] of Object.entries(nl.leagueB || {})) {
+      for (const m of data.matches || []) {
+        out.push({
+          year,
+          compLabel: 'European Nations League',
+          compKind: 'nations_league',
+          stage: `League B ${grp}`,
+          match: m,
+        });
+      }
+    }
+    if (nl.finalFour) {
+      nl.finalFour.semis.forEach((km, idx) => {
+        out.push({
+          year,
+          compLabel: 'European Nations League',
+          compKind: 'nations_league',
+          stage: `SF ${idx + 1}`,
+          match: knockoutToMatch(km),
+        });
+      });
+      if (nl.finalFour.third_place) {
+        out.push({
+          year,
+          compLabel: 'European Nations League',
+          compKind: 'nations_league',
+          stage: '3rd Place',
+          match: knockoutToMatch(nl.finalFour.third_place),
+        });
+      }
+      out.push({
+        year,
+        compLabel: 'European Nations League',
+        compKind: 'nations_league',
+        stage: 'Final',
+        match: knockoutToMatch(nl.finalFour.final),
+      });
+    }
+  }
+
+  if (matchesDb.allover_league) {
+    const al = matchesDb.allover_league;
+    for (const [grp, data] of Object.entries(al.groups || {})) {
+      for (const m of data.matches || []) {
+        out.push({
+          year,
+          compLabel: 'Allover World League',
+          compKind: 'allover_league',
+          stage: `Group ${grp}`,
+          match: m,
+        });
+      }
+    }
+    if (al.knockout) {
+      for (const round of ['QF', 'SF', 'FINAL'] as const) {
+        for (const km of al.knockout[round] || []) {
+          out.push({
+            year,
+            compLabel: 'Allover World League',
+            compKind: 'allover_league',
+            stage: round,
+            match: knockoutToMatch(km),
+          });
+        }
       }
     }
   }
@@ -627,6 +737,63 @@ export function getCustomCupPastWinners(state: StateFile, cupId: string) {
     }));
 }
 
+export function getWorldCupPastWinners(state: StateFile) {
+  return [...(state.history || [])]
+    .reverse()
+    .filter((h) => Boolean(h.world_cup_champion))
+    .map((h) => ({
+      year: h.year,
+      champion: h.world_cup_champion!,
+      runnerUp: h.world_cup_runner_up || null,
+      awards: h.award_winners?.world_cup_awards || null,
+    }));
+}
+
+export function getNationsLeaguePastWinners(state: StateFile) {
+  return [...(state.history || [])]
+    .reverse()
+    .filter((h) => Boolean(h.nations_league_champion))
+    .map((h) => ({
+      year: h.year,
+      champion: h.nations_league_champion!,
+      awards: h.award_winners?.nations_league_awards || null,
+    }));
+}
+
+export function getAlloverLeaguePastWinners(state: StateFile) {
+  return [...(state.history || [])]
+    .reverse()
+    .filter((h) => Boolean(h.allover_league_champion))
+    .map((h) => ({
+      year: h.year,
+      champion: h.allover_league_champion!,
+      awards: h.award_winners?.allover_league_awards || null,
+    }));
+}
+
+export function computeWorldNationRankings(state: StateFile) {
+  const nations = Object.values(state.nations || {});
+  return nations
+    .sort((a, b) => a.world_rank - b.world_rank || b.ranking_points - a.ranking_points)
+    .map((n) => ({
+      rank: n.world_rank,
+      name: n.name,
+      code: n.code,
+      confederation: n.confederation,
+      domesticLeague: n.domesticLeague || null,
+      points: n.ranking_points,
+      division: n.nations_league_division || null,
+      style: n.playing_style,
+      manager: n.manager?.name || 'National Coach',
+      morale: n.morale ?? 75,
+      worldCupTitles: n.trophies?.world_cup_titles || 0,
+      worldCupFinals: n.trophies?.world_cup_finals || 0,
+      nationsLeagueTitles: n.trophies?.nations_league_titles || 0,
+      alloverLeagueTitles: n.trophies?.allover_league_titles || 0,
+      colors: n.colors,
+    }));
+}
+
 export function getAwardPastWinners(state: StateFile) {
   const hist = [...(state.history || [])].reverse();
   return {
@@ -907,7 +1074,17 @@ export async function scanPlayerH2H(
       for (const [cname, club] of Object.entries(lg.clubs || {})) {
         for (const p of club.players || []) {
           map[p.name] = cname;
+          if (p.nationality) map[`__NAT__::${p.name}`] = p.nationality;
         }
+      }
+    }
+    for (const rp of st.retired_players || []) {
+      if (rp.nationality) map[`__NAT__::${rp.name}`] = rp.nationality;
+    }
+    for (const nat of Object.values(st.nations || {})) {
+      for (const rp of nat.reserve_players || []) {
+        map[rp.name] = nat.name;
+        map[`__NAT__::${rp.name}`] = nat.name;
       }
     }
     return map;
@@ -962,12 +1139,14 @@ export async function scanPlayerH2H(
       }
 
       if (!sideA) {
-        const cA = pClub[playerA];
+        const isIntl = nm.compKind === 'world_cup' || nm.compKind === 'nations_league' || nm.compKind === 'allover_league';
+        const cA = isIntl ? (pClub[`__NAT__::${playerA}`] || pClub[playerA]) : pClub[playerA];
         if (cA === m.h) sideA = 'H';
         else if (cA === m.a) sideA = 'A';
       }
       if (!sideB) {
-        const cB = pClub[playerB];
+        const isIntl = nm.compKind === 'world_cup' || nm.compKind === 'nations_league' || nm.compKind === 'allover_league';
+        const cB = isIntl ? (pClub[`__NAT__::${playerB}`] || pClub[playerB]) : pClub[playerB];
         if (cB === m.h) sideB = 'H';
         else if (cB === m.a) sideB = 'A';
       }
@@ -1127,6 +1306,7 @@ export interface PlayerCatalogItem {
   name: string;
   id: string;
   position: string;
+  nationality: string;
   status: 'active' | 'retired';
   club: string;
   league: string;
@@ -1142,6 +1322,12 @@ export interface PlayerCatalogItem {
   motm: number;
   bdorWins: number;
   chCupWins: number;
+  intlCaps: number;
+  intlGoals: number;
+  intlAssists: number;
+  intlTrophies: number;
+  intlAvgRating: number;
+  internationalRetired: boolean;
   retiredYear?: number;
 }
 
@@ -1156,10 +1342,16 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
           if ((sh.overall || 0) > maxHist) maxHist = sh.overall;
         }
         const resolvedPeak = Math.max(p.peak_overall ?? 0, maxHist);
+        const ist = p.internationalStats;
+        const intlAvgRating =
+          ist && (ist.rating_count || 0) > 0
+            ? Math.round((ist.rating_sum / ist.rating_count) * 100) / 100
+            : 0;
         out.push({
           name: p.name,
           id: p.id,
           position: p.position,
+          nationality: normalizeNationality(p.nationality, lgCode, p.id || p.name),
           status: 'active',
           club: cname,
           league: lgCode,
@@ -1175,6 +1367,12 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
           motm: c.motm || 0,
           bdorWins: c.ballon_dor_wins || 0,
           chCupWins: c.champions_cup_wins || 0,
+          intlCaps: ist?.caps || 0,
+          intlGoals: ist?.goals || 0,
+          intlAssists: ist?.assists || 0,
+          intlTrophies: ist?.tournament_trophies || 0,
+          intlAvgRating,
+          internationalRetired: Boolean(p.internationalRetired),
         });
       }
     }
@@ -1186,10 +1384,16 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
       if ((sh.overall || 0) > maxHist) maxHist = sh.overall;
     }
     const resolvedPeak = Math.max(rp.peak_overall ?? 0, maxHist);
+    const ist = rp.internationalStats;
+    const intlAvgRating =
+      ist && (ist.rating_count || 0) > 0
+        ? Math.round((ist.rating_sum / ist.rating_count) * 100) / 100
+        : 0;
     out.push({
       name: rp.name,
       id: rp.id,
       position: rp.position,
+      nationality: normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name),
       status: 'retired',
       club: rp.club_at_retirement,
       league: rp.league_at_retirement,
@@ -1205,11 +1409,223 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
       motm: c.motm || 0,
       bdorWins: c.ballon_dor_wins || 0,
       chCupWins: c.champions_cup_wins || 0,
+      intlCaps: ist?.caps || 0,
+      intlGoals: ist?.goals || 0,
+      intlAssists: ist?.assists || 0,
+      intlTrophies: ist?.tournament_trophies || 0,
+      intlAvgRating,
+      internationalRetired: true,
       retiredYear: rp.retired_year,
     });
   }
   out.sort((a, b) => b.peakOvr - a.peakOvr || b.goals - a.goals);
   return out;
+}
+
+export interface InternationalLeaderRow {
+  name: string;
+  id: string;
+  nation: string;
+  position: string;
+  status: 'active' | 'retired';
+  club: string;
+  league: string;
+  caps: number;
+  goals: number;
+  assists: number;
+  cleanSheets: number;
+  motm: number;
+  avgRating: number;
+  worldCupWins: number;
+  worldCupGoals: number;
+  trophies: number;
+  debutYear?: number;
+  debutAge?: number;
+}
+
+export function computeAllTimeInternationalLeaders(state: StateFile): {
+  mostCaps: InternationalLeaderRow[];
+  topScorers: InternationalLeaderRow[];
+  topAssists: InternationalLeaderRow[];
+  mostCleanSheets: InternationalLeaderRow[];
+  youngestDebutants: InternationalLeaderRow[];
+  mostTrophies: InternationalLeaderRow[];
+} {
+  const curYear = state.meta?.year || 2026;
+  const rows: InternationalLeaderRow[] = [];
+  const seen = new Set<string>();
+
+  const pushPlayer = (
+    p: Player | RetiredPlayer,
+    status: 'active' | 'retired',
+    club: string,
+    league: string,
+    ageRef: number,
+    yearRef: number
+  ) => {
+    const key = p.id || p.name;
+    if (seen.has(key)) return;
+    const ist = p.internationalStats;
+    if (!ist || (ist.caps || 0) <= 0) return;
+    seen.add(key);
+
+    const nation = normalizeNationality(p.nationality, league, key);
+    const history = ist.call_up_history || [];
+    const firstCallUpYear = history.length
+      ? Math.min(...history.map((c) => c.year))
+      : undefined;
+    const debutAge =
+      firstCallUpYear !== undefined
+        ? Math.max(15, ageRef - Math.max(0, yearRef - firstCallUpYear))
+        : undefined;
+
+    rows.push({
+      name: p.name,
+      id: p.id,
+      nation,
+      position: p.position,
+      status,
+      club,
+      league,
+      caps: ist.caps || 0,
+      goals: ist.goals || 0,
+      assists: ist.assists || 0,
+      cleanSheets: ist.clean_sheets || 0,
+      motm: ist.motm || 0,
+      avgRating:
+        (ist.rating_count || 0) > 0
+          ? Math.round((ist.rating_sum / ist.rating_count) * 100) / 100
+          : 0,
+      worldCupWins: ist.world_cup_wins || 0,
+      worldCupGoals: ist.world_cup_goals || 0,
+      trophies: ist.tournament_trophies || 0,
+      debutYear: firstCallUpYear,
+      debutAge,
+    });
+  };
+
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of club.players || []) {
+        pushPlayer(p, 'active', cname, lgCode, p.age, curYear);
+      }
+    }
+  }
+  for (const nat of Object.values(state.nations || {})) {
+    for (const rp of nat.reserve_players || []) {
+      pushPlayer(
+        rp,
+        'active',
+        rp.domestic_club_label || `${nat.name} Reserves`,
+        nat.domesticLeague || 'NAT',
+        rp.age,
+        curYear
+      );
+    }
+  }
+  for (const rp of state.retired_players || []) {
+    pushPlayer(
+      rp,
+      'retired',
+      rp.club_at_retirement,
+      rp.league_at_retirement,
+      rp.age_at_retirement,
+      rp.retired_year || curYear
+    );
+  }
+
+  return {
+    mostCaps: [...rows].sort((a, b) => b.caps - a.caps || b.goals - a.goals).slice(0, 25),
+    topScorers: [...rows]
+      .filter((r) => r.goals > 0)
+      .sort((a, b) => b.goals - a.goals || b.caps - a.caps)
+      .slice(0, 25),
+    topAssists: [...rows]
+      .filter((r) => r.assists > 0)
+      .sort((a, b) => b.assists - a.assists || b.caps - a.caps)
+      .slice(0, 25),
+    mostCleanSheets: [...rows]
+      .filter((r) => r.cleanSheets > 0)
+      .sort((a, b) => b.cleanSheets - a.cleanSheets || b.caps - a.caps)
+      .slice(0, 20),
+    youngestDebutants: [...rows]
+      .filter((r) => r.debutAge !== undefined)
+      .sort((a, b) => (a.debutAge ?? 99) - (b.debutAge ?? 99) || b.caps - a.caps)
+      .slice(0, 20),
+    mostTrophies: [...rows]
+      .filter((r) => r.trophies > 0)
+      .sort((a, b) => b.trophies - a.trophies || b.worldCupWins - a.worldCupWins || b.caps - a.caps)
+      .slice(0, 20),
+  };
+}
+
+export async function scanNationH2H(
+  nationA: string,
+  nationB: string,
+  saveId: string | undefined,
+  years: number[],
+  currentYear: number,
+  currentMatchesDb: MatchesDatabase | null,
+  options?: ScanH2HOptions
+): Promise<ClubH2HResult> {
+  const full = await scanClubH2H(
+    nationA,
+    nationB,
+    saveId,
+    years,
+    currentYear,
+    currentMatchesDb,
+    options
+  );
+  const intlMatches = full.matches.filter(
+    (nm) =>
+      nm.compKind === 'world_cup' ||
+      nm.compKind === 'nations_league' ||
+      nm.compKind === 'allover_league'
+  );
+  let winsA = 0;
+  let draws = 0;
+  let winsB = 0;
+  let goalsA = 0;
+  let goalsB = 0;
+  let biggestWinA: { score: string; year: number; margin: number } | null = null;
+  let biggestWinB: { score: string; year: number; margin: number } | null = null;
+
+  for (const nm of intlMatches) {
+    const m = nm.match;
+    const isAHome = m.h === nationA;
+    const gA = isAHome ? m.hg : m.ag;
+    const gB = isAHome ? m.ag : m.hg;
+    goalsA += gA;
+    goalsB += gB;
+    if (gA > gB || m.winner === nationA) {
+      winsA++;
+      const margin = gA - gB;
+      if (!biggestWinA || margin > biggestWinA.margin) {
+        biggestWinA = { score: `${gA}-${gB}`, year: nm.year, margin };
+      }
+    } else if (gB > gA || m.winner === nationB) {
+      winsB++;
+      const margin = gB - gA;
+      if (!biggestWinB || margin > biggestWinB.margin) {
+        biggestWinB = { score: `${gB}-${gA}`, year: nm.year, margin };
+      }
+    } else {
+      draws++;
+    }
+  }
+
+  return {
+    matches: intlMatches,
+    winsA,
+    draws,
+    winsB,
+    goalsA,
+    goalsB,
+    biggestWinA,
+    biggestWinB,
+    scannedSeasons: full.scannedSeasons,
+  };
 }
 
 export function findClubObj(

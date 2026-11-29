@@ -3,18 +3,18 @@ import {
   Edit2,
   Plus,
   Search,
-  Shield,
   Trash2,
   Users,
   Wand2,
-  Trophy,
 } from 'lucide-react';
+import { LEAGUE_NATION_MAP, normalizeNationality } from '../../engine/constants';
 import type {
   CustomClubTemplate,
   CustomDatabase,
   CustomPlayerTemplate,
 } from '../../types/gcff';
 import { autoFillClubRoster } from '../../engine/sandbox';
+import { getLeagueNationName, getNationFlag } from '../../utils/nationHelpers';
 
 interface SandboxClubsTabProps {
   database: CustomDatabase;
@@ -184,7 +184,10 @@ export function SandboxClubsTab({
       };
 
       if (formAutoFill) {
-        autoFillClubRoster(newClub, 20);
+        const lgCountry = database.leagues[formLeague]?.country;
+        const homeNation =
+          lgCountry && lgCountry !== 'International' ? lgCountry : LEAGUE_NATION_MAP[formLeague];
+        autoFillClubRoster(newClub, 20, undefined, homeNation);
       }
 
       onCreateClub(formLeague, newClub);
@@ -195,7 +198,10 @@ export function SandboxClubsTab({
 
   const handleAutoFillClub = (lgCode: string, club: CustomClubTemplate) => {
     const updated = JSON.parse(JSON.stringify(club)) as CustomClubTemplate;
-    autoFillClubRoster(updated, 20);
+    const lgCountry = database.leagues[lgCode]?.country;
+    const homeNation =
+      lgCountry && lgCountry !== 'International' ? lgCountry : LEAGUE_NATION_MAP[lgCode];
+    autoFillClubRoster(updated, 20, undefined, homeNation);
     onUpdateClub(lgCode, club.name, updated);
     if (squadDrawerClub && squadDrawerClub.club.name === club.name) {
       setSquadDrawerClub({ lgCode, club: updated });
@@ -285,6 +291,7 @@ export function SandboxClubsTab({
                           {club.name}
                         </h3>
                         <div className="text-[11px] text-slate-400 truncate">
+                          {getNationFlag(database.leagues[lgCode]?.country || getLeagueNationName(lgCode))}{' '}
                           {lgCode} · {lgName}
                         </div>
                       </div>
@@ -405,7 +412,12 @@ export function SandboxClubsTab({
                     {squadDrawerClub.club.name} — Squad Roster
                   </h3>
                   <p className="text-xs text-slate-400">
-                    {squadDrawerClub.lgCode} · {squadDrawerClub.club.players?.length || 0} Players · Playing {squadDrawerClub.club.in_possession_formation}
+                    {getNationFlag(
+                      database.leagues[squadDrawerClub.lgCode]?.country ||
+                        getLeagueNationName(squadDrawerClub.lgCode)
+                    )}{' '}
+                    {squadDrawerClub.lgCode} · {squadDrawerClub.club.players?.length || 0} Players · Playing{' '}
+                    {squadDrawerClub.club.in_possession_formation}
                   </p>
                 </div>
               </div>
@@ -460,7 +472,9 @@ export function SandboxClubsTab({
                       <div>
                         <div className="font-semibold text-slate-100">{p.name}</div>
                         <div className="text-[11px] text-slate-400">
-                          {p.age}yo · {p.nationality} · {p.squad_role}
+                          {p.age}yo · {getNationFlag(p.nationality, squadDrawerClub.lgCode)}{' '}
+                          {normalizeNationality(p.nationality, squadDrawerClub.lgCode, p.id || p.name)} ·{' '}
+                          {p.squad_role}
                         </div>
                       </div>
                     </div>

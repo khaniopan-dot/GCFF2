@@ -1,7 +1,13 @@
 import { useMemo, useState } from 'react';
 import { computeBallonDorFromState } from '../engine/ballonDor';
 import { formatMarketValue, posSuffix } from '../engine/generator';
-import { getAwardPastWinners } from '../utils/worldAnalytics';
+import { getNationFlag } from '../utils/nationHelpers';
+import {
+  getAlloverLeaguePastWinners,
+  getAwardPastWinners,
+  getNationsLeaguePastWinners,
+  getWorldCupPastWinners,
+} from '../utils/worldAnalytics';
 import type { InspectorTarget, MatchesDatabase, StateFile, YearbookDigest } from '../types/gcff';
 
 interface AwardsViewProps {
@@ -11,7 +17,7 @@ interface AwardsViewProps {
   onInspect: (target: InspectorTarget) => void;
 }
 
-type AwardsTab = 'ballon' | 'leagues' | 'transfers' | 'medical' | 'past_winners';
+type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners';
 
 const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 
@@ -115,6 +121,15 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             }`}
           >
             League Awards
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('international')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'international' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            International Honors
           </button>
           <button
             type="button"
@@ -247,17 +262,38 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-slate-300">
-                          <span>{p.club}</span>
-                          <span className="text-slate-500">
-                            {' '}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInspect({ kind: 'club', name: p.club, league: p.league });
+                            }}
+                            className="hover:text-amber-400 hover:underline"
+                          >
+                            {p.club}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInspect({ kind: 'league', code: p.league });
+                            }}
+                            className="ml-1 text-slate-500 hover:text-sky-400"
+                          >
                             ({p.league}
                             {p.league_pos ? ` ${p.league_pos}${posSuffix(p.league_pos)}` : ''})
-                          </span>
-                          {(p.champions_run || p.cup_run) && (
+                          </button>
+                          {(p.champions_run || p.cup_run || p.intl_run) && (
                             <div className="text-[11px] text-sky-400">
-                              {p.champions_run ? `ChCup ${p.champions_run}` : ''}
-                              {p.champions_run && p.cup_run ? ' · ' : ''}
-                              {p.cup_run ? `CWC ${p.cup_run}` : ''}
+                              {[
+                                p.champions_run ? `ChCup ${p.champions_run}` : '',
+                                p.cup_run ? `CWC ${p.cup_run}` : '',
+                                p.intl_run
+                                  ? `${p.intl_run}${p.intl_caps ? ` (${p.intl_caps} caps, ${p.intl_goals || 0}G)` : ''}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           )}
                         </td>
@@ -1235,6 +1271,281 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       })}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB: INTERNATIONAL TOURNAMENT AWARDS */}
+      {tab === 'international' && (
+        <div className="space-y-6">
+          {/* Current Season International Honors */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            {/* World Cup */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold text-amber-400">
+                  World Cup {digest.year}
+                </h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {digest.worldCupSummary ? 'Completed' : 'Every 4y'}
+                </span>
+              </div>
+              {digest.worldCupSummary ? (
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <span className="text-slate-400">Champion: </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'nation', name: digest.worldCupSummary!.champion })
+                      }
+                      className="font-semibold text-amber-300 hover:underline"
+                    >
+                      {getNationFlag(digest.worldCupSummary.champion)}{' '}
+                      {digest.worldCupSummary.champion}
+                    </button>
+                  </div>
+                  {[
+                    ['Golden Ball', digest.worldCupSummary.awards?.golden_ball],
+                    ['Golden Boot', digest.worldCupSummary.awards?.golden_boot],
+                    ['Golden Glove', digest.worldCupSummary.awards?.golden_glove],
+                    ['Best Young Player', digest.worldCupSummary.awards?.best_young_player],
+                  ].map(([lbl, item]) => (
+                    <div
+                      key={String(lbl)}
+                      className="rounded border border-white/10 bg-[#0B0F17]/75 p-2.5 flex items-center justify-between"
+                    >
+                      <span className="text-slate-400">{String(lbl)}</span>
+                      {item ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: (item as { name: string }).name,
+                            })
+                          }
+                          className="font-medium text-slate-100 hover:text-amber-400 text-right"
+                        >
+                          {(item as { name: string }).name}{' '}
+                          <span className="text-slate-500">
+                            ({(item as { nation: string }).nation})
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Not a World Cup summer in Season {digest.year}.
+                </p>
+              )}
+            </section>
+
+            {/* European Nations League */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold text-sky-400">
+                  European Nations League
+                </h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {digest.nationsLeagueSummary?.phase === 'YEAR_2_FINALS'
+                    ? 'Finals Complete'
+                    : digest.nationsLeagueSummary?.phase === 'YEAR_1_GROUPS'
+                    ? 'Year 1 Groups'
+                    : 'Biennial'}
+                </span>
+              </div>
+              {digest.nationsLeagueSummary?.champion ? (
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <span className="text-slate-400">Champion: </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'nation', name: digest.nationsLeagueSummary!.champion! })
+                      }
+                      className="font-semibold text-sky-300 hover:underline"
+                    >
+                      {getNationFlag(digest.nationsLeagueSummary.champion)}{' '}
+                      {digest.nationsLeagueSummary.champion}
+                    </button>
+                  </div>
+                  {[
+                    ['Tournament MVP', digest.nationsLeagueSummary.awards?.mvp],
+                    ['Top Scorer', digest.nationsLeagueSummary.awards?.top_scorer],
+                    ['Golden Glove', digest.nationsLeagueSummary.awards?.golden_glove],
+                  ].map(([lbl, item]) => (
+                    <div
+                      key={String(lbl)}
+                      className="rounded border border-white/10 bg-[#0B0F17]/75 p-2.5 flex items-center justify-between"
+                    >
+                      <span className="text-slate-400">{String(lbl)}</span>
+                      {item ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: (item as { name: string }).name })
+                          }
+                          className="font-medium text-slate-100 hover:text-amber-400 text-right"
+                        >
+                          {(item as { name: string }).name}{' '}
+                          <span className="text-slate-500">
+                            ({(item as { nation: string }).nation})
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {digest.nationsLeagueSummary?.phase === 'YEAR_1_GROUPS'
+                    ? 'Group stage underway — Final Four & awards decided in Year 2.'
+                    : 'No European Nations League finals concluded this season.'}
+                </p>
+              )}
+            </section>
+
+            {/* Allover World League */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold text-emerald-400">
+                  Allover World League
+                </h2>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {digest.alloverLeagueSummary?.phase === 'YEAR_2_FINALS'
+                    ? 'Finals Complete'
+                    : digest.alloverLeagueSummary?.phase === 'YEAR_1_GROUPS'
+                    ? 'Year 1 Groups'
+                    : 'Biennial'}
+                </span>
+              </div>
+              {digest.alloverLeagueSummary?.champion ? (
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <span className="text-slate-400">Champion: </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'nation', name: digest.alloverLeagueSummary!.champion! })
+                      }
+                      className="font-semibold text-emerald-300 hover:underline"
+                    >
+                      {getNationFlag(digest.alloverLeagueSummary.champion)}{' '}
+                      {digest.alloverLeagueSummary.champion}
+                    </button>
+                  </div>
+                  {[
+                    ['Tournament MVP', digest.alloverLeagueSummary.awards?.mvp],
+                    ['Top Scorer', digest.alloverLeagueSummary.awards?.top_scorer],
+                    ['Golden Glove', digest.alloverLeagueSummary.awards?.golden_glove],
+                  ].map(([lbl, item]) => (
+                    <div
+                      key={String(lbl)}
+                      className="rounded border border-white/10 bg-[#0B0F17]/75 p-2.5 flex items-center justify-between"
+                    >
+                      <span className="text-slate-400">{String(lbl)}</span>
+                      {item ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: (item as { name: string }).name })
+                          }
+                          className="font-medium text-slate-100 hover:text-amber-400 text-right"
+                        >
+                          {(item as { name: string }).name}{' '}
+                          <span className="text-slate-500">
+                            ({(item as { nation: string }).nation})
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {digest.alloverLeagueSummary?.phase === 'YEAR_1_GROUPS'
+                    ? 'Group stage underway — knockout & awards decided in Year 2.'
+                    : 'No Allover World League finals concluded this season.'}
+                </p>
+              )}
+            </section>
+          </div>
+
+          {/* Historical International Award Winners */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-slate-100 mb-3">
+              Historical World Cup &amp; Regional Trophy Winners
+            </h2>
+            {getWorldCupPastWinners(state).length === 0 &&
+            getNationsLeaguePastWinners(state).length === 0 &&
+            getAlloverLeaguePastWinners(state).length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Historical international tournament winners will appear here as cycles conclude.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 text-xs">
+                <div>
+                  <h3 className="font-semibold text-amber-300 mb-2">World Cup Golden Ball &amp; Winners</h3>
+                  <div className="divide-y divide-white/5">
+                    {getWorldCupPastWinners(state).map((w) => (
+                      <div key={w.year} className="flex items-center justify-between py-2">
+                        <span className="font-mono text-slate-400">{w.year}</span>
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'nation', name: w.champion })}
+                          className="font-semibold text-slate-100 hover:text-amber-400"
+                        >
+                          {getNationFlag(w.champion)} {w.champion}
+                        </button>
+                        <span className="text-slate-400">
+                          {w.awards?.golden_ball?.name || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <h3 className="font-semibold text-sky-300 mb-2">ENL &amp; Allover Champions</h3>
+                  <div className="divide-y divide-white/5">
+                    {[
+                      ...getNationsLeaguePastWinners(state).map((x) => ({
+                        ...x,
+                        comp: 'ENL',
+                      })),
+                      ...getAlloverLeaguePastWinners(state).map((x) => ({
+                        ...x,
+                        comp: 'Allover',
+                      })),
+                    ]
+                      .sort((a, b) => b.year - a.year)
+                      .map((w, i) => (
+                        <div key={`${w.year}-${w.comp}-${i}`} className="flex items-center justify-between py-2">
+                          <span className="font-mono text-slate-400">
+                            {w.year} · {w.comp}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'nation', name: w.champion })}
+                            className="font-semibold text-slate-100 hover:text-amber-400"
+                          >
+                            {getNationFlag(w.champion)} {w.champion}
+                          </button>
+                          <span className="text-slate-400">{w.awards?.mvp?.name || '—'}</span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
               </div>
             )}
           </section>

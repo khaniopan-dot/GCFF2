@@ -26,9 +26,9 @@ export function SimModal({
   if (!open) return null;
 
   const targetEndYear = latestYear + seasonsCount;
-  const includesCwc = Array.from({ length: seasonsCount }, (_, i) => latestYear + i + 1).some(
-    (y) => y % 4 === 0
-  );
+  const simYears = Array.from({ length: seasonsCount }, (_, i) => latestYear + i + 1);
+  const includesCwc = simYears.some((y) => y % 4 === 0);
+  const includesWc = simYears.some((y) => y % 4 === 2);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
@@ -56,7 +56,8 @@ export function SimModal({
             </span>
             : Summer &amp; Winter transfers, player progression, retirements, youth intake, 30
             matchweeks across 6 leagues, Champions Cup{includesCwc ? ', Club World Cup (96 clubs)' : ''},
-            500-coach Ballon d&apos;Or vote, and yearbook generation.
+            {includesWc ? ' FIFA World Cup (32 nations),' : ''} European Nations League, Allover World League,
+            FIFA World Rankings, 500-coach Ballon d&apos;Or vote, and yearbook generation.
           </p>
 
           <div>

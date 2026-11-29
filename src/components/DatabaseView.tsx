@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, RotateCcw, Search, Upload } from 'lucide-react';
-import { FORMATIONS, STYLE_FORMS } from '../engine/constants';
+import {
+  ALL_32_NATION_NAMES,
+  FORMATIONS,
+  NATIONAL_TEAMS_32,
+  STYLE_FORMS,
+  normalizeNationality,
+} from '../engine/constants';
 import { careerWithSeason, formatMarketValue, playerAvgRating } from '../engine/generator';
+import {
+  getLeagueNationName,
+  getNationFlag,
+  isNationalTeamName,
+  resolveNationalTeamState,
+} from '../utils/nationHelpers';
 import {
   computeGlobalClubRankings,
   computePositionalRankings,
@@ -19,7 +31,14 @@ import type {
   YearbookDigest,
 } from '../types/gcff';
 
-export type DbMode = 'players' | 'clubs' | 'matches' | 'world_rankings' | 'positional_ranks' | 'h2h';
+export type DbMode =
+  | 'players'
+  | 'clubs'
+  | 'nations'
+  | 'matches'
+  | 'world_rankings'
+  | 'positional_ranks'
+  | 'h2h';
 
 interface DatabaseViewProps {
   state: StateFile;
@@ -29,7 +48,7 @@ interface DatabaseViewProps {
   saveId?: string;
   years?: number[];
   initialMode?: DbMode;
-  initialH2H?: { mode: 'club' | 'player'; entityA: string; entityB?: string } | null;
+  initialH2H?: { mode: 'club' | 'player' | 'nation'; entityA: string; entityB?: string } | null;
   onInspect: (target: InspectorTarget) => void;
   onAttachMatchesFile: (file: File) => void;
 }
@@ -50,7 +69,9 @@ type PlayerSortKey =
   | 'career_goals'
   | 'career_cs'
   | 'career_apps'
-  | 'bdor';
+  | 'bdor'
+  | 'intl_caps'
+  | 'intl_goals';
 type ClubSortKey =
   | 'reputation'
   | 'morale'
@@ -61,7 +82,16 @@ type ClubSortKey =
   | 'academy'
   | 'capacity'
   | 'league_pos';
-type MatchCompFilter = 'ALL' | 'league' | 'champions' | 'cup' | 'custom';
+type NationSortKey = 'world_rank' | 'ranking_points' | 'wc_titles' | 'total_titles' | 'pool_count' | 'morale';
+type MatchCompFilter =
+  | 'ALL'
+  | 'league'
+  | 'champions'
+  | 'cup'
+  | 'world_cup'
+  | 'nations_league'
+  | 'allover_league'
+  | 'custom';
 type MatchOutcomeFilter =
   | 'ALL'
   | 'home_win'
@@ -104,6 +134,9 @@ interface FlatPlayerRow {
   careerAssists: number;
   careerCleanSheets: number;
   bdorWins: number;
+  intlCaps: number;
+  intlGoals: number;
+  intlRetired: boolean;
   traits: string[];
   rawActive?: Player;
   rawRetired?: RetiredPlayer;
@@ -131,14 +164,35 @@ interface FlatClubRow {
   colors: { primary: string; secondary: string };
 }
 
+interface FlatNationRow {
+  name: string;
+  code: string;
+  confederation: string;
+  domesticLeague: string | null;
+  enlDivision?: 'A' | 'B';
+  worldRank: number;
+  rankingPoints: number;
+  morale: number;
+  manager: string;
+  style: string;
+  formation: string;
+  wcTitles: number;
+  enlTitles: number;
+  awlTitles: number;
+  totalTitles: number;
+  poolCount: number;
+  colors: { primary: string; secondary: string };
+}
+
 interface FlatMatchRow {
   key: string;
   order: number;
-  competition: 'league' | 'champions' | 'cup' | 'custom';
+  competition: 'league' | 'champions' | 'cup' | 'world_cup' | 'nations_league' | 'allover_league' | 'custom';
   competitionLabel: string;
   leagueCode: string | null;
   homeLeague: string | null;
   awayLeague: string | null;
+  isInternational: boolean;
   stage: string;
   isKnockout: boolean;
   home: string;
@@ -229,6 +283,7 @@ export function DatabaseView({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [posFilter, setPosFilter] = useState<string>('ALL');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [nationalityFilter, setNationalityFilter] = useState<string>('ALL');
   const [minOvr, setMinOvr] = useState<string>('');
   const [maxAge, setMaxAge] = useState<string>('');
   const [sortKey, setSortKey] = useState<PlayerSortKey>('overall');
@@ -242,6 +297,11 @@ export function DatabaseView({
   const [minClubMorale, setMinClubMorale] = useState<string>('');
   const [clubSortKey, setClubSortKey] = useState<ClubSortKey>('reputation');
   const [clubSortAsc, setClubSortAsc] = useState(false);
+
+  // Nations filters
+  const [confedFilter, setConfedFilter] = useState<string>('ALL');
+  const [nationSortKey, setNationSortKey] = useState<NationSortKey>('world_rank');
+  const [nationSortAsc, setNationSortAsc] = useState(true);
 
   // Matches filters
   const [matchCompFilter, setMatchCompFilter] = useState<MatchCompFilter>('ALL');
@@ -288,6 +348,7 @@ export function DatabaseView({
       for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
         for (const p of club.players || []) {
           const career = careerWithSeason(p);
+          const normNat = normalizeNationality(p.nationality, lgCode, p.id || p.name);
           rows.push({
             key: `A_${p.id}_${p.name}`,
             id: p.id,
@@ -297,7 +358,7 @@ export function DatabaseView({
             league: lgCode,
             position: p.position,
             role: p.squad_role || 'Squad',
-            nationality: p.nationality || 'ENG',
+            nationality: normNat,
             age: p.age,
             overall: p.overall,
             peakOverall: p.peak_overall ?? p.overall,
@@ -316,6 +377,9 @@ export function DatabaseView({
             careerAssists: career.assists || 0,
             careerCleanSheets: career.clean_sheets || 0,
             bdorWins: career.ballon_dor_wins || 0,
+            intlCaps: p.internationalStats?.caps || 0,
+            intlGoals: p.internationalStats?.goals || 0,
+            intlRetired: Boolean(p.internationalRetired),
             traits: p.traits || [],
             rawActive: p,
           });
@@ -323,6 +387,7 @@ export function DatabaseView({
       }
     }
     for (const rp of state.retired_players || []) {
+      const normNat = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
       rows.push({
         key: `R_${rp.id}_${rp.name}_${rp.retired_year}`,
         id: rp.id,
@@ -333,7 +398,7 @@ export function DatabaseView({
         league: rp.league_at_retirement,
         position: rp.position,
         role: 'Retired',
-        nationality: rp.nationality || 'ENG',
+        nationality: normNat,
         age: rp.age_at_retirement,
         overall: rp.overall_at_retirement,
         peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
@@ -352,6 +417,9 @@ export function DatabaseView({
         careerAssists: rp.career_stats?.assists || 0,
         careerCleanSheets: rp.career_stats?.clean_sheets || 0,
         bdorWins: rp.career_stats?.ballon_dor_wins || 0,
+        intlCaps: rp.internationalStats?.caps || 0,
+        intlGoals: rp.internationalStats?.goals || 0,
+        intlRetired: true,
         traits: [],
         rawRetired: rp,
       });
@@ -369,6 +437,7 @@ export function DatabaseView({
       if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
       if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
+      if (nationalityFilter !== 'ALL' && p.nationality !== nationalityFilter) return false;
       if (minO !== null && !Number.isNaN(minO) && p.overall < minO) return false;
       if (maxA !== null && !Number.isNaN(maxA) && p.age > maxA) return false;
       if (q) {
@@ -415,6 +484,10 @@ export function DatabaseView({
           return p.careerApps;
         case 'bdor':
           return p.bdorWins;
+        case 'intl_caps':
+          return p.intlCaps;
+        case 'intl_goals':
+          return p.intlGoals;
       }
     };
 
@@ -423,7 +496,19 @@ export function DatabaseView({
       return sortAsc ? diff : -diff;
     });
     return list;
-  }, [allPlayers, search, statusFilter, leagueFilter, posFilter, roleFilter, minOvr, maxAge, sortKey, sortAsc]);
+  }, [
+    allPlayers,
+    search,
+    statusFilter,
+    leagueFilter,
+    posFilter,
+    roleFilter,
+    nationalityFilter,
+    minOvr,
+    maxAge,
+    sortKey,
+    sortAsc,
+  ]);
 
   // 2. Clubs Index
   const allClubs = useMemo<FlatClubRow[]>(() => {
@@ -551,6 +636,83 @@ export function DatabaseView({
     clubSortAsc,
   ]);
 
+  // 2B. National Teams Index
+  const allNations = useMemo<FlatNationRow[]>(() => {
+    const poolCountByNation: Record<string, number> = {};
+    for (const p of allPlayers) {
+      if (p.status === 'active' && !p.intlRetired) {
+        poolCountByNation[p.nationality] = (poolCountByNation[p.nationality] || 0) + 1;
+      }
+    }
+
+    return NATIONAL_TEAMS_32.map((spec) => {
+      const n = resolveNationalTeamState(spec.name, state)!;
+      const wcTitles = n.trophies?.world_cup_titles || 0;
+      const enlTitles = n.trophies?.nations_league_titles || 0;
+      const awlTitles = n.trophies?.allover_league_titles || 0;
+      return {
+        name: n.name,
+        code: n.code,
+        confederation: n.confederation,
+        domesticLeague: n.domesticLeague || spec.domesticLeague || null,
+        enlDivision: n.nations_league_division,
+        worldRank: n.world_rank || 16,
+        rankingPoints: n.ranking_points || spec.initialPoints,
+        morale: n.morale ?? 76,
+        manager: n.manager?.name || `${n.name} Head Coach`,
+        style: n.playing_style || spec.defaultStyle,
+        formation: `${n.in_possession_formation || '4-3-3'} / ${n.out_of_possession_formation || '4-4-2'}`,
+        wcTitles,
+        enlTitles,
+        awlTitles,
+        totalTitles: wcTitles + enlTitles + awlTitles,
+        poolCount: poolCountByNation[n.name] || 0,
+        colors: n.colors || spec.colors,
+      };
+    });
+  }, [state, allPlayers]);
+
+  const filteredNations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = allNations.filter((n) => {
+      if (confedFilter !== 'ALL' && n.confederation !== confedFilter) return false;
+      if (q) {
+        const hit =
+          n.name.toLowerCase().includes(q) ||
+          n.code.toLowerCase().includes(q) ||
+          n.confederation.toLowerCase().includes(q) ||
+          n.manager.toLowerCase().includes(q) ||
+          (n.domesticLeague && n.domesticLeague.toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    const getVal = (n: FlatNationRow): number => {
+      switch (nationSortKey) {
+        case 'world_rank':
+          return n.worldRank;
+        case 'ranking_points':
+          return n.rankingPoints;
+        case 'wc_titles':
+          return n.wcTitles;
+        case 'total_titles':
+          return n.totalTitles;
+        case 'pool_count':
+          return n.poolCount;
+        case 'morale':
+          return n.morale;
+      }
+    };
+
+    list.sort((a, b) => {
+      const diff = getVal(a) - getVal(b);
+      if (diff !== 0) return nationSortAsc ? diff : -diff;
+      return a.worldRank - b.worldRank;
+    });
+    return list;
+  }, [allNations, search, confedFilter, nationSortKey, nationSortAsc]);
+
   // 3. Matches Index
   const allMatches = useMemo<FlatMatchRow[]>(() => {
     if (!matchesDb) return [];
@@ -559,11 +721,12 @@ export function DatabaseView({
 
     const pushRow = (
       match: MatchResult,
-      competition: 'league' | 'champions' | 'cup' | 'custom',
+      competition: FlatMatchRow['competition'],
       competitionLabel: string,
       leagueCode: string | null,
       stage: string,
-      isKnockout: boolean
+      isKnockout: boolean,
+      isInternational = false
     ) => {
       seq += 1;
       const scorerCounts: Record<string, number> = {};
@@ -609,8 +772,9 @@ export function DatabaseView({
         competition,
         competitionLabel,
         leagueCode,
-        homeLeague: leagueCode || clubLeagueLookup[match.h] || null,
-        awayLeague: leagueCode || clubLeagueLookup[match.a] || null,
+        homeLeague: isInternational ? null : leagueCode || clubLeagueLookup[match.h] || null,
+        awayLeague: isInternational ? null : leagueCode || clubLeagueLookup[match.a] || null,
+        isInternational,
         stage,
         isKnockout,
         home: match.h,
@@ -641,7 +805,7 @@ export function DatabaseView({
       (lgData.weeks || []).forEach((week, idx) => {
         const mw = `MW ${idx + 1}`;
         for (const m of week) {
-          pushRow(m, 'league', lgCode, lgCode, mw, false);
+          pushRow(m, 'league', lgCode, lgCode, mw, false, false);
         }
       });
     }
@@ -669,14 +833,14 @@ export function DatabaseView({
                   ratings: {},
                 };
               })();
-          pushRow(full, 'champions', 'Champions Cup', null, `Group ${letter}`, false);
+          pushRow(full, 'champions', 'Champions Cup', null, `Group ${letter}`, false, false);
         }
       }
       (cc.semis || []).forEach((s, idx) => {
-        pushRow(toFullMatchFallback(s), 'champions', 'Champions Cup', null, `SF ${idx + 1}`, true);
+        pushRow(toFullMatchFallback(s), 'champions', 'Champions Cup', null, `SF ${idx + 1}`, true, false);
       });
       if (cc.final) {
-        pushRow(toFullMatchFallback(cc.final), 'champions', 'Champions Cup', null, 'Final', true);
+        pushRow(toFullMatchFallback(cc.final), 'champions', 'Champions Cup', null, 'Final', true, false);
       }
     }
 
@@ -685,13 +849,100 @@ export function DatabaseView({
       for (const letter of Object.keys(cwc.group_results || {}).sort()) {
         (cwc.group_results[letter] || []).forEach((week, mdIdx) => {
           for (const m of week) {
-            pushRow(m, 'cup', 'Club World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false);
+            pushRow(m, 'cup', 'Club World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false, false);
           }
         });
       }
       for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
         for (const km of cwc.knockout?.[roundName] || []) {
-          pushRow(toFullMatchFallback(km), 'cup', 'Club World Cup', null, roundName, true);
+          pushRow(toFullMatchFallback(km), 'cup', 'Club World Cup', null, roundName, true, false);
+        }
+      }
+    }
+
+    if (matchesDb.world_cup) {
+      const wc = matchesDb.world_cup;
+      for (const letter of Object.keys(wc.group_results || {}).sort()) {
+        (wc.group_results[letter] || []).forEach((week, mdIdx) => {
+          for (const m of week) {
+            pushRow(m, 'world_cup', 'World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false, true);
+          }
+        });
+      }
+      for (const roundName of ['R16', 'QF', 'SF', 'THIRD_PLACE', 'FINAL'] as const) {
+        for (const km of wc.knockout?.[roundName] || []) {
+          pushRow(
+            toFullMatchFallback(km),
+            'world_cup',
+            'World Cup',
+            null,
+            roundName === 'THIRD_PLACE' ? '3rd Place' : roundName,
+            true,
+            true
+          );
+        }
+      }
+    }
+
+    if (matchesDb.nations_league) {
+      const nl = matchesDb.nations_league;
+      for (const grp of Object.keys(nl.leagueA || {}).sort()) {
+        for (const m of nl.leagueA[grp]?.matches || []) {
+          pushRow(m, 'nations_league', 'European Nations League', null, `League A · Grp ${grp}`, false, true);
+        }
+      }
+      for (const grp of Object.keys(nl.leagueB || {}).sort()) {
+        for (const m of nl.leagueB[grp]?.matches || []) {
+          pushRow(m, 'nations_league', 'European Nations League', null, `League B · Grp ${grp}`, false, true);
+        }
+      }
+      if (nl.finalFour) {
+        nl.finalFour.semis.forEach((km, idx) => {
+          pushRow(toFullMatchFallback(km), 'nations_league', 'European Nations League', null, `SF ${idx + 1}`, true, true);
+        });
+        if (nl.finalFour.third_place) {
+          pushRow(
+            toFullMatchFallback(nl.finalFour.third_place),
+            'nations_league',
+            'European Nations League',
+            null,
+            '3rd Place',
+            true,
+            true
+          );
+        }
+        pushRow(
+          toFullMatchFallback(nl.finalFour.final),
+          'nations_league',
+          'European Nations League',
+          null,
+          'Final',
+          true,
+          true
+        );
+      }
+    }
+
+    if (matchesDb.allover_league) {
+      const al = matchesDb.allover_league;
+      for (const grp of Object.keys(al.groups || {}).sort()) {
+        for (const m of al.groups[grp]?.matches || []) {
+          pushRow(m, 'allover_league', 'Allover World League', null, `Group ${grp}`, false, true);
+        }
+      }
+      if (al.knockout) {
+        for (const roundName of ['QF', 'SF', 'FINAL'] as const) {
+          for (const km of al.knockout[roundName] || []) {
+            pushRow(
+              toFullMatchFallback(km),
+              'allover_league',
+              'Allover World League',
+              null,
+              roundName,
+              true,
+              true
+            );
+          }
         }
       }
     }
@@ -700,12 +951,12 @@ export function DatabaseView({
       const label = cupData.shortName || cupData.name;
       for (const grp of Object.keys(cupData.group_results || {}).sort()) {
         for (const m of cupData.group_results?.[grp] || []) {
-          pushRow(m, 'custom', label, null, `Group ${grp}`, false);
+          pushRow(m, 'custom', label, null, `Group ${grp}`, false, false);
         }
       }
       for (const [roundName, kms] of Object.entries(cupData.rounds || {})) {
         for (const km of kms || []) {
-          pushRow(knockoutToMatch(km), 'custom', label, null, roundName, true);
+          pushRow(knockoutToMatch(km), 'custom', label, null, roundName, true, false);
         }
       }
     }
@@ -861,6 +1112,8 @@ export function DatabaseView({
       ? filteredPlayers.length
       : mode === 'clubs'
       ? filteredClubs.length
+      : mode === 'nations'
+      ? filteredNations.length
       : mode === 'matches'
       ? filteredMatches.length
       : mode === 'world_rankings'
@@ -870,6 +1123,7 @@ export function DatabaseView({
   const safePage = Math.min(page, totalPages);
   const pagedPlayers = filteredPlayers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedClubs = filteredClubs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedNations = filteredNations.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedMatches = filteredMatches.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedWorldRankings = filteredWorldRankings.slice(
     (safePage - 1) * PAGE_SIZE,
@@ -898,6 +1152,15 @@ export function DatabaseView({
     setPage(1);
   };
 
+  const toggleNationSort = (key: NationSortKey) => {
+    if (nationSortKey === key) setNationSortAsc((v) => !v);
+    else {
+      setNationSortKey(key);
+      setNationSortAsc(key === 'world_rank');
+    }
+    setPage(1);
+  };
+
   const toggleMatchSort = (key: MatchSortKey) => {
     if (matchSortKey === key) setMatchSortAsc((v) => !v);
     else {
@@ -913,6 +1176,7 @@ export function DatabaseView({
     setStatusFilter('all');
     setPosFilter('ALL');
     setRoleFilter('ALL');
+    setNationalityFilter('ALL');
     setMinOvr('');
     setMaxAge('');
     setStyleFilter('ALL');
@@ -920,6 +1184,7 @@ export function DatabaseView({
     setMinRep('ALL');
     setMinClubOvr('');
     setMinClubMorale('');
+    setConfedFilter('ALL');
     setMatchCompFilter('ALL');
     setMatchStageFilter('ALL');
     setMatchOutcomeFilter('ALL');
@@ -954,6 +1219,35 @@ export function DatabaseView({
       >
         {label}
         {clubSortKey === k && (clubSortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
+
+  const NationSortHeader = ({
+    label,
+    k,
+    align = 'right',
+    extraClass = '',
+  }: {
+    label: string;
+    k: NationSortKey;
+    align?: 'left' | 'right';
+    extraClass?: string;
+  }) => (
+    <th
+      className={`px-3 py-2.5 font-medium text-slate-400 ${
+        align === 'right' ? 'text-right' : 'text-left'
+      } ${extraClass}`}
+    >
+      <button
+        type="button"
+        onClick={() => toggleNationSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white whitespace-nowrap ${
+          nationSortKey === k ? 'text-amber-400' : ''
+        }`}
+      >
+        {label}
+        {nationSortKey === k && (nationSortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
       </button>
     </th>
   );
@@ -994,7 +1288,7 @@ export function DatabaseView({
           </h1>
           <p className="mt-1 text-xs text-slate-400 tabular-nums">
             Season {state.meta.year} · {activePlayerCount.toLocaleString()} active players ·{' '}
-            {retiredPlayerCount.toLocaleString()} retired archive · {allClubs.length} clubs ·{' '}
+            {retiredPlayerCount.toLocaleString()} retired archive · {allClubs.length} clubs · 32 nations ·{' '}
             {allMatches.length.toLocaleString()} matches
           </p>
         </div>
@@ -1023,6 +1317,18 @@ export function DatabaseView({
             }`}
           >
             Clubs ({filteredClubs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('nations');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'nations' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Nations ({filteredNations.length})
           </button>
           <button
             type="button"
@@ -1097,30 +1403,51 @@ export function DatabaseView({
                   ? 'Search name, club, ID, nationality, or trait (e.g. Clinical Finisher)...'
                   : mode === 'clubs' || mode === 'world_rankings'
                   ? 'Search club, manager, playing style, formation, or stadium...'
+                  : mode === 'nations'
+                  ? 'Search national team, FIFA code, confederation, coach, or domestic league...'
                   : mode === 'positional_ranks'
                   ? 'Filter ranked players by name, club, or league...'
-                  : 'Search club, goalscorer, assister, MOTM, scoreline (e.g. 5-0), or stage...'
+                  : 'Search club, nation, goalscorer, assister, MOTM, scoreline, or stage...'
               }
               className="w-full rounded-md border border-white/10 bg-[#0B0F17] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
           </div>
 
-          <select
-            value={leagueFilter}
-            onChange={(e) => {
-              setLeagueFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter by league"
-            className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
-          >
-            <option value="ALL">All Leagues</option>
-            {leagueCodes.map((lg) => (
-              <option key={lg} value={lg}>
-                {lg} — {state.players[lg].name}
-              </option>
-            ))}
-          </select>
+          {mode !== 'nations' ? (
+            <select
+              value={leagueFilter}
+              onChange={(e) => {
+                setLeagueFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by league"
+              className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="ALL">All Leagues</option>
+              {leagueCodes.map((lg) => (
+                <option key={lg} value={lg}>
+                  {lg} — {state.players[lg].name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              value={confedFilter}
+              onChange={(e) => {
+                setConfedFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by confederation"
+              className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="ALL">All Confederations (32)</option>
+              <option value="Europe">Europe (14)</option>
+              <option value="South America">South America (6)</option>
+              <option value="Africa">Africa (5)</option>
+              <option value="Asia">Asia (4)</option>
+              <option value="North/Central America">North/Central America (3)</option>
+            </select>
+          )}
 
           {mode === 'players' && (
             <>
@@ -1166,6 +1493,23 @@ export function DatabaseView({
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
                     {r === 'ALL' ? 'All Roles' : r}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={nationalityFilter}
+                onChange={(e) => {
+                  setNationalityFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by nationality"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Nations</option>
+                {ALL_32_NATION_NAMES.map((nat) => (
+                  <option key={nat} value={nat}>
+                    {getNationFlag(nat)} {nat}
                   </option>
                 ))}
               </select>
@@ -1282,6 +1626,9 @@ export function DatabaseView({
                 <option value="league">Domestic Leagues</option>
                 <option value="champions">Champions Cup</option>
                 <option value="cup">Club World Cup</option>
+                <option value="world_cup">FIFA World Cup</option>
+                <option value="nations_league">European Nations League</option>
+                <option value="allover_league">Allover World League</option>
                 <option value="custom">Custom Cups</option>
               </select>
 
@@ -1452,13 +1799,14 @@ export function DatabaseView({
                     </>
                   )}
                   <SortHeader label="Career Apps" k="career_apps" />
+                  <SortHeader label="Int'l Caps" k="intl_caps" />
                   <SortHeader label="BdO" k="bdor" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
                 {pagedPlayers.length === 0 ? (
                   <tr>
-                    <td colSpan={14} className="px-4 py-10 text-center text-xs text-slate-400">
+                    <td colSpan={15} className="px-4 py-10 text-center text-xs text-slate-400">
                       No players matched the current filters. Try clearing Min OVR or search text.
                     </td>
                   </tr>
@@ -1487,9 +1835,21 @@ export function DatabaseView({
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {p.nationality}
-                          {p.traits.length > 0 ? ` · ${p.traits.slice(0, 2).join(' · ')}` : ''}
+                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInspect({ kind: 'nation', name: p.nationality });
+                            }}
+                            className="inline-flex items-center gap-1 text-slate-400 hover:text-amber-400 hover:underline"
+                          >
+                            <span>{getNationFlag(p.nationality)}</span>
+                            <span>{p.nationality}</span>
+                          </button>
+                          {p.traits.length > 0 && (
+                            <span>· {p.traits.slice(0, 2).join(' · ')}</span>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
@@ -1503,7 +1863,16 @@ export function DatabaseView({
                         >
                           {p.club}
                         </button>
-                        <span className="ml-1.5 font-mono text-[11px] text-slate-500">{p.league}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'league', code: p.league });
+                          }}
+                          className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
+                        >
+                          {p.league}
+                        </button>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
                         <span className="font-mono font-semibold text-slate-100">{p.position}</span>
@@ -1584,6 +1953,11 @@ export function DatabaseView({
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
                         {p.careerApps}
                       </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300 whitespace-nowrap">
+                        {p.intlCaps > 0
+                          ? `${p.intlCaps}${p.intlGoals > 0 ? ` (${p.intlGoals}G)` : ''}`
+                          : '—'}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-400">
                         {p.bdorWins > 0 ? p.bdorWins : '—'}
                       </td>
@@ -1649,8 +2023,34 @@ export function DatabaseView({
                           />
                           <div>
                             <div className="font-semibold text-slate-100">{c.name}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {c.league} · {c.squadCount} players · {c.stadium}
+                            <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onInspect({ kind: 'league', code: c.league });
+                                }}
+                                className="font-mono text-slate-400 hover:text-amber-400 hover:underline"
+                              >
+                                {c.league}
+                              </button>
+                              {getLeagueNationName(c.league) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspect({
+                                      kind: 'nation',
+                                      name: getLeagueNationName(c.league)!,
+                                    });
+                                  }}
+                                  className="hover:text-amber-400"
+                                  title={getLeagueNationName(c.league)!}
+                                >
+                                  {getNationFlag(getLeagueNationName(c.league))}
+                                </button>
+                              )}
+                              <span>· {c.squadCount} players · {c.stadium}</span>
                             </div>
                           </div>
                         </div>
@@ -1698,6 +2098,124 @@ export function DatabaseView({
           <PaginationBar
             noun="clubs"
             total={filteredClubs.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* NATIONAL TEAMS TABLE */}
+      {mode === 'nations' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02]">
+                  <NationSortHeader label="Rank" k="world_rank" align="left" extraClass="px-4" />
+                  <th className="px-3 py-2.5 font-medium text-slate-400">National Team</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Confederation</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Domestic League</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Manager &amp; Style</th>
+                  <NationSortHeader label="Elo Pts" k="ranking_points" />
+                  <NationSortHeader label="Eligible Pool" k="pool_count" />
+                  <NationSortHeader label="WC" k="wc_titles" />
+                  <th className="px-3 py-2.5 text-right font-medium text-slate-400">ENL / AWL</th>
+                  <NationSortHeader label="Total Titles" k="total_titles" />
+                  <NationSortHeader label="Morale" k="morale" extraClass="px-4" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedNations.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No national teams matched the current search or confederation filter.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedNations.map((n) => (
+                    <tr
+                      key={n.name}
+                      onClick={() => onInspect({ kind: 'nation', name: n.name })}
+                      className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                        #{n.worldRank}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-sm border border-white/20"
+                            style={{
+                              background: `linear-gradient(135deg, ${n.colors.primary} 50%, ${n.colors.secondary} 50%)`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <div className="font-semibold text-slate-100">
+                              {getNationFlag(n.name)} {n.name}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {n.code} · {n.formation}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-300">
+                        <span>{n.confederation}</span>
+                        {n.enlDivision && (
+                          <span className="ml-1.5 rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            ENL {n.enlDivision}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono">
+                        {n.domesticLeague ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInspect({ kind: 'league', code: n.domesticLeague! });
+                            }}
+                            className="text-sky-300 hover:text-amber-400 hover:underline"
+                          >
+                            {n.domesticLeague} (+4)
+                          </button>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="text-slate-200">{n.manager}</div>
+                        <div className="text-[11px] text-slate-400">{n.style}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-100">
+                        {n.rankingPoints.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {n.poolCount}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                        {n.wcTitles > 0 ? n.wcTitles : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                        {n.enlTitles + n.awlTitles > 0 ? n.enlTitles + n.awlTitles : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-emerald-400">
+                        {n.totalTitles}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {n.morale.toFixed(1)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="nations"
+            total={filteredNations.length}
             safePage={safePage}
             totalPages={totalPages}
             onPageChange={setPage}
@@ -1776,9 +2294,9 @@ export function DatabaseView({
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             <span
                               className={`font-mono font-semibold ${
-                                m.competition === 'champions'
+                                m.competition === 'champions' || m.competition === 'world_cup'
                                   ? 'text-amber-400'
-                                  : m.competition === 'cup'
+                                  : m.competition === 'cup' || m.competition === 'allover_league'
                                   ? 'text-emerald-400'
                                   : m.competition === 'custom'
                                   ? 'text-violet-400'
@@ -1791,29 +2309,48 @@ export function DatabaseView({
                             <span className="text-slate-300">{m.stage}</span>
                           </td>
                           <td className="px-3 py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInspect({
-                                  kind: 'club',
-                                  name: m.home,
-                                  league: m.homeLeague || undefined,
-                                });
-                              }}
-                              className={`hover:text-amber-400 hover:underline ${
-                                m.hg > m.ag || m.winner === m.home
-                                  ? 'font-semibold text-slate-100'
-                                  : 'text-slate-300'
-                              }`}
-                            >
-                              {m.home}
-                            </button>
-                            {m.competition !== 'league' && m.homeLeague && (
-                              <span className="ml-1.5 font-mono text-[11px] text-slate-500">
-                                {m.homeLeague}
-                              </span>
-                            )}
+                            {(() => {
+                              const homeIsNation = m.isInternational || isNationalTeamName(m.home, state);
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (homeIsNation) {
+                                        onInspect({ kind: 'nation', name: m.home });
+                                      } else {
+                                        onInspect({
+                                          kind: 'club',
+                                          name: m.home,
+                                          league: m.homeLeague || undefined,
+                                        });
+                                      }
+                                    }}
+                                    className={`hover:text-amber-400 hover:underline ${
+                                      m.hg > m.ag || m.winner === m.home
+                                        ? 'font-semibold text-slate-100'
+                                        : 'text-slate-300'
+                                    }`}
+                                  >
+                                    {homeIsNation ? `${getNationFlag(m.home)} ` : ''}
+                                    {m.home}
+                                  </button>
+                                  {m.competition !== 'league' && m.homeLeague && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onInspect({ kind: 'league', code: m.homeLeague! });
+                                      }}
+                                      className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
+                                    >
+                                      {m.homeLeague}
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </td>
                           <td className="px-3 py-2.5 text-center whitespace-nowrap">
                             <span className="inline-block rounded border border-white/10 bg-[#0B0F17] px-2.5 py-0.5 font-mono font-bold text-amber-400 tabular-nums">
@@ -1826,29 +2363,48 @@ export function DatabaseView({
                             )}
                           </td>
                           <td className="px-3 py-2.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInspect({
-                                  kind: 'club',
-                                  name: m.away,
-                                  league: m.awayLeague || undefined,
-                                });
-                              }}
-                              className={`hover:text-amber-400 hover:underline ${
-                                m.ag > m.hg || m.winner === m.away
-                                  ? 'font-semibold text-slate-100'
-                                  : 'text-slate-300'
-                              }`}
-                            >
-                              {m.away}
-                            </button>
-                            {m.competition !== 'league' && m.awayLeague && (
-                              <span className="ml-1.5 font-mono text-[11px] text-slate-500">
-                                {m.awayLeague}
-                              </span>
-                            )}
+                            {(() => {
+                              const awayIsNation = m.isInternational || isNationalTeamName(m.away, state);
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (awayIsNation) {
+                                        onInspect({ kind: 'nation', name: m.away });
+                                      } else {
+                                        onInspect({
+                                          kind: 'club',
+                                          name: m.away,
+                                          league: m.awayLeague || undefined,
+                                        });
+                                      }
+                                    }}
+                                    className={`hover:text-amber-400 hover:underline ${
+                                      m.ag > m.hg || m.winner === m.away
+                                        ? 'font-semibold text-slate-100'
+                                        : 'text-slate-300'
+                                    }`}
+                                  >
+                                    {awayIsNation ? `${getNationFlag(m.away)} ` : ''}
+                                    {m.away}
+                                  </button>
+                                  {m.competition !== 'league' && m.awayLeague && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onInspect({ kind: 'league', code: m.awayLeague! });
+                                      }}
+                                      className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
+                                    >
+                                      {m.awayLeague}
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
                             {m.totalGoals}
@@ -1973,7 +2529,29 @@ export function DatabaseView({
                         </div>
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-300 whitespace-nowrap">
-                        {c.league}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'league', code: c.league });
+                          }}
+                          className="hover:text-amber-400 hover:underline"
+                        >
+                          {c.league}
+                        </button>
+                        {getLeagueNationName(c.league) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInspect({ kind: 'nation', name: getLeagueNationName(c.league)! });
+                            }}
+                            className="ml-1 hover:opacity-80"
+                            title={getLeagueNationName(c.league)!}
+                          >
+                            {getNationFlag(getLeagueNationName(c.league))}
+                          </button>
+                        )}
                         {c.leaguePos <= 20 ? ` · #${c.leaguePos}` : ''}
                       </td>
                       <td className="px-3 py-2.5 text-slate-300">
@@ -2171,7 +2749,26 @@ export function DatabaseView({
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-slate-300">
-                        {r.club} <span className="font-mono text-[11px] text-slate-500">{r.league}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: r.club, league: r.league });
+                          }}
+                          className="hover:text-amber-400 hover:underline"
+                        >
+                          {r.club}
+                        </button>{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'league', code: r.league });
+                          }}
+                          className="font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
+                        >
+                          {r.league}
+                        </button>
                       </td>
                       <td className="px-3 py-2.5 font-mono font-semibold text-slate-100">{r.position}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">

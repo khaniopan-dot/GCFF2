@@ -5,6 +5,7 @@ import {
   playerAvgRating,
   posSuffix,
 } from './generator';
+import { getFifaRankingRows } from './international';
 import type {
   BallonDorResult,
   CareerLeaderEntry,
@@ -25,6 +26,7 @@ import type {
 
 export interface DigestExtraContext {
   retiredThisYear?: YearbookDigest['retiredThisYear'];
+  internationalRetirements?: YearbookDigest['internationalRetirements'];
   totalNewgens?: number;
   preSeasonPredictions?: Record<string, Record<string, number>>;
   championsAwards?: ChampionsAwards | null;
@@ -167,6 +169,7 @@ export function buildYearbookDigest(
 ): YearbookDigest {
   const season = state.meta.year;
   const isCupYear = season % 4 === 0;
+  const isWorldCupYear = season % 4 === 2;
   const db = state.players || {};
   const retiredPlayers = state.retired_players || [];
   const clubHistories = state.club_histories || {};
@@ -644,6 +647,7 @@ export function buildYearbookDigest(
     .sort((a, b) => (b.career_stats?.ballon_dor_wins || 0) - (a.career_stats?.ballon_dor_wins || 0));
 
   const retiredThisYear = extra.retiredThisYear ?? [];
+  const internationalRetirements = extra.internationalRetirements ?? [];
   const totalNewgens = extra.totalNewgens ?? 0;
   let ballonDor = extra.ballonDor ?? null;
   if ((!ballonDor || !ballonDor.top_100 || ballonDor.top_100.length <= 10) && allActive.length > 0) {
@@ -659,6 +663,40 @@ export function buildYearbookDigest(
   const newRecords = extra.newRecords ?? [];
   const notableMatches = extra.notableMatches ?? [];
   const seasonMilestones = extra.seasonMilestones ?? [];
+
+  const worldCupSummary = matchesDb?.world_cup
+    ? {
+        champion: matchesDb.world_cup.champion,
+        runner_up: matchesDb.world_cup.runner_up,
+        third_place: matchesDb.world_cup.third_place,
+        fourth_place: matchesDb.world_cup.fourth_place,
+        awards: matchesDb.world_cup.awards,
+      }
+    : null;
+
+  const nationsLeagueSummary = matchesDb?.nations_league
+    ? {
+        cycleId: matchesDb.nations_league.cycleId,
+        phase: matchesDb.nations_league.phase,
+        champion: matchesDb.nations_league.champion ?? null,
+        runner_up: matchesDb.nations_league.runner_up ?? null,
+        promoted: matchesDb.nations_league.promoted,
+        relegated: matchesDb.nations_league.relegated,
+        awards: matchesDb.nations_league.awards ?? null,
+      }
+    : null;
+
+  const alloverLeagueSummary = matchesDb?.allover_league
+    ? {
+        cycleId: matchesDb.allover_league.cycleId,
+        phase: matchesDb.allover_league.phase,
+        champion: matchesDb.allover_league.champion ?? null,
+        runner_up: matchesDb.allover_league.runner_up ?? null,
+        awards: matchesDb.allover_league.awards ?? null,
+      }
+    : null;
+
+  const fifaRankings = getFifaRankingRows(state);
 
   // Build Headlines
   const headlines: string[] = [];
@@ -848,18 +886,54 @@ export function buildYearbookDigest(
     }
   }
 
+  if (worldCupSummary) {
+    const gb = worldCupSummary.awards.golden_ball;
+    const boot = worldCupSummary.awards.golden_boot;
+    let wcLine = `WORLD CHAMPIONS — ${worldCupSummary.champion} lifted the ${season} World Cup, defeating ${worldCupSummary.runner_up} in the final (${worldCupSummary.third_place} took 3rd).`;
+    if (gb) wcLine += ` Golden Ball: ${gb.name} (${gb.nation}).`;
+    if (boot) wcLine += ` Golden Boot: ${boot.name} (${boot.g}G).`;
+    headlines.unshift(wcLine);
+  }
+  if (nationsLeagueSummary?.phase === 'YEAR_2_FINALS' && nationsLeagueSummary.champion) {
+    const mvp = nationsLeagueSummary.awards?.mvp;
+    const promo = nationsLeagueSummary.promoted?.join(', ');
+    const rel = nationsLeagueSummary.relegated?.join(', ');
+    headlines.push(
+      `EUROPEAN NATIONS LEAGUE — ${nationsLeagueSummary.champion} beat ${nationsLeagueSummary.runner_up} to win the ${nationsLeagueSummary.cycleId} title.${mvp ? ` MVP: ${mvp.name} (${mvp.nation}).` : ''}${promo ? ` Promoted to League A: ${promo}; Relegated: ${rel}.` : ''}`
+    );
+  }
+  if (alloverLeagueSummary?.phase === 'YEAR_2_FINALS' && alloverLeagueSummary.champion) {
+    const mvp = alloverLeagueSummary.awards?.mvp;
+    headlines.push(
+      `ALLOVER WORLD LEAGUE — ${alloverLeagueSummary.champion} defeated ${alloverLeagueSummary.runner_up} to claim the ${alloverLeagueSummary.cycleId} crown.${mvp ? ` MVP: ${mvp.name} (${mvp.nation}).` : ''}`
+    );
+  }
+  if (internationalRetirements.length) {
+    const topIntlRet = internationalRetirements.slice(0, 2);
+    const desc = topIntlRet.map((r) => `${r.name} (${r.nation}, ${r.caps} caps)`).join(' and ');
+    headlines.push(
+      `INTERNATIONAL FAREWELL — ${desc} stepped away from international duty at age ${topIntlRet[0].age} to extend club careers.`
+    );
+  }
+
   return {
     year: season,
     isCupYear,
+    isWorldCupYear,
     hasMatchesDb: Boolean(matchesDb),
     activeCount,
     retiredTotalCount: retiredPlayers.length,
     retiredThisYear,
+    internationalRetirements,
     totalNewgens,
     standings,
     preSeasonPredictions,
     championsAwards,
     cupAwards,
+    worldCupSummary,
+    nationsLeagueSummary,
+    alloverLeagueSummary,
+    fifaRankings,
     customCupAwards,
     leagueAwards,
     globalBoot,
@@ -911,7 +985,13 @@ export function renderYearbookText(
   w(`  GCFF ${season} SEASON YEARBOOK`);
   bar();
   w(`  Generated: ${new Date(state.meta.generated || Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
-  w(`  Season type: ${digest.isCupYear ? 'League + Champions Cup + Club World Cup' : 'League + Champions Cup'}`);
+  const seasonTypeTags = ['League', 'Champions Cup'];
+  if (digest.isCupYear) seasonTypeTags.push('Club World Cup');
+  if (digest.isWorldCupYear) seasonTypeTags.push('World Cup');
+  if (digest.nationsLeagueSummary || digest.alloverLeagueSummary) {
+    seasonTypeTags.push('International Nations Breaks');
+  }
+  w(`  Season type: ${seasonTypeTags.join(' + ')}`);
   if (state.meta.seed !== undefined) {
     w(`  Simulator v${state.meta.sim_version || '2.0'} · random seed ${state.meta.seed}`);
   }
@@ -1042,6 +1122,133 @@ export function renderYearbookText(
       }
       w();
     }
+  }
+
+  if (matchesDb?.world_cup) {
+    const wc = matchesDb.world_cup;
+    bar();
+    w(`  🌍 FIFA WORLD CUP ${season} (32 NATIONS) 🌍`);
+    bar();
+    w(`  🏆 WORLD CHAMPIONS: ${wc.champion}  ·  🥈 Runner-up: ${wc.runner_up}  ·  🥉 3rd: ${wc.third_place} (4th: ${wc.fourth_place})`);
+    w();
+    w('  GROUP STAGE:');
+    for (const letter of Object.keys(wc.groups).sort()) {
+      const st = wc.groups[letter] || [];
+      w(`    Group ${letter}: ${st.map((r) => `${r.club} (${r.Pts}pts)`).join(' · ')}`);
+    }
+    w();
+    w('  KNOCKOUT STAGE:');
+    for (const rname of ['R16', 'QF', 'SF', 'THIRD_PLACE', 'FINAL'] as const) {
+      const ms = wc.knockout[rname];
+      if (!ms?.length) continue;
+      w(`    ${rname}:`);
+      for (const m of ms) {
+        const etStr = m.et ? ' a.e.t.' : '';
+        const pensStr = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
+        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  →  ${m.winner}  [MOTM: ${m.motm}]`);
+      }
+    }
+    w();
+    w('  WORLD CUP AWARDS:');
+    if (wc.awards.golden_ball) {
+      const gb = wc.awards.golden_ball;
+      w(`    🥇 Golden Ball:       ${gb.name} (${gb.nation}) — ${gb.r} avg rating (${gb.g}G ${gb.a}A)`);
+    }
+    if (wc.awards.golden_boot) {
+      const bt = wc.awards.golden_boot;
+      w(`    ⚽ Golden Boot:       ${bt.name} (${bt.nation}) — ${bt.g} goals, ${bt.a} assists`);
+    }
+    if (wc.awards.golden_glove) {
+      const gg = wc.awards.golden_glove;
+      w(`    🧤 Golden Glove:      ${gg.name} (${gg.nation}) — ${gg.cs} clean sheets (${gg.saves} saves)`);
+    }
+    if (wc.awards.best_young_player) {
+      const by = wc.awards.best_young_player;
+      w(`    🌱 Best Young Player: ${by.name} (${by.nation}, ${by.age}yo) — ${by.r} avg rating (${by.g}G)`);
+    }
+    w();
+  }
+
+  if (matchesDb?.nations_league) {
+    const nl = matchesDb.nations_league;
+    bar();
+    w(`  🇪🇺 EUROPEAN NATIONS LEAGUE (${nl.cycleId} · ${nl.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
+    bar();
+    for (const [grp, data] of Object.entries(nl.leagueA)) {
+      w(`  League A ${grp}: ${data.standings.map((r) => `${r.pos}.${r.club}(${r.Pts}pts)`).join(' · ')}`);
+    }
+    for (const [grp, data] of Object.entries(nl.leagueB)) {
+      w(`  League B ${grp}: ${data.standings.map((r) => `${r.pos}.${r.club}(${r.Pts}pts)`).join(' · ')}`);
+    }
+    if (nl.finalFour) {
+      w();
+      w('  FINAL FOUR:');
+      nl.finalFour.semis.forEach((m, idx) => {
+        w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away} → ${m.winner}`);
+      });
+      if (nl.finalFour.third_place) {
+        const tp = nl.finalFour.third_place;
+        w(`    3RD: ${tp.home} ${tp.score} ${tp.away} → ${tp.winner}`);
+      }
+      const fn = nl.finalFour.final;
+      w(`    FINAL: ${fn.home} ${fn.score} ${fn.away} → 🏆 ${nl.champion}`);
+    }
+    if (nl.promoted?.length || nl.relegated?.length) {
+      w(`  Promotion to League A: ${(nl.promoted || []).join(', ')}  |  Relegation to League B: ${(nl.relegated || []).join(', ')}`);
+    }
+    if (nl.awards?.mvp || nl.awards?.top_scorer) {
+      if (nl.awards.mvp) w(`  ⭐ Tournament MVP: ${nl.awards.mvp.name} (${nl.awards.mvp.nation}) — ${nl.awards.mvp.r} avg`);
+      if (nl.awards.top_scorer) w(`  ⚽ Top Scorer: ${nl.awards.top_scorer.name} (${nl.awards.top_scorer.nation}) — ${nl.awards.top_scorer.g} goals`);
+    }
+    w();
+  }
+
+  if (matchesDb?.allover_league) {
+    const al = matchesDb.allover_league;
+    bar();
+    w(`  🌐 ALLOVER WORLD LEAGUE (${al.cycleId} · ${al.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
+    bar();
+    for (const [grp, data] of Object.entries(al.groups)) {
+      w(`  Group ${grp}: ${data.standings.map((r) => `${r.pos}.${r.club}(${r.Pts}pts)`).join(' · ')}`);
+    }
+    if (al.knockout) {
+      w();
+      for (const rname of ['QF', 'SF', 'FINAL'] as const) {
+        const ms = al.knockout[rname];
+        if (!ms?.length) continue;
+        w(`  ${rname}: ${ms.map((m) => `${m.home} ${m.score} ${m.away} → ${m.winner}`).join(' | ')}`);
+      }
+      w(`  🏆 CHAMPION: ${al.champion} (Runner-up: ${al.runner_up})`);
+    }
+    if (al.awards?.mvp || al.awards?.top_scorer) {
+      if (al.awards.mvp) w(`  ⭐ Tournament MVP: ${al.awards.mvp.name} (${al.awards.mvp.nation}) — ${al.awards.mvp.r} avg`);
+      if (al.awards.top_scorer) w(`  ⚽ Top Scorer: ${al.awards.top_scorer.name} (${al.awards.top_scorer.nation}) — ${al.awards.top_scorer.g} goals`);
+    }
+    w();
+  }
+
+  if (digest.fifaRankings?.length) {
+    bar();
+    w(`  🌐 FIFA WORLD RANKINGS — TOP 32 (${season}) 🌐`);
+    bar();
+    w(`  ${pad('#', 4)}${pad('Nation', 22)}${pad('Code', 6)}${pad('Confederation', 24)}${padL('Points', 8)}${padL('NL', 4)}${padL('WC', 4)}`);
+    L.push('  ' + '-'.repeat(74));
+    for (const nr of digest.fifaRankings) {
+      w(
+        `  ${pad(nr.rank, 4)}${pad(nr.nation, 22)}${pad(nr.code, 6)}${pad(nr.confederation, 24)}${padL(nr.points.toFixed(1), 8)}${padL(nr.division || '-', 4)}${padL(nr.worldCupTitles, 4)}`
+      );
+    }
+    w();
+  }
+
+  if (digest.internationalRetirements?.length) {
+    bar();
+    w(`  👋 INTERNATIONAL RETIREMENTS (REMAIN ACTIVE AT CLUBS) — ${season}`);
+    bar();
+    for (const ir of digest.internationalRetirements.slice(0, 15)) {
+      w(`  • ${pad(ir.name, 24)} ${pad(ir.nation, 16)} Age ${ir.age} (OVR ${ir.overall}) — ${ir.caps} caps, ${ir.goals}G · ${ir.club}`);
+    }
+    w();
   }
 
   bar();
@@ -1332,13 +1539,16 @@ export function renderYearbookText(
         .join(' | ');
       const chStr = h.champions_cup_champion ? ` | 🏆 CC: ${h.champions_cup_champion}` : '';
       const cupStr = h.cup_champion ? ` | 🏆 CWC: ${h.cup_champion}` : '';
+      const wcStr = h.world_cup_champion ? ` | 🌍 WC: ${h.world_cup_champion}` : '';
+      const enlStr = h.nations_league_champion ? ` | 🇪🇺 ENL: ${h.nations_league_champion}` : '';
+      const allStr = h.allover_league_champion ? ` | 🌐 AWL: ${h.allover_league_champion}` : '';
       const ccCustom = h.custom_cup_champions
         ? Object.entries(h.custom_cup_champions)
             .map(([cname, champ]) => ` | 🏆 ${cname}: ${champ}`)
             .join('')
         : '';
       const bdStr = h.ballon_dor ? ` | 👑 ${h.ballon_dor}` : '';
-      w(`  ${h.year}: ${lgStr}${chStr}${cupStr}${ccCustom}${bdStr}`);
+      w(`  ${h.year}: ${lgStr}${chStr}${cupStr}${wcStr}${enlStr}${allStr}${ccCustom}${bdStr}`);
     }
     w();
   }

@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight, Play } from 'lucide-react';
+import { getNationalTeamClubProxy } from '../../engine/international';
+import {
+  getNationFlag,
+  isNationalTeamName,
+  resolveNationalTeamState,
+} from '../../utils/nationHelpers';
 import type { Club, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
 import { MatchHighlightsModal } from './MatchHighlightsModal';
 import {
@@ -27,7 +33,15 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
   const [eventFilter, setEventFilter] = useState<EventFilter>('ALL');
   const [showHighlights, setShowHighlights] = useState<boolean>(false);
 
-  const { homeClub, awayClub, homeLeague, awayLeague, allPlayersMap } = useMemo(() => {
+  const {
+    homeClub,
+    awayClub,
+    homeLeague,
+    awayLeague,
+    homeIsNation,
+    awayIsNation,
+    allPlayersMap,
+  } = useMemo(() => {
     let hClub: Club | null = null;
     let aClub: Club | null = null;
     let hLg = '';
@@ -49,7 +63,92 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
         }
       }
     }
-    return { homeClub: hClub, awayClub: aClub, homeLeague: hLg, awayLeague: aLg, allPlayersMap: map };
+
+    for (const nat of Object.values(state.nations || {})) {
+      for (const rp of nat.reserve_players || []) {
+        if (!map.has(rp.name)) map.set(rp.name, rp);
+      }
+    }
+
+    for (const rp of state.retired_players || []) {
+      if (!map.has(rp.name)) {
+        map.set(rp.name, {
+          id: rp.id,
+          name: rp.name,
+          nationality: rp.nationality || 'England',
+          position: rp.position,
+          squad_role: 'Retired',
+          overall: rp.overall_at_retirement,
+          potential: rp.overall_at_retirement,
+          age: rp.age_at_retirement,
+          height_cm: 180,
+          preferred_foot: 'Right',
+          attributes: {} as Player['attributes'],
+          traits: [],
+          contract_years_remaining: 0,
+          market_value: 0,
+          career_stats: rp.career_stats,
+          season_stats: {} as Player['season_stats'],
+          internationalStats: rp.internationalStats,
+        });
+      }
+    }
+
+    const hIsNat = !hClub && isNationalTeamName(match.h, state);
+    const aIsNat = !aClub && isNationalTeamName(match.a, state);
+
+    if (hIsNat) {
+      hClub = getNationalTeamClubProxy(match.h, state);
+      if (!hClub) {
+        const nat = resolveNationalTeamState(match.h, state);
+        if (nat) {
+          hClub = {
+            id: nat.id,
+            reputation: 4.2,
+            playing_style: nat.playing_style,
+            in_possession_formation: nat.in_possession_formation,
+            out_of_possession_formation: nat.out_of_possession_formation,
+            stadium: { name: `${nat.name} National Arena`, capacity: 60000 },
+            manager: nat.manager,
+            academy_rating: 3,
+            colors: nat.colors,
+            trophies: { league_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, cwc_titles: 0 },
+            players: [],
+          };
+        }
+      }
+    }
+    if (aIsNat) {
+      aClub = getNationalTeamClubProxy(match.a, state);
+      if (!aClub) {
+        const nat = resolveNationalTeamState(match.a, state);
+        if (nat) {
+          aClub = {
+            id: nat.id,
+            reputation: 4.2,
+            playing_style: nat.playing_style,
+            in_possession_formation: nat.in_possession_formation,
+            out_of_possession_formation: nat.out_of_possession_formation,
+            stadium: { name: `${nat.name} National Arena`, capacity: 60000 },
+            manager: nat.manager,
+            academy_rating: 3,
+            colors: nat.colors,
+            trophies: { league_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, cwc_titles: 0 },
+            players: [],
+          };
+        }
+      }
+    }
+
+    return {
+      homeClub: hClub,
+      awayClub: aClub,
+      homeLeague: hLg,
+      awayLeague: aLg,
+      homeIsNation: hIsNat,
+      awayIsNation: aIsNat,
+      allPlayersMap: map,
+    };
   }, [state, match.h, match.a]);
 
   const hasTelemetry = match.pos[0] + match.pos[1] > 0 || match.shots[0] + match.shots[1] > 0;
@@ -57,6 +156,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
 
   const sideClub = activeSide === 'H' ? homeClub : awayClub;
   const sideLeague = activeSide === 'H' ? homeLeague : awayLeague;
+  const sideIsNation = activeSide === 'H' ? homeIsNation : awayIsNation;
   const sideName = activeSide === 'H' ? match.h : match.a;
   const formation =
     formationPhase === 'in'
@@ -176,10 +276,17 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
         <div className="flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => onInspect({ kind: 'club', name: match.h, league: homeLeague })}
+            onClick={() =>
+              onInspect(
+                homeIsNation
+                  ? { kind: 'nation', name: match.h }
+                  : { kind: 'club', name: match.h, league: homeLeague }
+              )
+            }
             className="flex flex-1 items-center justify-end gap-2.5 text-right group"
           >
             <span className="font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
+              {homeIsNation ? `${getNationFlag(match.h)} ` : ''}
               {match.h}
             </span>
             {homeClub?.colors && (
@@ -198,7 +305,13 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
 
           <button
             type="button"
-            onClick={() => onInspect({ kind: 'club', name: match.a, league: awayLeague })}
+            onClick={() =>
+              onInspect(
+                awayIsNation
+                  ? { kind: 'nation', name: match.a }
+                  : { kind: 'club', name: match.a, league: awayLeague }
+              )
+            }
             className="flex flex-1 items-center justify-start gap-2.5 text-left group"
           >
             {awayClub?.colors && (
@@ -210,6 +323,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
               />
             )}
             <span className="font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
+              {awayIsNation ? `${getNationFlag(match.a)} ` : ''}
               {match.a}
             </span>
           </button>
@@ -377,7 +491,13 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                   formationPhase === 'in' ? 'In Possession' : 'Out of Possession'
                 }`}
                 onInspectPlayer={(p) =>
-                  onInspect({ kind: 'player', name: p.name, club: sideName, league: sideLeague, id: p.id })
+                  onInspect({
+                    kind: 'player',
+                    name: p.name,
+                    club: sideIsNation ? undefined : sideName,
+                    league: sideIsNation ? undefined : sideLeague,
+                    id: p.id,
+                  })
                 }
               />
               <div className="mt-2 flex flex-wrap items-center gap-3 px-1 text-[11px] text-slate-400">

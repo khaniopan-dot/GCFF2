@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
-import { STYLE_MODS } from '../../engine/constants';
+import { normalizeNationality, STYLE_MODS } from '../../engine/constants';
 import { formatMarketValue, playerAvgRating, posSuffix } from '../../engine/generator';
+import { getLeagueNationName, getNationCode, getNationFlag } from '../../utils/nationHelpers';
 import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
 import type {
@@ -24,7 +25,7 @@ interface ClubDetailBodyProps {
   matchesDb?: MatchesDatabase | null;
   digest?: YearbookDigest | null;
   onInspect: (t: InspectorTarget) => void;
-  onCompareH2H?: (kind: 'club' | 'player', name: string) => void;
+  onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
 type ClubTab = 'overview' | 'squad' | 'results' | 'history';
@@ -534,9 +535,33 @@ export function ClubDetailBody({
           />
           <div>
             <h2 className="font-display text-2xl font-bold text-slate-100">{name}</h2>
-            <div className="mt-1 text-xs text-slate-400">
-              {leagueName} ({league}) · Rep {club.reputation.toFixed(1)} · Academy{' '}
-              {club.academy_rating.toFixed(2)} · Morale {(club.morale ?? 75).toFixed(1)}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'league', code: league })}
+                className="font-medium text-sky-400 hover:underline"
+              >
+                {leagueName} ({league})
+              </button>
+              {getLeagueNationName(league) && (
+                <>
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({ kind: 'nation', name: getLeagueNationName(league)! })
+                    }
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                  >
+                    <span>{getNationFlag(getLeagueNationName(league)!)}</span>
+                    <span>{getLeagueNationName(league)}</span>
+                  </button>
+                </>
+              )}
+              <span>
+                · Rep {club.reputation.toFixed(1)} · Academy {club.academy_rating.toFixed(2)} · Morale{' '}
+                {(club.morale ?? 75).toFixed(1)}
+              </span>
             </div>
             <div className="mt-1 text-xs text-slate-300">
               {club.stadium?.name} ({club.stadium?.capacity?.toLocaleString()} cap) · {club.playing_style}
@@ -997,8 +1022,30 @@ export function ClubDetailBody({
                         >
                           <td className="px-3 py-2">
                             <div className="font-medium text-slate-100">{p.name}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {p.squad_role} · {p.contract_years_remaining}y
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onInspect({
+                                    kind: 'nation',
+                                    name: normalizeNationality(p.nationality, league, p.id || p.name),
+                                  });
+                                }}
+                                className="hover:text-amber-400"
+                              >
+                                {getNationFlag(p.nationality, league)}{' '}
+                                {getNationCode(p.nationality)}
+                              </button>
+                              <span>·</span>
+                              <span>
+                                {p.squad_role} · {p.contract_years_remaining}y
+                              </span>
+                              {(p.internationalStats?.caps || 0) > 0 && (
+                                <span className="font-mono text-sky-400">
+                                  · {p.internationalStats!.caps} caps
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="px-2 py-2 font-mono text-slate-300">{p.position}</td>
