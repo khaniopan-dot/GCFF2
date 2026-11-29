@@ -1,0 +1,879 @@
+export type Position =
+  | 'GK'
+  | 'CB'
+  | 'LB'
+  | 'RB'
+  | 'CDM'
+  | 'CM'
+  | 'CAM'
+  | 'LM'
+  | 'RM'
+  | 'LW'
+  | 'RW'
+  | 'ST';
+
+export type SquadRole =
+  | 'Generational'
+  | 'Star'
+  | 'Important'
+  | 'Starting'
+  | 'Squad'
+  | 'Fringe';
+
+export interface PlayerAttributes {
+  Finishing: number;
+  Longshots: number;
+  Dribbling: number;
+  Technique: number;
+  Flair: number;
+  Composure: number;
+  Aggression: number;
+  Tackling: number;
+  Pace: number;
+  Acceleration: number;
+  Stamina: number;
+  Goalkeeping: number;
+  Punching_Tendency: number;
+  Rushing_Out_Tendency: number;
+  Jumping_Reach: number;
+  Heading: number;
+  Vision: number;
+  Crossing: number;
+  Passing: number;
+  Tempo: number;
+  [key: string]: number;
+}
+
+export interface CompetitionStats {
+  apps: number;
+  starts?: number;
+  sub_apps?: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots?: number;
+  key_passes?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+  saves?: number;
+  clean_sheets?: number;
+  goals_conceded?: number;
+  motm: number;
+  rating_sum?: number;
+  rating_count?: number;
+  xg?: number;
+}
+
+export interface InjuryLogEntry {
+  weeks: number;
+  competition: string;
+}
+
+export type GoalType =
+  | 'Open Play'
+  | 'Counter'
+  | 'Header'
+  | 'Long Shot'
+  | 'Penalty'
+  | 'Free Kick'
+  | 'Tap-In'
+  | 'Solo Run';
+
+export interface SeasonStats {
+  apps: number;
+  starts: number;
+  sub_apps: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  key_passes: number;
+  yellow_cards: number;
+  red_cards: number;
+  saves: number;
+  clean_sheets: number;
+  goals_conceded: number;
+  motm: number;
+  injuries: number;
+  injured_weeks: number;
+  rating_sum: number;
+  rating_count: number;
+  xg: number;
+  goal_types?: Partial<Record<GoalType, number>>;
+  injury_log: InjuryLogEntry[];
+  league: CompetitionStats;
+  cup: CompetitionStats;
+  champions: CompetitionStats;
+}
+
+export interface TransferRecord {
+  season: number;
+  window?: string;
+  kind?: string;
+  from: string;
+  from_lg: string;
+  to: string;
+  to_lg: string;
+  prev_goals: number;
+  prev_assists: number;
+  prev_rating: number;
+  age_at_transfer: number;
+  overall_at_transfer: number;
+  market_value_at_transfer: number;
+  bdor_wins_at_transfer: number;
+  career_goals_at_transfer: number;
+  career_apps_at_transfer: number;
+}
+
+export interface PlayerSeasonSnapshot {
+  year: number;
+  club: string;
+  league: string;
+  age: number;
+  overall: number;
+  apps: number;
+  starts: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  clean_sheets: number;
+  saves: number;
+  xg: number;
+  avg_rating: number;
+  ballon_dor_rank?: number;
+}
+
+export interface CareerStats {
+  apps: number;
+  starts: number;
+  goals: number;
+  assists: number;
+  minutes: number;
+  motm: number;
+  clean_sheets: number;
+  saves: number;
+  seasons: number;
+  transfers: TransferRecord[];
+  champions_cup_apps: number;
+  champions_cup_wins: number;
+  xg: number;
+  ballon_dor_wins: number;
+  goal_types?: Partial<Record<GoalType, number>>;
+  season_history?: PlayerSeasonSnapshot[];
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  nationality: string;
+  position: string;
+  squad_role: SquadRole | string;
+  overall: number;
+  peak_overall?: number;
+  peak_overall_year?: number;
+  peak_club?: string;
+  potential: number;
+  age: number;
+  height_cm: number;
+  preferred_foot: string;
+  attributes: PlayerAttributes;
+  traits: string[];
+  contract_years_remaining: number;
+  market_value: number;
+  career_stats: CareerStats;
+  season_stats: SeasonStats;
+  _milestones_seen?: Record<string, boolean>;
+}
+
+export interface RetiredPlayer {
+  id: string;
+  name: string;
+  age_at_retirement: number;
+  club_at_retirement: string;
+  league_at_retirement: string;
+  overall_at_retirement: number;
+  peak_overall?: number;
+  peak_overall_year?: number;
+  peak_club?: string;
+  position: string;
+  nationality: string;
+  career_stats: CareerStats;
+  retired_year: number;
+}
+
+export interface ClubTrophies {
+  league_titles: number;
+  champions_cup_titles: number;
+  champions_cup_finals: number;
+  cwc_titles: number;
+  custom_cups_titles?: Record<string, number>;
+}
+
+export interface ClubManager {
+  name: string;
+  age: number;
+  preferred_style: string;
+  tactic_bonus: { att: number; mid: number; def: number };
+}
+
+export interface Club {
+  id: string;
+  reputation: number;
+  playing_style: string;
+  in_possession_formation: string;
+  out_of_possession_formation: string;
+  stadium: { name: string; capacity: number };
+  manager: ClubManager;
+  academy_rating: number;
+  colors: { primary: string; secondary: string };
+  trophies: ClubTrophies;
+  squad_size?: number;
+  morale?: number;
+  players: Player[];
+}
+
+export interface LeagueEntry {
+  name: string;
+  clubs: Record<string, Club>;
+}
+
+export interface AllTimeRecord {
+  value: number;
+  year: number;
+  tied_years?: number[];
+  player?: string;
+  club?: string;
+  team?: string;
+  home?: string;
+  away?: string;
+  score?: string;
+}
+
+export interface WorldHealthStats {
+  year: number;
+  games: number;
+  goals_per_game: number;
+  home_win_pct: number;
+  draw_pct: number;
+  mean_ovr: number;
+  players_90plus: number;
+  players_95plus: number;
+  mean_age: number;
+  players: number;
+  transfers: number;
+  extra_time_games: number;
+  shootouts: number;
+  knockout_games: number;
+}
+
+export interface RepChangeEntry {
+  club: string;
+  league: string;
+  old: number;
+  new: number;
+  delta: number;
+}
+
+export interface SeasonAwardWinnersSummary {
+  golden_boot?: { name: string; club: string; league: string; goals: number; assists?: number } | null;
+  manager_of_season?: { league: string; club: string; manager: string; delta: number } | null;
+  champions_golden_boot?: { name: string; club: string; g: number } | null;
+  champions_mvp?: { name: string; club: string; r: number } | null;
+  champions_golden_glove?: { name: string; club: string; cs: number } | null;
+  cwc_golden_boot?: { name: string; club: string; g: number } | null;
+  ballon_dor_podium?: Array<{
+    rank: number;
+    name: string;
+    club: string;
+    league: string;
+    position: string;
+    vote_pct: number;
+  }>;
+  league_awards?: Record<
+    string,
+    {
+      golden_boot: { name: string; club: string; g: number };
+      golden_glove: { name: string; club: string; cs: number } | null;
+      playmaker: { name: string; club: string; a: number };
+      player_of_season: { name: string; club: string; r: number };
+      young_player: { name: string; club: string; age: number; r: number } | null;
+    }
+  >;
+}
+
+export interface SeasonHistoryEntry {
+  year: number;
+  league_champions: Record<string, string>;
+  champions_cup_champion?: string | null;
+  champions_cup_runner_up?: string | null;
+  cup_champion?: string | null;
+  cup_runner_up?: string | null;
+  custom_cup_champions?: Record<string, string>;
+  custom_cup_runners_up?: Record<string, string>;
+  ballon_dor?: string | null;
+  world?: WorldHealthStats;
+  award_winners?: SeasonAwardWinnersSummary;
+}
+
+export type ClubHistories = Record<string, Record<string, Record<string, number>>>;
+
+export interface StateFile {
+  meta: {
+    year: number;
+    generated: string;
+    seed?: number;
+    sim_version?: string;
+  };
+  players: Record<string, LeagueEntry>;
+  records: Record<string, AllTimeRecord>;
+  history: SeasonHistoryEntry[];
+  retired_players: RetiredPlayer[];
+  club_histories: ClubHistories;
+  cups?: Record<string, CustomCupTemplate>;
+  custom_formations?: Record<string, string[]>;
+  custom_tactical_styles?: Record<
+    string,
+    { att?: number; mid?: number; def?: number; in?: string; out?: string }
+  >;
+}
+
+export type MatchEventTuple =
+  | [number, 'G', 'H' | 'A', string, string | null, GoalType?]
+  | [number, 'Y' | 'R', 'H' | 'A', string, null]
+  | [number, 'S', 'H' | 'A', string, string]
+  | [number, 'I', 'H' | 'A', string, number];
+
+export interface MatchResult {
+  h: string;
+  a: string;
+  sc: string;
+  hg: number;
+  ag: number;
+  pos: [number, number];
+  shots: [number, number];
+  sot: [number, number];
+  xg: [number, number];
+  corners?: [number, number];
+  fouls?: [number, number];
+  bigChances?: [number, number];
+  goalTypes?: {
+    H: Partial<Record<GoalType, number>>;
+    A: Partial<Record<GoalType, number>>;
+  };
+  ev: MatchEventTuple[];
+  motm: string | null;
+  ratings: Record<string, number>;
+  et?: boolean;
+  pens?: { H: number; A: number };
+  winner?: string;
+}
+
+export interface StandingRow {
+  pos: number;
+  club: string;
+  P: number;
+  W: number;
+  D: number;
+  L: number;
+  GF: number;
+  GA: number;
+  Pts: number;
+}
+
+export interface ChampionsKnockoutMatch {
+  home: string;
+  away: string;
+  score: string;
+  winner?: string;
+  et?: boolean;
+  pens?: { H: number; A: number } | null;
+  motm: string | null;
+  pos?: [number, number];
+  shots?: [number, number];
+  sot?: [number, number];
+  xg?: [number, number];
+  corners?: [number, number];
+  fouls?: [number, number];
+  bigChances?: [number, number];
+  goalTypes?: {
+    H: Partial<Record<GoalType, number>>;
+    A: Partial<Record<GoalType, number>>;
+  };
+  ev?: MatchEventTuple[];
+  ratings?: Record<string, number>;
+}
+
+export interface ChampionsData {
+  groups: Record<string, StandingRow[]>;
+  group_results: Record<string, Array<{ h: string; a: string; sc: string } | MatchResult>>;
+  semis: ChampionsKnockoutMatch[];
+  final: ChampionsKnockoutMatch;
+  champion: string;
+  runner_up: string;
+}
+
+export interface CupData {
+  groups: Record<string, StandingRow[]>;
+  group_results: Record<string, MatchResult[][]>;
+  knockout: Record<string, ChampionsKnockoutMatch[]>;
+  champion: string;
+}
+
+export interface MatchesDatabase {
+  year: number;
+  leagues: Record<
+    string,
+    {
+      name: string;
+      champion: string | null;
+      weeks: MatchResult[][];
+    }
+  >;
+  champions_cup: ChampionsData | null;
+  cup: CupData | null;
+  custom_cups?: Record<string, DynamicCupData>;
+}
+
+export interface BallonDorCandidate {
+  id?: string;
+  rank: number;
+  name: string;
+  club: string;
+  league: string;
+  position: string;
+  age: number;
+  overall: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  avg_rating: number;
+  prestige: number;
+  votes: number;
+  vote_pct: number;
+  cup_run: string | null;
+  champions_run: string | null;
+  league_pos: number | undefined;
+}
+
+export interface BallonDorResult {
+  top_10: BallonDorCandidate[];
+  top_100?: BallonDorCandidate[];
+  winner: string | null;
+  num_coaches: number;
+}
+
+export interface LeagueAwardBlock {
+  golden_boot: { name: string; club: string; g: number };
+  golden_glove: { name: string; club: string; cs: number } | null;
+  playmaker: { name: string; club: string; a: number };
+  player_of_season: { name: string; club: string; r: number };
+  young_player: { name: string; club: string; age: number; r: number } | null;
+  top5_contenders: Array<{
+    name: string;
+    club: string;
+    pos: string;
+    age: number;
+    apps: number;
+    g: number;
+    a: number;
+    motm: number;
+    r: number;
+  }>;
+}
+
+export interface ChampionsAwards {
+  golden_boot: { name: string; club: string; g: number };
+  mvp: { name: string; club: string; r: number } | null;
+  golden_glove: { name: string; club: string; cs: number } | null;
+}
+
+export interface CareerLeaderEntry {
+  name: string;
+  status: 'active' | 'retired';
+  age: number;
+  club: string;
+  league: string;
+  position: string;
+  retired_year?: number;
+  career: CareerStats;
+}
+
+export interface SeasonTransferEntry extends TransferRecord {
+  player_name: string;
+  player_pos: string;
+  current_club: string;
+  current_league: string;
+  career_bdor_wins_now: number;
+}
+
+export interface SignificantInjuryEntry {
+  name: string;
+  club: string;
+  league: string;
+  overall: number;
+  position: string;
+  age: number;
+  weeks_out: number;
+  competition: string;
+}
+
+export interface TrajectoryEntry {
+  club: string;
+  league: string;
+  current: number;
+  past_worst?: number;
+  past_best?: number;
+  past_years: number[];
+}
+
+export interface YearbookDigest {
+  year: number;
+  isCupYear: boolean;
+  hasMatchesDb: boolean;
+  activeCount: number;
+  retiredTotalCount: number;
+  retiredThisYear: Array<{
+    name: string;
+    age: number;
+    club: string;
+    league: string;
+    overall: number;
+    peak_overall?: number;
+    position: string;
+    career_apps: number;
+    career_goals: number;
+    career_assists: number;
+    career_seasons: number;
+    career_motm: number;
+    career_champions_cup_wins: number;
+    career_ballon_dor_wins: number;
+    career_xg: number;
+  }>;
+  totalNewgens: number;
+  standings: Record<string, { name: string; table: StandingRow[] }>;
+  preSeasonPredictions: Record<string, Record<string, number>>;
+  championsAwards: ChampionsAwards | null;
+  cupAwards: { golden_boot: { name: string; club: string; g: number }; champion: string } | null;
+  customCupAwards?: Record<
+    string,
+    {
+      name: string;
+      shortName: string;
+      champion: string;
+      runner_up: string;
+      golden_boot?: { name: string; club: string; g: number };
+      mvp?: { name: string; club: string; r: number } | null;
+      color: string;
+    }
+  >;
+  leagueAwards: Record<string, LeagueAwardBlock>;
+  globalBoot: { name: string; club: string; league: string; goals: number; assists: number } | null;
+  managerOfSeason: {
+    league: string;
+    club: string;
+    delta: number;
+    predicted: number;
+    actual: number;
+    manager: string;
+    style: string;
+  } | null;
+  ballonDor: BallonDorResult | null;
+  topScorers: Array<{
+    name: string;
+    club: string;
+    league: string;
+    goals: number;
+    xg: number;
+    assists: number;
+    avg: number;
+  }>;
+  clinicalFinishers: Array<{
+    name: string;
+    club: string;
+    league: string;
+    goals: number;
+    xg: number;
+    diff: number;
+  }>;
+  moraleBoard: Array<{ morale: number; club: string; league: string }>;
+  richestMove: SeasonTransferEntry | null;
+  worldHealth?: WorldHealthStats;
+  repChanges?: RepChangeEntry[];
+  leaderboards: {
+    goals: CareerLeaderEntry[];
+    apps: CareerLeaderEntry[];
+    assists: CareerLeaderEntry[];
+    motm: CareerLeaderEntry[];
+    clean_sheets: CareerLeaderEntry[];
+    xg: CareerLeaderEntry[];
+    ballon_dor: CareerLeaderEntry[];
+  };
+  thisSeasonTransfers: SeasonTransferEntry[];
+  significantInjuries: SignificantInjuryEntry[];
+  trajectoryClimbers: TrajectoryEntry[];
+  trajectoryFallers: TrajectoryEntry[];
+  trophyCabinet: Array<{
+    club: string;
+    league: string;
+    league_titles: number;
+    champions: number;
+    champions_finals: number;
+    cwc: number;
+    custom_cups?: number;
+    total: number;
+  }>;
+  seasonMilestones: Array<{
+    player: string;
+    club: string;
+    age: number;
+    milestone: string;
+    stat: string;
+    value: number;
+  }>;
+  twilightPlayers: Array<{
+    name: string;
+    age: number;
+    club: string;
+    league: string;
+    overall: number;
+    position: string;
+    career_apps: number;
+    career_goals: number;
+    career_assists: number;
+    career_seasons: number;
+    career_motm: number;
+  }>;
+  retiredBdorWinners: RetiredPlayer[];
+  headlines: string[];
+  notableMatches: Array<{ league: string; home: string; away: string; score: string; margin: number }>;
+  newRecords: Array<{ record: string; value: number; year: number; player?: string; club?: string; team?: string; home?: string; away?: string; score?: string }>;
+}
+
+export interface SeasonTalkTake {
+  hook: string;
+  commentary: string;
+  subject?: string;
+  subjectType?: 'player' | 'club';
+}
+
+export interface SeasonTalkData {
+  year: number;
+  opener: string;
+  takes: SeasonTalkTake[];
+  outro: string;
+  generatedAt: string;
+}
+
+export interface SeasonBundle {
+  saveId: string;
+  year: number;
+  state: StateFile;
+  matchesDb: MatchesDatabase | null;
+  digest: YearbookDigest;
+  yearbookText: string;
+  seasonTalk?: SeasonTalkData;
+  updatedAt: string;
+}
+
+export interface SaveSlot {
+  id: string;
+  name: string;
+  years: number[];
+  latestYear: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records' | 'sandbox';
+
+export type InspectorTarget =
+  | { kind: 'player'; name: string; club?: string; league?: string; retired?: boolean; id?: string }
+  | { kind: 'club'; name: string; league?: string }
+  | { kind: 'match'; match: MatchResult; title: string; subtitle?: string };
+
+// ==========================================
+// SANDBOX / FM PRE-GAME EDITOR TYPES
+// ==========================================
+
+export interface CustomTacticalStyle {
+  id: string;
+  name: string;
+  description?: string;
+  // Sliders (1 to 5)
+  attackingWidth: number; // 1 (Very Narrow) .. 5 (Very Wide)
+  tempo: number; // 1 (Much Slower) .. 5 (Much Higher)
+  passingDirectness: number; // 1 (Shorter) .. 5 (Direct)
+  defensiveLine: number; // 1 (Much Deeper) .. 5 (Much Higher)
+  pressingIntensity: number; // 1 (Less Urgent) .. 5 (Much More Urgent)
+  creativeFreedom: number; // 1 (Disciplined) .. 5 (Expressive)
+  timeWasting: number; // 1 (Never) .. 5 (Frequently)
+  // Specific Instructions
+  playOutOfDefence: boolean;
+  workBallIntoBox: boolean;
+  shootOnSight: boolean;
+  hitEarlyCrosses: boolean;
+  counterPress: boolean;
+  counterAttack: boolean;
+  lowBlock: boolean;
+  preventShortGkDistribution: boolean;
+  offsideTrap: boolean;
+  runAtDefence: boolean;
+  overlapUnderlap: boolean;
+  // Simulation Modifiers
+  modAtt: number;
+  modMid: number;
+  modDef: number;
+}
+
+export interface CustomFormationSlot {
+  slotPos: string;
+  x: number; // 0..100 horizontal
+  y: number; // 0..100 vertical
+}
+
+export interface CustomFormation {
+  name: string;
+  slots: CustomFormationSlot[]; // Exactly 11 slots
+}
+
+export interface CustomPlayerTemplate {
+  id: string;
+  name: string;
+  shortName?: string;
+  nationality: string;
+  position: string;
+  squad_role: SquadRole | string;
+  overall: number;
+  potential: number;
+  age: number;
+  height_cm: number;
+  preferred_foot: string;
+  contract_years_remaining: number;
+  market_value: number;
+  traits: string[];
+  attributes: PlayerAttributes;
+}
+
+export interface CustomClubTemplate {
+  id: string;
+  name: string;
+  short_name: string;
+  reputation: number; // 1.0 .. 5.0
+  playing_style: string;
+  in_possession_formation: string;
+  out_of_possession_formation: string;
+  stadium: { name: string; capacity: number };
+  manager: {
+    name: string;
+    age: number;
+    preferred_style: string;
+    tactic_bonus: { att: number; mid: number; def: number };
+  };
+  academy_rating: number;
+  colors: { primary: string; secondary: string };
+  trophies?: ClubTrophies;
+  morale?: number;
+  squad_size?: number;
+  players: CustomPlayerTemplate[];
+}
+
+export interface CustomLeagueTemplate {
+  code: string;
+  name: string;
+  country?: string;
+  reputation?: number;
+  tier?: number;
+  clubs: Record<string, CustomClubTemplate>;
+}
+
+export type CupQualificationType =
+  | 'ALL_CLUBS'
+  | 'TOP_N_PER_LEAGUE'
+  | 'TOP_N_TOTAL_BY_REP'
+  | 'SPECIFIC_LEAGUES'
+  | 'LEAGUE_CHAMPIONS_ONLY'
+  | 'MANUAL_CLUBS';
+
+export type CupFormatType =
+  | 'KNOCKOUT_ONLY'
+  | 'GROUP_STAGE_THEN_KNOCKOUT'
+  | 'ROUND_ROBIN_LEAGUE'
+  | 'SUPER_CUP_SINGLE_MATCH';
+
+export type CupTiebreaker = 'GD' | 'H2H' | 'GF';
+export type CupExtraTimeRule = 'EXTRA_TIME_AND_PENS' | 'STRAIGHT_PENS' | 'NO_PENS';
+export type CupKnockoutLegs = 'SINGLE_LEG' | 'TWO_LEGS';
+export type CupFrequency = 'ANNUAL' | 'BIENNIAL' | 'QUADRENNIAL';
+
+export interface CustomCupTemplate {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  reputation: number; // 1.0 to 5.0
+  color: string; // Hex color for badge/theme (e.g. #F59E0B)
+  frequency: CupFrequency; // ANNUAL, BIENNIAL, QUADRENNIAL
+
+  // Qualification Rules
+  qualificationType: CupQualificationType;
+  targetTeamsCount: number; // e.g. 2, 4, 8, 12, 16, 32, 64
+  topNPerLeague?: number; // e.g. 2 or 4
+  eligibleLeagueCodes?: string[]; // e.g. ['RPL', 'EUL']
+  manualClubNames?: string[]; // Specific club names if MANUAL_CLUBS
+  seeding: 'REPUTATION' | 'LEAGUE_POS' | 'UNSEEDED';
+
+  // Format Structure
+  formatType: CupFormatType;
+
+  // Group Stage Rules (if formatType === 'GROUP_STAGE_THEN_KNOCKOUT' or 'ROUND_ROBIN_LEAGUE')
+  groupCount?: number; // e.g. 2, 4, 8
+  teamsPerGroup?: number; // e.g. 3, 4, 6
+  groupLegs?: 1 | 2; // Single round-robin or Home & Away
+  advancingPerGroup?: number; // e.g. 1, 2
+  tiebreaker?: CupTiebreaker;
+
+  // Knockout Rules
+  knockoutLegs: CupKnockoutLegs;
+  extraTimeRule: CupExtraTimeRule;
+  awayGoalsRule: boolean;
+  neutralFinal: boolean;
+  hasThirdPlacePlayoff: boolean;
+
+  // Regulations & Prize Rules
+  maxSubs: 3 | 5;
+  extraSubInET: boolean;
+  foreignPlayerLimit?: number; // 0 for none, or e.g. 5
+  prizeMoneyWinnerMln: number; // e.g. 50 (millions)
+  prizeMoneyRunnerUpMln: number; // e.g. 25
+}
+
+export interface DynamicCupData {
+  id: string;
+  name: string;
+  shortName: string;
+  reputation: number;
+  color: string;
+  groups?: Record<string, StandingRow[]>;
+  group_results?: Record<string, MatchResult[]>;
+  rounds: Record<string, ChampionsKnockoutMatch[]>; // e.g. "Round of 16", "Quarter-Finals", "Semi-Finals", "Final"
+  champion: string;
+  runner_up: string;
+  golden_boot?: { name: string; club: string; g: number };
+  mvp?: { name: string; club: string; r: number } | null;
+}
+
+export interface CustomDatabase {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  isDefault?: boolean;
+  leagues: Record<string, CustomLeagueTemplate>;
+  cups: Record<string, CustomCupTemplate>;
+  formations: Record<string, CustomFormation>;
+  tacticalStyles: Record<string, CustomTacticalStyle>;
+  freeAgents: CustomPlayerTemplate[];
+}

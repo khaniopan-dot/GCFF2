@@ -1,0 +1,723 @@
+import { useState } from 'react';
+import {
+  Edit2,
+  Plus,
+  Search,
+  Shield,
+  Trash2,
+  Users,
+  Wand2,
+  Trophy,
+} from 'lucide-react';
+import type {
+  CustomClubTemplate,
+  CustomDatabase,
+  CustomPlayerTemplate,
+} from '../../types/gcff';
+import { autoFillClubRoster } from '../../engine/sandbox';
+
+interface SandboxClubsTabProps {
+  database: CustomDatabase;
+  selectedLeagueFilter?: string;
+  onUpdateClub: (leagueCode: string, clubName: string, updated: CustomClubTemplate) => void;
+  onCreateClub: (leagueCode: string, newClub: CustomClubTemplate) => void;
+  onDeleteClub: (leagueCode: string, clubName: string) => void;
+  onOpenPlayerModal: (leagueCode: string, clubName: string, player?: CustomPlayerTemplate) => void;
+}
+
+export function SandboxClubsTab({
+  database,
+  selectedLeagueFilter = 'ALL',
+  onUpdateClub,
+  onCreateClub,
+  onDeleteClub,
+  onOpenPlayerModal,
+}: SandboxClubsTabProps) {
+  const [leagueFilter, setLeagueFilter] = useState(selectedLeagueFilter);
+  const [search, setSearch] = useState('');
+  const [editingTarget, setEditingTarget] = useState<{ lgCode: string; clubName: string } | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [squadDrawerClub, setSquadDrawerClub] = useState<{ lgCode: string; club: CustomClubTemplate } | null>(null);
+
+  // Form Fields
+  const [formName, setFormName] = useState('');
+  const [formShortName, setFormShortName] = useState('');
+  const [formLeague, setFormLeague] = useState('');
+  const [formReputation, setFormReputation] = useState(3.5);
+  const [formManagerName, setFormManagerName] = useState('New Manager');
+  const [formManagerAge, setFormManagerAge] = useState(48);
+  const [formPlayingStyle, setFormPlayingStyle] = useState('Balanced');
+  const [formInFormation, setFormInFormation] = useState('4-3-3');
+  const [formOutFormation, setFormOutFormation] = useState('4-4-2');
+  const [formStadiumName, setFormStadiumName] = useState('Grand Arena');
+  const [formStadiumCapacity, setFormStadiumCapacity] = useState(45000);
+  const [formPrimaryColor, setFormPrimaryColor] = useState('#1E293B');
+  const [formSecondaryColor, setFormSecondaryColor] = useState('#F59E0B');
+  const [formAcademyRating, setFormAcademyRating] = useState(0.7);
+  const [formAutoFill, setFormAutoFill] = useState(true);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const leagues = Object.values(database.leagues || {});
+  const allClubs: Array<{ lgCode: string; lgName: string; club: CustomClubTemplate }> = [];
+
+  for (const lg of leagues) {
+    for (const club of Object.values(lg.clubs || {})) {
+      allClubs.push({ lgCode: lg.code, lgName: lg.name, club });
+    }
+  }
+
+  const filtered = allClubs.filter(({ lgCode, club }) => {
+    if (leagueFilter !== 'ALL' && lgCode !== leagueFilter) return false;
+    const q = search.toLowerCase();
+    return (
+      club.name.toLowerCase().includes(q) ||
+      club.short_name.toLowerCase().includes(q) ||
+      club.manager?.name.toLowerCase().includes(q) ||
+      club.stadium?.name.toLowerCase().includes(q)
+    );
+  });
+
+  const availableFormations = Object.keys(database.formations || { '4-3-3': true, '4-4-2': true, '4-2-3-1': true });
+  const availableStyles = Object.keys(database.tacticalStyles || { Balanced: true });
+
+  const handleOpenCreate = () => {
+    setEditingTarget(null);
+    const defLg = leagues[0]?.code || 'NEW';
+    setFormName('');
+    setFormShortName('');
+    setFormLeague(defLg);
+    setFormReputation(3.5);
+    setFormManagerName('Head Coach');
+    setFormManagerAge(48);
+    setFormPlayingStyle(availableStyles[0] || 'Balanced');
+    setFormInFormation(availableFormations[0] || '4-3-3');
+    setFormOutFormation('4-4-2');
+    setFormStadiumName('City Stadium');
+    setFormStadiumCapacity(40000);
+    setFormPrimaryColor('#0F172A');
+    setFormSecondaryColor('#F59E0B');
+    setFormAcademyRating(0.7);
+    setFormAutoFill(true);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleOpenEdit = (lgCode: string, club: CustomClubTemplate) => {
+    setEditingTarget({ lgCode, clubName: club.name });
+    setFormName(club.name);
+    setFormShortName(club.short_name);
+    setFormLeague(lgCode);
+    setFormReputation(club.reputation || 3.5);
+    setFormManagerName(club.manager?.name || 'Head Coach');
+    setFormManagerAge(club.manager?.age || 50);
+    setFormPlayingStyle(club.playing_style || 'Balanced');
+    setFormInFormation(club.in_possession_formation || '4-3-3');
+    setFormOutFormation(club.out_of_possession_formation || '4-4-2');
+    setFormStadiumName(club.stadium?.name || 'Stadium');
+    setFormStadiumCapacity(club.stadium?.capacity || 40000);
+    setFormPrimaryColor(club.colors?.primary || '#0F172A');
+    setFormSecondaryColor(club.colors?.secondary || '#F59E0B');
+    setFormAcademyRating(club.academy_rating ?? 0.7);
+    setFormAutoFill(false);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = formName.trim();
+    if (!cleanName) {
+      setFormError('Club name is required.');
+      return;
+    }
+    if (!formLeague) {
+      setFormError('Please select a league for this club.');
+      return;
+    }
+
+    const short = formShortName.trim().toUpperCase() || cleanName.slice(0, 3).toUpperCase();
+    const clubId = `${formLeague}_${cleanName.replace(/ /g, '')}`;
+
+    if (editingTarget) {
+      const origClub = database.leagues[editingTarget.lgCode]?.clubs[editingTarget.clubName];
+      const updated: CustomClubTemplate = {
+        ...origClub,
+        name: cleanName,
+        short_name: short,
+        reputation: formReputation,
+        playing_style: formPlayingStyle,
+        in_possession_formation: formInFormation,
+        out_of_possession_formation: formOutFormation,
+        stadium: { name: formStadiumName.trim() || `${cleanName} Arena`, capacity: formStadiumCapacity },
+        manager: {
+          name: formManagerName.trim() || 'Head Coach',
+          age: formManagerAge,
+          preferred_style: formPlayingStyle,
+          tactic_bonus: origClub?.manager?.tactic_bonus || { att: 0, mid: 0, def: 0 },
+        },
+        academy_rating: formAcademyRating,
+        colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
+        players: origClub?.players || [],
+      };
+      onUpdateClub(editingTarget.lgCode, editingTarget.clubName, updated);
+    } else {
+      const newClub: CustomClubTemplate = {
+        id: clubId,
+        name: cleanName,
+        short_name: short,
+        reputation: formReputation,
+        playing_style: formPlayingStyle,
+        in_possession_formation: formInFormation,
+        out_of_possession_formation: formOutFormation,
+        stadium: { name: formStadiumName.trim() || `${cleanName} Grounds`, capacity: formStadiumCapacity },
+        manager: {
+          name: formManagerName.trim() || 'Head Coach',
+          age: formManagerAge,
+          preferred_style: formPlayingStyle,
+          tactic_bonus: { att: 0, mid: 0, def: 0 },
+        },
+        academy_rating: formAcademyRating,
+        colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
+        morale: 75.0,
+        squad_size: 20,
+        players: [],
+      };
+
+      if (formAutoFill) {
+        autoFillClubRoster(newClub, 20);
+      }
+
+      onCreateClub(formLeague, newClub);
+    }
+
+    setModalOpen(false);
+  };
+
+  const handleAutoFillClub = (lgCode: string, club: CustomClubTemplate) => {
+    const updated = JSON.parse(JSON.stringify(club)) as CustomClubTemplate;
+    autoFillClubRoster(updated, 20);
+    onUpdateClub(lgCode, club.name, updated);
+    if (squadDrawerClub && squadDrawerClub.club.name === club.name) {
+      setSquadDrawerClub({ lgCode, club: updated });
+    }
+  };
+
+  return (
+    <div className="p-6 space-y-6">
+      {/* Top Filter and Search Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* League Dropdown filter */}
+          <div>
+            <select
+              value={leagueFilter}
+              onChange={(e) => setLeagueFilter(e.target.value)}
+              className="rounded-md border border-white/10 bg-[#121824] px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="ALL">All Leagues ({allClubs.length} Clubs)</option>
+              {leagues.map((lg) => (
+                <option key={lg.code} value={lg.code}>
+                  {lg.name} ({Object.keys(lg.clubs || {}).length} clubs)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search clubs, manager, stadium..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-56 sm:w-64 rounded-md border border-white/10 bg-[#121824] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleOpenCreate}
+          className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Create Club</span>
+        </button>
+      </div>
+
+      {/* Clubs Grid */}
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/10 bg-[#101522] p-12 text-center text-slate-400 text-xs">
+          No clubs found. Click &quot;Create Club&quot; to build a new franchise.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {filtered.map(({ lgCode, lgName, club }) => {
+            const players = club.players || [];
+            const avgOvr = players.length
+              ? Math.round((players.reduce((sum, p) => sum + p.overall, 0) / players.length) * 10) / 10
+              : 0;
+
+            return (
+              <div
+                key={`${lgCode}_${club.name}`}
+                className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#111726] p-4 hover:border-white/20 transition-all shadow-sm"
+              >
+                <div>
+                  {/* Card Header: Color Swatch + Name + Actions */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="relative h-8 w-8 rounded-lg border border-white/20 shadow overflow-hidden flex items-center justify-center shrink-0">
+                        <div
+                          className="absolute inset-0"
+                          style={{ backgroundColor: club.colors?.primary || '#1E293B' }}
+                        />
+                        <div
+                          className="absolute bottom-0 right-0 h-4 w-4 rounded-tl-md border-t border-l border-white/20"
+                          style={{ backgroundColor: club.colors?.secondary || '#F59E0B' }}
+                        />
+                        <span className="relative z-10 font-mono text-[9px] font-bold text-white drop-shadow">
+                          {club.short_name}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-sm text-slate-100 truncate" title={club.name}>
+                          {club.name}
+                        </h3>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {lgCode} · {lgName}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(lgCode, club)}
+                        className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                        title="Edit Club"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`Delete club "${club.name}" from ${lgCode}?`)) {
+                            onDeleteClub(lgCode, club.name);
+                          }
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
+                        title="Delete Club"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Club details snippet */}
+                  <div className="mt-3.5 space-y-1.5 text-xs text-slate-300">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Reputation</span>
+                      <span className="font-mono font-semibold text-amber-400">
+                        ★ {(club.reputation || 3.5).toFixed(1)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Tactics</span>
+                      <span className="truncate max-w-[140px] text-right font-medium text-slate-200">
+                        {club.playing_style} ({club.in_possession_formation})
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Stadium</span>
+                      <span className="truncate max-w-[140px] text-right text-slate-300">
+                        {club.stadium?.name} ({(club.stadium?.capacity || 0).toLocaleString()})
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Squad</span>
+                      <div className="flex items-center gap-1">
+                        <span className={`font-mono font-semibold ${players.length >= 18 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          {players.length} players
+                        </span>
+                        {avgOvr > 0 && (
+                          <span className="text-slate-500 font-mono">({avgOvr.toFixed(1)} OVR)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Card Actions: Squad Manager & Auto-Fill */}
+                <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3">
+                  {players.length < 20 ? (
+                    <button
+                      type="button"
+                      onClick={() => handleAutoFillClub(lgCode, club)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                      title="Generate balanced players up to 20 squad members"
+                    >
+                      <Wand2 className="h-3 w-3" />
+                      <span>Auto-fill to 20</span>
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 font-mono">Full Roster</span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSquadDrawerClub({ lgCode, club })}
+                    className="inline-flex items-center gap-1 rounded bg-[#0B0F17] px-2 py-1 text-xs font-semibold text-amber-400 hover:text-amber-300 border border-white/10"
+                  >
+                    <Users className="h-3 w-3" />
+                    <span>Squad ({players.length})</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Squad Drawer / Modal */}
+      {squadDrawerClub && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+          onClick={() => setSquadDrawerClub(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-2xl flex-col bg-[#111726] border-l border-white/15 p-6 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-start justify-between border-b border-white/10 pb-4 shrink-0">
+              <div className="flex items-center gap-3">
+                <div
+                  className="h-10 w-10 rounded-lg border border-white/20 flex items-center justify-center font-mono font-bold text-sm text-white"
+                  style={{ backgroundColor: squadDrawerClub.club.colors?.primary || '#1E293B' }}
+                >
+                  {squadDrawerClub.club.short_name}
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-100">
+                    {squadDrawerClub.club.name} — Squad Roster
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {squadDrawerClub.lgCode} · {squadDrawerClub.club.players?.length || 0} Players · Playing {squadDrawerClub.club.in_possession_formation}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSquadDrawerClub(null)}
+                className="rounded p-1.5 text-slate-400 hover:text-white hover:bg-white/10"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="my-3 flex items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPlayerModal(squadDrawerClub.lgCode, squadDrawerClub.club.name)
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create Custom Player</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleAutoFillClub(squadDrawerClub.lgCode, squadDrawerClub.club)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-sky-400" />
+                <span>Auto-Fill to 20</span>
+              </button>
+            </div>
+
+            {/* Players Table */}
+            <div className="flex-1 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-[#0B0F17]">
+              {(!squadDrawerClub.club.players || squadDrawerClub.club.players.length === 0) ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  No players assigned yet. Click &quot;Create Custom Player&quot; or &quot;Auto-Fill to 20&quot;.
+                </div>
+              ) : (
+                squadDrawerClub.club.players.map((p, idx) => (
+                  <div
+                    key={p.id || idx}
+                    className="flex items-center justify-between px-3.5 py-2.5 text-xs hover:bg-white/[0.03]"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="w-8 font-mono font-bold text-amber-400">
+                        {p.position}
+                      </span>
+                      <div>
+                        <div className="font-semibold text-slate-100">{p.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {p.age}yo · {p.nationality} · {p.squad_role}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4">
+                      <div className="text-right font-mono">
+                        <span className="font-bold text-emerald-400">{p.overall}</span>
+                        <span className="text-slate-500 text-[10px]">/{p.potential}</span>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenPlayerModal(squadDrawerClub.lgCode, squadDrawerClub.club.name, p);
+                          }}
+                          className="rounded p-1 text-slate-400 hover:text-white hover:bg-white/10"
+                          title="Edit Player"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`Remove ${p.name} from ${squadDrawerClub.club.name}?`)) {
+                              const updated = JSON.parse(JSON.stringify(squadDrawerClub.club)) as CustomClubTemplate;
+                              updated.players = updated.players.filter((x) => x.id !== p.id);
+                              onUpdateClub(squadDrawerClub.lgCode, squadDrawerClub.club.name, updated);
+                              setSquadDrawerClub({ lgCode: squadDrawerClub.lgCode, club: updated });
+                            }
+                          }}
+                          className="rounded p-1 text-slate-400 hover:text-red-300 hover:bg-red-500/20"
+                          title="Remove Player"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Club Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-xl rounded-xl border border-white/15 bg-[#121824] p-6 shadow-2xl my-8">
+            <h3 className="font-display text-base font-bold text-slate-100">
+              {editingTarget ? `Edit Club: ${editingTarget.clubName}` : 'Create New Football Club'}
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Configure identity, stadium, manager, kit colors, and tactical playbook.
+            </p>
+
+            {formError && (
+              <div className="mt-3 rounded bg-red-500/20 border border-red-500/30 px-3 py-2 text-xs text-red-200">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-medium text-slate-300">Club Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Gotham City FC"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-300">Short Code (3 Chars)</label>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder="e.g. GOT"
+                    value={formShortName}
+                    onChange={(e) => setFormShortName(e.target.value.toUpperCase())}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-300">Assigned League</label>
+                  <select
+                    value={formLeague}
+                    onChange={(e) => setFormLeague(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  >
+                    {leagues.map((lg) => (
+                      <option key={lg.code} value={lg.code}>
+                        {lg.name} ({lg.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="font-medium text-slate-300">Reputation</label>
+                    <span className="font-mono text-amber-400 font-semibold tabular-nums">
+                      ★ {formReputation.toFixed(1)} / 5.0
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={5.0}
+                    step={0.1}
+                    value={formReputation}
+                    onChange={(e) => setFormReputation(Number(e.target.value))}
+                    className="mt-2 w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Manager & Tactics */}
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                <span className="font-semibold text-slate-200">Management &amp; Tactics</span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Manager Name</label>
+                    <input
+                      type="text"
+                      value={formManagerName}
+                      onChange={(e) => setFormManagerName(e.target.value)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Playing Style</label>
+                    <select
+                      value={formPlayingStyle}
+                      onChange={(e) => setFormPlayingStyle(e.target.value)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    >
+                      {availableStyles.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">In-Possession Formation</label>
+                    <select
+                      value={formInFormation}
+                      onChange={(e) => setFormInFormation(e.target.value)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    >
+                      {availableFormations.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stadium & Kit Colors */}
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                <span className="font-semibold text-slate-200">Stadium &amp; Kit Aesthetics</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Stadium Name</label>
+                    <input
+                      type="text"
+                      value={formStadiumName}
+                      onChange={(e) => setFormStadiumName(e.target.value)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Capacity</label>
+                    <input
+                      type="number"
+                      step={1000}
+                      min={5000}
+                      max={120000}
+                      value={formStadiumCapacity}
+                      onChange={(e) => setFormStadiumCapacity(Number(e.target.value) || 30000)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Primary Kit Color</label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={formPrimaryColor}
+                        onChange={(e) => setFormPrimaryColor(e.target.value)}
+                        className="h-8 w-12 rounded border border-white/15 bg-transparent cursor-pointer p-0.5"
+                      />
+                      <span className="font-mono text-xs text-slate-300">{formPrimaryColor}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Secondary Kit Color</label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={formSecondaryColor}
+                        onChange={(e) => setFormSecondaryColor(e.target.value)}
+                        className="h-8 w-12 rounded border border-white/15 bg-transparent cursor-pointer p-0.5"
+                      />
+                      <span className="font-mono text-xs text-slate-300">{formSecondaryColor}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {!editingTarget && (
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="checkbox"
+                    id="auto-fill-cb"
+                    checked={formAutoFill}
+                    onChange={(e) => setFormAutoFill(e.target.checked)}
+                    className="rounded accent-amber-400 cursor-pointer"
+                  />
+                  <label htmlFor="auto-fill-cb" className="text-slate-300 cursor-pointer">
+                    Auto-generate initial 20-player competitive squad matching club reputation
+                  </label>
+                </div>
+              )}
+
+              <div className="mt-6 flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-md bg-amber-400 px-4 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300"
+                >
+                  {editingTarget ? 'Save Club' : 'Create Club'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

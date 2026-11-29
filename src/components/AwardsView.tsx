@@ -1,0 +1,1245 @@
+import { useMemo, useState } from 'react';
+import { computeBallonDorFromState } from '../engine/ballonDor';
+import { formatMarketValue, posSuffix } from '../engine/generator';
+import { getAwardPastWinners } from '../utils/worldAnalytics';
+import type { InspectorTarget, MatchesDatabase, StateFile, YearbookDigest } from '../types/gcff';
+
+interface AwardsViewProps {
+  state: StateFile;
+  matchesDb?: MatchesDatabase | null;
+  digest: YearbookDigest;
+  onInspect: (target: InspectorTarget) => void;
+}
+
+type AwardsTab = 'ballon' | 'leagues' | 'transfers' | 'medical' | 'past_winners';
+
+const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
+
+export function AwardsView({ state, matchesDb = null, digest, onInspect }: AwardsViewProps) {
+  const [tab, setTab] = useState<AwardsTab>('ballon');
+  const [transferFilter, setTransferFilter] = useState<'all' | 'bdor' | 'inform' | 'veteran'>('all');
+  const [transferSearch, setTransferSearch] = useState<string>('');
+  const [bdorLimit, setBdorLimit] = useState<number>(25);
+  const [bdorSearch, setBdorSearch] = useState<string>('');
+  const [bdorPos, setBdorPos] = useState<string>('ALL');
+
+  const leagueCodes = useMemo(() => Object.keys(state.players || {}), [state.players]);
+  const [archiveLeague, setArchiveLeague] = useState<string>(leagueCodes[0] || 'RPL');
+  const activeArchiveLg = leagueCodes.includes(archiveLeague) ? archiveLeague : leagueCodes[0] || '';
+
+  const pastAwards = useMemo(() => getAwardPastWinners(state), [state]);
+
+  const bdorPool = useMemo(() => {
+    const stored = digest.ballonDor?.top_100;
+    if (stored && stored.length > 10) return stored;
+    const computed = computeBallonDorFromState(
+      state,
+      matchesDb ?? null,
+      digest.ballonDor?.num_coaches || 500,
+      state.meta?.seed ?? state.meta?.year * 7919,
+      digest.ballonDor?.top_10
+    );
+    if (computed?.top_100 && computed.top_100.length > (stored?.length || 0)) {
+      return computed.top_100;
+    }
+    return stored?.length ? stored : digest.ballonDor?.top_10 || [];
+  }, [digest.ballonDor, state, matchesDb]);
+
+  const filteredBdor = useMemo(() => {
+    const q = bdorSearch.trim().toLowerCase();
+    return bdorPool
+      .filter((p) => {
+        if (bdorPos !== 'ALL' && p.position !== bdorPos) return false;
+        if (q) {
+          const hit =
+            p.name.toLowerCase().includes(q) ||
+            p.club.toLowerCase().includes(q) ||
+            p.league.toLowerCase().includes(q);
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .slice(0, bdorLimit);
+  }, [bdorPool, bdorPos, bdorSearch, bdorLimit]);
+
+  const filteredTransfers = useMemo(() => {
+    const q = transferSearch.trim().toLowerCase();
+    return digest.thisSeasonTransfers.filter((t) => {
+      if (transferFilter === 'bdor' && !(t.bdor_wins_at_transfer > 0)) return false;
+      if (
+        transferFilter === 'inform' &&
+        !(t.prev_goals >= 15 || (t.prev_rating >= 7.5 && t.prev_rating > 0))
+      ) {
+        return false;
+      }
+      if (transferFilter === 'veteran' && t.age_at_transfer < 34) return false;
+      if (q) {
+        const hit =
+          t.player_name.toLowerCase().includes(q) ||
+          t.from.toLowerCase().includes(q) ||
+          t.to.toLowerCase().includes(q) ||
+          t.player_pos.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [digest.thisSeasonTransfers, transferFilter, transferSearch]);
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-100">
+            Season {digest.year} Awards, Transfers &amp; Ledger
+          </h1>
+          <p className="mt-1 text-xs text-slate-400">
+            Ballon d&apos;Or 500-coach vote · League honors · Clinical xG · Greed, Mind &amp; Survival
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1">
+          <button
+            type="button"
+            onClick={() => setTab('ballon')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'ballon' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Ballon d&apos;Or &amp; xG
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('leagues')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'leagues' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            League Awards
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('transfers')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'transfers' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Transfers &amp; Morale ({digest.thisSeasonTransfers.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('medical')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'medical' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Injuries &amp; Retirements
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('past_winners')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'past_winners' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Past Winners Archive
+          </button>
+        </div>
+      </div>
+
+      {/* TAB 1: BALLON D'OR & SCORING / xG */}
+      {tab === 'ballon' && (
+        <div className="space-y-6">
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-100">
+                  Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Prestige weighted by position rating, G/A, league finish, Champions Cup run, CWC
+                  run, club reputation, clean sheets &amp; MOTM. Ghost rule excludes &lt;40% league apps.
+                </p>
+              </div>
+
+              {bdorPool.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={bdorSearch}
+                    onChange={(e) => setBdorSearch(e.target.value)}
+                    placeholder="Filter player or club..."
+                    className="w-40 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <select
+                    value={bdorPos}
+                    onChange={(e) => setBdorPos(e.target.value)}
+                    aria-label="Filter Ballon d'Or position"
+                    className="rounded-md border border-white/10 bg-[#0B0F17] px-2 py-1 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+                  >
+                    {BDOR_POS_FILTERS.map((pos) => (
+                      <option key={pos} value={pos}>
+                        {pos === 'ALL' ? 'All Pos' : pos}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                    {[10, 25, 50, 100].map((lim) => (
+                      <button
+                        key={lim}
+                        type="button"
+                        onClick={() => setBdorLimit(lim)}
+                        className={`rounded px-2 py-0.5 font-mono transition-colors ${
+                          bdorLimit === lim
+                            ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lim === 100 ? `All (${bdorPool.length})` : `Top ${lim}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {bdorPool.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500">
+                Ballon d&apos;Or voting data is generated when simulating a season in-app.
+              </p>
+            ) : filteredBdor.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500">
+                No Ballon d&apos;Or candidates matched your position/search filter.
+              </p>
+            ) : (
+              <div className="mt-3 max-h-[620px] overflow-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="px-3 py-2 font-medium">#</th>
+                      <th className="px-3 py-2 font-medium">Player</th>
+                      <th className="px-3 py-2 font-medium">Club &amp; Campaign</th>
+                      <th className="px-2 py-2 text-right font-medium">OVR</th>
+                      <th className="px-2 py-2 text-right font-medium">Apps</th>
+                      <th className="px-2 py-2 text-right font-medium">G</th>
+                      <th className="px-2 py-2 text-right font-medium">A</th>
+                      <th className="px-2 py-2 text-right font-medium">MOTM</th>
+                      <th className="px-2 py-2 text-right font-medium">Avg</th>
+                      <th className="px-2 py-2 text-right font-medium">Prestige</th>
+                      <th className="px-3 py-2 text-right font-medium">Votes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {filteredBdor.map((p) => (
+                      <tr
+                        key={`${p.rank}_${p.name}`}
+                        onClick={() =>
+                          onInspect({ kind: 'player', name: p.name, club: p.club, league: p.league })
+                        }
+                        className="cursor-pointer hover:bg-white/[0.04]"
+                      >
+                        <td className="px-3 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                          {p.rank}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-slate-100">{p.name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {p.position} · {p.age}yo
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          <span>{p.club}</span>
+                          <span className="text-slate-500">
+                            {' '}
+                            ({p.league}
+                            {p.league_pos ? ` ${p.league_pos}${posSuffix(p.league_pos)}` : ''})
+                          </span>
+                          {(p.champions_run || p.cup_run) && (
+                            <div className="text-[11px] text-sky-400">
+                              {p.champions_run ? `ChCup ${p.champions_run}` : ''}
+                              {p.champions_run && p.cup_run ? ' · ' : ''}
+                              {p.cup_run ? `CWC ${p.cup_run}` : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{p.overall}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{p.apps}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{p.goals}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{p.assists}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{p.motm}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                          {p.avg_rating.toFixed(2)}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {p.prestige.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-400">
+                          {p.votes} <span className="text-[11px] font-normal text-slate-400">({p.vote_pct}%)</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Top 10 Global Scorers & Clinical Finishers */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Top 10 Global Scorers
+              </h2>
+              <table className="mt-3 w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-slate-400">
+                    <th className="py-2">#</th>
+                    <th className="py-2">Player</th>
+                    <th className="py-2 text-right">G</th>
+                    <th className="py-2 text-right">xG</th>
+                    <th className="py-2 text-right">A</th>
+                    <th className="py-2 text-right">Avg</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {digest.topScorers.map((p, idx) => (
+                    <tr
+                      key={p.name}
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: p.name, club: p.club, league: p.league })
+                      }
+                      className="cursor-pointer hover:bg-white/[0.04]"
+                    >
+                      <td className="py-2 font-mono text-slate-400 tabular-nums">{idx + 1}</td>
+                      <td className="py-2">
+                        <div className="font-medium text-slate-100">{p.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {p.club} · {p.league}
+                        </div>
+                      </td>
+                      <td className="py-2 text-right font-mono font-bold tabular-nums text-amber-400">
+                        {p.goals}
+                      </td>
+                      <td className="py-2 text-right font-mono tabular-nums text-slate-400">
+                        {p.xg.toFixed(1)}
+                      </td>
+                      <td className="py-2 text-right font-mono tabular-nums text-slate-300">{p.assists}</td>
+                      <td className="py-2 text-right font-mono tabular-nums text-emerald-400">
+                        {p.avg.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Clinical Finishers — Goals vs. xG (Min 8 Goals)
+              </h2>
+              <table className="mt-3 w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-slate-400">
+                    <th className="py-2">#</th>
+                    <th className="py-2">Player</th>
+                    <th className="py-2 text-right">Goals</th>
+                    <th className="py-2 text-right">xG</th>
+                    <th className="py-2 text-right">G − xG</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {digest.clinicalFinishers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500">
+                        No qualifying finishers yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    digest.clinicalFinishers.map((p, idx) => (
+                      <tr
+                        key={p.name}
+                        onClick={() =>
+                          onInspect({ kind: 'player', name: p.name, club: p.club, league: p.league })
+                        }
+                        className="cursor-pointer hover:bg-white/[0.04]"
+                      >
+                        <td className="py-2 font-mono text-slate-400 tabular-nums">{idx + 1}</td>
+                        <td className="py-2">
+                          <div className="font-medium text-slate-100">{p.name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {p.club} · {p.league}
+                          </div>
+                        </td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums text-slate-100">
+                          {p.goals}
+                        </td>
+                        <td className="py-2 text-right font-mono tabular-nums text-slate-400">
+                          {p.xg.toFixed(1)}
+                        </td>
+                        <td
+                          className={`py-2 text-right font-mono font-semibold tabular-nums ${
+                            p.diff >= 0 ? 'text-emerald-400' : 'text-red-400'
+                          }`}
+                        >
+                          {p.diff >= 0 ? `+${p.diff.toFixed(1)}` : p.diff.toFixed(1)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: LEAGUE AWARDS */}
+      {tab === 'leagues' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {Object.entries(digest.leagueAwards).length === 0 ? (
+            <div className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
+              No league award winners recorded yet. Simulate a season to crown award winners.
+            </div>
+          ) : (
+            Object.entries(digest.leagueAwards).map(([lgCode, aw]) => (
+              <section key={lgCode} className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  [{lgCode}] {digest.standings[lgCode]?.name}
+                </h2>
+                <div className="mt-3 divide-y divide-white/5 text-xs">
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-400">Golden Boot</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: aw.golden_boot.name, club: aw.golden_boot.club, league: lgCode })
+                      }
+                      className="font-medium text-amber-400 hover:underline tabular-nums"
+                    >
+                      {aw.golden_boot.name} ({aw.golden_boot.club}) · {aw.golden_boot.g}G
+                    </button>
+                  </div>
+                  {aw.golden_glove && (
+                    <div className="flex items-center justify-between py-2">
+                      <span className="text-slate-400">Golden Glove</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({ kind: 'player', name: aw.golden_glove!.name, club: aw.golden_glove!.club, league: lgCode })
+                        }
+                        className="font-medium text-slate-200 hover:underline tabular-nums"
+                      >
+                        {aw.golden_glove.name} ({aw.golden_glove.club}) · {aw.golden_glove.cs} CS
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-400">Playmaker</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: aw.playmaker.name, club: aw.playmaker.club, league: lgCode })
+                      }
+                      className="font-medium text-slate-200 hover:underline tabular-nums"
+                    >
+                      {aw.playmaker.name} ({aw.playmaker.club}) · {aw.playmaker.a}A
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-400">Player of Season</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: aw.player_of_season.name, club: aw.player_of_season.club, league: lgCode })
+                      }
+                      className="font-medium text-emerald-400 hover:underline tabular-nums"
+                    >
+                      {aw.player_of_season.name} ({aw.player_of_season.club}) · {aw.player_of_season.r.toFixed(2)}
+                    </button>
+                  </div>
+                  {aw.young_player && (
+                    <div className="flex items-center justify-between py-2">
+                      <span className="text-slate-400">Young Player (U21)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({ kind: 'player', name: aw.young_player!.name, club: aw.young_player!.club, league: lgCode })
+                        }
+                        className="font-medium text-sky-400 hover:underline tabular-nums"
+                      >
+                        {aw.young_player.name} ({aw.young_player.age}yo, {aw.young_player.club}) · {aw.young_player.r.toFixed(2)}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {aw.top5_contenders.length > 0 && (
+                  <div className="mt-4 border-t border-white/10 pt-3">
+                    <div className="text-[11px] font-medium text-slate-400">
+                      Top 5 — Player of Season Contenders
+                    </div>
+                    <table className="mt-2 w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="text-slate-500">
+                          <th className="py-1">#</th>
+                          <th className="py-1">Player</th>
+                          <th className="py-1 text-right">G</th>
+                          <th className="py-1 text-right">A</th>
+                          <th className="py-1 text-right">MOTM</th>
+                          <th className="py-1 text-right">Avg</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {aw.top5_contenders.map((c, idx) => (
+                          <tr
+                            key={c.name}
+                            onClick={() =>
+                              onInspect({ kind: 'player', name: c.name, club: c.club, league: lgCode })
+                            }
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-1.5 font-mono text-slate-400">{idx + 1}</td>
+                            <td className="py-1.5 text-slate-200">
+                              {c.name}{' '}
+                              <span className="text-slate-500">
+                                ({c.club} · {c.pos})
+                              </span>
+                            </td>
+                            <td className="py-1.5 text-right font-mono tabular-nums">{c.g}</td>
+                            <td className="py-1.5 text-right font-mono tabular-nums">{c.a}</td>
+                            <td className="py-1.5 text-right font-mono tabular-nums">{c.motm}</td>
+                            <td className="py-1.5 text-right font-mono tabular-nums text-emerald-400">
+                              {c.r.toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: TRANSFERS & MORALE */}
+      {tab === 'transfers' && (
+        <div className="space-y-6">
+          {/* Greed, Mind & Survival */}
+          <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <div className="text-xs text-slate-400">Highest Morale / Hype</div>
+              {digest.moraleBoard[0] ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'club',
+                        name: digest.moraleBoard[0].club,
+                        league: digest.moraleBoard[0].league,
+                      })
+                    }
+                    className="mt-1.5 font-display text-lg font-bold text-emerald-400 hover:underline"
+                  >
+                    {digest.moraleBoard[0].club}
+                  </button>
+                  <div className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
+                    {digest.moraleBoard[0].league} · {digest.moraleBoard[0].morale.toFixed(1)} morale
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <div className="text-xs text-slate-400">Lowest Morale / Stress</div>
+              {digest.moraleBoard.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const last = digest.moraleBoard[digest.moraleBoard.length - 1];
+                      onInspect({ kind: 'club', name: last.club, league: last.league });
+                    }}
+                    className="mt-1.5 font-display text-lg font-bold text-red-400 hover:underline"
+                  >
+                    {digest.moraleBoard[digest.moraleBoard.length - 1].club}
+                  </button>
+                  <div className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
+                    {digest.moraleBoard[digest.moraleBoard.length - 1].league} ·{' '}
+                    {digest.moraleBoard[digest.moraleBoard.length - 1].morale.toFixed(1)} morale
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <div className="text-xs text-slate-400">Biggest Money Move</div>
+              {digest.richestMove ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'player',
+                        name: digest.richestMove!.player_name,
+                        club: digest.richestMove!.current_club,
+                        league: digest.richestMove!.current_league,
+                      })
+                    }
+                    className="mt-1.5 font-display text-lg font-bold text-amber-400 hover:underline"
+                  >
+                    {digest.richestMove.player_name}
+                  </button>
+                  <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                    {digest.richestMove.from} → {digest.richestMove.to} ·{' '}
+                    {formatMarketValue(digest.richestMove.market_value_at_transfer)}
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2 text-xs text-slate-500">No transfers this season</div>
+              )}
+            </div>
+          </section>
+
+          {/* Transfer List */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Transfer Activity — Season {digest.year} ({filteredTransfers.length})
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={transferSearch}
+                  onChange={(e) => setTransferSearch(e.target.value)}
+                  placeholder="Filter player or club..."
+                  className="w-44 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                  {(
+                    [
+                      ['all', 'All Moves'],
+                      ['bdor', "Ballon d'Or Winners"],
+                      ['inform', 'In-Form Moves'],
+                      ['veteran', 'Veterans (34+)'],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setTransferFilter(k)}
+                      className={`rounded px-2.5 py-1 transition-colors ${
+                        transferFilter === k ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {filteredTransfers.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500">
+                No transfers match this category in Season {digest.year}.
+              </p>
+            ) : (
+              <div className="mt-3 max-h-[620px] overflow-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-[#121824]">
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="py-2">Player</th>
+                      <th className="py-2">Window</th>
+                      <th className="py-2">Move</th>
+                      <th className="py-2 text-right">OVR</th>
+                      <th className="py-2 text-right">Value</th>
+                      <th className="py-2 text-right">Prev Season</th>
+                      <th className="py-2 text-right">Career at Move</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {filteredTransfers.map((t, idx) => (
+                      <tr
+                        key={`${t.player_name}_${idx}`}
+                        onClick={() =>
+                          onInspect({
+                            kind: 'player',
+                            name: t.player_name,
+                            club: t.current_club,
+                            league: t.current_league,
+                          })
+                        }
+                        className="cursor-pointer hover:bg-white/[0.04]"
+                      >
+                        <td className="py-2.5">
+                          <div className="font-semibold text-slate-100">{t.player_name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.player_pos} · {t.age_at_transfer}yo
+                            {t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× BdO` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 text-slate-400">{t.window || 'Summer'}</td>
+                        <td className="py-2.5 text-slate-200">
+                          {t.from} <span className="text-slate-500">({t.from_lg})</span> →{' '}
+                          <span className="text-amber-400">{t.to}</span>{' '}
+                          <span className="text-slate-500">({t.to_lg})</span>
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums font-semibold">
+                          {t.overall_at_transfer}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {formatMarketValue(t.market_value_at_transfer)}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {t.prev_goals}G {t.prev_assists}A
+                          {t.prev_rating > 0 ? ` · ${t.prev_rating}` : ''}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-400">
+                          {t.career_apps_at_transfer} apps · {t.career_goals_at_transfer}G
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: INJURIES, MILESTONES & RETIREMENTS */}
+      {tab === 'medical' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Significant Injuries */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Significant Injuries ({digest.significantInjuries.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Players sidelined 4+ weeks (82+ OVR or 6+ weeks regardless of rating)
+              </p>
+              {digest.significantInjuries.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500">No significant injuries this season.</p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                  {digest.significantInjuries.map((inj, idx) => (
+                    <button
+                      key={`${inj.name}_${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: inj.name, club: inj.club, league: inj.league })
+                      }
+                      className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-100">
+                          {inj.name} <span className="text-slate-400 font-normal">({inj.overall} OVR)</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {inj.club} · {inj.league} · {inj.competition}
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold text-red-400 tabular-nums shrink-0">
+                        {inj.weeks_out} wks
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Career Milestones */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Career Milestones Reached ({digest.seasonMilestones.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Centurion, Double Century, European Dynasty &amp; Ballon d&apos;Or landmarks
+              </p>
+              {digest.seasonMilestones.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500">No new milestones reached this season.</p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                  {digest.seasonMilestones.map((m, idx) => (
+                    <button
+                      key={`${m.player}_${idx}`}
+                      type="button"
+                      onClick={() => onInspect({ kind: 'player', name: m.player, club: m.club })}
+                      className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-100">{m.player}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {m.club} · {m.age}yo
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-medium text-amber-400">{m.milestone}</div>
+                        <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                          {m.value} {m.stat}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Retirements this year */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Final Whistle — Retired in {digest.year} ({digest.retiredThisYear.length})
+              </h2>
+              {digest.retiredThisYear.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500">
+                  No players retired this season (or season loaded from external save).
+                </p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                  {[...digest.retiredThisYear]
+                    .sort((a, b) => b.career_ballon_dor_wins - a.career_ballon_dor_wins || b.career_goals - a.career_goals)
+                    .map((r) => (
+                      <button
+                        key={r.name}
+                        type="button"
+                        onClick={() =>
+                          onInspect({ kind: 'player', name: r.name, club: r.club, league: r.league, retired: true })
+                        }
+                        className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-100">
+                            {r.name}{' '}
+                            {r.career_ballon_dor_wins > 0 && (
+                              <span className="ml-1 text-amber-400">
+                                ({r.career_ballon_dor_wins}× BdO)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {r.club} ({r.league}) · {r.position} · Age {r.age} · OVR {r.overall}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums">
+                          {r.career_apps} apps · {r.career_goals}G {r.career_assists}A
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </section>
+
+            {/* Farewell Watch 34+ */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Farewell Watch — Active Veterans 34+ ({digest.twilightPlayers.length})
+              </h2>
+              {digest.twilightPlayers.length === 0 ? (
+                <p className="py-6 text-xs text-slate-500">No active players aged 34 or older.</p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                  {digest.twilightPlayers.slice(0, 30).map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: p.name, club: p.club, league: p.league })
+                      }
+                      className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-100">{p.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {p.age}yo · {p.position} · {p.club} ({p.league}) · OVR {p.overall}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums">
+                        {p.career_seasons} yrs · {p.career_apps} apps · {p.career_goals}G
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: PER-AWARD PAST WINNERS ARCHIVE */}
+      {tab === 'past_winners' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Ballon d'Or History */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-amber-400">
+                Ballon d&apos;Or — Past Winners &amp; Podiums
+              </h2>
+              {pastAwards.ballonDor.length === 0 ? (
+                <p className="mt-4 text-xs text-slate-500">
+                  No historical Ballon d&apos;Or winners yet. Simulate seasons to build the archive.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2 font-medium">Year</th>
+                        <th className="py-2 font-medium">Winner</th>
+                        <th className="py-2 font-medium">Runner-Up</th>
+                        <th className="py-2 font-medium">3rd Place</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {pastAwards.ballonDor.map((entry) => {
+                        const first = entry.podium[0];
+                        const second = entry.podium[1];
+                        const third = entry.podium[2];
+                        return (
+                          <tr key={entry.year} className="hover:bg-white/[0.03]">
+                            <td className="py-2 font-mono font-bold tabular-nums text-amber-400">
+                              {entry.year}
+                            </td>
+                            <td className="py-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: entry.winner,
+                                    club: first?.club,
+                                    league: first?.league,
+                                  })
+                                }
+                                className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                              >
+                                {entry.winner}
+                              </button>
+                              {first && (
+                                <div className="text-[11px] text-slate-400">
+                                  {first.club} · {first.vote_pct}%
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 text-slate-300">
+                              {second ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({
+                                      kind: 'player',
+                                      name: second.name,
+                                      club: second.club,
+                                      league: second.league,
+                                    })
+                                  }
+                                  className="hover:text-amber-400 hover:underline text-left"
+                                >
+                                  {second.name}
+                                  <div className="text-[11px] text-slate-500">
+                                    {second.club} · {second.vote_pct}%
+                                  </div>
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td className="py-2 text-slate-300">
+                              {third ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({
+                                      kind: 'player',
+                                      name: third.name,
+                                      club: third.club,
+                                      league: third.league,
+                                    })
+                                  }
+                                  className="hover:text-amber-400 hover:underline text-left"
+                                >
+                                  {third.name}
+                                  <div className="text-[11px] text-slate-500">
+                                    {third.club} · {third.vote_pct}%
+                                  </div>
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* World Golden Boot & Manager of Season */}
+            <div className="space-y-6">
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  World Golden Boot — Past Winners
+                </h2>
+                {pastAwards.worldGoldenBoot.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Recorded automatically after each simulated season.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-56 overflow-y-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-1.5">Year</th>
+                          <th className="py-1.5">Player</th>
+                          <th className="py-1.5">Club</th>
+                          <th className="py-1.5 text-right">Goals</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {pastAwards.worldGoldenBoot.map((g) => (
+                          <tr
+                            key={g.year}
+                            onClick={() =>
+                              onInspect({ kind: 'player', name: g.name, club: g.club, league: g.league })
+                            }
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-1.5 font-mono font-bold tabular-nums text-amber-400">{g.year}</td>
+                            <td className="py-1.5 font-semibold text-slate-100">{g.name}</td>
+                            <td className="py-1.5 text-slate-400">
+                              {g.club} ({g.league})
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold tabular-nums text-amber-300">
+                              {g.goals}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  Manager of the Season — Past Winners
+                </h2>
+                {pastAwards.managerOfSeason.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Recorded automatically after each simulated season.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-56 overflow-y-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-1.5">Year</th>
+                          <th className="py-1.5">Manager</th>
+                          <th className="py-1.5">Club</th>
+                          <th className="py-1.5 text-right">Overperformance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {pastAwards.managerOfSeason.map((m) => (
+                          <tr
+                            key={m.year}
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: m.club, league: m.league })
+                            }
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-1.5 font-mono font-bold tabular-nums text-amber-400">{m.year}</td>
+                            <td className="py-1.5 font-semibold text-slate-100">{m.manager}</td>
+                            <td className="py-1.5 text-slate-400">
+                              {m.club} ({m.league})
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold tabular-nums text-emerald-400">
+                              {m.delta >= 0 ? `+${m.delta}` : m.delta}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+
+          {/* Per-League Historical Awards */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  Domestic League Honor Roll — Season by Season
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Golden Boot, Playmaker, Golden Glove, Player of the Season, and Young Player per year.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {leagueCodes.map((lg) => (
+                  <button
+                    key={lg}
+                    type="button"
+                    onClick={() => setArchiveLeague(lg)}
+                    className={`rounded-md px-3 py-1 font-mono text-xs font-medium transition-colors ${
+                      activeArchiveLg === lg
+                        ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                        : 'border border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {lg}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {pastAwards.leagueHistory.filter((h) => h.award_winners?.league_awards?.[activeArchiveLg]).length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">
+                No per-season domestic award archive recorded for {activeArchiveLg} yet.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="py-2 pr-3 font-medium">Year</th>
+                      <th className="py-2 pr-3 font-medium">Golden Boot</th>
+                      <th className="py-2 pr-3 font-medium">Playmaker</th>
+                      <th className="py-2 pr-3 font-medium">Golden Glove</th>
+                      <th className="py-2 pr-3 font-medium">Player of Season</th>
+                      <th className="py-2 font-medium">Young Player</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {pastAwards.leagueHistory
+                      .filter((h) => Boolean(h.award_winners?.league_awards?.[activeArchiveLg]))
+                      .map((h) => {
+                        const aw = h.award_winners!.league_awards![activeArchiveLg]!;
+                        return (
+                          <tr key={h.year} className="hover:bg-white/[0.03]">
+                            <td className="py-2 pr-3 font-mono font-bold tabular-nums text-amber-400">
+                              {h.year}
+                            </td>
+                            <td className="py-2 pr-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: aw.golden_boot.name,
+                                    club: aw.golden_boot.club,
+                                    league: activeArchiveLg,
+                                  })
+                                }
+                                className="font-medium text-amber-300 hover:underline text-left"
+                              >
+                                {aw.golden_boot.name}
+                              </button>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {aw.golden_boot.club} · {aw.golden_boot.g}G
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: aw.playmaker.name,
+                                    club: aw.playmaker.club,
+                                    league: activeArchiveLg,
+                                  })
+                                }
+                                className="font-medium text-slate-200 hover:underline text-left"
+                              >
+                                {aw.playmaker.name}
+                              </button>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {aw.playmaker.club} · {aw.playmaker.a}A
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3">
+                              {aw.golden_glove ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({
+                                      kind: 'player',
+                                      name: aw.golden_glove!.name,
+                                      club: aw.golden_glove!.club,
+                                      league: activeArchiveLg,
+                                    })
+                                  }
+                                  className="font-medium text-slate-200 hover:underline text-left"
+                                >
+                                  {aw.golden_glove.name}
+                                  <div className="text-[11px] text-slate-500 tabular-nums">
+                                    {aw.golden_glove.club} · {aw.golden_glove.cs} CS
+                                  </div>
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td className="py-2 pr-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: aw.player_of_season.name,
+                                    club: aw.player_of_season.club,
+                                    league: activeArchiveLg,
+                                  })
+                                }
+                                className="font-medium text-emerald-400 hover:underline text-left"
+                              >
+                                {aw.player_of_season.name}
+                              </button>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {aw.player_of_season.club} · {aw.player_of_season.r.toFixed(2)}
+                              </div>
+                            </td>
+                            <td className="py-2">
+                              {aw.young_player ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({
+                                      kind: 'player',
+                                      name: aw.young_player!.name,
+                                      club: aw.young_player!.club,
+                                      league: activeArchiveLg,
+                                    })
+                                  }
+                                  className="font-medium text-sky-400 hover:underline text-left"
+                                >
+                                  {aw.young_player.name}
+                                  <div className="text-[11px] text-slate-500 tabular-nums">
+                                    {aw.young_player.club} · {aw.young_player.r.toFixed(2)}
+                                  </div>
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

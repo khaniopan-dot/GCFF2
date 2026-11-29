@@ -1,0 +1,2118 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, RotateCcw, Search, Upload } from 'lucide-react';
+import { FORMATIONS, STYLE_FORMS } from '../engine/constants';
+import { careerWithSeason, formatMarketValue, playerAvgRating } from '../engine/generator';
+import {
+  computeGlobalClubRankings,
+  computePositionalRankings,
+  knockoutToMatch,
+} from '../utils/worldAnalytics';
+import { H2HExplorer } from './H2HExplorer';
+import type {
+  ChampionsKnockoutMatch,
+  InspectorTarget,
+  MatchesDatabase,
+  MatchResult,
+  Player,
+  RetiredPlayer,
+  StateFile,
+  YearbookDigest,
+} from '../types/gcff';
+
+export type DbMode = 'players' | 'clubs' | 'matches' | 'world_rankings' | 'positional_ranks' | 'h2h';
+
+interface DatabaseViewProps {
+  state: StateFile;
+  matchesDb: MatchesDatabase | null;
+  digest: YearbookDigest;
+  initialSearch: string;
+  saveId?: string;
+  years?: number[];
+  initialMode?: DbMode;
+  initialH2H?: { mode: 'club' | 'player'; entityA: string; entityB?: string } | null;
+  onInspect: (target: InspectorTarget) => void;
+  onAttachMatchesFile: (file: File) => void;
+}
+
+type StatusFilter = 'all' | 'active' | 'retired';
+type PlayerSortKey =
+  | 'overall'
+  | 'peak_overall'
+  | 'potential'
+  | 'age'
+  | 'market_value'
+  | 'season_goals'
+  | 'season_assists'
+  | 'season_rating'
+  | 'career_goals'
+  | 'career_apps'
+  | 'bdor';
+type ClubSortKey =
+  | 'reputation'
+  | 'morale'
+  | 'avg_ovr'
+  | 'top11_ovr'
+  | 'squad_value'
+  | 'trophies'
+  | 'academy'
+  | 'capacity'
+  | 'league_pos';
+type MatchCompFilter = 'ALL' | 'league' | 'champions' | 'cup' | 'custom';
+type MatchOutcomeFilter =
+  | 'ALL'
+  | 'home_win'
+  | 'away_win'
+  | 'draw'
+  | 'pens'
+  | 'high_scoring'
+  | 'blowout'
+  | 'hattrick'
+  | 'red_card'
+  | 'clean_sheet';
+type MatchSortKey = 'order' | 'total_goals' | 'margin' | 'total_xg' | 'total_shots' | 'home_poss';
+
+interface FlatPlayerRow {
+  key: string;
+  id: string;
+  name: string;
+  status: 'active' | 'retired';
+  retiredYear?: number;
+  club: string;
+  league: string;
+  position: string;
+  role: string;
+  nationality: string;
+  age: number;
+  overall: number;
+  peakOverall: number;
+  potential: number;
+  marketValue: number;
+  seasonApps: number;
+  seasonGoals: number;
+  seasonAssists: number;
+  seasonXg: number;
+  seasonRating: number;
+  careerApps: number;
+  careerGoals: number;
+  careerAssists: number;
+  bdorWins: number;
+  traits: string[];
+  rawActive?: Player;
+  rawRetired?: RetiredPlayer;
+}
+
+interface FlatClubRow {
+  name: string;
+  league: string;
+  reputation: number;
+  morale: number;
+  style: string;
+  inFormation: string;
+  outFormation: string;
+  formations: string;
+  manager: string;
+  stadium: string;
+  capacity: number;
+  academy: number;
+  avgOvr: number;
+  top11Ovr: number;
+  squadValue: number;
+  squadCount: number;
+  trophiesTotal: number;
+  leaguePos: number;
+  colors: { primary: string; secondary: string };
+}
+
+interface FlatMatchRow {
+  key: string;
+  order: number;
+  competition: 'league' | 'champions' | 'cup' | 'custom';
+  competitionLabel: string;
+  leagueCode: string | null;
+  homeLeague: string | null;
+  awayLeague: string | null;
+  stage: string;
+  isKnockout: boolean;
+  home: string;
+  away: string;
+  score: string;
+  hg: number;
+  ag: number;
+  totalGoals: number;
+  margin: number;
+  totalXg: number;
+  totalShots: number;
+  homePoss: number;
+  awayPoss: number;
+  hasTelemetry: boolean;
+  pens: { H: number; A: number } | null;
+  winner: string | null;
+  motm: string | null;
+  scorers: string[];
+  playersInvolved: string[];
+  hasHattrick: boolean;
+  redCards: number;
+  yellowCards: number;
+  match: MatchResult;
+}
+
+const POSITIONS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
+const ROLES = ['ALL', 'Generational', 'Star', 'Important', 'Starting', 'Squad', 'Fringe'];
+const STYLES = ['ALL', ...Object.keys(STYLE_FORMS)];
+const FORMATION_KEYS = ['ALL', ...Object.keys(FORMATIONS)];
+const PAGE_SIZE = 50;
+
+function parseScorePair(sc: string): [number, number] {
+  const parts = String(sc || '0-0').split('-');
+  const h = Number.parseInt(parts[0] || '0', 10);
+  const a = Number.parseInt(parts[1] || '0', 10);
+  return [Number.isNaN(h) ? 0 : h, Number.isNaN(a) ? 0 : a];
+}
+
+function toFullMatchFallback(k: ChampionsKnockoutMatch): MatchResult {
+  const [hg, ag] = parseScorePair(k.score);
+  return {
+    h: k.home,
+    a: k.away,
+    sc: k.score,
+    hg,
+    ag,
+    pos: k.pos ?? [0, 0],
+    shots: k.shots ?? [0, 0],
+    sot: k.sot ?? [0, 0],
+    xg: k.xg ?? [0, 0],
+    corners: k.corners,
+    fouls: k.fouls,
+    bigChances: k.bigChances,
+    goalTypes: k.goalTypes,
+    ev: k.ev ?? [],
+    motm: k.motm ?? null,
+    ratings: k.ratings ?? {},
+    pens: k.pens ?? undefined,
+    winner: k.winner,
+  };
+}
+
+function isFullMatchObj(m: unknown): m is MatchResult {
+  return Boolean(m && typeof m === 'object' && 'ev' in m && 'pos' in m && 'shots' in m);
+}
+
+export function DatabaseView({
+  state,
+  matchesDb,
+  digest,
+  initialSearch,
+  saveId,
+  years,
+  initialMode,
+  initialH2H,
+  onInspect,
+  onAttachMatchesFile,
+}: DatabaseViewProps) {
+  const [mode, setMode] = useState<DbMode>(initialMode || 'players');
+  const [search, setSearch] = useState(initialSearch);
+  const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
+
+  // Positional rankings controls
+  const [posRankPos, setPosRankPos] = useState<string>('ALL');
+  const [posRankMode, setPosRankMode] = useState<'now' | 'oat'>('now');
+
+  // Players filters
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [posFilter, setPosFilter] = useState<string>('ALL');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [minOvr, setMinOvr] = useState<string>('');
+  const [maxAge, setMaxAge] = useState<string>('');
+  const [sortKey, setSortKey] = useState<PlayerSortKey>('overall');
+  const [sortAsc, setSortAsc] = useState(false);
+
+  // Clubs filters
+  const [styleFilter, setStyleFilter] = useState<string>('ALL');
+  const [formationFilter, setFormationFilter] = useState<string>('ALL');
+  const [minRep, setMinRep] = useState<string>('ALL');
+  const [minClubOvr, setMinClubOvr] = useState<string>('');
+  const [minClubMorale, setMinClubMorale] = useState<string>('');
+  const [clubSortKey, setClubSortKey] = useState<ClubSortKey>('reputation');
+  const [clubSortAsc, setClubSortAsc] = useState(false);
+
+  // Matches filters
+  const [matchCompFilter, setMatchCompFilter] = useState<MatchCompFilter>('ALL');
+  const [matchStageFilter, setMatchStageFilter] = useState<string>('ALL');
+  const [matchOutcomeFilter, setMatchOutcomeFilter] = useState<MatchOutcomeFilter>('ALL');
+  const [minMatchGoals, setMinMatchGoals] = useState<string>('');
+  const [minMatchMargin, setMinMatchMargin] = useState<string>('');
+  const [matchSortKey, setMatchSortKey] = useState<MatchSortKey>('order');
+  const [matchSortAsc, setMatchSortAsc] = useState(true);
+
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearch(initialSearch);
+      setMode('players');
+      setPage(1);
+    }
+  }, [initialSearch]);
+
+  useEffect(() => {
+    if (initialMode) {
+      setMode(initialMode);
+      setPage(1);
+    }
+  }, [initialMode, initialH2H]);
+
+  const leagueCodes = useMemo(() => Object.keys(state.players || {}), [state.players]);
+
+  const clubLeagueLookup = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      for (const cname of Object.keys(lgInfo.clubs || {})) {
+        map[cname] = lgCode;
+      }
+    }
+    return map;
+  }, [state.players]);
+
+  // 1. Players Index
+  const allPlayers = useMemo<FlatPlayerRow[]>(() => {
+    const rows: FlatPlayerRow[] = [];
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+        for (const p of club.players || []) {
+          const career = careerWithSeason(p);
+          rows.push({
+            key: `A_${p.id}_${p.name}`,
+            id: p.id,
+            name: p.name,
+            status: 'active',
+            club: cname,
+            league: lgCode,
+            position: p.position,
+            role: p.squad_role || 'Squad',
+            nationality: p.nationality || 'ENG',
+            age: p.age,
+            overall: p.overall,
+            peakOverall: p.peak_overall ?? p.overall,
+            potential: p.potential ?? p.overall,
+            marketValue: p.market_value ?? 0,
+            seasonApps: p.season_stats?.apps || 0,
+            seasonGoals: p.season_stats?.goals || 0,
+            seasonAssists: p.season_stats?.assists || 0,
+            seasonXg: Math.round((p.season_stats?.xg || 0) * 10) / 10,
+            seasonRating: playerAvgRating(p),
+            careerApps: career.apps || 0,
+            careerGoals: career.goals || 0,
+            careerAssists: career.assists || 0,
+            bdorWins: career.ballon_dor_wins || 0,
+            traits: p.traits || [],
+            rawActive: p,
+          });
+        }
+      }
+    }
+    for (const rp of state.retired_players || []) {
+      rows.push({
+        key: `R_${rp.id}_${rp.name}_${rp.retired_year}`,
+        id: rp.id,
+        name: rp.name,
+        status: 'retired',
+        retiredYear: rp.retired_year,
+        club: rp.club_at_retirement,
+        league: rp.league_at_retirement,
+        position: rp.position,
+        role: 'Retired',
+        nationality: rp.nationality || 'ENG',
+        age: rp.age_at_retirement,
+        overall: rp.overall_at_retirement,
+        peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
+        potential: rp.peak_overall ?? rp.overall_at_retirement,
+        marketValue: 0,
+        seasonApps: 0,
+        seasonGoals: 0,
+        seasonAssists: 0,
+        seasonXg: 0,
+        seasonRating: 0,
+        careerApps: rp.career_stats?.apps || 0,
+        careerGoals: rp.career_stats?.goals || 0,
+        careerAssists: rp.career_stats?.assists || 0,
+        bdorWins: rp.career_stats?.ballon_dor_wins || 0,
+        traits: [],
+        rawRetired: rp,
+      });
+    }
+    return rows;
+  }, [state]);
+
+  const filteredPlayers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const minO = minOvr.trim() ? Number(minOvr) : null;
+    const maxA = maxAge.trim() ? Number(maxAge) : null;
+
+    const list = allPlayers.filter((p) => {
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
+      if (posFilter !== 'ALL' && p.position !== posFilter) return false;
+      if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
+      if (minO !== null && !Number.isNaN(minO) && p.overall < minO) return false;
+      if (maxA !== null && !Number.isNaN(maxA) && p.age > maxA) return false;
+      if (q) {
+        const hit =
+          p.name.toLowerCase().includes(q) ||
+          p.club.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          p.nationality.toLowerCase().includes(q) ||
+          p.traits.some((t) => t.toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    const getVal = (p: FlatPlayerRow): number => {
+      switch (sortKey) {
+        case 'overall':
+          return p.overall;
+        case 'peak_overall':
+          return p.peakOverall;
+        case 'potential':
+          return p.potential;
+        case 'age':
+          return p.age;
+        case 'market_value':
+          return p.marketValue;
+        case 'season_goals':
+          return p.seasonGoals;
+        case 'season_assists':
+          return p.seasonAssists;
+        case 'season_rating':
+          return p.seasonRating;
+        case 'career_goals':
+          return p.careerGoals;
+        case 'career_apps':
+          return p.careerApps;
+        case 'bdor':
+          return p.bdorWins;
+      }
+    };
+
+    list.sort((a, b) => {
+      const diff = getVal(a) - getVal(b);
+      return sortAsc ? diff : -diff;
+    });
+    return list;
+  }, [allPlayers, search, statusFilter, leagueFilter, posFilter, roleFilter, minOvr, maxAge, sortKey, sortAsc]);
+
+  // 2. Clubs Index
+  const allClubs = useMemo<FlatClubRow[]>(() => {
+    const posLookup: Record<string, number> = {};
+    for (const [lgCode, data] of Object.entries(digest.standings)) {
+      for (const row of data.table) {
+        posLookup[`${lgCode}::${row.club}`] = row.pos;
+      }
+    }
+    const list: FlatClubRow[] = [];
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+        const players = club.players || [];
+        const avgOvr = players.length
+          ? Math.round((players.reduce((s, p) => s + p.overall, 0) / players.length) * 10) / 10
+          : 0;
+        const sortedOvrs = [...players].sort((a, b) => b.overall - a.overall).slice(0, 11);
+        const top11Ovr = sortedOvrs.length
+          ? Math.round((sortedOvrs.reduce((s, p) => s + p.overall, 0) / sortedOvrs.length) * 10) / 10
+          : 0;
+        const squadValue = players.reduce((s, p) => s + (p.market_value || 0), 0);
+        const t = club.trophies;
+        const customCupCount = Object.values(t?.custom_cups_titles || {}).reduce((a, b) => a + b, 0);
+        const trophiesTotal =
+          (t?.league_titles || 0) +
+          (t?.champions_cup_titles || 0) +
+          (t?.cwc_titles || 0) +
+          customCupCount;
+        list.push({
+          name: cname,
+          league: lgCode,
+          reputation: club.reputation,
+          morale: club.morale ?? 75.0,
+          style: club.playing_style,
+          inFormation: club.in_possession_formation,
+          outFormation: club.out_of_possession_formation,
+          formations: `${club.in_possession_formation} / ${club.out_of_possession_formation}`,
+          manager: club.manager?.name || 'Unknown',
+          stadium: club.stadium?.name || '—',
+          capacity: club.stadium?.capacity || 0,
+          academy: club.academy_rating ?? 0.5,
+          avgOvr,
+          top11Ovr,
+          squadValue,
+          squadCount: players.length,
+          trophiesTotal,
+          leaguePos: posLookup[`${lgCode}::${cname}`] ?? 99,
+          colors: club.colors,
+        });
+      }
+    }
+    return list;
+  }, [state, digest]);
+
+  const filteredClubs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const minR = minRep !== 'ALL' ? Number(minRep) : null;
+    const minO = minClubOvr.trim() ? Number(minClubOvr) : null;
+    const minM = minClubMorale.trim() ? Number(minClubMorale) : null;
+
+    const list = allClubs.filter((c) => {
+      if (leagueFilter !== 'ALL' && c.league !== leagueFilter) return false;
+      if (styleFilter !== 'ALL' && c.style !== styleFilter) return false;
+      if (
+        formationFilter !== 'ALL' &&
+        c.inFormation !== formationFilter &&
+        c.outFormation !== formationFilter
+      ) {
+        return false;
+      }
+      if (minR !== null && !Number.isNaN(minR) && c.reputation < minR) return false;
+      if (minO !== null && !Number.isNaN(minO) && c.avgOvr < minO) return false;
+      if (minM !== null && !Number.isNaN(minM) && c.morale < minM) return false;
+      if (q) {
+        const hit =
+          c.name.toLowerCase().includes(q) ||
+          c.league.toLowerCase().includes(q) ||
+          c.manager.toLowerCase().includes(q) ||
+          c.style.toLowerCase().includes(q) ||
+          c.formations.toLowerCase().includes(q) ||
+          c.stadium.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    const getVal = (c: FlatClubRow) => {
+      switch (clubSortKey) {
+        case 'reputation':
+          return c.reputation;
+        case 'morale':
+          return c.morale;
+        case 'avg_ovr':
+          return c.avgOvr;
+        case 'top11_ovr':
+          return c.top11Ovr;
+        case 'squad_value':
+          return c.squadValue;
+        case 'trophies':
+          return c.trophiesTotal;
+        case 'academy':
+          return c.academy;
+        case 'capacity':
+          return c.capacity;
+        case 'league_pos':
+          return c.leaguePos;
+      }
+    };
+
+    list.sort((a, b) => {
+      const diff = getVal(a) - getVal(b);
+      return clubSortAsc ? diff : -diff;
+    });
+    return list;
+  }, [
+    allClubs,
+    search,
+    leagueFilter,
+    styleFilter,
+    formationFilter,
+    minRep,
+    minClubOvr,
+    minClubMorale,
+    clubSortKey,
+    clubSortAsc,
+  ]);
+
+  // 3. Matches Index
+  const allMatches = useMemo<FlatMatchRow[]>(() => {
+    if (!matchesDb) return [];
+    const rows: FlatMatchRow[] = [];
+    let seq = 0;
+
+    const pushRow = (
+      match: MatchResult,
+      competition: 'league' | 'champions' | 'cup' | 'custom',
+      competitionLabel: string,
+      leagueCode: string | null,
+      stage: string,
+      isKnockout: boolean
+    ) => {
+      seq += 1;
+      const scorerCounts: Record<string, number> = {};
+      const scorerSet = new Set<string>();
+      const involvedSet = new Set<string>();
+      let redCards = 0;
+      let yellowCards = 0;
+
+      for (const ev of match.ev || []) {
+        const type = ev[1];
+        if (type === 'G') {
+          const scorer = ev[3];
+          const assist = ev[4];
+          scorerCounts[scorer] = (scorerCounts[scorer] || 0) + 1;
+          scorerSet.add(scorer);
+          involvedSet.add(scorer);
+          if (assist) {
+            scorerSet.add(assist);
+            involvedSet.add(assist);
+          }
+        } else if (type === 'Y') {
+          yellowCards++;
+          involvedSet.add(ev[3]);
+        } else if (type === 'R') {
+          redCards++;
+          involvedSet.add(ev[3]);
+        } else if (type === 'S') {
+          involvedSet.add(ev[3]);
+          involvedSet.add(ev[4]);
+        } else if (type === 'I') {
+          involvedSet.add(ev[3]);
+        }
+      }
+      if (match.motm) involvedSet.add(match.motm);
+      for (const pname of Object.keys(match.ratings || {})) involvedSet.add(pname);
+
+      const hasHattrick = Object.values(scorerCounts).some((c) => c >= 3);
+      const hasTelemetry = match.pos[0] + match.pos[1] > 0 || match.shots[0] + match.shots[1] > 0;
+
+      rows.push({
+        key: `${competition}_${leagueCode || 'INT'}_${stage}_${seq}`,
+        order: seq,
+        competition,
+        competitionLabel,
+        leagueCode,
+        homeLeague: leagueCode || clubLeagueLookup[match.h] || null,
+        awayLeague: leagueCode || clubLeagueLookup[match.a] || null,
+        stage,
+        isKnockout,
+        home: match.h,
+        away: match.a,
+        score: match.sc,
+        hg: match.hg,
+        ag: match.ag,
+        totalGoals: match.hg + match.ag,
+        margin: Math.abs(match.hg - match.ag),
+        totalXg: Math.round(((match.xg?.[0] || 0) + (match.xg?.[1] || 0)) * 100) / 100,
+        totalShots: (match.shots?.[0] || 0) + (match.shots?.[1] || 0),
+        homePoss: match.pos?.[0] || 0,
+        awayPoss: match.pos?.[1] || 0,
+        hasTelemetry,
+        pens: match.pens ?? null,
+        winner: match.winner ?? null,
+        motm: match.motm ?? null,
+        scorers: Array.from(scorerSet),
+        playersInvolved: Array.from(involvedSet),
+        hasHattrick,
+        redCards,
+        yellowCards,
+        match,
+      });
+    };
+
+    for (const [lgCode, lgData] of Object.entries(matchesDb.leagues || {})) {
+      (lgData.weeks || []).forEach((week, idx) => {
+        const mw = `MW ${idx + 1}`;
+        for (const m of week) {
+          pushRow(m, 'league', lgCode, lgCode, mw, false);
+        }
+      });
+    }
+
+    if (matchesDb.champions_cup) {
+      const cc = matchesDb.champions_cup;
+      for (const letter of Object.keys(cc.group_results || {}).sort()) {
+        for (const raw of cc.group_results[letter] || []) {
+          const full: MatchResult = isFullMatchObj(raw)
+            ? raw
+            : (() => {
+                const [hg, ag] = parseScorePair(raw.sc);
+                return {
+                  h: raw.h,
+                  a: raw.a,
+                  sc: raw.sc,
+                  hg,
+                  ag,
+                  pos: [0, 0],
+                  shots: [0, 0],
+                  sot: [0, 0],
+                  xg: [0, 0],
+                  ev: [],
+                  motm: null,
+                  ratings: {},
+                };
+              })();
+          pushRow(full, 'champions', 'Champions Cup', null, `Group ${letter}`, false);
+        }
+      }
+      (cc.semis || []).forEach((s, idx) => {
+        pushRow(toFullMatchFallback(s), 'champions', 'Champions Cup', null, `SF ${idx + 1}`, true);
+      });
+      if (cc.final) {
+        pushRow(toFullMatchFallback(cc.final), 'champions', 'Champions Cup', null, 'Final', true);
+      }
+    }
+
+    if (matchesDb.cup) {
+      const cwc = matchesDb.cup;
+      for (const letter of Object.keys(cwc.group_results || {}).sort()) {
+        (cwc.group_results[letter] || []).forEach((week, mdIdx) => {
+          for (const m of week) {
+            pushRow(m, 'cup', 'Club World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false);
+          }
+        });
+      }
+      for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+        for (const km of cwc.knockout?.[roundName] || []) {
+          pushRow(toFullMatchFallback(km), 'cup', 'Club World Cup', null, roundName, true);
+        }
+      }
+    }
+
+    for (const cupData of Object.values(matchesDb.custom_cups || {})) {
+      const label = cupData.shortName || cupData.name;
+      for (const grp of Object.keys(cupData.group_results || {}).sort()) {
+        for (const m of cupData.group_results?.[grp] || []) {
+          pushRow(m, 'custom', label, null, `Group ${grp}`, false);
+        }
+      }
+      for (const [roundName, kms] of Object.entries(cupData.rounds || {})) {
+        for (const km of kms || []) {
+          pushRow(knockoutToMatch(km), 'custom', label, null, roundName, true);
+        }
+      }
+    }
+
+    return rows;
+  }, [matchesDb, clubLeagueLookup]);
+
+  const availableMatchStages = useMemo(() => {
+    const stages = new Set<string>();
+    for (const m of allMatches) {
+      if (matchCompFilter !== 'ALL' && m.competition !== matchCompFilter) continue;
+      stages.add(m.stage);
+    }
+    return Array.from(stages);
+  }, [allMatches, matchCompFilter]);
+
+  const filteredMatches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const minG = minMatchGoals.trim() ? Number(minMatchGoals) : null;
+    const minM = minMatchMargin.trim() ? Number(minMatchMargin) : null;
+
+    const list = allMatches.filter((m) => {
+      if (matchCompFilter !== 'ALL' && m.competition !== matchCompFilter) return false;
+      if (
+        leagueFilter !== 'ALL' &&
+        m.leagueCode !== leagueFilter &&
+        m.homeLeague !== leagueFilter &&
+        m.awayLeague !== leagueFilter
+      ) {
+        return false;
+      }
+      if (matchStageFilter === 'GROUP_ONLY' && m.isKnockout) return false;
+      else if (matchStageFilter === 'KO_ONLY' && !m.isKnockout) return false;
+      else if (
+        matchStageFilter !== 'ALL' &&
+        matchStageFilter !== 'GROUP_ONLY' &&
+        matchStageFilter !== 'KO_ONLY' &&
+        m.stage !== matchStageFilter
+      ) {
+        return false;
+      }
+
+      if (matchOutcomeFilter === 'home_win' && m.hg <= m.ag) return false;
+      if (matchOutcomeFilter === 'away_win' && m.ag <= m.hg) return false;
+      if (matchOutcomeFilter === 'draw' && m.hg !== m.ag) return false;
+      if (matchOutcomeFilter === 'pens' && !m.pens) return false;
+      if (matchOutcomeFilter === 'high_scoring' && m.totalGoals < 5) return false;
+      if (matchOutcomeFilter === 'blowout' && m.margin < 3) return false;
+      if (matchOutcomeFilter === 'hattrick' && !m.hasHattrick) return false;
+      if (matchOutcomeFilter === 'red_card' && m.redCards === 0) return false;
+      if (matchOutcomeFilter === 'clean_sheet' && m.hg !== 0 && m.ag !== 0) return false;
+
+      if (minG !== null && !Number.isNaN(minG) && m.totalGoals < minG) return false;
+      if (minM !== null && !Number.isNaN(minM) && m.margin < minM) return false;
+
+      if (q) {
+        const hit =
+          m.home.toLowerCase().includes(q) ||
+          m.away.toLowerCase().includes(q) ||
+          m.score.includes(q) ||
+          m.stage.toLowerCase().includes(q) ||
+          m.competitionLabel.toLowerCase().includes(q) ||
+          (m.motm && m.motm.toLowerCase().includes(q)) ||
+          m.playersInvolved.some((p) => p.toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    const getVal = (m: FlatMatchRow): number => {
+      switch (matchSortKey) {
+        case 'order':
+          return m.order;
+        case 'total_goals':
+          return m.totalGoals;
+        case 'margin':
+          return m.margin;
+        case 'total_xg':
+          return m.totalXg;
+        case 'total_shots':
+          return m.totalShots;
+        case 'home_poss':
+          return m.homePoss;
+      }
+    };
+
+    list.sort((a, b) => {
+      const diff = getVal(a) - getVal(b);
+      if (diff !== 0) return matchSortAsc ? diff : -diff;
+      return a.order - b.order;
+    });
+    return list;
+  }, [
+    allMatches,
+    search,
+    leagueFilter,
+    matchCompFilter,
+    matchStageFilter,
+    matchOutcomeFilter,
+    minMatchGoals,
+    minMatchMargin,
+    matchSortKey,
+    matchSortAsc,
+  ]);
+
+  // 4. Live World Club Rankings
+  const worldRankings = useMemo(
+    () => computeGlobalClubRankings(state, digest),
+    [state, digest]
+  );
+
+  const filteredWorldRankings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return worldRankings.filter((c) => {
+      if (leagueFilter !== 'ALL' && c.league !== leagueFilter) return false;
+      if (q) {
+        const hit =
+          c.name.toLowerCase().includes(q) ||
+          c.league.toLowerCase().includes(q) ||
+          c.manager.toLowerCase().includes(q) ||
+          c.style.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [worldRankings, search, leagueFilter]);
+
+  // 5. Positional Rankings (Now & OAT)
+  const positionalRankings = useMemo(
+    () => computePositionalRankings(state, posRankPos, posRankMode),
+    [state, posRankPos, posRankMode]
+  );
+
+  const filteredPositionalRankings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return positionalRankings.filter((r) => {
+      if (leagueFilter !== 'ALL' && r.league !== leagueFilter) return false;
+      if (q) {
+        const hit =
+          r.name.toLowerCase().includes(q) ||
+          r.club.toLowerCase().includes(q) ||
+          r.position.toLowerCase().includes(q) ||
+          r.league.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [positionalRankings, search, leagueFilter]);
+
+  // Active pagination dataset
+  const activeCount =
+    mode === 'players'
+      ? filteredPlayers.length
+      : mode === 'clubs'
+      ? filteredClubs.length
+      : mode === 'matches'
+      ? filteredMatches.length
+      : mode === 'world_rankings'
+      ? filteredWorldRankings.length
+      : filteredPositionalRankings.length;
+  const totalPages = Math.max(1, Math.ceil(activeCount / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedPlayers = filteredPlayers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedClubs = filteredClubs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedMatches = filteredMatches.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedWorldRankings = filteredWorldRankings.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
+  const pagedPositionalRankings = filteredPositionalRankings.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
+
+  const toggleSort = (key: PlayerSortKey) => {
+    if (sortKey === key) setSortAsc((v) => !v);
+    else {
+      setSortKey(key);
+      setSortAsc(key === 'age');
+    }
+    setPage(1);
+  };
+
+  const toggleClubSort = (key: ClubSortKey) => {
+    if (clubSortKey === key) setClubSortAsc((v) => !v);
+    else {
+      setClubSortKey(key);
+      setClubSortAsc(key === 'league_pos');
+    }
+    setPage(1);
+  };
+
+  const toggleMatchSort = (key: MatchSortKey) => {
+    if (matchSortKey === key) setMatchSortAsc((v) => !v);
+    else {
+      setMatchSortKey(key);
+      setMatchSortAsc(key === 'order');
+    }
+    setPage(1);
+  };
+
+  const resetFilters = () => {
+    setSearch('');
+    setLeagueFilter('ALL');
+    setStatusFilter('all');
+    setPosFilter('ALL');
+    setRoleFilter('ALL');
+    setMinOvr('');
+    setMaxAge('');
+    setStyleFilter('ALL');
+    setFormationFilter('ALL');
+    setMinRep('ALL');
+    setMinClubOvr('');
+    setMinClubMorale('');
+    setMatchCompFilter('ALL');
+    setMatchStageFilter('ALL');
+    setMatchOutcomeFilter('ALL');
+    setMinMatchGoals('');
+    setMinMatchMargin('');
+    setPage(1);
+  };
+
+  const SortHeader = ({ label, k }: { label: string; k: PlayerSortKey }) => (
+    <th className="px-3 py-2.5 text-right font-medium text-slate-400">
+      <button
+        type="button"
+        onClick={() => toggleSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white whitespace-nowrap ${
+          sortKey === k ? 'text-amber-400' : ''
+        }`}
+      >
+        {label}
+        {sortKey === k && (sortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
+
+  const ClubSortHeader = ({ label, k, extraClass = '' }: { label: string; k: ClubSortKey; extraClass?: string }) => (
+    <th className={`px-3 py-2.5 text-right font-medium text-slate-400 ${extraClass}`}>
+      <button
+        type="button"
+        onClick={() => toggleClubSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white whitespace-nowrap ${
+          clubSortKey === k ? 'text-amber-400' : ''
+        }`}
+      >
+        {label}
+        {clubSortKey === k && (clubSortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
+
+  const MatchSortHeader = ({
+    label,
+    k,
+    align = 'right',
+  }: {
+    label: string;
+    k: MatchSortKey;
+    align?: 'left' | 'right';
+  }) => (
+    <th className={`px-3 py-2.5 font-medium text-slate-400 ${align === 'right' ? 'text-right' : 'text-left'}`}>
+      <button
+        type="button"
+        onClick={() => toggleMatchSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white whitespace-nowrap ${
+          matchSortKey === k ? 'text-amber-400' : ''
+        }`}
+      >
+        {label}
+        {matchSortKey === k && (matchSortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
+
+  const activePlayerCount = allPlayers.filter((p) => p.status === 'active').length;
+  const retiredPlayerCount = allPlayers.filter((p) => p.status === 'retired').length;
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
+      {/* Header & Mode Switch */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-100">
+            World Database Explorer
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 tabular-nums">
+            Season {state.meta.year} · {activePlayerCount.toLocaleString()} active players ·{' '}
+            {retiredPlayerCount.toLocaleString()} retired archive · {allClubs.length} clubs ·{' '}
+            {allMatches.length.toLocaleString()} matches
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('players');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'players' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Players ({filteredPlayers.length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('clubs');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'clubs' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Clubs ({filteredClubs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('matches');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'matches' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Matches ({filteredMatches.length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('world_rankings');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'world_rankings'
+                ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            World Rankings
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('positional_ranks');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'positional_ranks'
+                ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Positional Ranks
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('h2h');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'h2h' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Head-to-Head
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      {mode !== 'h2h' && (
+      <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[230px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder={
+                mode === 'players'
+                  ? 'Search name, club, ID, nationality, or trait (e.g. Clinical Finisher)...'
+                  : mode === 'clubs' || mode === 'world_rankings'
+                  ? 'Search club, manager, playing style, formation, or stadium...'
+                  : mode === 'positional_ranks'
+                  ? 'Filter ranked players by name, club, or league...'
+                  : 'Search club, goalscorer, assister, MOTM, scoreline (e.g. 5-0), or stage...'
+              }
+              className="w-full rounded-md border border-white/10 bg-[#0B0F17] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={leagueFilter}
+            onChange={(e) => {
+              setLeagueFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by league"
+            className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+          >
+            <option value="ALL">All Leagues</option>
+            {leagueCodes.map((lg) => (
+              <option key={lg} value={lg}>
+                {lg} — {state.players[lg].name}
+              </option>
+            ))}
+          </select>
+
+          {mode === 'players' && (
+            <>
+              <select
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as StatusFilter);
+                  setPage(1);
+                }}
+                aria-label="Filter by status"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="all">Active &amp; Retired</option>
+                <option value="active">Active Only</option>
+                <option value="retired">Retired Only</option>
+              </select>
+
+              <select
+                value={posFilter}
+                onChange={(e) => {
+                  setPosFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by position"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                {POSITIONS.map((pos) => (
+                  <option key={pos} value={pos}>
+                    {pos === 'ALL' ? 'All Positions' : pos}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={roleFilter}
+                onChange={(e) => {
+                  setRoleFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by squad role"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r === 'ALL' ? 'All Roles' : r}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min OVR"
+                value={minOvr}
+                onChange={(e) => {
+                  setMinOvr(e.target.value);
+                  setPage(1);
+                }}
+                className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+              <input
+                type="number"
+                placeholder="Max Age"
+                value={maxAge}
+                onChange={(e) => {
+                  setMaxAge(e.target.value);
+                  setPage(1);
+                }}
+                className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+            </>
+          )}
+
+          {mode === 'clubs' && (
+            <>
+              <select
+                value={styleFilter}
+                onChange={(e) => {
+                  setStyleFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by playing style"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                {STYLES.map((st) => (
+                  <option key={st} value={st}>
+                    {st === 'ALL' ? 'All Styles' : st}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={formationFilter}
+                onChange={(e) => {
+                  setFormationFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by formation"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                {FORMATION_KEYS.map((fm) => (
+                  <option key={fm} value={fm}>
+                    {fm === 'ALL' ? 'All Formations' : fm}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={minRep}
+                onChange={(e) => {
+                  setMinRep(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Minimum reputation"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">Any Rep</option>
+                <option value="5.0">Rep 5.0</option>
+                <option value="4.5">Rep 4.5+</option>
+                <option value="4.0">Rep 4.0+</option>
+                <option value="3.5">Rep 3.5+</option>
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min Avg OVR"
+                value={minClubOvr}
+                onChange={(e) => {
+                  setMinClubOvr(e.target.value);
+                  setPage(1);
+                }}
+                className="w-28 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+              <input
+                type="number"
+                placeholder="Min Morale"
+                value={minClubMorale}
+                onChange={(e) => {
+                  setMinClubMorale(e.target.value);
+                  setPage(1);
+                }}
+                className="w-28 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+            </>
+          )}
+
+          {mode === 'matches' && (
+            <>
+              <select
+                value={matchCompFilter}
+                onChange={(e) => {
+                  setMatchCompFilter(e.target.value as MatchCompFilter);
+                  setMatchStageFilter('ALL');
+                  setPage(1);
+                }}
+                aria-label="Filter by competition"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Competitions</option>
+                <option value="league">Domestic Leagues</option>
+                <option value="champions">Champions Cup</option>
+                <option value="cup">Club World Cup</option>
+                <option value="custom">Custom Cups</option>
+              </select>
+
+              <select
+                value={matchStageFilter}
+                onChange={(e) => {
+                  setMatchStageFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by stage"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Stages</option>
+                <option value="GROUP_ONLY">League &amp; Group Stage</option>
+                <option value="KO_ONLY">Knockout Rounds Only</option>
+                {availableMatchStages.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={matchOutcomeFilter}
+                onChange={(e) => {
+                  setMatchOutcomeFilter(e.target.value as MatchOutcomeFilter);
+                  setPage(1);
+                }}
+                aria-label="Filter by match outcome"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Outcomes</option>
+                <option value="home_win">Home Wins</option>
+                <option value="away_win">Away Wins</option>
+                <option value="draw">Draws</option>
+                <option value="pens">Decided on Penalties</option>
+                <option value="high_scoring">Thrillers (5+ Goals)</option>
+                <option value="blowout">Blowouts (3+ Margin)</option>
+                <option value="hattrick">Hat-Trick Scored</option>
+                <option value="red_card">Red Card Shown</option>
+                <option value="clean_sheet">Clean Sheet Kept</option>
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min Goals"
+                value={minMatchGoals}
+                onChange={(e) => {
+                  setMinMatchGoals(e.target.value);
+                  setPage(1);
+                }}
+                className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+              <input
+                type="number"
+                placeholder="Min Margin"
+                value={minMatchMargin}
+                onChange={(e) => {
+                  setMinMatchMargin(e.target.value);
+                  setPage(1);
+                }}
+                className="w-26 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
+            </>
+          )}
+
+          {mode === 'positional_ranks' && (
+            <>
+              <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosRankMode('now');
+                    setPage(1);
+                  }}
+                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                    posRankMode === 'now'
+                      ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Right Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosRankMode('oat');
+                    setPage(1);
+                  }}
+                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                    posRankMode === 'oat'
+                      ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  All-Time (OAT)
+                </button>
+              </div>
+
+              <select
+                value={posRankPos}
+                onChange={(e) => {
+                  setPosRankPos(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter ranked position"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                {POSITIONS.map((pos) => (
+                  <option key={pos} value={pos}>
+                    {pos === 'ALL' ? 'All Positions' : pos}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+        </div>
+      </div>
+      )}
+
+      {/* PLAYERS TABLE */}
+      {mode === 'players' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02]">
+                  <th className="px-4 py-2.5 font-medium text-slate-400">Player</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Club / League</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Pos · Role</th>
+                  <SortHeader label="Age" k="age" />
+                  <SortHeader label="OVR" k="overall" />
+                  <SortHeader label="Peak" k="peak_overall" />
+                  <SortHeader label="POT" k="potential" />
+                  <SortHeader label="Value" k="market_value" />
+                  <SortHeader label="G (Ssn)" k="season_goals" />
+                  <SortHeader label="A (Ssn)" k="season_assists" />
+                  <SortHeader label="Avg" k="season_rating" />
+                  <SortHeader label="Career G" k="career_goals" />
+                  <SortHeader label="Career Apps" k="career_apps" />
+                  <SortHeader label="BdO" k="bdor" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedPlayers.length === 0 ? (
+                  <tr>
+                    <td colSpan={14} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No players matched the current filters. Try clearing Min OVR or search text.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedPlayers.map((p) => (
+                    <tr
+                      key={p.key}
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: p.name,
+                          club: p.club,
+                          league: p.league,
+                          retired: p.status === 'retired',
+                          id: p.id,
+                        })
+                      }
+                      className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <td className="px-4 py-2.5">
+                        <div className="font-semibold text-slate-100">
+                          {p.name}
+                          {p.status === 'retired' && (
+                            <span className="ml-2 text-[11px] font-normal text-slate-400">
+                              Retired {p.retiredYear}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {p.nationality}
+                          {p.traits.length > 0 ? ` · ${p.traits.slice(0, 2).join(' · ')}` : ''}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: p.club, league: p.league });
+                          }}
+                          className="text-slate-200 hover:text-amber-400 hover:underline text-left"
+                        >
+                          {p.club}
+                        </button>
+                        <span className="ml-1.5 font-mono text-[11px] text-slate-500">{p.league}</span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
+                        <span className="font-mono font-semibold text-slate-100">{p.position}</span>
+                        <span className="mx-1 text-slate-600">·</span>
+                        <span
+                          className={
+                            p.role === 'Generational'
+                              ? 'text-amber-400 font-semibold'
+                              : p.role === 'Star'
+                              ? 'text-sky-400'
+                              : 'text-slate-400'
+                          }
+                        >
+                          {p.role}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {p.age}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-100">
+                        {p.overall}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-400">
+                        {p.peakOverall}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                        {p.potential}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {p.status === 'retired' ? '—' : formatMarketValue(p.marketValue)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                        {p.seasonGoals}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {p.seasonAssists}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                        {p.seasonRating > 0 ? p.seasonRating.toFixed(2) : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                        {p.careerGoals}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                        {p.careerApps}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-400">
+                        {p.bdorWins > 0 ? p.bdorWins : '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="players"
+            total={filteredPlayers.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* CLUBS TABLE */}
+      {mode === 'clubs' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02]">
+                  <th className="px-4 py-2.5 font-medium text-slate-400">Club</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Manager &amp; Style</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Formations (In / Out)</th>
+                  <ClubSortHeader label="Pos" k="league_pos" />
+                  <ClubSortHeader label="Rep" k="reputation" />
+                  <ClubSortHeader label="Avg OVR" k="avg_ovr" />
+                  <ClubSortHeader label="Top 11" k="top11_ovr" />
+                  <ClubSortHeader label="Squad Value" k="squad_value" />
+                  <ClubSortHeader label="Morale" k="morale" />
+                  <ClubSortHeader label="Academy" k="academy" />
+                  <ClubSortHeader label="Capacity" k="capacity" />
+                  <ClubSortHeader label="Trophies" k="trophies" extraClass="px-4" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedClubs.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No clubs matched the current filters. Try clearing Style, Formation, or Min Morale.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedClubs.map((c) => (
+                    <tr
+                      key={`${c.league}_${c.name}`}
+                      onClick={() => onInspect({ kind: 'club', name: c.name, league: c.league })}
+                      className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-sm border border-white/20"
+                            style={{
+                              background: `linear-gradient(135deg, ${c.colors.primary} 50%, ${c.colors.secondary} 50%)`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <div className="font-semibold text-slate-100">{c.name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {c.league} · {c.squadCount} players · {c.stadium}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="text-slate-200">{c.manager}</div>
+                        <div className="text-[11px] text-slate-400">{c.style}</div>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-slate-300 whitespace-nowrap">
+                        {c.formations}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c.leaguePos <= 16 ? c.leaguePos : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-400">
+                        {c.reputation.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-100">
+                        {c.avgOvr.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                        {c.top11Ovr.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {formatMarketValue(c.squadValue)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c.morale.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                        {c.academy.toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                        {c.capacity.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-400">
+                        {c.trophiesTotal}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="clubs"
+            total={filteredClubs.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* MATCHES TABLE */}
+      {mode === 'matches' && (
+        <>
+          {!matchesDb ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-white/10 bg-[#121824] px-5 py-6">
+              <div>
+                <div className="text-sm font-semibold text-slate-200">
+                  No match database loaded for Season {state.meta.year}
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Simulate a season in the app or attach{' '}
+                  <code className="font-mono text-slate-200">db_matches_{state.meta.year}.json</code>{' '}
+                  from Colab to search, filter, and inspect every league, Champions Cup, and Club World Cup fixture.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-white/[0.1] whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5" />
+                Attach db_matches_{state.meta.year}.json
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onAttachMatchesFile(f);
+                  }}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-white/[0.02]">
+                      <MatchSortHeader label="Competition · Stage" k="order" align="left" />
+                      <th className="px-3 py-2.5 text-right font-medium text-slate-400">Home</th>
+                      <th className="px-3 py-2.5 text-center font-medium text-slate-400">Score</th>
+                      <th className="px-3 py-2.5 font-medium text-slate-400">Away</th>
+                      <MatchSortHeader label="Goals" k="total_goals" />
+                      <MatchSortHeader label="Margin" k="margin" />
+                      <MatchSortHeader label="Poss" k="home_poss" />
+                      <MatchSortHeader label="Shots (SoT)" k="total_shots" />
+                      <MatchSortHeader label="xG" k="total_xg" />
+                      <th className="px-4 py-2.5 font-medium text-slate-400">MOTM &amp; Highlights</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {pagedMatches.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="px-4 py-10 text-center text-xs text-slate-400">
+                          No matches matched the current filters. Try clearing Stage, Outcome, or Min Goals.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedMatches.map((m) => (
+                        <tr
+                          key={m.key}
+                          onClick={() =>
+                            onInspect({
+                              kind: 'match',
+                              match: m.match,
+                              title: `${m.competitionLabel} · ${m.stage}`,
+                              subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
+                            })
+                          }
+                          className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                        >
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                              className={`font-mono font-semibold ${
+                                m.competition === 'champions'
+                                  ? 'text-amber-400'
+                                  : m.competition === 'cup'
+                                  ? 'text-emerald-400'
+                                  : m.competition === 'custom'
+                                  ? 'text-violet-400'
+                                  : 'text-sky-400'
+                              }`}
+                            >
+                              {m.competitionLabel}
+                            </span>
+                            <span className="mx-1.5 text-slate-600">·</span>
+                            <span className="text-slate-300">{m.stage}</span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onInspect({
+                                  kind: 'club',
+                                  name: m.home,
+                                  league: m.homeLeague || undefined,
+                                });
+                              }}
+                              className={`hover:text-amber-400 hover:underline ${
+                                m.hg > m.ag || m.winner === m.home
+                                  ? 'font-semibold text-slate-100'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              {m.home}
+                            </button>
+                            {m.competition !== 'league' && m.homeLeague && (
+                              <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                                {m.homeLeague}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span className="inline-block rounded border border-white/10 bg-[#0B0F17] px-2.5 py-0.5 font-mono font-bold text-amber-400 tabular-nums">
+                              {m.score}
+                            </span>
+                            {m.pens && (
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                                ({m.pens.H}–{m.pens.A} P)
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onInspect({
+                                  kind: 'club',
+                                  name: m.away,
+                                  league: m.awayLeague || undefined,
+                                });
+                              }}
+                              className={`hover:text-amber-400 hover:underline ${
+                                m.ag > m.hg || m.winner === m.away
+                                  ? 'font-semibold text-slate-100'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              {m.away}
+                            </button>
+                            {m.competition !== 'league' && m.awayLeague && (
+                              <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                                {m.awayLeague}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                            {m.totalGoals}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                            {m.margin}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                            {m.hasTelemetry ? `${m.homePoss}%–${m.awayPoss}%` : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                            {m.hasTelemetry
+                              ? `${m.match.shots[0]}(${m.match.sot[0]}) – ${m.match.shots[1]}(${m.match.sot[1]})`
+                              : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400 whitespace-nowrap">
+                            {m.hasTelemetry
+                              ? `${m.match.xg[0].toFixed(2)} – ${m.match.xg[1].toFixed(2)}`
+                              : '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-xs text-slate-300">
+                            <div className="flex flex-wrap items-center gap-x-1.5">
+                              {m.motm ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspect({ kind: 'player', name: m.motm! });
+                                  }}
+                                  className="font-medium text-amber-400 hover:underline"
+                                >
+                                  {m.motm}
+                                </button>
+                              ) : (
+                                <span className="text-slate-500">—</span>
+                              )}
+                              {m.hasHattrick && (
+                                <span className="text-[11px] font-medium text-emerald-400">
+                                  · Hat-trick
+                                </span>
+                              )}
+                              {m.redCards > 0 && (
+                                <span className="text-[11px] font-medium text-red-400">
+                                  · {m.redCards} Red
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                noun="matches"
+                total={filteredMatches.length}
+                safePage={safePage}
+                totalPages={totalPages}
+                onPageChange={setPage}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {/* LIVE WORLD CLUB RANKINGS */}
+      {mode === 'world_rankings' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="border-b border-white/10 px-5 py-3.5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              Live Worldwide Club Power Rankings — Season {state.meta.year}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Ranked dynamically by Top-11 OVR, squad depth, club reputation, current morale, domestic league standing, and major silverware.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                  <th className="px-4 py-2.5 font-medium">World #</th>
+                  <th className="px-3 py-2.5 font-medium">Club</th>
+                  <th className="px-3 py-2.5 font-medium">League · Pos</th>
+                  <th className="px-3 py-2.5 font-medium">Manager &amp; Style</th>
+                  <th className="px-3 py-2.5 text-right font-medium text-amber-400">Power</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Rep</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Top 11</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Avg OVR</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Morale</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Squad Value</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Trophies</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedWorldRankings.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No clubs matched the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedWorldRankings.map((c) => (
+                    <tr
+                      key={`${c.league}_${c.name}`}
+                      onClick={() => onInspect({ kind: 'club', name: c.name, league: c.league })}
+                      className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                        #{c.rank}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-sm border border-white/20"
+                            style={{
+                              background: `linear-gradient(135deg, ${c.colors.primary} 50%, ${c.colors.secondary} 50%)`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-semibold text-slate-100">{c.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-slate-300 whitespace-nowrap">
+                        {c.league}
+                        {c.leaguePos <= 20 ? ` · #${c.leaguePos}` : ''}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-300">
+                        {c.manager} <span className="text-slate-500">· {c.style}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                        {c.powerScore.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                        {c.reputation.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                        {c.top11Ovr.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c.avgOvr.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c.morale.toFixed(1)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {formatMarketValue(c.squadValue)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-300">
+                        {c.trophiesTotal}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="clubs"
+            total={filteredWorldRankings.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* POSITIONAL RANKINGS (NOW & ALL-TIME) */}
+      {mode === 'positional_ranks' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="border-b border-white/10 px-5 py-3.5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              {posRankPos === 'ALL' ? 'Global' : posRankPos} Positional Rankings —{' '}
+              {posRankMode === 'now' ? `Right Now (${state.meta.year})` : 'All-Time Greatest (Active + Retired)'}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {posRankMode === 'now'
+                ? 'Active players ranked by current OVR, match rating, and current-season contributions.'
+                : 'Active and retired players ranked by Peak OVR, cumulative career output, Champions Cup titles, and Ballon d’Or wins.'}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                  <th className="px-4 py-2.5 font-medium">#</th>
+                  <th className="px-3 py-2.5 font-medium">Player</th>
+                  <th className="px-3 py-2.5 font-medium">Club · League</th>
+                  <th className="px-3 py-2.5 font-medium">Pos</th>
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    {posRankMode === 'now' ? 'OVR' : 'Ret/Cur OVR'}
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-medium text-amber-400">Peak OVR</th>
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    {posRankMode === 'now' ? 'Ssn Apps' : 'Career Apps'}
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-medium">G</th>
+                  <th className="px-3 py-2.5 text-right font-medium">A</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Avg</th>
+                  <th className="px-3 py-2.5 text-right font-medium">BdO / ChCup</th>
+                  <th className="px-4 py-2.5 text-right font-medium text-amber-400">Score</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedPositionalRankings.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No ranked players match the current position or filter.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedPositionalRankings.map((r) => (
+                    <tr
+                      key={`${r.status}_${r.id}_${r.name}`}
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: r.name,
+                          club: r.club,
+                          league: r.league,
+                          retired: r.status === 'retired',
+                          id: r.id,
+                        })
+                      }
+                      className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                        #{r.rank}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-slate-100">
+                          {r.name}
+                          {r.status === 'retired' && (
+                            <span className="ml-2 text-[11px] font-normal text-slate-400">
+                              Retired {r.retiredYear}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {r.age}yo
+                          {r.peakYear ? ` · Peak in ${r.peakYear}` : ''}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-300">
+                        {r.club} <span className="font-mono text-[11px] text-slate-500">{r.league}</span>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-semibold text-slate-100">{r.position}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                        {r.currentOvr}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                        {r.peakOvr}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {r.apps}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                        {r.goals}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {r.assists}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                        {r.avgRating > 0 ? r.avgRating.toFixed(2) : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {r.bdorWins > 0 || r.chCupWins > 0 ? `${r.bdorWins} / ${r.chCupWins}` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold tabular-nums text-amber-300">
+                        {r.score.toFixed(1)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="players"
+            total={filteredPositionalRankings.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* HEAD-TO-HEAD EXPLORER */}
+      {mode === 'h2h' && (
+        <H2HExplorer
+          state={state}
+          matchesDb={matchesDb}
+          digest={digest}
+          saveId={saveId}
+          years={years}
+          initialH2H={initialH2H}
+          onInspect={onInspect}
+        />
+      )}
+    </div>
+  );
+}
+
+function PaginationBar({
+  noun,
+  total,
+  safePage,
+  totalPages,
+  onPageChange,
+}: {
+  noun: string;
+  total: number;
+  safePage: number;
+  totalPages: number;
+  onPageChange: (updater: number | ((p: number) => number)) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between border-t border-white/10 px-4 py-3 text-xs text-slate-400">
+      <span className="tabular-nums">
+        Showing {total === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–
+        {Math.min(safePage * PAGE_SIZE, total)} of {total.toLocaleString()} {noun}
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange((p) => Math.max(1, p - 1))}
+          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap"
+        >
+          Prev
+        </button>
+        <span className="font-mono tabular-nums">
+          {safePage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange((p) => Math.min(totalPages, p + 1))}
+          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}

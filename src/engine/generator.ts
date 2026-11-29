@@ -1,0 +1,630 @@
+import {
+  AGE_BY_ROLE,
+  CLUB_COLORS,
+  FIRST_NAMES,
+  GEN_GK_ATTRS,
+  GEN_STYLE_MODS,
+  GK_TRAITS,
+  HEIGHT_RANGE,
+  LAST_NAMES,
+  LEAGUES_CLUBS,
+  MANAGER_FIRST,
+  MANAGER_LAST,
+  MANAGER_STYLES,
+  NAME_GROUPS,
+  OUTFIELD_TRAITS,
+  POTENTIAL_GAP_BY_ROLE,
+  ROLE_BASE_OVR,
+  SQUAD_POSITIONS_20,
+  SQUAD_POSITIONS_21,
+  STADIUM_NAMES,
+  STYLE_FORMS,
+} from './constants';
+import { RNG } from './rng';
+import type {
+  CareerStats,
+  ClubTrophies,
+  CompetitionStats,
+  LeagueEntry,
+  Player,
+  PlayerAttributes,
+  SeasonStats,
+  StateFile,
+} from '../types/gcff';
+
+export function clamp(v: number, lo = 20, hi = 99): number {
+  return Math.max(lo, Math.min(hi, Math.round(v)));
+}
+
+export function clampFloat(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, Number(v)));
+}
+
+export function posSuffix(n: number): string {
+  if (n % 100 >= 10 && n % 100 <= 20) return 'th';
+  return ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] || 'th';
+}
+
+export function formatMarketValue(val: number): string {
+  if (!val) return '$0';
+  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
+  if (val >= 1_000) return `$${(val / 1_000).toFixed(0)}K`;
+  return `$${val}`;
+}
+
+export function blankCompetitionStats(): CompetitionStats {
+  return {
+    apps: 0,
+    starts: 0,
+    sub_apps: 0,
+    minutes: 0,
+    goals: 0,
+    assists: 0,
+    shots: 0,
+    key_passes: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    saves: 0,
+    clean_sheets: 0,
+    goals_conceded: 0,
+    motm: 0,
+    rating_sum: 0.0,
+    rating_count: 0,
+    xg: 0.0,
+  };
+}
+
+export function blankSeasonStats(): SeasonStats {
+  return {
+    apps: 0,
+    starts: 0,
+    sub_apps: 0,
+    minutes: 0,
+    goals: 0,
+    assists: 0,
+    shots: 0,
+    key_passes: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    saves: 0,
+    clean_sheets: 0,
+    goals_conceded: 0,
+    motm: 0,
+    injuries: 0,
+    injured_weeks: 0,
+    rating_sum: 0.0,
+    rating_count: 0,
+    xg: 0.0,
+    goal_types: {},
+    injury_log: [],
+    league: blankCompetitionStats(),
+    cup: blankCompetitionStats(),
+    champions: blankCompetitionStats(),
+  };
+}
+
+export function blankCareerStats(): CareerStats {
+  return {
+    apps: 0,
+    starts: 0,
+    goals: 0,
+    assists: 0,
+    minutes: 0,
+    motm: 0,
+    clean_sheets: 0,
+    saves: 0,
+    seasons: 0,
+    transfers: [],
+    champions_cup_apps: 0,
+    champions_cup_wins: 0,
+    xg: 0.0,
+    ballon_dor_wins: 0,
+    goal_types: {},
+    season_history: [],
+  };
+}
+
+export function blankClubTrophies(): ClubTrophies {
+  return {
+    league_titles: 0,
+    champions_cup_titles: 0,
+    champions_cup_finals: 0,
+    cwc_titles: 0,
+    custom_cups_titles: {},
+  };
+}
+
+export function careerWithSeason(p: Player): CareerStats {
+  const c: CareerStats = { ...(p.career_stats || blankCareerStats()) };
+  const s = p.season_stats || blankSeasonStats();
+  c.apps = (c.apps || 0) + (s.apps || 0);
+  c.starts = (c.starts || 0) + (s.starts || 0);
+  c.goals = (c.goals || 0) + (s.goals || 0);
+  c.assists = (c.assists || 0) + (s.assists || 0);
+  c.minutes = (c.minutes || 0) + (s.minutes || 0);
+  c.motm = (c.motm || 0) + (s.motm || 0);
+  c.clean_sheets = (c.clean_sheets || 0) + (s.clean_sheets || 0);
+  c.saves = (c.saves || 0) + (s.saves || 0);
+  c.xg = Math.round(((c.xg || 0) + (s.xg || 0)) * 100) / 100;
+  c.seasons = (c.seasons || 0) + ((s.apps || 0) > 0 ? 1 : 0);
+  c.champions_cup_apps = (c.champions_cup_apps || 0) + (s.champions?.apps || 0);
+  return c;
+}
+
+export function roleFor(p: Pick<Player, 'overall' | 'age' | 'squad_role'>): string {
+  const ovr = p.overall;
+  const age = p.age ?? 25;
+  if (p.squad_role === 'Generational' && (ovr >= 92 || age <= 23)) return 'Generational';
+  if (ovr >= 89) return 'Star';
+  if (ovr >= 84) return 'Important';
+  if (ovr >= 79) return 'Starting';
+  if (ovr >= 73) return 'Squad';
+  return 'Fringe';
+}
+
+export function playerAvgRating(p: Player): number {
+  const stats = p.season_stats;
+  if (!stats) return 0;
+  const count = stats.rating_count || 0;
+  return count ? Math.round(((stats.rating_sum || 0) / count) * 100) / 100 : 0;
+}
+
+export function competitionAvgRating(p: Player, competition: 'league' | 'cup' | 'champions'): number {
+  const stats = p.season_stats?.[competition];
+  if (!stats) return 0;
+  const count = stats.rating_count || 0;
+  return count ? Math.round(((stats.rating_sum || 0) / count) * 100) / 100 : 0;
+}
+
+export function marketValue(ovr: number, potential: number, age: number, role: string): number {
+  const base = Math.max(0, ovr - 60) ** 2 * 6000;
+  const upside = Math.max(0, potential - ovr) * 400_000;
+  let ageMult = 0.2;
+  if (age <= 20) ageMult = 1.6;
+  else if (age <= 23) ageMult = 1.35;
+  else if (age <= 26) ageMult = 1.0;
+  else if (age <= 29) ageMult = 0.75;
+  else if (age <= 32) ageMult = 0.45;
+  let value = (base + upside) * ageMult;
+  if (role === 'Generational') value *= 1.8;
+  else if (role === 'Star') value *= 1.3;
+  return Math.round(value / 100_000) * 100_000;
+}
+
+const nameToNat: Record<string, string> = {};
+for (const [nat, names] of Object.entries(NAME_GROUPS)) {
+  for (const n of names) {
+    if (!nameToNat[n]) nameToNat[n] = nat;
+  }
+}
+
+function pickNameWithNationality(usedNames: Set<string>, rng: RNG): [string, string] {
+  const natKeys = Object.keys(NAME_GROUPS);
+  for (let attempt = 0; attempt < 60; attempt++) {
+    let first: string;
+    let last: string;
+    if (rng.random() < 0.7) {
+      const nat = rng.choice(natKeys);
+      first = rng.choice(NAME_GROUPS[nat]);
+      last = rng.choice(NAME_GROUPS[nat]);
+    } else {
+      first = rng.choice(FIRST_NAMES);
+      last = rng.choice(LAST_NAMES);
+    }
+    const full = `${first} ${last}`;
+    if (!usedNames.has(full)) {
+      usedNames.add(full);
+      const nationality = nameToNat[last] || nameToNat[first] || 'ENG';
+      return [full, nationality];
+    }
+  }
+  const baseFirst = rng.choice(FIRST_NAMES);
+  const baseLast = rng.choice(LAST_NAMES);
+  for (const suffix of ['II', 'III', 'IV', 'V', 'VI', 'Jr', 'Jr.', 'II Jr', 'III Jr']) {
+    const candidate = `${baseFirst} ${baseLast} ${suffix}`;
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      const nationality = nameToNat[baseLast] || nameToNat[baseFirst] || 'ENG';
+      return [candidate, nationality];
+    }
+  }
+  let i = 2;
+  while (usedNames.has(`${baseFirst} ${baseLast} ${i}`)) i++;
+  const candidate = `${baseFirst} ${baseLast} ${i}`;
+  usedNames.add(candidate);
+  return [candidate, nameToNat[baseLast] || 'ENG'];
+}
+
+function applyStyle(attrs: PlayerAttributes, style: string, isGk: boolean): PlayerAttributes {
+  const mods = GEN_STYLE_MODS[style] || {};
+  for (const [k, d] of Object.entries(mods)) {
+    if (!(k in attrs)) continue;
+    if (isGk && !GEN_GK_ATTRS.has(k)) continue;
+    attrs[k] = clamp(attrs[k] + d);
+  }
+  return attrs;
+}
+
+function generatePlayer(
+  clubId: string,
+  clubName: string,
+  season: number,
+  slotIdx: number,
+  name: string,
+  nationality: string,
+  pos: string,
+  age: number,
+  role: string,
+  style: string,
+  rng: RNG
+): Player {
+  const [lo, hi] = ROLE_BASE_OVR[role] || [65, 72];
+  const ovr = rng.randint(lo, hi);
+  const [gapLo, gapHi] = POTENTIAL_GAP_BY_ROLE[role] || [6, 15];
+  let gap = rng.randint(gapLo, gapHi);
+  if (age >= 25) gap = Math.max(1, gap - rng.randint(0, 3));
+  let potential = Math.min(99, ovr + gap);
+  if (role === 'Generational' && potential < 96) {
+    potential = Math.min(99, ovr + rng.randint(1, 4));
+  }
+
+  const [hLo, hHi] = HEIGHT_RANGE[pos] || [170, 185];
+  const height = rng.randint(hLo, hHi);
+  const foot = rng.choice(['Right', 'Right', 'Right', 'Left', 'Left', 'Both']);
+  const isGk = pos === 'GK';
+  const isAtt = pos === 'ST' || pos === 'LW' || pos === 'RW' || pos === 'CAM';
+  const isMid = pos === 'CM' || pos === 'CDM' || pos === 'CAM' || pos === 'LM' || pos === 'RM';
+  const isDef = pos === 'CB' || pos === 'LB' || pos === 'RB' || pos === 'CDM';
+  const jumpBonus = pos === 'GK' || pos === 'CB' || pos === 'ST' ? 5 : 0;
+  const jumping = clamp(30 + (height - 155) * 1.3 + jumpBonus + (ovr - 75) * 0.15 + rng.randint(-3, 3));
+
+  const attrs: PlayerAttributes = {
+    Finishing: clamp(isGk ? rng.randint(10, 22) : ovr + (isAtt ? rng.randint(-2, 6) : rng.randint(-22, -6))),
+    Longshots: clamp(isGk ? rng.randint(10, 20) : ovr + (isAtt || isMid ? rng.randint(-4, 5) : rng.randint(-20, -5))),
+    Dribbling: clamp(isGk ? rng.randint(15, 30) : ovr + (isAtt || isMid ? rng.randint(-2, 6) : rng.randint(-18, -4))),
+    Technique: clamp(isGk ? rng.randint(25, 45) : ovr + rng.randint(-4, 5)),
+    Flair: clamp(isGk ? rng.randint(15, 35) : ovr + (isAtt ? rng.randint(-3, 8) : rng.randint(-20, 2))),
+    Composure: clamp(ovr + rng.randint(-5, 6)),
+    Aggression: clamp(rng.randint(45, 92)),
+    Tackling: clamp(isGk ? rng.randint(12, 25) : ovr + (isDef ? rng.randint(-2, 6) : rng.randint(-32, -10))),
+    Pace: clamp(isGk ? rng.randint(35, 58) : ovr + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
+    Acceleration: clamp(isGk ? rng.randint(38, 60) : ovr + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
+    Stamina: clamp(isGk ? rng.randint(45, 68) : ovr + rng.randint(-5, 6)),
+    Goalkeeping: clamp(isGk ? ovr + rng.randint(-2, 4) : rng.randint(8, 22)),
+    Punching_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
+    Rushing_Out_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
+    Jumping_Reach: jumping,
+    Heading: clamp(isGk ? rng.randint(12, 28) : ovr + (pos === 'CB' || pos === 'ST' ? rng.randint(-3, 6) : rng.randint(-18, 2))),
+    Vision: clamp(isGk ? rng.randint(25, 50) : ovr + (isMid ? rng.randint(-2, 6) : rng.randint(-16, 2))),
+    Crossing: clamp(isGk ? rng.randint(12, 25) : ovr + (['LW', 'RW', 'LB', 'RB'].includes(pos) ? rng.randint(-2, 6) : rng.randint(-22, -4))),
+    Passing: clamp(isGk ? rng.randint(35, 62) : ovr + (isMid ? rng.randint(-2, 6) : rng.randint(-12, 3))),
+    Tempo: clamp(ovr + rng.randint(-5, 5)),
+  };
+  applyStyle(attrs, style, isGk);
+
+  const pool = isGk ? GK_TRAITS : OUTFIELD_TRAITS;
+  const nTr = role === 'Generational' || role === 'Star' ? 3 : role === 'Important' || role === 'Starting' ? 2 : 1;
+  const traits: string[] = [];
+  while (traits.length < nTr) {
+    const t = rng.choice(pool);
+    if (!traits.includes(t)) traits.push(t);
+  }
+
+  return {
+    id: `${clubId}_P${String(slotIdx).padStart(2, '0')}`,
+    name,
+    nationality,
+    position: pos,
+    squad_role: role,
+    overall: ovr,
+    peak_overall: ovr,
+    peak_overall_year: season,
+    peak_club: clubName,
+    potential,
+    age,
+    height_cm: height,
+    preferred_foot: foot,
+    attributes: attrs,
+    traits,
+    contract_years_remaining: rng.randint(1, 5),
+    market_value: marketValue(ovr, potential, age, role),
+    career_stats: blankCareerStats(),
+    season_stats: blankSeasonStats(),
+  };
+}
+
+function rollRoleCounts(rep: number, squadSize: number, rng: RNG): Record<string, number> {
+  const counts: Record<string, number> = {
+    Generational: 0,
+    Star: 0,
+    Important: 0,
+    Starting: 0,
+    Squad: 0,
+    Fringe: 0,
+  };
+  if (rep >= 5.0) counts.Star = rng.weightedChoice([0, 1, 2], [0.35, 0.55, 0.1]);
+  else if (rep >= 4.5) counts.Star = rng.weightedChoice([0, 1], [0.7, 0.3]);
+  else if (rep >= 4.0) counts.Star = rng.weightedChoice([0, 1], [0.85, 0.15]);
+  else if (rep >= 3.5) counts.Star = rng.weightedChoice([0, 1], [0.95, 0.05]);
+  else counts.Star = rng.random() < 0.01 ? 1 : 0;
+
+  if (rep >= 4.5) counts.Important = rng.randint(3, 4);
+  else if (rep >= 4.0) counts.Important = rng.randint(2, 3);
+  else if (rep >= 3.5) counts.Important = rng.randint(1, 2);
+  else counts.Important = rng.randint(0, 1);
+
+  const remaining = squadSize - counts.Star - counts.Important;
+  let wStart = 0.25;
+  if (rep >= 4.5) wStart = 0.4;
+  else if (rep >= 4.0) wStart = 0.35;
+  else if (rep >= 3.5) wStart = 0.3;
+
+  const nStart = Math.round(remaining * wStart);
+  const nFringe = Math.round(remaining * 0.25);
+  const nSquad = remaining - nStart - nFringe;
+  counts.Starting = nStart;
+  counts.Squad = nSquad;
+  counts.Fringe = nFringe;
+  return counts;
+}
+
+export function generateWorld(season = 2026, seed?: number | null): StateFile {
+  const rng = new RNG(seed);
+  const styleKeys = Object.keys(STYLE_FORMS);
+  const colorKeys = Object.keys(CLUB_COLORS);
+
+  const clubsDb: Record<string, LeagueEntry> = {};
+  for (const [lgCode, data] of Object.entries(LEAGUES_CLUBS)) {
+    clubsDb[lgCode] = { name: data.name, clubs: {} };
+    for (const [cname, rep] of data.clubs) {
+      const style = rng.choice(styleKeys);
+      const forms = STYLE_FORMS[style];
+      const [primary, secondary] = rng.sample(colorKeys, 2);
+      const clubId = `${lgCode}_${cname.replace(/ /g, '')}`;
+      const baseName = cname.split(' ')[0];
+      const suffix = rng.choice(STADIUM_NAMES);
+      const capacity = Math.floor(Math.max(12000, Math.min(85000, rng.gauss(14000 + rep * 9500, 9000))));
+
+      clubsDb[lgCode].clubs[cname] = {
+        id: clubId,
+        reputation: rep,
+        playing_style: style,
+        in_possession_formation: forms.in,
+        out_of_possession_formation: forms.out,
+        stadium: { name: `${baseName} ${suffix}`, capacity },
+        manager: {
+          name: `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`,
+          age: rng.randint(38, 68),
+          preferred_style: rng.choice(MANAGER_STYLES),
+          tactic_bonus: {
+            att: rng.randint(-2, 3),
+            mid: rng.randint(-2, 3),
+            def: rng.randint(-2, 3),
+          },
+        },
+        academy_rating: Math.round(Math.min(1.0, Math.max(0.2, rep / 5.0 + rng.uniform(-0.15, 0.15))) * 100) / 100,
+        colors: {
+          primary: CLUB_COLORS[primary][0],
+          secondary: CLUB_COLORS[secondary][0],
+        },
+        trophies: blankClubTrophies(),
+        morale: 75.0,
+        players: [],
+      };
+    }
+  }
+
+  const clubList: Array<[string, string]> = [];
+  for (const [lg, lginfo] of Object.entries(clubsDb)) {
+    for (const cname of Object.keys(lginfo.clubs)) {
+      clubList.push([lg, cname]);
+    }
+  }
+  rng.shuffle(clubList);
+  const extra21 = new Set(clubList.slice(0, 60).map(([lg, cn]) => `${lg}::${cn}`));
+
+  const numGen = rng.weightedChoice([1, 2], [0.55, 0.45]);
+  const eligibleGen = clubList.filter(([lg, cn]) => clubsDb[lg].clubs[cn].reputation >= 4.0);
+  const genWeights = eligibleGen.map(([lg, cn]) => clubsDb[lg].clubs[cn].reputation ** 3);
+  const genClubs = new Set(
+    rng.choices(eligibleGen, genWeights, numGen).map(([lg, cn]) => `${lg}::${cn}`)
+  );
+
+  const playerDb: Record<string, LeagueEntry> = {};
+  const usedNames = new Set<string>();
+
+  for (const [lgCode, lginfo] of Object.entries(clubsDb)) {
+    playerDb[lgCode] = { name: lginfo.name, clubs: {} };
+    for (const [cname, cinfo] of Object.entries(lginfo.clubs)) {
+      const key = `${lgCode}::${cname}`;
+      const squadSize = extra21.has(key) ? 21 : 20;
+      const positions = squadSize === 21 ? SQUAD_POSITIONS_21 : SQUAD_POSITIONS_20;
+      const counts = rollRoleCounts(cinfo.reputation, squadSize, rng);
+
+      if (genClubs.has(key)) {
+        if (counts.Fringe > 0) counts.Fringe -= 1;
+        else if (counts.Squad > 0) counts.Squad -= 1;
+        counts.Generational = 1;
+      }
+
+      const roles: string[] = [];
+      for (const [role, cnt] of Object.entries(counts)) {
+        for (let k = 0; k < cnt; k++) roles.push(role);
+      }
+      rng.shuffle(roles);
+
+      const roster: Player[] = [];
+      for (let i = 0; i < positions.length; i++) {
+        const pos = positions[i];
+        const role = i < roles.length ? roles[i] : 'Fringe';
+        const [ageLo, ageHi] = AGE_BY_ROLE[role] || [18, 23];
+        const age = rng.randint(ageLo, ageHi);
+        const [name, nat] = pickNameWithNationality(usedNames, rng);
+        roster.push(generatePlayer(cinfo.id, cname, season, i + 1, name, nat, pos, age, role, cinfo.playing_style, rng));
+      }
+
+      playerDb[lgCode].clubs[cname] = {
+        ...cinfo,
+        squad_size: squadSize,
+        players: roster,
+      };
+    }
+  }
+
+  return {
+    meta: {
+      year: season,
+      generated: new Date().toISOString(),
+    },
+    players: playerDb,
+    records: {},
+    history: [],
+    retired_players: [],
+    club_histories: {},
+  };
+}
+
+/**
+ * Ensures any imported state_YYYY.json (including legacy Colab saves) conforms to the Generation-4 schema.
+ */
+export function migrateState(rawState: StateFile, seed?: number | null): { state: StateFile; migratedCount: number } {
+  const rng = new RNG(seed);
+  const state: StateFile = structuredClone(rawState);
+  state.records = state.records || {};
+  state.history = state.history || [];
+  state.retired_players = state.retired_players || [];
+  state.club_histories = state.club_histories || {};
+
+  let migratedCount = 0;
+  for (const lg of Object.values(state.players || {})) {
+    for (const [cname, club] of Object.entries(lg.clubs || {})) {
+      if (!club.trophies) {
+        club.trophies = blankClubTrophies();
+        migratedCount++;
+      } else {
+        club.trophies.league_titles = club.trophies.league_titles ?? 0;
+        club.trophies.champions_cup_titles = club.trophies.champions_cup_titles ?? 0;
+        club.trophies.champions_cup_finals = club.trophies.champions_cup_finals ?? 0;
+        club.trophies.cwc_titles = club.trophies.cwc_titles ?? 0;
+        club.trophies.custom_cups_titles = club.trophies.custom_cups_titles ?? {};
+      }
+      if (club.morale === undefined || club.morale === null) {
+        club.morale = 75.0;
+        migratedCount++;
+      }
+
+      const players = club.players || [];
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        let changed = false;
+        if (!p.id) {
+          p.id = `${club.id || 'LEGACY_' + cname.replace(/ /g, '')}_P${String(i + 1).padStart(2, '0')}`;
+          changed = true;
+        }
+        if (p.potential === undefined) {
+          const bonus = rng.randint(0, p.age < 23 ? 6 : 3);
+          p.potential = Math.min(99, p.overall + bonus);
+          changed = true;
+        }
+        const existingHistMax = (p.career_stats?.season_history || []).reduce(
+          (mx, sh) => (sh.overall > mx ? sh.overall : mx),
+          p.overall
+        );
+        if (p.peak_overall === undefined) {
+          const legacyPrime =
+            !p.career_stats?.season_history?.length && p.age >= 28
+              ? Math.max(p.overall, p.potential ?? p.overall)
+              : p.overall;
+          p.peak_overall = Math.max(p.overall, existingHistMax, legacyPrime);
+          p.peak_overall_year = p.peak_overall_year ?? state.meta?.year;
+          p.peak_club = p.peak_club ?? cname;
+          changed = true;
+        } else if (existingHistMax > p.peak_overall) {
+          p.peak_overall = existingHistMax;
+          changed = true;
+        }
+        if (p.age >= 30 && p.potential > p.overall) {
+          p.potential =
+            p.age >= 31
+              ? p.overall
+              : Math.max(p.overall, Math.round((p.overall + p.potential) / 2));
+          p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+          changed = true;
+        }
+        if (!p.nationality) {
+          p.nationality = 'ENG';
+          changed = true;
+        }
+        if (p.contract_years_remaining === undefined || p.contract_years_remaining <= 0) {
+          p.contract_years_remaining = rng.randint(1, 5);
+          changed = true;
+        }
+        if (p.market_value === undefined) {
+          p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+          changed = true;
+        }
+        if (!p.career_stats) {
+          p.career_stats = blankCareerStats();
+          changed = true;
+        } else {
+          p.career_stats.transfers = p.career_stats.transfers ?? [];
+          p.career_stats.champions_cup_apps = p.career_stats.champions_cup_apps ?? 0;
+          p.career_stats.champions_cup_wins = p.career_stats.champions_cup_wins ?? 0;
+          p.career_stats.xg = p.career_stats.xg ?? 0.0;
+          p.career_stats.ballon_dor_wins = p.career_stats.ballon_dor_wins ?? 0;
+          p.career_stats.season_history = p.career_stats.season_history ?? [];
+        }
+        if (!p.season_stats) {
+          p.season_stats = blankSeasonStats();
+          changed = true;
+        } else {
+          const defSeason = blankSeasonStats();
+          for (const bucketName of ['league', 'cup', 'champions'] as const) {
+            const bucket = sOrEmpty(p.season_stats[bucketName]);
+            if (!p.season_stats[bucketName] || typeof p.season_stats[bucketName] !== 'object') {
+              p.season_stats[bucketName] = bucket;
+              changed = true;
+            } else {
+              const defBucket = blankCompetitionStats();
+              for (const [k, v] of Object.entries(defBucket)) {
+                if ((bucket as unknown as Record<string, unknown>)[k] === undefined) {
+                  (bucket as unknown as Record<string, unknown>)[k] = v;
+                  changed = true;
+                }
+              }
+            }
+          }
+          for (const [k, v] of Object.entries(defSeason)) {
+            if (k !== 'league' && k !== 'cup' && k !== 'champions') {
+              if ((p.season_stats as unknown as Record<string, unknown>)[k] === undefined) {
+                (p.season_stats as unknown as Record<string, unknown>)[k] = v;
+                changed = true;
+              }
+            }
+          }
+        }
+        if (changed) migratedCount++;
+      }
+    }
+  }
+
+  for (const rp of state.retired_players) {
+    const histMax = (rp.career_stats?.season_history || []).reduce(
+      (mx, sh) => (sh.overall > mx ? sh.overall : mx),
+      rp.overall_at_retirement
+    );
+    if (rp.peak_overall === undefined || histMax > rp.peak_overall || rp.overall_at_retirement > rp.peak_overall) {
+      rp.peak_overall = Math.max(rp.peak_overall ?? 0, rp.overall_at_retirement, histMax);
+      rp.peak_club = rp.peak_club ?? rp.club_at_retirement;
+    }
+    if (rp.career_stats && !rp.career_stats.season_history) {
+      rp.career_stats.season_history = [];
+    }
+  }
+
+  return { state, migratedCount };
+}
+
+function sOrEmpty(b: CompetitionStats | undefined): CompetitionStats {
+  return b && typeof b === 'object' ? b : blankCompetitionStats();
+}

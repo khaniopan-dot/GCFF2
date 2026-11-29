@@ -1,0 +1,347 @@
+import { useState } from 'react';
+import { Edit2, Plus, Search, Shield, Trash2, Globe, Trophy } from 'lucide-react';
+import type { CustomDatabase, CustomLeagueTemplate } from '../../types/gcff';
+
+interface SandboxLeaguesTabProps {
+  database: CustomDatabase;
+  onUpdateLeague: (code: string, updated: CustomLeagueTemplate) => void;
+  onCreateLeague: (newLeague: CustomLeagueTemplate) => void;
+  onDeleteLeague: (code: string) => void;
+  onSelectLeagueForClubs: (code: string) => void;
+}
+
+export function SandboxLeaguesTab({
+  database,
+  onUpdateLeague,
+  onCreateLeague,
+  onDeleteLeague,
+  onSelectLeagueForClubs,
+}: SandboxLeaguesTabProps) {
+  const [search, setSearch] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+
+  // Form State
+  const [formCode, setFormCode] = useState('');
+  const [formName, setFormName] = useState('');
+  const [formCountry, setFormCountry] = useState('England');
+  const [formReputation, setFormReputation] = useState(4.5);
+  const [formTier, setFormTier] = useState(1);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const leaguesList = Object.values(database.leagues || {});
+  const filtered = leaguesList.filter((lg) => {
+    const q = search.toLowerCase();
+    return (
+      lg.name.toLowerCase().includes(q) ||
+      lg.code.toLowerCase().includes(q) ||
+      (lg.country || '').toLowerCase().includes(q)
+    );
+  });
+
+  const handleOpenCreate = () => {
+    setEditingCode(null);
+    setFormCode('');
+    setFormName('');
+    setFormCountry('International');
+    setFormReputation(4.0);
+    setFormTier(1);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleOpenEdit = (lg: CustomLeagueTemplate) => {
+    setEditingCode(lg.code);
+    setFormCode(lg.code);
+    setFormName(lg.name);
+    setFormCountry(lg.country || 'International');
+    setFormReputation(lg.reputation || 4.0);
+    setFormTier(lg.tier || 1);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = formCode.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+    const cleanName = formName.trim();
+
+    if (!cleanCode) {
+      setFormError('League Code is required (e.g. MLS, BUNDESLIGA, SERIE_A)');
+      return;
+    }
+    if (!cleanName) {
+      setFormError('League Name is required (e.g. Major League Soccer)');
+      return;
+    }
+
+    if (!editingCode && database.leagues[cleanCode]) {
+      setFormError(`League code "${cleanCode}" already exists. Please choose a unique code.`);
+      return;
+    }
+
+    if (editingCode) {
+      const existing = database.leagues[editingCode];
+      onUpdateLeague(editingCode, {
+        ...existing,
+        name: cleanName,
+        country: formCountry.trim(),
+        reputation: formReputation,
+        tier: formTier,
+      });
+    } else {
+      onCreateLeague({
+        code: cleanCode,
+        name: cleanName,
+        country: formCountry.trim(),
+        reputation: formReputation,
+        tier: formTier,
+        clubs: {},
+      });
+    }
+
+    setModalOpen(false);
+  };
+
+  return (
+    <div className="p-6 space-y-6">
+      {/* Search & Header bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-lg font-bold text-slate-100">
+            Competition League Structure
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Create custom national or continental top-flights, edit tier standings, and assign member clubs.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search leagues..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-56 rounded-md border border-white/10 bg-[#121824] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Create League</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Grid of League Cards */}
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/10 bg-[#101522] p-12 text-center text-slate-400 text-xs">
+          No leagues found matching &quot;{search}&quot;. Click &quot;Create League&quot; to add one.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filtered.map((lg) => {
+            const clubList = Object.values(lg.clubs || {});
+            const totalPlayers = clubList.reduce((acc, c) => acc + (c.players || []).length, 0);
+
+            return (
+              <div
+                key={lg.code}
+                className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#111726] p-4 hover:border-white/20 transition-all shadow-sm"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/10 border border-amber-400/25 font-mono text-xs font-bold text-amber-400">
+                        {lg.code}
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-sm text-slate-100 leading-tight">
+                          {lg.name}
+                        </h3>
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                          <span>{lg.country || 'International'}</span>
+                          <span>·</span>
+                          <span>Tier {lg.tier || 1}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(lg)}
+                        className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                        title="Edit League metadata"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`Delete league "${lg.name}" (${lg.code}) and all its member clubs?`)) {
+                            onDeleteLeague(lg.code);
+                          }
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
+                        title="Delete league"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Stat Strip */}
+                  <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-[#0B0F17] p-2 text-center text-xs">
+                    <div>
+                      <div className="font-mono text-sm font-bold text-amber-400 tabular-nums">
+                        {clubList.length}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Clubs</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-sm font-bold text-slate-200 tabular-nums">
+                        {totalPlayers}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Players</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                        ★ {(lg.reputation || 4.0).toFixed(1)}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Reputation</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3">
+                  <span className="text-[11px] text-slate-400">
+                    {clubList.length === 0 ? 'No clubs yet' : `${clubList.length} member clubs`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectLeagueForClubs(lg.code)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 hover:text-amber-300"
+                  >
+                    <span>Manage Clubs &rarr;</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create / Edit League Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#121824] p-6 shadow-2xl">
+            <h3 className="font-display text-base font-bold text-slate-100">
+              {editingCode ? `Edit League: ${editingCode}` : 'Create New League'}
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Set competition identity, country, reputation weight, and pyramid tier.
+            </p>
+
+            {formError && (
+              <div className="mt-3 rounded bg-red-500/20 border border-red-500/30 px-3 py-2 text-xs text-red-200">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-medium text-slate-300">League Code (3-10 Chars)</label>
+                <input
+                  type="text"
+                  disabled={Boolean(editingCode)}
+                  placeholder="e.g. MLS, SAUDI, JLEAGUE, SERIE_A"
+                  value={formCode}
+                  onChange={(e) => setFormCode(e.target.value.toUpperCase())}
+                  className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-300">Competition Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Major League Soccer"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-300">Nation / Region</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. United States"
+                    value={formCountry}
+                    onChange={(e) => setFormCountry(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-300">Pyramid Tier</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={formTier}
+                    onChange={(e) => setFormTier(Number(e.target.value) || 1)}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="font-medium text-slate-300">Prestige &amp; Reputation</label>
+                  <span className="font-mono text-amber-400 font-semibold tabular-nums">
+                    ★ {formReputation.toFixed(1)} / 5.0
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1.0}
+                  max={5.0}
+                  step={0.1}
+                  value={formReputation}
+                  onChange={(e) => setFormReputation(Number(e.target.value))}
+                  className="mt-1.5 w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+
+              <div className="mt-6 flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-md bg-amber-400 px-4 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300"
+                >
+                  {editingCode ? 'Save League' : 'Create League'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

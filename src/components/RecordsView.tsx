@@ -1,0 +1,740 @@
+import { useState } from 'react';
+import { posSuffix } from '../engine/generator';
+import type { CareerLeaderEntry, InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
+
+interface RecordsViewProps {
+  state: StateFile;
+  digest: YearbookDigest;
+  onInspect: (target: InspectorTarget) => void;
+}
+
+type RecordsTab = 'leaders' | 'records' | 'trophies' | 'trajectories' | 'chronicle' | 'world_health';
+type LeaderMetric = 'goals' | 'apps' | 'assists' | 'motm' | 'clean_sheets' | 'xg' | 'ballon_dor';
+
+const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof CareerLeaderEntry['career']; isFloat?: boolean }> = [
+  { key: 'goals', label: 'Career Goals', statField: 'goals' },
+  { key: 'apps', label: 'Career Appearances', statField: 'apps' },
+  { key: 'assists', label: 'Career Assists', statField: 'assists' },
+  { key: 'motm', label: 'Career MOTM', statField: 'motm' },
+  { key: 'clean_sheets', label: 'Clean Sheets', statField: 'clean_sheets' },
+  { key: 'xg', label: 'Career xG', statField: 'xg', isFloat: true },
+  { key: 'ballon_dor', label: "Ballon d'Or Wins", statField: 'ballon_dor_wins' },
+];
+
+export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
+  const [tab, setTab] = useState<RecordsTab>('leaders');
+  const [leaderMetric, setLeaderMetric] = useState<LeaderMetric>('goals');
+
+  const activeMetric = METRIC_LABELS.find((m) => m.key === leaderMetric)!;
+  const activeLeaders = digest.leaderboards[leaderMetric] || [];
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-100">
+            All-Time Hall of Fame &amp; Historical Archive
+          </h1>
+          <p className="mt-1 text-xs text-slate-400">
+            Career leaderboards (active + retired) · Record book · Trophy cabinet · Club trajectories
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1">
+          {(
+            [
+              ['leaders', 'Career Leaders'],
+              ['records', 'Record Book'],
+              ['trophies', 'Trophy Cabinet'],
+              ['trajectories', 'Club Trajectories'],
+              ['chronicle', 'Season Chronicle'],
+              ['world_health', 'World Health & Rep'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                tab === id ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* TAB 1: ALL-TIME CAREER LEADERBOARDS */}
+      {tab === 'leaders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {METRIC_LABELS.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                onClick={() => setLeaderMetric(m.key)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  leaderMetric === m.key
+                    ? 'bg-white/15 text-amber-400 border border-amber-400/40'
+                    : 'border border-white/10 bg-[#121824] text-slate-300 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+            <div className="border-b border-white/10 px-5 py-3.5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                All-Time {activeMetric.label} (Active &amp; Retired)
+              </h2>
+            </div>
+
+            {activeLeaders.length === 0 ? (
+              <div className="px-5 py-10 text-center text-xs text-slate-500">
+                No career statistics recorded yet. Simulate at least one season to populate career leaderboards.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                      <th className="px-4 py-2.5 font-medium">#</th>
+                      <th className="px-3 py-2.5 font-medium">Player</th>
+                      <th className="px-3 py-2.5 font-medium">Club · League</th>
+                      <th className="px-3 py-2.5 font-medium">Status</th>
+                      <th className="px-3 py-2.5 text-right font-medium">Seasons</th>
+                      <th className="px-3 py-2.5 text-right font-medium">Apps</th>
+                      <th className="px-3 py-2.5 text-right font-medium">Goals</th>
+                      <th className="px-3 py-2.5 text-right font-medium">Assists</th>
+                      <th className="px-4 py-2.5 text-right font-medium text-amber-400">
+                        {activeMetric.label}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {activeLeaders.map((p, idx) => {
+                      const val = Number(p.career?.[activeMetric.statField] ?? 0);
+                      return (
+                        <tr
+                          key={`${p.name}_${p.status}_${idx}`}
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: p.name,
+                              club: p.club,
+                              league: p.league,
+                              retired: p.status === 'retired',
+                            })
+                          }
+                          className="cursor-pointer hover:bg-white/[0.04]"
+                        >
+                          <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                            {idx + 1}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-slate-100">{p.name}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {p.position} · Age {p.age}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-300">
+                            {p.club} <span className="text-slate-500">({p.league})</span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={
+                                p.status === 'active' ? 'text-emerald-400' : 'text-slate-400'
+                              }
+                            >
+                              {p.status === 'active'
+                                ? 'Active'
+                                : `Retired ${p.retired_year ?? ''}`}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {p.career.seasons}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {p.career.apps}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                            {p.career.goals}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {p.career.assists}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-sm font-bold tabular-nums text-amber-400">
+                            {activeMetric.isFloat ? val.toFixed(2) : val}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: ALL-TIME RECORD BOOK */}
+      {tab === 'records' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              Records Broken in {digest.year} ({digest.newRecords.length})
+            </h2>
+            {digest.newRecords.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">No new records set in {digest.year}.</p>
+            ) : (
+              <div className="mt-3 divide-y divide-white/5 text-xs">
+                {digest.newRecords.map((r, idx) => (
+                  <div key={idx} className="py-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-slate-200">{r.record.replace(/_/g, ' ')}</span>
+                      <span className="font-mono font-bold text-amber-400 tabular-nums">{r.value}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">
+                      {r.player ? `${r.player} (${r.club || ''})` : r.team ? r.team : r.home ? `${r.home} ${r.score} ${r.away}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              All-Time Record Book (End of {digest.year})
+            </h2>
+            {Object.keys(state.records || {}).length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">No all-time records tracked yet.</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="py-2">Record</th>
+                      <th className="py-2">Holder</th>
+                      <th className="py-2 text-right">Year</th>
+                      <th className="py-2 text-right">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {Object.entries(state.records).map(([key, r]) => {
+                      const holder = r.player
+                        ? `${r.player} (${r.club || ''})`
+                        : r.team
+                        ? r.team
+                        : r.home
+                        ? `${r.home} ${r.score} ${r.away}`
+                        : '—';
+                      return (
+                        <tr key={key} className="hover:bg-white/[0.03]">
+                          <td className="py-2.5 font-mono text-slate-200">{key.replace(/_/g, ' ')}</td>
+                          <td className="py-2.5 text-slate-300">
+                            {r.player ? (
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'player', name: r.player!, club: r.club })}
+                                className="hover:text-amber-400 hover:underline"
+                              >
+                                {holder}
+                              </button>
+                            ) : r.team ? (
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: r.team! })}
+                                className="hover:text-amber-400 hover:underline"
+                              >
+                                {holder}
+                              </button>
+                            ) : (
+                              holder
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-slate-400">
+                            {r.year}
+                            {r.tied_years?.length ? ` (+${r.tied_years.length}×)` : ''}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                            {r.value}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: TROPHY CABINET */}
+      {tab === 'trophies' && (
+        <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="border-b border-white/10 px-5 py-3.5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              All-Time Club Trophy Cabinet
+            </h2>
+          </div>
+          {digest.trophyCabinet.length === 0 ? (
+            <div className="px-5 py-10 text-center text-xs text-slate-500">
+              No major trophies awarded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                    <th className="px-4 py-2.5">#</th>
+                    <th className="px-3 py-2.5">Club</th>
+                    <th className="px-3 py-2.5">League</th>
+                    <th className="px-3 py-2.5 text-right">League Titles</th>
+                    <th className="px-3 py-2.5 text-right">Champions Cup</th>
+                    <th className="px-3 py-2.5 text-right">ChCup Finals</th>
+                    <th className="px-3 py-2.5 text-right">CWC</th>
+                    <th className="px-3 py-2.5 text-right">Custom Cups</th>
+                    <th className="px-4 py-2.5 text-right text-amber-400">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {digest.trophyCabinet.map((c, idx) => (
+                    <tr
+                      key={c.club}
+                      onClick={() => onInspect({ kind: 'club', name: c.club, league: c.league })}
+                      className="cursor-pointer hover:bg-white/[0.04]"
+                    >
+                      <td className="px-4 py-2.5 font-mono text-slate-400 tabular-nums">{idx + 1}</td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-100">{c.club}</td>
+                      <td className="px-3 py-2.5 font-mono text-slate-400">{c.league}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">{c.league_titles}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-400">
+                        {c.champions}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
+                        {c.champions_finals}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                        {c.cwc}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-violet-400">
+                        {c.custom_cups ?? 0}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                        {c.total}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: CLUB TRAJECTORIES */}
+      {tab === 'trajectories' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-emerald-400">
+              Climbers — Rose from 8th+ into Top 5
+            </h2>
+            {digest.trajectoryClimbers.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                Requires at least 2 tracked seasons in club_histories.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-white/5 text-xs">
+                {digest.trajectoryClimbers.map((tc) => (
+                  <button
+                    key={tc.club}
+                    type="button"
+                    onClick={() => onInspect({ kind: 'club', name: tc.club, league: tc.league })}
+                    className="flex w-full items-center justify-between py-2.5 text-left hover:bg-white/[0.04]"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        {tc.club} <span className="font-mono text-slate-500">({tc.league})</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Past finishes: {tc.past_years.map((v) => `${v}${posSuffix(v)}`).join(', ')}
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                      {tc.past_worst}
+                      {posSuffix(tc.past_worst!)} → {tc.current}
+                      {posSuffix(tc.current)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-red-400">
+              Fallers — Slipped from Top 4 into 10th+
+            </h2>
+            {digest.trajectoryFallers.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                No major fallers detected (or fewer than 2 tracked seasons).
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-white/5 text-xs">
+                {digest.trajectoryFallers.map((tf) => (
+                  <button
+                    key={tf.club}
+                    type="button"
+                    onClick={() => onInspect({ kind: 'club', name: tf.club, league: tf.league })}
+                    className="flex w-full items-center justify-between py-2.5 text-left hover:bg-white/[0.04]"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        {tf.club} <span className="font-mono text-slate-500">({tf.league})</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Past finishes: {tf.past_years.map((v) => `${v}${posSuffix(v)}`).join(', ')}
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-red-400 tabular-nums">
+                      {tf.past_best}
+                      {posSuffix(tf.past_best!)} → {tf.current}
+                      {posSuffix(tf.current)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: SEASON CHRONICLE & RETIRED BDOR LEGENDS */}
+      {tab === 'chronicle' && (
+        <div className="space-y-6">
+          <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+            <div className="border-b border-white/10 px-5 py-3.5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Season History — Past Champions &amp; Ballon d&apos;Or Winners
+              </h2>
+            </div>
+            {state.history.length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-slate-500">
+                No completed seasons in history yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                      <th className="px-4 py-2.5">Year</th>
+                      <th className="px-3 py-2.5">League Champions</th>
+                      <th className="px-3 py-2.5">Champions Cup</th>
+                      <th className="px-3 py-2.5">CWC</th>
+                      <th className="px-3 py-2.5">Custom Cups</th>
+                      <th className="px-4 py-2.5">Ballon d&apos;Or</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {[...state.history].reverse().map((h) => (
+                      <tr key={h.year} className="hover:bg-white/[0.03]">
+                        <td className="px-4 py-2.5 font-mono font-bold tabular-nums text-amber-400">
+                          {h.year}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          <div className="flex flex-wrap gap-x-3 gap-y-1">
+                            {Object.entries(h.league_champions || {}).map(([lg, club]) => (
+                              <span key={lg}>
+                                <span className="font-mono text-slate-500">{lg}:</span>{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'club', name: club, league: lg })}
+                                  className="hover:text-amber-400 hover:underline"
+                                >
+                                  {club}
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-sky-400 font-medium">
+                          {h.champions_cup_champion ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: h.champions_cup_champion! })}
+                              className="hover:underline"
+                            >
+                              {h.champions_cup_champion}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-emerald-400 font-medium">
+                          {h.cup_champion ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: h.cup_champion! })}
+                              className="hover:underline"
+                            >
+                              {h.cup_champion}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-violet-300">
+                          {h.custom_cup_champions && Object.keys(h.custom_cup_champions).length > 0 ? (
+                            <div className="flex flex-wrap gap-x-3 gap-y-1">
+                              {Object.entries(h.custom_cup_champions).map(([cupId, club]) => {
+                                const cupName =
+                                  state.cups?.[cupId]?.shortName ||
+                                  state.cups?.[cupId]?.name ||
+                                  cupId;
+                                return (
+                                  <span key={cupId}>
+                                    <span className="font-mono text-slate-500">{cupName}:</span>{' '}
+                                    <button
+                                      type="button"
+                                      onClick={() => onInspect({ kind: 'club', name: club })}
+                                      className="hover:text-amber-400 hover:underline"
+                                    >
+                                      {club}
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-amber-300 font-semibold">
+                          {h.ballon_dor ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'player', name: h.ballon_dor! })}
+                              className="hover:underline"
+                            >
+                              {h.ballon_dor}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {digest.retiredBdorWinners.length > 0 && (
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-amber-400">
+                Retired Ballon d&apos;Or Legends ({digest.retiredBdorWinners.length})
+              </h2>
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {digest.retiredBdorWinners.map((rb) => (
+                  <button
+                    key={rb.name}
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'player',
+                        name: rb.name,
+                        club: rb.club_at_retirement,
+                        league: rb.league_at_retirement,
+                        retired: true,
+                      })
+                    }
+                    className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 text-left hover:border-amber-400/40"
+                  >
+                    <div className="flex items-baseline justify-between">
+                      <span className="font-display font-bold text-slate-100">{rb.name}</span>
+                      <span className="font-mono text-xs font-semibold text-amber-400">
+                        {rb.career_stats.ballon_dor_wins}× BdO
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-400">
+                      Retired {rb.retired_year} at {rb.age_at_retirement}yo · {rb.club_at_retirement} ({rb.league_at_retirement})
+                    </div>
+                    <div className="mt-2 font-mono text-xs text-slate-300 tabular-nums">
+                      {rb.career_stats.seasons} yrs · {rb.career_stats.apps} apps · {rb.career_stats.goals}G {rb.career_stats.assists}A
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: WORLD HEALTH & REPUTATION MOVERS */}
+      {tab === 'world_health' && (
+        <div className="space-y-6">
+          {/* World Health KPI Grid */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              World Health Telemetry — Season {digest.year}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Global ecosystem diagnostics tracking scoring balance, OVR curve stability, transfer volume, and knockout drama.
+            </p>
+            {!digest.worldHealth ? (
+              <p className="mt-4 text-xs text-slate-500">
+                World health telemetry is recorded when simulating a season with the 5th-generation engine.
+              </p>
+            ) : (
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">Matches Played</div>
+                  <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-100">
+                    {digest.worldHealth.games.toLocaleString()}
+                  </div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">Goals / Game</div>
+                  <div className="mt-1 font-mono text-lg font-bold tabular-nums text-amber-400">
+                    {digest.worldHealth.goals_per_game.toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">Home Win / Draw</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-slate-100">
+                    {digest.worldHealth.home_win_pct.toFixed(1)}% / {digest.worldHealth.draw_pct.toFixed(1)}%
+                  </div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">Mean OVR · Age</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-400">
+                    {digest.worldHealth.mean_ovr.toFixed(1)} · {digest.worldHealth.mean_age.toFixed(1)}y
+                  </div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">90+ / 95+ Elite</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-sky-400">
+                    {digest.worldHealth.players_90plus} / {digest.worldHealth.players_95plus}
+                  </div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                  <div className="text-[11px] text-slate-400">Transfers · ET / Pens</div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-slate-100">
+                    {digest.worldHealth.transfers} · {digest.worldHealth.extra_time_games}/{digest.worldHealth.shootouts}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Reputation Movers + Historical World Health */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Club Reputation Drift — Season {digest.year}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Dynamic club reputation shifts driven by league overachievement, titles, and continental runs.
+              </p>
+              {!digest.repChanges || digest.repChanges.length === 0 ? (
+                <p className="mt-4 text-xs text-slate-500">
+                  No club reputation adjustments occurred this season.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5 text-xs">
+                  {digest.repChanges.map((rc) => (
+                    <button
+                      key={`${rc.league}_${rc.club}`}
+                      type="button"
+                      onClick={() => onInspect({ kind: 'club', name: rc.club, league: rc.league })}
+                      className="flex w-full items-center justify-between py-2.5 text-left hover:bg-white/[0.04]"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-100">{rc.club}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{rc.league}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums">
+                        <span className="text-slate-400">
+                          {rc.old.toFixed(1)} → {rc.new.toFixed(1)}
+                        </span>
+                        <span
+                          className={`ml-2 font-bold ${
+                            rc.delta >= 0 ? 'text-emerald-400' : 'text-red-400'
+                          }`}
+                        >
+                          {rc.delta >= 0 ? `+${rc.delta.toFixed(1)}` : rc.delta.toFixed(1)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Multi-Season Ecosystem Trends
+              </h2>
+              {state.history.filter((h) => h.world).length === 0 ? (
+                <p className="mt-4 text-xs text-slate-500">
+                  Multi-season trend lines appear as seasons are simulated.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-96 overflow-y-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-1.5">Year</th>
+                        <th className="py-1.5 text-right">G/Gm</th>
+                        <th className="py-1.5 text-right">Mean OVR</th>
+                        <th className="py-1.5 text-right">90+</th>
+                        <th className="py-1.5 text-right">Mean Age</th>
+                        <th className="py-1.5 text-right">Transfers</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {[...state.history]
+                        .reverse()
+                        .filter((h) => Boolean(h.world))
+                        .map((h) => {
+                          const w = h.world!;
+                          return (
+                            <tr key={h.year} className="hover:bg-white/[0.03]">
+                              <td className="py-1.5 font-mono font-bold tabular-nums text-amber-400">
+                                {h.year}
+                              </td>
+                              <td className="py-1.5 text-right font-mono tabular-nums text-slate-200">
+                                {w.goals_per_game.toFixed(2)}
+                              </td>
+                              <td className="py-1.5 text-right font-mono tabular-nums text-emerald-400">
+                                {w.mean_ovr.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 text-right font-mono tabular-nums text-sky-400">
+                                {w.players_90plus}
+                              </td>
+                              <td className="py-1.5 text-right font-mono tabular-nums text-slate-300">
+                                {w.mean_age.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 text-right font-mono tabular-nums text-amber-300">
+                                {w.transfers}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1350 @@
+import { computeBallonDorFromState } from './ballonDor';
+import {
+  careerWithSeason,
+  competitionAvgRating,
+  playerAvgRating,
+  posSuffix,
+} from './generator';
+import type {
+  BallonDorResult,
+  CareerLeaderEntry,
+  ChampionsAwards,
+  Club,
+  LeagueAwardBlock,
+  MatchesDatabase,
+  Player,
+  RepChangeEntry,
+  SeasonTransferEntry,
+  SignificantInjuryEntry,
+  StandingRow,
+  StateFile,
+  TrajectoryEntry,
+  WorldHealthStats,
+  YearbookDigest,
+} from '../types/gcff';
+
+export interface DigestExtraContext {
+  retiredThisYear?: YearbookDigest['retiredThisYear'];
+  totalNewgens?: number;
+  preSeasonPredictions?: Record<string, Record<string, number>>;
+  championsAwards?: ChampionsAwards | null;
+  cupAwards?: { golden_boot: { name: string; club: string; g: number }; champion: string } | null;
+  customCupAwards?: YearbookDigest['customCupAwards'];
+  worldHealth?: WorldHealthStats;
+  repChanges?: RepChangeEntry[];
+  ballonDor?: BallonDorResult | null;
+  managerOfSeason?: YearbookDigest['managerOfSeason'];
+  seasonMilestones?: YearbookDigest['seasonMilestones'];
+  notableMatches?: YearbookDigest['notableMatches'];
+  newRecords?: YearbookDigest['newRecords'];
+  allHattricks?: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  championsHattricks?: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+}
+
+function computeStandingsFromMatches(matchesDb: MatchesDatabase): Record<string, { name: string; table: StandingRow[] }> {
+  const out: Record<string, { name: string; table: StandingRow[] }> = {};
+  for (const [lgCode, lgData] of Object.entries(matchesDb.leagues || {})) {
+    const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
+    for (const week of lgData.weeks || []) {
+      for (const m of week) {
+        if (!table[m.h]) table[m.h] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+        if (!table[m.a]) table[m.a] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+        table[m.h].P += 1;
+        table[m.a].P += 1;
+        table[m.h].GF += m.hg;
+        table[m.h].GA += m.ag;
+        table[m.a].GF += m.ag;
+        table[m.a].GA += m.hg;
+        if (m.hg > m.ag) {
+          table[m.h].W += 1;
+          table[m.h].Pts += 3;
+          table[m.a].L += 1;
+        } else if (m.ag > m.hg) {
+          table[m.a].W += 1;
+          table[m.a].Pts += 3;
+          table[m.h].L += 1;
+        } else {
+          table[m.h].D += 1;
+          table[m.a].D += 1;
+          table[m.h].Pts += 1;
+          table[m.a].Pts += 1;
+        }
+      }
+    }
+    const ranked = Object.entries(table).sort((a, b) => {
+      if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
+      const gdA = a[1].GF - a[1].GA;
+      const gdB = b[1].GF - b[1].GA;
+      if (gdB !== gdA) return gdB - gdA;
+      return b[1].GF - a[1].GF;
+    });
+    out[lgCode] = {
+      name: lgData.name,
+      table: ranked.map(([club, st], idx) => ({ pos: idx + 1, club, ...st })),
+    };
+  }
+  return out;
+}
+
+function computeStandingsFallback(state: StateFile): Record<string, { name: string; table: StandingRow[] }> {
+  const out: Record<string, { name: string; table: StandingRow[] }> = {};
+  const yearKey = String(state.meta.year);
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    const histMap = state.club_histories?.[lgCode] || {};
+    const clubs = Object.keys(lgInfo.clubs || {});
+    clubs.sort((a, b) => {
+      const posA = histMap[a]?.[yearKey];
+      const posB = histMap[b]?.[yearKey];
+      if (posA !== undefined && posB !== undefined) return posA - posB;
+      if (posA !== undefined) return -1;
+      if (posB !== undefined) return 1;
+      return (lgInfo.clubs[b].reputation || 0) - (lgInfo.clubs[a].reputation || 0);
+    });
+    out[lgCode] = {
+      name: lgInfo.name,
+      table: clubs.map((club, idx) => ({
+        pos: histMap[club]?.[yearKey] ?? idx + 1,
+        club,
+        P: 0,
+        W: 0,
+        D: 0,
+        L: 0,
+        GF: 0,
+        GA: 0,
+        Pts: 0,
+      })),
+    };
+  }
+  return out;
+}
+
+export function computePreSeasonPredictions(state: StateFile): Record<string, Record<string, number>> {
+  const predictions: Record<string, Record<string, number>> = {};
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    const strengths: Array<[string, number]> = [];
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      const players = cinfo.players || [];
+      if (!players.length) continue;
+      const avgOvr = players.reduce((s, p) => s + p.overall, 0) / players.length;
+      const top11 = [...players].sort((a, b) => b.overall - a.overall).slice(0, 11);
+      const top11Avg = top11.reduce((s, p) => s + p.overall, 0) / top11.length;
+      const strength = avgOvr * 0.35 + top11Avg * 0.55 + (cinfo.reputation || 3.5) * 2.5;
+      strengths.push([cname, strength]);
+    }
+    strengths.sort((a, b) => b[1] - a[1]);
+    predictions[lgCode] = {};
+    strengths.forEach(([cname], i) => {
+      predictions[lgCode][cname] = i + 1;
+    });
+  }
+  return predictions;
+}
+
+export function buildYearbookDigest(
+  state: StateFile,
+  matchesDb: MatchesDatabase | null = null,
+  extra: DigestExtraContext = {}
+): YearbookDigest {
+  const season = state.meta.year;
+  const isCupYear = season % 4 === 0;
+  const db = state.players || {};
+  const retiredPlayers = state.retired_players || [];
+  const clubHistories = state.club_histories || {};
+  const history = state.history || [];
+
+  const clubLeague: Record<string, string> = {};
+  const clubLookup: Record<string, Club> = {};
+  let activeCount = 0;
+
+  const allActive: Array<{ club: string; league: string; player: Player }> = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      clubLeague[cname] = lgCode;
+      clubLookup[cname] = cinfo;
+      for (const p of cinfo.players || []) {
+        activeCount++;
+        if ((p.season_stats?.apps || 0) > 0) {
+          allActive.push({ club: cname, league: lgCode, player: p });
+        }
+      }
+    }
+  }
+
+  const standings = matchesDb && Object.keys(matchesDb.leagues || {}).length > 0
+    ? computeStandingsFromMatches(matchesDb)
+    : computeStandingsFallback(state);
+
+  const leaguePositions: Record<string, Record<string, number>> = {};
+  for (const [lgCode, data] of Object.entries(standings)) {
+    leaguePositions[lgCode] = {};
+    for (const row of data.table) {
+      leaguePositions[lgCode][row.club] = row.pos;
+    }
+  }
+
+  const preSeasonPredictions = extra.preSeasonPredictions || computePreSeasonPredictions(state);
+
+  // League awards
+  const seasonGames: Record<string, number> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    seasonGames[lgCode] = Math.max(1, (Object.keys(lgInfo.clubs || {}).length - 1) * 2);
+  }
+
+  const leagueAwards: Record<string, LeagueAwardBlock> = {};
+  for (const lgCode of Object.keys(db)) {
+    const leaguePlayers = allActive.filter(
+      (e) => e.league === lgCode && (e.player.season_stats?.league?.apps || 0) > 0
+    );
+    if (!leaguePlayers.length) continue;
+
+    const lStats = (e: { player: Player }) => e.player.season_stats.league;
+    const goldenBoot = leaguePlayers.reduce((best, cur) => {
+      const bs = lStats(best);
+      const cs = lStats(cur);
+      if (cs.goals !== bs.goals) return cs.goals > bs.goals ? cur : best;
+      return cs.assists > bs.assists ? cur : best;
+    });
+    const gkPool = leaguePlayers.filter((e) => e.player.position === 'GK');
+    const goldenGlove = gkPool.length
+      ? gkPool.reduce((best, cur) =>
+          (lStats(cur).clean_sheets || 0) > (lStats(best).clean_sheets || 0) ? cur : best
+        )
+      : null;
+    const playmaker = leaguePlayers.reduce((best, cur) =>
+      lStats(cur).assists > lStats(best).assists ? cur : best
+    );
+
+    const minApps = Math.max(5, Math.floor(seasonGames[lgCode] * 0.25));
+    const qualified = leaguePlayers.filter((e) => lStats(e).apps >= minApps);
+    const ratingPool = qualified.length ? qualified : leaguePlayers;
+    const playerOfSeason = ratingPool.reduce((best, cur) =>
+      competitionAvgRating(cur.player, 'league') > competitionAvgRating(best.player, 'league') ? cur : best
+    );
+    const youngPool = ratingPool.filter((e) => e.player.age <= 21);
+    const youngPlayer = youngPool.length
+      ? youngPool.reduce((best, cur) =>
+          competitionAvgRating(cur.player, 'league') > competitionAvgRating(best.player, 'league') ? cur : best
+        )
+      : null;
+
+    const top5 = [...qualified]
+      .sort((a, b) => competitionAvgRating(b.player, 'league') - competitionAvgRating(a.player, 'league'))
+      .slice(0, 5)
+      .map((e) => ({
+        name: e.player.name,
+        club: e.club,
+        pos: e.player.position,
+        age: e.player.age,
+        apps: lStats(e).apps,
+        g: lStats(e).goals,
+        a: lStats(e).assists,
+        motm: lStats(e).motm,
+        r: competitionAvgRating(e.player, 'league'),
+      }));
+
+    leagueAwards[lgCode] = {
+      golden_boot: { name: goldenBoot.player.name, club: goldenBoot.club, g: lStats(goldenBoot).goals },
+      golden_glove: goldenGlove
+        ? { name: goldenGlove.player.name, club: goldenGlove.club, cs: lStats(goldenGlove).clean_sheets || 0 }
+        : null,
+      playmaker: { name: playmaker.player.name, club: playmaker.club, a: lStats(playmaker).assists },
+      player_of_season: {
+        name: playerOfSeason.player.name,
+        club: playerOfSeason.club,
+        r: competitionAvgRating(playerOfSeason.player, 'league'),
+      },
+      young_player: youngPlayer
+        ? {
+            name: youngPlayer.player.name,
+            club: youngPlayer.club,
+            age: youngPlayer.player.age,
+            r: competitionAvgRating(youngPlayer.player, 'league'),
+          }
+        : null,
+      top5_contenders: top5,
+    };
+  }
+
+  // Champions Cup awards
+  let championsAwards = extra.championsAwards ?? null;
+  if (!championsAwards) {
+    const champActive = allActive.filter((e) => (e.player.season_stats?.champions?.apps || 0) > 0);
+    if (champActive.length) {
+      const gbC = champActive.reduce((best, cur) => {
+        const bs = best.player.season_stats.champions;
+        const cs = cur.player.season_stats.champions;
+        if (cs.goals !== bs.goals) return cs.goals > bs.goals ? cur : best;
+        return cs.assists > bs.assists ? cur : best;
+      });
+      const mvpPool = champActive.filter((e) => e.player.season_stats.champions.apps >= 3);
+      const mvp = mvpPool.length
+        ? mvpPool.reduce((best, cur) =>
+            competitionAvgRating(cur.player, 'champions') > competitionAvgRating(best.player, 'champions')
+              ? cur
+              : best
+          )
+        : null;
+      const gkPool = champActive.filter((e) => e.player.position === 'GK');
+      const ggC = gkPool.length
+        ? gkPool.reduce((best, cur) =>
+            (cur.player.season_stats.champions.clean_sheets || 0) >
+            (best.player.season_stats.champions.clean_sheets || 0)
+              ? cur
+              : best
+          )
+        : null;
+      championsAwards = {
+        golden_boot: {
+          name: gbC.player.name,
+          club: gbC.club,
+          g: gbC.player.season_stats.champions.goals,
+        },
+        mvp: mvp
+          ? {
+              name: mvp.player.name,
+              club: mvp.club,
+              r: competitionAvgRating(mvp.player, 'champions'),
+            }
+          : null,
+        golden_glove: ggC
+          ? {
+              name: ggC.player.name,
+              club: ggC.club,
+              cs: ggC.player.season_stats.champions.clean_sheets || 0,
+            }
+          : null,
+      };
+    }
+  }
+
+  // Cup awards
+  let cupAwards = extra.cupAwards ?? null;
+  if (!cupAwards && isCupYear && matchesDb?.cup) {
+    const cupCandidates = allActive.filter((e) => (e.player.season_stats?.cup?.apps || 0) > 0);
+    if (cupCandidates.length) {
+      const gb = cupCandidates.reduce((best, cur) => {
+        const bs = best.player.season_stats.cup;
+        const cs = cur.player.season_stats.cup;
+        if (cs.goals !== bs.goals) return cs.goals > bs.goals ? cur : best;
+        return cs.assists > bs.assists ? cur : best;
+      });
+      cupAwards = {
+        golden_boot: { name: gb.player.name, club: gb.club, g: gb.player.season_stats.cup.goals },
+        champion: matchesDb.cup.champion,
+      };
+    }
+  }
+
+  let customCupAwards = extra.customCupAwards;
+  if (!customCupAwards && matchesDb?.custom_cups && Object.keys(matchesDb.custom_cups).length > 0) {
+    customCupAwards = {};
+    for (const [cid, cdata] of Object.entries(matchesDb.custom_cups)) {
+      customCupAwards[cid] = {
+        name: cdata.name,
+        shortName: cdata.shortName,
+        champion: cdata.champion,
+        runner_up: cdata.runner_up,
+        golden_boot: cdata.golden_boot,
+        mvp: cdata.mvp,
+        color: cdata.color,
+      };
+    }
+  }
+
+  const globalBootEntry = allActive.length
+    ? allActive.reduce((best, cur) =>
+        cur.player.season_stats.goals > best.player.season_stats.goals ? cur : best
+      )
+    : null;
+  const globalBoot = globalBootEntry
+    ? {
+        name: globalBootEntry.player.name,
+        club: globalBootEntry.club,
+        league: globalBootEntry.league,
+        goals: globalBootEntry.player.season_stats.goals,
+        assists: globalBootEntry.player.season_stats.assists,
+      }
+    : null;
+
+  // Manager of season fallback
+  let managerOfSeason = extra.managerOfSeason ?? null;
+  if (!managerOfSeason) {
+    for (const [lg, data] of Object.entries(standings)) {
+      const preds = preSeasonPredictions[lg] || {};
+      for (const row of data.table) {
+        const ppos = preds[row.club] || 0;
+        if (!ppos) continue;
+        const delta = ppos - row.pos;
+        if (!managerOfSeason || delta > managerOfSeason.delta) {
+          const mgr = db[lg]?.clubs[row.club]?.manager;
+          managerOfSeason = {
+            league: lg,
+            club: row.club,
+            delta,
+            predicted: ppos,
+            actual: row.pos,
+            manager: mgr?.name || 'Unknown',
+            style: mgr?.preferred_style || '?',
+          };
+        }
+      }
+    }
+  }
+
+  const topScorers = [...allActive]
+    .sort((a, b) => b.player.season_stats.goals - a.player.season_stats.goals)
+    .slice(0, 10)
+    .map((e) => ({
+      name: e.player.name,
+      club: e.club,
+      league: e.league,
+      goals: e.player.season_stats.goals,
+      xg: Math.round((e.player.season_stats.xg || 0) * 10) / 10,
+      assists: e.player.season_stats.assists,
+      avg: playerAvgRating(e.player),
+    }));
+
+  const clinicalFinishers = allActive
+    .filter((e) => e.player.season_stats.goals >= 8 && (e.player.season_stats.xg || 0) > 0)
+    .sort(
+      (a, b) =>
+        b.player.season_stats.goals -
+        (b.player.season_stats.xg || 0) -
+        (a.player.season_stats.goals - (a.player.season_stats.xg || 0))
+    )
+    .slice(0, 10)
+    .map((e) => {
+      const xg = e.player.season_stats.xg || 0;
+      const g = e.player.season_stats.goals;
+      return {
+        name: e.player.name,
+        club: e.club,
+        league: e.league,
+        goals: g,
+        xg: Math.round(xg * 10) / 10,
+        diff: Math.round((g - xg) * 10) / 10,
+      };
+    });
+
+  // Morale board
+  const moraleBoard: Array<{ morale: number; club: string; league: string }> = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      moraleBoard.push({ morale: cinfo.morale ?? 75.0, club: cname, league: lgCode });
+    }
+  }
+  moraleBoard.sort((a, b) => b.morale - a.morale);
+
+  // This season transfers
+  const thisSeasonTransfers: SeasonTransferEntry[] = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of cinfo.players || []) {
+        for (const t of p.career_stats?.transfers || []) {
+          if (t.season === season) {
+            thisSeasonTransfers.push({
+              ...t,
+              player_name: p.name,
+              player_pos: p.position,
+              current_club: cname,
+              current_league: lgCode,
+              career_bdor_wins_now: p.career_stats?.ballon_dor_wins || 0,
+            });
+          }
+        }
+      }
+    }
+  }
+  const richestMove = thisSeasonTransfers.length
+    ? thisSeasonTransfers.reduce((best, cur) =>
+        (cur.market_value_at_transfer || 0) > (best.market_value_at_transfer || 0) ? cur : best
+      )
+    : null;
+
+  // Significant injuries
+  const significantInjuries: SignificantInjuryEntry[] = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of cinfo.players || []) {
+        for (const entry of p.season_stats?.injury_log || []) {
+          const weeks = entry.weeks || 0;
+          if (weeks >= 4 && (p.overall >= 82 || weeks >= 6)) {
+            significantInjuries.push({
+              name: p.name,
+              club: cname,
+              league: lgCode,
+              overall: p.overall,
+              position: p.position,
+              age: p.age,
+              weeks_out: weeks,
+              competition: entry.competition || '?',
+            });
+          }
+        }
+      }
+    }
+  }
+  significantInjuries.sort((a, b) => b.weeks_out - a.weeks_out || b.overall - a.overall);
+
+  // Trajectories
+  const trajectoryClimbers: TrajectoryEntry[] = [];
+  const trajectoryFallers: TrajectoryEntry[] = [];
+  for (const [lgCode, data] of Object.entries(standings)) {
+    for (const row of data.table) {
+      const hist = clubHistories[lgCode]?.[row.club] || {};
+      const prevYears = Object.entries(hist)
+        .filter(([k]) => Number(k) < season)
+        .map(([, v]) => v);
+      if (!prevYears.length) continue;
+      const bestBefore = Math.min(...prevYears);
+      const worstBefore = Math.max(...prevYears);
+      if (worstBefore >= 8 && row.pos <= 5) {
+        trajectoryClimbers.push({
+          club: row.club,
+          league: lgCode,
+          current: row.pos,
+          past_worst: worstBefore,
+          past_years: prevYears,
+        });
+      }
+      if (bestBefore <= 4 && row.pos >= 10) {
+        trajectoryFallers.push({
+          club: row.club,
+          league: lgCode,
+          current: row.pos,
+          past_best: bestBefore,
+          past_years: prevYears,
+        });
+      }
+    }
+  }
+  trajectoryClimbers.sort((a, b) => (b.past_worst! - b.current) - (a.past_worst! - a.current));
+  trajectoryFallers.sort((a, b) => (b.current - b.past_best!) - (a.current - a.past_best!));
+
+  // All-time career leaders (active + retired, including current season)
+  const allLeaders: CareerLeaderEntry[] = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of cinfo.players || []) {
+        allLeaders.push({
+          name: p.name,
+          status: 'active',
+          age: p.age,
+          club: cname,
+          league: lgCode,
+          position: p.position,
+          career: careerWithSeason(p),
+        });
+      }
+    }
+  }
+  for (const rp of retiredPlayers) {
+    allLeaders.push({
+      name: rp.name,
+      status: 'retired',
+      age: rp.age_at_retirement,
+      club: rp.club_at_retirement,
+      league: rp.league_at_retirement,
+      position: rp.position,
+      retired_year: rp.retired_year,
+      career: rp.career_stats,
+    });
+  }
+
+  const pickLeaderboard = (keyFn: (p: CareerLeaderEntry) => number, topN = 10) =>
+    [...allLeaders]
+      .sort((a, b) => keyFn(b) - keyFn(a))
+      .filter((p) => keyFn(p) > 0)
+      .slice(0, topN);
+
+  const leaderboards = {
+    goals: pickLeaderboard((p) => p.career?.goals || 0),
+    apps: pickLeaderboard((p) => p.career?.apps || 0),
+    assists: pickLeaderboard((p) => p.career?.assists || 0),
+    motm: pickLeaderboard((p) => p.career?.motm || 0),
+    clean_sheets: pickLeaderboard((p) => p.career?.clean_sheets || 0),
+    xg: pickLeaderboard((p) => p.career?.xg || 0),
+    ballon_dor: pickLeaderboard((p) => p.career?.ballon_dor_wins || 0),
+  };
+
+  // Trophy cabinet
+  const trophyCabinet: YearbookDigest['trophyCabinet'] = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      const t = cinfo.trophies;
+      if (!t) continue;
+      const customCupsCount = Object.values(t.custom_cups_titles || {}).reduce((s, v) => s + (v || 0), 0);
+      const total = (t.league_titles || 0) + (t.champions_cup_titles || 0) + (t.cwc_titles || 0) + customCupsCount;
+      if (total > 0) {
+        trophyCabinet.push({
+          club: cname,
+          league: lgCode,
+          league_titles: t.league_titles || 0,
+          champions: t.champions_cup_titles || 0,
+          champions_finals: t.champions_cup_finals || 0,
+          cwc: t.cwc_titles || 0,
+          custom_cups: customCupsCount,
+          total,
+        });
+      }
+    }
+  }
+  trophyCabinet.sort((a, b) => b.total - a.total || b.champions - a.champions || b.league_titles - a.league_titles);
+
+  // Twilight players (34+)
+  const twilightPlayers: YearbookDigest['twilightPlayers'] = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of cinfo.players || []) {
+        if (p.age >= 34) {
+          const cw = careerWithSeason(p);
+          twilightPlayers.push({
+            name: p.name,
+            age: p.age,
+            club: cname,
+            league: lgCode,
+            overall: p.overall,
+            position: p.position,
+            career_apps: cw.apps || 0,
+            career_goals: cw.goals || 0,
+            career_assists: cw.assists || 0,
+            career_seasons: cw.seasons || 0,
+            career_motm: cw.motm || 0,
+          });
+        }
+      }
+    }
+  }
+  twilightPlayers.sort((a, b) => b.age - a.age || b.career_apps - a.career_apps);
+
+  // Retired Ballon d'Or winners
+  const bdorWinnerNames = new Set(history.map((h) => h.ballon_dor).filter(Boolean) as string[]);
+  const retiredBdorWinners = retiredPlayers
+    .filter((rp) => bdorWinnerNames.has(rp.name))
+    .sort((a, b) => (b.career_stats?.ballon_dor_wins || 0) - (a.career_stats?.ballon_dor_wins || 0));
+
+  const retiredThisYear = extra.retiredThisYear ?? [];
+  const totalNewgens = extra.totalNewgens ?? 0;
+  let ballonDor = extra.ballonDor ?? null;
+  if ((!ballonDor || !ballonDor.top_100 || ballonDor.top_100.length <= 10) && allActive.length > 0) {
+    const hydrated = computeBallonDorFromState(
+      state,
+      matchesDb,
+      ballonDor?.num_coaches || 500,
+      state.meta?.seed ?? season * 7919,
+      ballonDor?.top_10
+    );
+    if (hydrated) ballonDor = hydrated;
+  }
+  const newRecords = extra.newRecords ?? [];
+  const notableMatches = extra.notableMatches ?? [];
+  const seasonMilestones = extra.seasonMilestones ?? [];
+
+  // Build Headlines
+  const headlines: string[] = [];
+  const champCup = matchesDb?.champions_cup;
+  if (champCup?.champion) {
+    const chWinner = champCup.champion;
+    const chRunner = champCup.runner_up;
+    const wLg = clubLeague[chWinner];
+    const wLgPos = leaguePositions[wLg]?.[chWinner];
+    if (wLgPos === 1) {
+      headlines.push(
+        `CONTINENTAL DOUBLE — ${chWinner} won the ${season} Champions Cup after already clinching the ${wLg} title. The best team in world football just proved it twice.`
+      );
+    } else if (wLg && wLgPos) {
+      headlines.push(
+        `KINGS OF EUROPE — ${chWinner} (${wLg}, ${wLgPos}${posSuffix(wLgPos)} in league) won the ${season} Champions Cup, beating ${chRunner} in the final.`
+      );
+    }
+    if (chRunner) {
+      const rLg = clubLeague[chRunner];
+      const rPos = leaguePositions[rLg]?.[chRunner];
+      if (rPos && rPos > 1) {
+        headlines.push(
+          `CINDERELLA STORY — ${chRunner} (${rLg}, ${rPos}${posSuffix(rPos)} in league) stormed to the Champions Cup final as a Pot 2 wildcard before falling to ${chWinner}.`
+        );
+      }
+    }
+  }
+
+  for (const [, data] of Object.entries(standings)) {
+    const t = data.table;
+    if (t.length >= 2 && t[0].Pts > 0) {
+      const gap = t[0].Pts - t[1].Pts;
+      if (gap <= 2) {
+        headlines.push(
+          `DOWN TO THE WIRE — ${t[0].club} held off ${t[1].club} by just ${gap} point${gap !== 1 ? 's' : ''} to win the ${data.name}. Final tally: ${t[0].Pts} to ${t[1].Pts}.`
+        );
+      }
+    }
+  }
+  for (const [, data] of Object.entries(standings)) {
+    const t = data.table;
+    if (t.length >= 2 && t[0].Pts > 0) {
+      const gap = t[0].Pts - t[1].Pts;
+      if (gap >= 7) {
+        headlines.push(
+          `TOTAL DOMINANCE — ${t[0].club} ran away with the ${data.name}, finishing ${gap} points clear of ${t[1].club}.`
+        );
+        break;
+      }
+    }
+  }
+
+  for (const tc of trajectoryClimbers.slice(0, 2)) {
+    headlines.push(
+      `FAIRY TALE — ${tc.club} (${tc.league}) finished ${tc.current}${posSuffix(tc.current)} after previously sitting as low as ${tc.past_worst}${posSuffix(tc.past_worst!)}. What a turnaround.`
+    );
+  }
+  for (const tf of trajectoryFallers.slice(0, 2)) {
+    headlines.push(
+      `FALL FROM GRACE — ${tf.club} (${tf.league}) once finished as high as ${tf.past_best}${posSuffix(tf.past_best!)}; this season they slumped to ${tf.current}${posSuffix(tf.current)}.`
+    );
+  }
+
+  let worstOverall: { lg: string; pts: number; lname: string; club: string; w: number; d: number; l: number } | null = null;
+  for (const [lgCode, data] of Object.entries(standings)) {
+    if (data.table.length) {
+      const bottom = data.table[data.table.length - 1];
+      if (bottom.P > 0 && (!worstOverall || bottom.Pts < worstOverall.pts)) {
+        worstOverall = {
+          lg: lgCode,
+          pts: bottom.Pts,
+          lname: data.name,
+          club: bottom.club,
+          w: bottom.W,
+          d: bottom.D,
+          l: bottom.L,
+        };
+      }
+    }
+  }
+  if (worstOverall) {
+    headlines.push(
+      `A SEASON TO FORGET — ${worstOverall.club} finished bottom of the ${worstOverall.lname} with just ${worstOverall.pts} point${worstOverall.pts !== 1 ? 's' : ''} (${worstOverall.w}W ${worstOverall.d}D ${worstOverall.l}L). The rebuild starts now.`
+    );
+  }
+
+  const youngStars = allActive.filter((e) => e.player.age <= 21 && e.player.season_stats.apps >= 15);
+  if (youngStars.length) {
+    const star = youngStars.reduce((best, cur) =>
+      playerAvgRating(cur.player) > playerAvgRating(best.player) ? cur : best
+    );
+    headlines.push(
+      `BREAKOUT STAR — ${star.player.name} (${star.player.age}yo, ${star.player.position}, ${star.club} in the ${star.league}) averaged ${playerAvgRating(star.player)} across ${star.player.season_stats.apps} matches. Remember the name.`
+    );
+  }
+
+  const allHts = [...(extra.allHattricks || []), ...(extra.championsHattricks || [])];
+  if (allHts.length) {
+    const bestHt = [...allHts].sort(
+      (a, b) => b.goals - a.goals || Math.min(...a.minutes) - Math.min(...b.minutes)
+    )[0];
+    const goalWord =
+      ({ 3: 'a hat-trick', 4: 'a poker', 5: 'a double hat-trick' } as Record<number, string>)[bestHt.goals] ||
+      `${bestHt.goals} goals`;
+    headlines.push(
+      `GOAL MACHINE — ${bestHt.player} of ${bestHt.club} scored ${goalWord} against ${bestHt.opponent} in the ${bestHt.competition}, final score ${bestHt.score}.`
+    );
+  }
+
+  if (globalBoot && globalBoot.goals > 0) {
+    headlines.push(
+      `GOLDEN BOOT — ${globalBoot.name} of ${globalBoot.club} (${globalBoot.league}) finishes the season with ${globalBoot.goals} goals and ${globalBoot.assists} assists.`
+    );
+  }
+  if (championsAwards?.golden_boot) {
+    const cb = championsAwards.golden_boot;
+    headlines.push(
+      `CHAMPIONS CUP GOLDEN BOOT — ${cb.name} (${cb.club}) tops the continental scoring charts with ${cb.g} goals.`
+    );
+  }
+  if (ballonDor && ballonDor.top_10.length) {
+    const p1 = ballonDor.top_10[0];
+    const runner = ballonDor.top_10[1];
+    let line = `BALLON D'OR — ${p1.name} (${p1.club}, ${p1.league}) wins with ${p1.votes} points from the ${ballonDor.num_coaches}-coach vote (${p1.vote_pct}% of maximum).`;
+    if (runner) {
+      line += ` ${runner.name} of ${runner.club} was second with ${runner.votes} pts.`;
+    }
+    headlines.push(line);
+  }
+  if (significantInjuries.length && significantInjuries[0].weeks_out >= 6) {
+    const wi = significantInjuries[0];
+    headlines.push(
+      `CROCKED — ${wi.name} (${wi.club}, OVR ${wi.overall}) was ruled out for ${wi.weeks_out} weeks with injury during the ${wi.competition}.`
+    );
+  }
+  if (notableMatches.length) {
+    const biggest = [...notableMatches].sort((a, b) => b.margin - a.margin)[0];
+    if (biggest.margin >= 5) {
+      headlines.push(
+        `STATEMENT WIN — ${biggest.home} obliterated ${biggest.away} ${biggest.score} in the ${biggest.league}. A ${biggest.margin}-goal humiliation.`
+      );
+    }
+  }
+  if (newRecords.length) {
+    const r = newRecords[0];
+    const extraTxt = r.player ? ` by ${r.player}` : r.team ? ` by ${r.team}` : '';
+    headlines.push(
+      `HISTORY MADE — ${newRecords.length} record${newRecords.length !== 1 ? 's' : ''} fell this season, including ${r.record.replace(/_/g, ' ')}${extraTxt}.`
+    );
+  }
+  if (totalNewgens >= 10) {
+    headlines.push(
+      `NEW BLOOD — ${totalNewgens} young players entered the world this season. The next generation is already knocking on the door.`
+    );
+  }
+  if (retiredThisYear.length) {
+    const topRetirees = [...retiredThisYear].sort((a, b) => b.career_goals - a.career_goals).slice(0, 3);
+    const names = topRetirees.map((r) => `${r.name} (${r.club}, ${r.career_goals} career goals)`);
+    if (retiredThisYear.length === 1) {
+      const r = retiredThisYear[0];
+      headlines.push(
+        `END OF AN ERA — ${r.name} of ${r.club} retires at age ${r.age} after ${r.career_seasons} seasons, ${r.career_apps} appearances, and ${r.career_goals} goals.`
+      );
+    } else if (names.length >= 2) {
+      headlines.push(
+        `END OF AN ERA — ${retiredThisYear.length} players hung up the boots this season, led by ${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}.`
+      );
+    }
+  }
+  for (const rb of retiredBdorWinners.filter((r) => r.retired_year === season)) {
+    headlines.push(
+      `LEGEND HANGS UP — ${rb.name} retires with ${rb.career_stats.ballon_dor_wins || 0}× Ballon d'Or, ${rb.career_stats.goals} career goals, and ${rb.career_stats.apps} appearances.`
+    );
+  }
+  if (twilightPlayers.length) {
+    const topThree = twilightPlayers.slice(0, 3);
+    const names = topThree.map((p) => `${p.name} (${p.club}, ${p.age}yo, OVR ${p.overall})`);
+    if (names.length === 1) {
+      headlines.push(`ONE MORE SEASON — ${names[0]} enters what could be the final year of a storied career.`);
+    } else if (names.length === 2) {
+      headlines.push(`ONE MORE SEASON — ${names[0]} and ${names[1]} approach the final years of their careers.`);
+    } else {
+      headlines.push(
+        `ONE MORE SEASON — ${names[0]}, ${names[1]}, and ${names[2]} are among those approaching the end of their careers.`
+      );
+    }
+  }
+
+  return {
+    year: season,
+    isCupYear,
+    hasMatchesDb: Boolean(matchesDb),
+    activeCount,
+    retiredTotalCount: retiredPlayers.length,
+    retiredThisYear,
+    totalNewgens,
+    standings,
+    preSeasonPredictions,
+    championsAwards,
+    cupAwards,
+    customCupAwards,
+    leagueAwards,
+    globalBoot,
+    managerOfSeason,
+    ballonDor,
+    topScorers,
+    clinicalFinishers,
+    moraleBoard,
+    richestMove,
+    worldHealth: extra.worldHealth,
+    repChanges: extra.repChanges,
+    leaderboards,
+    thisSeasonTransfers,
+    significantInjuries,
+    trajectoryClimbers,
+    trajectoryFallers,
+    trophyCabinet,
+    seasonMilestones,
+    twilightPlayers,
+    retiredBdorWinners,
+    headlines,
+    notableMatches,
+    newRecords,
+  };
+}
+
+export function renderYearbookText(
+  state: StateFile,
+  matchesDb: MatchesDatabase | null,
+  digest: YearbookDigest
+): string {
+  const L: string[] = [];
+  const w = (line = '') => L.push(line);
+  const bar = (ch = '=', n = 88) => L.push(ch.repeat(n));
+  const pad = (s: string | number, n: number) => String(s).padEnd(n);
+  const padL = (s: string | number, n: number) => String(s).padStart(n);
+
+  const season = digest.year;
+  const clubLeague: Record<string, string> = {};
+  const clubLookup: Record<string, Club> = {};
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs || {})) {
+      clubLeague[cname] = lgCode;
+      clubLookup[cname] = cinfo;
+    }
+  }
+
+  bar();
+  w(`  GCFF ${season} SEASON YEARBOOK`);
+  bar();
+  w(`  Generated: ${new Date(state.meta.generated || Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+  w(`  Season type: ${digest.isCupYear ? 'League + Champions Cup + Club World Cup' : 'League + Champions Cup'}`);
+  if (state.meta.seed !== undefined) {
+    w(`  Simulator v${state.meta.sim_version || '2.0'} · random seed ${state.meta.seed}`);
+  }
+  w(`  Players retired this year: ${digest.retiredThisYear.length}`);
+  w(`  Newgens introduced: ${digest.totalNewgens}`);
+  w(`  Active players in the world: ${digest.activeCount}`);
+  w(`  Historical records: ${digest.retiredTotalCount} retired players archived, ${Object.keys(state.records || {}).length} all-time records tracked`);
+  w();
+
+  for (const [lgCode, data] of Object.entries(digest.standings)) {
+    bar();
+    w(`  [${lgCode}] ${data.name} — FINAL STANDINGS`);
+    bar();
+    w(`  ${pad('Pos', 4)}${pad('Club', 30)}${padL('P', 3)}${padL('W', 3)}${padL('D', 3)}${padL('L', 3)}${padL('GF', 4)}${padL('GA', 4)}${padL('GD', 5)}${padL('Pts', 5)}`);
+    L.push('  ' + '-'.repeat(84));
+    for (const row of data.table) {
+      const gd = row.GF - row.GA;
+      const gdStr = gd >= 0 ? `+${gd}` : `${gd}`;
+      const marker = row.pos === 1 ? '🏆' : '  ';
+      const cupMarker = row.pos <= 2 ? ' ⭐' : '';
+      w(
+        `  ${marker}${pad(row.pos, 2)} ${pad(row.club, 30)}${padL(row.P, 3)}${padL(row.W, 3)}${padL(row.D, 3)}${padL(row.L, 3)}${padL(row.GF, 4)}${padL(row.GA, 4)}${padL(gdStr, 5)}${padL(row.Pts, 5)}${cupMarker}`
+      );
+    }
+    w();
+  }
+  w('  ⭐ = qualified for Champions Cup (top 2)');
+  w();
+
+  if (matchesDb?.champions_cup) {
+    const cc = matchesDb.champions_cup;
+    bar();
+    w(`  🏆 CHAMPIONS CUP ${season} 🏆`);
+    bar();
+    w('  The 12 finest clubs in world football. Top 2 from every league.');
+    w('  One trophy. One champion.');
+    w();
+    w('  QUALIFIERS:');
+    for (const lgCode of Object.keys(digest.standings)) {
+      const top2 = digest.standings[lgCode].table.slice(0, 2);
+      const names = top2.map((r) => `${r.club} (${r.pos === 1 ? 'champion' : '2nd'})`).join(' · ');
+      w(`    ${lgCode}: ${names}`);
+    }
+    w();
+    w('  GROUP STAGE:');
+    for (const letter of ['A', 'B', 'C', 'D']) {
+      const st = cc.groups[letter] || [];
+      w(`    Group ${letter}: ${st.map((r) => `${r.club} ${r.Pts}pts`).join(' · ')}`);
+    }
+    w();
+    w('  KNOCKOUT:');
+    cc.semis.forEach((m, idx) => {
+      const et = m.et ? ' a.e.t.' : '';
+      const pens = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
+      w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away}${et}${pens}  →  ${m.winner}`);
+    });
+    const fEt = cc.final.et ? ' a.e.t.' : '';
+    const fPens = cc.final.pens ? ` (${cc.final.pens.H}-${cc.final.pens.A} pens)` : '';
+    w(`    FINAL: ${cc.final.home} ${cc.final.score} ${cc.final.away}${fEt}${fPens}  →  ${cc.champion}`);
+    w(`           [MOTM: ${cc.final.motm}]`);
+    w();
+    const trophyCount = clubLookup[cc.champion]?.trophies?.champions_cup_titles || 1;
+    w(`  🏆 CHAMPIONS: ${cc.champion} (${clubLeague[cc.champion] || '?'}) — ${trophyCount} title${trophyCount !== 1 ? 's' : ''}`);
+    w();
+    if (digest.championsAwards) {
+      w('  CHAMPIONS CUP AWARDS:');
+      if (digest.championsAwards.golden_boot) {
+        const g = digest.championsAwards.golden_boot;
+        w(`    🥇 Champions Cup Golden Boot: ${g.name} (${g.club}) — ${g.g} goals`);
+      }
+      if (digest.championsAwards.mvp) {
+        const m = digest.championsAwards.mvp;
+        w(`    ⭐ Champions Cup MVP: ${m.name} (${m.club}) — ${m.r} avg rating`);
+      }
+      if (digest.championsAwards.golden_glove) {
+        const g = digest.championsAwards.golden_glove;
+        w(`    🧤 Champions Cup Golden Glove: ${g.name} (${g.club}) — ${g.cs} clean sheets`);
+      }
+      w();
+    }
+  }
+
+  if (digest.isCupYear && matchesDb?.cup) {
+    const cup = matchesDb.cup;
+    bar();
+    w(`  CLUB WORLD CUP ${season}`);
+    bar();
+    w(`  🏆 CHAMPION: ${cup.champion}`);
+    w();
+    w('  Group stage qualifiers:');
+    for (const letter of Object.keys(cup.groups).sort()) {
+      const top2 = cup.groups[letter].slice(0, 2);
+      if (top2.length >= 2) {
+        w(`    Group ${letter}: ${top2[0].club} (${top2[0].Pts} pts) · ${top2[1].club} (${top2[1].Pts} pts)`);
+      }
+    }
+    w();
+    w('  Knockout results:');
+    for (const rname of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+      const matches = cup.knockout[rname];
+      if (!matches) continue;
+      w(`    ${rname}:`);
+      for (const m of matches) {
+        const etStr = m.et ? ' a.e.t.' : '';
+        const pensStr = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
+        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  →  ${m.winner}  [MOTM: ${m.motm}]`);
+      }
+    }
+    w();
+    if (digest.cupAwards) {
+      w('  Cup Awards:');
+      w(`    🥇 CWC Golden Boot: ${digest.cupAwards.golden_boot.name} (${digest.cupAwards.golden_boot.club}) — ${digest.cupAwards.golden_boot.g} goals`);
+    }
+    w();
+  }
+
+  if (matchesDb?.custom_cups && Object.keys(matchesDb.custom_cups).length) {
+    for (const cdata of Object.values(matchesDb.custom_cups)) {
+      bar();
+      w(`  🏆 ${cdata.name.toUpperCase()} (${cdata.shortName}) ${season}`);
+      bar();
+      w(`  🏆 CHAMPION: ${cdata.champion} (Runner-up: ${cdata.runner_up})`);
+      if (cdata.golden_boot) {
+        w(`  🥇 Golden Boot: ${cdata.golden_boot.name} (${cdata.golden_boot.club}) — ${cdata.golden_boot.g} goals`);
+      }
+      if (cdata.mvp) {
+        w(`  ⭐ MVP: ${cdata.mvp.name} (${cdata.mvp.club}) — ${cdata.mvp.r} avg rating`);
+      }
+      w();
+    }
+  }
+
+  bar();
+  w('  LEAGUE AWARDS');
+  bar();
+  for (const [lgCode, aw] of Object.entries(digest.leagueAwards)) {
+    w();
+    w(`  [${lgCode}] ${digest.standings[lgCode]?.name || lgCode}`);
+    w(`    🥇 Golden Boot:       ${aw.golden_boot.name} (${aw.golden_boot.club}) — ${aw.golden_boot.g} goals`);
+    if (aw.golden_glove) {
+      w(`    🧤 Golden Glove:      ${aw.golden_glove.name} (${aw.golden_glove.club}) — ${aw.golden_glove.cs} clean sheets`);
+    }
+    w(`    🎯 Playmaker:         ${aw.playmaker.name} (${aw.playmaker.club}) — ${aw.playmaker.a} assists`);
+    w(`    ⭐ Player of Season:  ${aw.player_of_season.name} (${aw.player_of_season.club}) — ${aw.player_of_season.r} avg rating`);
+    if (aw.young_player) {
+      w(`    🌱 Young Player:      ${aw.young_player.name} (${aw.young_player.club}, ${aw.young_player.age}yo) — ${aw.young_player.r} avg rating`);
+    }
+    if (aw.top5_contenders.length) {
+      w();
+      w('    Top 5 — Player of Season Contenders:');
+      w(`    ${pad('#', 3)}${pad('Name', 26)}${pad('Club', 24)}${pad('Pos', 4)}${padL('Age', 3)}${padL('G', 3)}${padL('A', 3)}${padL('MOTM', 5)}${padL('Avg', 6)}`);
+      aw.top5_contenders.forEach((c, idx) => {
+        w(`    ${pad(idx + 1, 3)}${pad(c.name, 26)}${pad(c.club, 24)}${pad(c.pos, 4)}${padL(c.age, 3)}${padL(c.g, 3)}${padL(c.a, 3)}${padL(c.motm, 5)}${padL(c.r.toFixed(2), 6)}`);
+      });
+    }
+  }
+  w();
+
+  if (digest.globalBoot) {
+    bar();
+    w('  GLOBAL AWARDS');
+    bar();
+    w(`  🌍 World Golden Boot:      ${digest.globalBoot.name} (${digest.globalBoot.club}, ${digest.globalBoot.league}) — ${digest.globalBoot.goals} goals`);
+    if (digest.managerOfSeason) {
+      const m = digest.managerOfSeason;
+      const dStr = m.delta >= 0 ? `+${m.delta}` : `${m.delta}`;
+      w(`  👔 Manager of the Season:  ${m.manager} (${m.club}, ${m.league}) — ${dStr} places vs. prediction`);
+    }
+    w();
+  }
+
+  if (digest.ballonDor && digest.ballonDor.top_10.length) {
+    bar();
+    w(`  🏅 BALLON D'OR — TOP 10 (${digest.ballonDor.num_coaches} head-coach vote) 🏅`);
+    bar();
+    w('  500 head coaches rated every eligible player 1-6. Highest total wins.');
+    w('  Prestige factors: avg rating (position-weighted), goals/assists, LEAGUE FINISH,');
+    w('  CHAMPIONS CUP run, CWC run, club rep, clean sheets, MOTM.');
+    w('  Ghost rule: players under 40% of league games are excluded.');
+    w();
+    for (const p of digest.ballonDor.top_10) {
+      const medal = ({ 1: '🥇', 2: '🥈', 3: '🥉' } as Record<number, string>)[p.rank] || `${padL(p.rank, 2)}.`;
+      const cupTag = p.cup_run ? ` · CWC ${p.cup_run}` : '';
+      const champTag = p.champions_run ? ` · ChCup ${p.champions_run}` : '';
+      const leagueTag = p.league_pos ? ` · League ${p.league_pos}${posSuffix(p.league_pos)}` : '';
+      w(`  ${medal} ${p.name}`);
+      w(`       ${p.club} (${p.league}) · ${p.position} · ${p.age}yo · OVR ${p.overall}${leagueTag}${champTag}${cupTag}`);
+      w(`       ${p.apps} apps · ${p.goals}G ${p.assists}A · ${p.motm} MOTM · Avg ${p.avg_rating}`);
+      w(`       Prestige ${p.prestige} · ${p.votes} pts (${p.vote_pct}% of max)`);
+      w();
+    }
+  }
+
+  if (digest.topScorers.length) {
+    bar();
+    w('  TOP 10 GLOBAL SCORERS');
+    bar();
+    digest.topScorers.forEach((p, idx) => {
+      w(`  ${padL(idx + 1, 2)}. ${pad(p.name, 26)} (${pad(p.club, 26)}, ${p.league}) ${padL(p.goals, 2)}G (${padL(p.xg.toFixed(1), 5)} xG) ${padL(p.assists, 2)}A  ${p.avg} avg`);
+    });
+    w();
+
+    bar();
+    w('  CLINICAL FINISHERS — GOALS VS. xG (MIN 8 GOALS)');
+    bar();
+    digest.clinicalFinishers.forEach((p, idx) => {
+      const dStr = p.diff >= 0 ? `+${p.diff.toFixed(1)}` : p.diff.toFixed(1);
+      w(`  ${padL(idx + 1, 2)}. ${pad(p.name, 26)} (${pad(p.club, 24)}) ${padL(p.goals, 2)}G vs ${padL(p.xg.toFixed(1), 5)} xG (${padL(dStr, 5)})`);
+    });
+    w();
+  }
+
+  bar();
+  w(`  💀 GREED, MIND & SURVIVAL — ${season} 💀`);
+  bar();
+  if (digest.moraleBoard.length) {
+    const topM = digest.moraleBoard[0];
+    const lowM = digest.moraleBoard[digest.moraleBoard.length - 1];
+    w(`  📈 Highest Morale / Hype:  ${topM.club} (${topM.league}) — ${topM.morale.toFixed(1)} morale`);
+    w(`  📉 Lowest Morale / Stress: ${lowM.club} (${lowM.league}) — ${lowM.morale.toFixed(1)} morale`);
+  }
+  if (digest.richestMove) {
+    const rm = digest.richestMove;
+    w(`  🤑 Biggest Money Move:     ${rm.player_name} (${rm.from} → ${rm.to}, val $${(rm.market_value_at_transfer || 0).toLocaleString()})`);
+  }
+  w();
+
+  if (digest.worldHealth) {
+    const wh = digest.worldHealth;
+    bar();
+    w(`  🩺 WORLD HEALTH — ${season} 🩺`);
+    bar();
+    w(`  Goals/game ${wh.goals_per_game} · home wins ${wh.home_win_pct}% · draws ${wh.draw_pct}% · mean OVR ${wh.mean_ovr} · mean age ${wh.mean_age}`);
+    w(`  Players ${wh.players} · 90+ OVR: ${wh.players_90plus} · 95+ OVR: ${wh.players_95plus} · transfers ${wh.transfers}`);
+    w(`  Knockout games ${wh.knockout_games} · extra time ${wh.extra_time_games} · shootouts ${wh.shootouts}`);
+    const trend = (state.history || []).map((h) => h.world).filter((x): x is WorldHealthStats => Boolean(x)).slice(-8);
+    if (trend.length > 1) {
+      w();
+      w(`  ${pad('Year', 6)}${padL('G/game', 8)}${padL('Home%', 7)}${padL('Draw%', 7)}${padL('MeanOVR', 9)}${padL('90+', 5)}${padL('95+', 5)}${padL('Age', 6)}${padL('Trans', 7)}`);
+      for (const t of trend) {
+        w(`  ${pad(t.year, 6)}${padL(t.goals_per_game, 8)}${padL(t.home_win_pct, 7)}${padL(t.draw_pct, 7)}${padL(t.mean_ovr, 9)}${padL(t.players_90plus, 5)}${padL(t.players_95plus, 5)}${padL(t.mean_age, 6)}${padL(t.transfers, 7)}`);
+      }
+    }
+    w();
+  }
+
+  if (digest.repChanges && digest.repChanges.length) {
+    bar();
+    w('  📈 REPUTATION MOVERS 📈');
+    bar();
+    [...digest.repChanges]
+      .sort((a, b) => b.delta - a.delta)
+      .slice(0, 5)
+      .forEach((rc) => {
+        const dStr = rc.delta >= 0 ? `+${rc.delta.toFixed(2)}` : rc.delta.toFixed(2);
+        w(`  ▲ ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} → ${rc.new.toFixed(2)} (${dStr})`);
+      });
+    [...digest.repChanges]
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 5)
+      .forEach((rc) => {
+        const dStr = rc.delta >= 0 ? `+${rc.delta.toFixed(2)}` : rc.delta.toFixed(2);
+        w(`  ▼ ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} → ${rc.new.toFixed(2)} (${dStr})`);
+      });
+    w();
+  }
+
+  bar();
+  w('  📜 ALL-TIME CAREER LEADERS 📜');
+  bar();
+  w('  Historical records across all active and retired players in the save.');
+  w();
+  const renderLeaderboard = (
+    title: string,
+    entries: CareerLeaderEntry[],
+    key: keyof CareerLeaderEntry['career'],
+    isFloat = false,
+    extraFn?: (p: CareerLeaderEntry) => string
+  ) => {
+    w(`  ── ${title} ──`);
+    if (!entries.length) {
+      w('  No entries yet.');
+      w();
+      return;
+    }
+    entries.forEach((p, idx) => {
+      const status = p.status === 'active' ? '' : ` (retired ${p.retired_year ?? '?'})`;
+      const val = Number(p.career?.[key] ?? 0);
+      const vstr = isFloat ? val.toFixed(2) : String(val);
+      const ext = extraFn ? ` · ${extraFn(p)}` : '';
+      w(`    ${padL(idx + 1, 2)}. ${pad(p.name, 26)} ${pad(p.club, 24)} (${p.league})${status} — ${vstr}${ext}`);
+    });
+    w();
+  };
+  renderLeaderboard('Most Career Goals', digest.leaderboards.goals, 'goals', false, (p) => `${p.career.apps || 0} apps`);
+  renderLeaderboard('Most Career Appearances', digest.leaderboards.apps, 'apps', false, (p) => `${p.career.goals || 0} goals`);
+  renderLeaderboard('Most Career Assists', digest.leaderboards.assists, 'assists');
+  renderLeaderboard('Most Career MOTM Awards', digest.leaderboards.motm, 'motm');
+  renderLeaderboard('Most Career Clean Sheets', digest.leaderboards.clean_sheets, 'clean_sheets');
+  renderLeaderboard('Highest Career xG', digest.leaderboards.xg, 'xg', true, (p) => `${p.career.goals || 0} goals`);
+  renderLeaderboard("Most Ballon d'Or Wins", digest.leaderboards.ballon_dor, 'ballon_dor_wins');
+
+  bar();
+  w(`  💰 TRANSFER ACTIVITY — ${season} 💰`);
+  bar();
+  w(`  Total transfers completed: ${digest.thisSeasonTransfers.length}`);
+  w();
+  const renderTransferRow = (t: SeasonTransferEntry) => {
+    w(`    ${t.player_name} (${t.player_pos}, ${t.age_at_transfer}yo, OVR ${t.overall_at_transfer}) [${t.window || 'Summer'}]`);
+    w(`      ${t.from} (${t.from_lg}) → ${t.to} (${t.to_lg})`);
+    w(`      Prev season: ${t.prev_goals}G ${t.prev_assists}A${t.prev_rating > 0 ? ` · ${t.prev_rating} avg` : ''}`);
+    w(`      Career: ${t.career_apps_at_transfer} apps · ${t.career_goals_at_transfer} goals${t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× Ballon d'Or winner` : ''}`);
+    w();
+  };
+  const bdorTransfers = digest.thisSeasonTransfers.filter((t) => t.bdor_wins_at_transfer > 0);
+  if (bdorTransfers.length) {
+    w(`  👑 BALLON D'OR WINNERS ON THE MOVE (${bdorTransfers.length}):`);
+    bdorTransfers.forEach(renderTransferRow);
+  }
+  const informTransfers = digest.thisSeasonTransfers.filter(
+    (t) => t.prev_goals >= 15 || (t.prev_rating >= 7.5 && t.prev_rating > 0)
+  );
+  if (informTransfers.length) {
+    w(`  🔥 IN-FORM MOVES (${informTransfers.length} total):`);
+    informTransfers.slice(0, 10).forEach(renderTransferRow);
+  }
+  if (digest.thisSeasonTransfers.length) {
+    w('  💎 HEADLINE SIGNINGS:');
+    [...digest.thisSeasonTransfers]
+      .sort((a, b) => b.overall_at_transfer - a.overall_at_transfer)
+      .slice(0, 5)
+      .forEach(renderTransferRow);
+  }
+
+  bar();
+  w(`  🚑 SIGNIFICANT INJURIES — ${season} 🚑`);
+  bar();
+  if (digest.significantInjuries.length) {
+    w(`  Total significant injuries: ${digest.significantInjuries.length}`);
+    w();
+    digest.significantInjuries.slice(0, 30).forEach((inj) => {
+      w(`  🚑 ${inj.name} (${inj.club}, ${inj.league}, ${inj.age}yo, OVR ${inj.overall})`);
+      w(`      Out for ${inj.weeks_out} weeks · ${inj.competition}`);
+    });
+  } else {
+    w('  No significant injuries (4+ weeks) this season.');
+  }
+  w();
+
+  bar();
+  w('  📊 CLUB TRAJECTORIES 📊');
+  bar();
+  if (digest.trajectoryClimbers.length || digest.trajectoryFallers.length) {
+    if (digest.trajectoryClimbers.length) {
+      w('  📈 CLIMBERS:');
+      digest.trajectoryClimbers.slice(0, 8).forEach((tc) => {
+        w(`    ${tc.club} (${tc.league}) — finished ${tc.current}${posSuffix(tc.current)}`);
+      });
+      w();
+    }
+    if (digest.trajectoryFallers.length) {
+      w('  📉 FALLERS:');
+      digest.trajectoryFallers.slice(0, 8).forEach((tf) => {
+        w(`    ${tf.club} (${tf.league}) — finished ${tf.current}${posSuffix(tf.current)}`);
+      });
+      w();
+    }
+  } else {
+    w('  First year of tracking club histories. Trajectories appear from next season.');
+    w();
+  }
+
+  bar();
+  w('  🏆 TROPHY CABINET — ALL-TIME 🏆');
+  bar();
+  if (digest.trophyCabinet.length) {
+    w(`  ${pad('#', 3)}${pad('Club', 28)}${pad('Lg', 5)}${padL('LgTitles', 9)}${padL('ChCup', 7)}${padL('ChFinals', 10)}${padL('CWC', 5)}${padL('Cups', 6)}${padL('Total', 7)}`);
+    L.push('  ' + '-'.repeat(80));
+    digest.trophyCabinet.slice(0, 25).forEach((c, idx) => {
+      w(`  ${pad(idx + 1, 3)}${pad(c.club, 28)}${pad(c.league, 5)}${padL(c.league_titles, 9)}${padL(c.champions, 7)}${padL(c.champions_finals, 10)}${padL(c.cwc, 5)}${padL(c.custom_cups || 0, 6)}${padL(c.total, 7)}`);
+    });
+  } else {
+    w('  No trophies awarded yet.');
+  }
+  w();
+
+  bar();
+  w('  HEADLINES OF THE SEASON');
+  bar();
+  digest.headlines.forEach((hl) => {
+    w(`  ${hl}`);
+    w();
+  });
+
+  bar();
+  w(`  ALL-TIME RECORDS (as of end of ${season})`);
+  bar();
+  for (const [key, r] of Object.entries(state.records || {})) {
+    const extraTxt = r.player
+      ? ` — ${r.player} (${r.club || ''})`
+      : r.team
+      ? ` — ${r.team}`
+      : r.home
+      ? ` — ${r.home} ${r.score} ${r.away}`
+      : '';
+    const tied = r.tied_years?.length ? ` [tied ${r.tied_years.length}x]` : '';
+    w(`  ${pad(key, 34)} ${padL(r.value, 8)}  (${r.year})${extraTxt}${tied}`);
+  }
+  w();
+
+  if (state.history?.length) {
+    bar();
+    w('  SEASON HISTORY — ALL PAST YEARBOOKS');
+    bar();
+    for (const h of state.history) {
+      const lgStr = Object.entries(h.league_champions || {})
+        .map(([lg, club]) => `${lg}: ${club}`)
+        .join(' | ');
+      const chStr = h.champions_cup_champion ? ` | 🏆 CC: ${h.champions_cup_champion}` : '';
+      const cupStr = h.cup_champion ? ` | 🏆 CWC: ${h.cup_champion}` : '';
+      const ccCustom = h.custom_cup_champions
+        ? Object.entries(h.custom_cup_champions)
+            .map(([cname, champ]) => ` | 🏆 ${cname}: ${champ}`)
+            .join('')
+        : '';
+      const bdStr = h.ballon_dor ? ` | 👑 ${h.ballon_dor}` : '';
+      w(`  ${h.year}: ${lgStr}${chStr}${cupStr}${ccCustom}${bdStr}`);
+    }
+    w();
+  }
+
+  bar();
+  w(`  END OF GCFF ${season} YEARBOOK`);
+  bar();
+  return L.join('\n');
+}

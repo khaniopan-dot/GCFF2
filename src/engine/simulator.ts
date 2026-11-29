@@ -1,0 +1,3198 @@
+import {
+  ATT_SLOT_COEF,
+  DEF_SHIELD_COEF,
+  ET_SHOT_SCALE,
+  ET_XG_FATIGUE,
+  EXTRA_TIME_MINUTES,
+  FIRST_NAMES,
+  FORMATIONS,
+  GK_ATTRS,
+  GK_TRAITS,
+  HEIGHT_RANGE,
+  HOME_POSSESSION,
+  HOME_SHOT_BOOST,
+  HOME_XG_BOOST,
+  LAST_NAMES,
+  LEAGUE_HOME_NAT,
+  MATCH_MINUTES,
+  MAX_SQUAD_BUY,
+  MAX_SUBSTITUTIONS,
+  MID_SLOT_COEF,
+  MIN_DEPTH,
+  NAME_GROUPS,
+  NEWGEN_POT_ACADEMY,
+  NEWGEN_POT_BASE,
+  NEWGEN_POT_REP,
+  NEWGEN_POT_SIGMA,
+  NEWGEN_WONDERKID_CHANCE,
+  OUTFIELD_TRAITS,
+  PHYSICAL_ATTRS,
+  POSITION_COMPAT,
+  POSSESSION_SLOPE,
+  SHOT_ATT_SLOPE,
+  SHOT_BASE,
+  SHOT_MID_SLOPE,
+  SHOT_NOISE,
+  SIM_VERSION,
+  SQUAD_POSITIONS,
+  STARTER_NEED,
+  STYLE_FORMS,
+  STYLE_MODS,
+  XG_BASE,
+  XG_DEF_SLOPE,
+  registerCustomFormation,
+  registerCustomTacticalStyle,
+} from './constants';
+import { computeBallonDorFromState } from './ballonDor';
+import { simulateCustomCup } from './cupSimulator';
+import { buildYearbookDigest, computePreSeasonPredictions, renderYearbookText } from './digest';
+import {
+  blankCareerStats,
+  blankSeasonStats,
+  careerWithSeason,
+  clamp,
+  clampFloat,
+  competitionAvgRating,
+  marketValue,
+  migrateState,
+  playerAvgRating,
+  roleFor,
+} from './generator';
+import { RNG } from './rng';
+import type {
+  ChampionsAwards,
+  ChampionsData,
+  ChampionsKnockoutMatch,
+  Club,
+  CupData,
+  CustomCupTemplate,
+  DynamicCupData,
+  GoalType,
+  LeagueEntry,
+  MatchesDatabase,
+  MatchEventTuple,
+  MatchResult,
+  Player,
+  RepChangeEntry,
+  SeasonAwardWinnersSummary,
+  StandingRow,
+  StateFile,
+  WorldHealthStats,
+  YearbookDigest,
+} from '../types/gcff';
+
+export interface SimResult {
+  state: StateFile;
+  matchesDb: MatchesDatabase;
+  digest: YearbookDigest;
+  yearbookText: string;
+}
+
+export type SimProgressCallback = (stage: string, pct: number) => void;
+
+const NAME_TO_NAT: Record<string, string> = {};
+for (const [nat, names] of Object.entries(NAME_GROUPS)) {
+  for (const n of names) {
+    if (!NAME_TO_NAT[n]) NAME_TO_NAT[n] = nat;
+  }
+}
+
+function playerKey(p: Player): string {
+  return p.id || p.name;
+}
+
+function adjustMorale(club: Club, delta: number) {
+  const cur = club.morale ?? 75.0;
+  club.morale = Math.round(clampFloat(cur + delta, 45.0, 100.0) * 10) / 10;
+}
+
+function computeShotXg(shooter: Player, gkAttr: number, defPressure = 0.0): number {
+  const attrs = shooter.attributes;
+  const traits = shooter.traits || [];
+  const fin = attrs.Finishing ?? 65;
+  const ls = attrs.Longshots ?? 65;
+  const comp = attrs.Composure ?? 65;
+  let base =
+    0.065 +
+    (fin - 65) * 0.0022 +
+    (comp - 65) * 0.0008 -
+    (gkAttr - 65) * 0.0025 -
+    defPressure;
+  if (traits.includes('Clinical Finisher')) base += 0.035;
+  if (traits.includes('Finesse Shot')) base += 0.02;
+  if (traits.includes('Long-Range Cannon')) base += Math.max(0.0, (ls - 70) * 0.001);
+  return Math.max(0.015, Math.min(0.48, base));
+}
+
+function physCurve(age: number): number {
+  if (age <= 18) return 6;
+  if (age <= 20) return 4;
+  if (age <= 22) return 2;
+  if (age <= 24) return 1;
+  if (age <= 26) return 0;
+  if (age <= 28) return -1;
+  if (age <= 30) return -2;
+  if (age <= 32) return -4;
+  if (age <= 34) return -6;
+  return -10;
+}
+
+function gkCurve(age: number): number {
+  if (age <= 20) return 5;
+  if (age <= 24) return 3;
+  if (age <= 28) return 2;
+  if (age <= 31) return 1;
+  if (age <= 33) return 0;
+  if (age <= 35) return -1;
+  if (age <= 37) return -3;
+  return -5;
+}
+
+function progressPlayer(p: Player, rng: RNG, season: number, clubName: string) {
+  const cur = p.overall;
+  if (cur > (p.peak_overall ?? 0)) {
+    p.peak_overall = cur;
+    p.peak_overall_year = season - 1;
+    p.peak_club = p.peak_club ?? clubName;
+  }
+
+  p.age += 1;
+  const age = p.age;
+  const initialPot = p.potential ?? cur;
+  const gap = initialPot - cur;
+  let base: number;
+  if (age <= 17) base = 6;
+  else if (age <= 19) base = 4;
+  else if (age <= 21) base = 3;
+  else if (age <= 23) base = 2;
+  else if (age <= 25) base = 1;
+  else if (age <= 27) base = 0;
+  else if (age <= 29) base = -1;
+  else if (age <= 31) base = -2;
+  else if (age <= 33) base = -3;
+  else if (age === 34) base = -4;
+  else if (age === 35) base = -6;
+  else base = -9;
+
+  if (base > 0) {
+    if (gap <= 0) base = Math.max(0, Math.floor(base / 3));
+    else if (gap <= 2) base = Math.max(1, Math.floor(base / 2));
+  }
+  if (cur >= 92 && base > 0) base = Math.max(0, base - 3);
+  else if (cur >= 88 && base > 0) base = Math.max(0, base - 2);
+
+  const ovrD = base + rng.randint(-2, 2);
+  p.overall = clamp(cur + ovrD, 55, 99);
+  if (p.overall > initialPot + 1) p.overall = initialPot + 1;
+
+  if (p.overall >= (p.peak_overall ?? 0)) {
+    p.peak_overall = p.overall;
+    p.peak_overall_year = season;
+    p.peak_club = clubName;
+  }
+
+  // Potential decays once the player has reached/passed their peak ceiling and enters age decline
+  const reachedPeak = (p.peak_overall ?? cur) >= initialPot - 2 || cur >= initialPot - 2;
+  const isAgeDeclining = age >= 27 && p.overall < cur;
+  let nextPot = initialPot;
+  if (age >= 31) {
+    nextPot = p.overall;
+  } else if (isAgeDeclining && (reachedPeak || age >= 29)) {
+    const drop = cur - p.overall;
+    nextPot = Math.max(p.overall, initialPot - Math.max(drop, Math.ceil((initialPot - p.overall) * 0.6)));
+  }
+  p.potential = clamp(Math.max(p.overall, nextPot), 55, 99);
+
+  const phys = physCurve(age);
+  const gk = gkCurve(age);
+  for (const [attr, val] of Object.entries(p.attributes)) {
+    let d: number;
+    if (GK_ATTRS.has(attr)) d = gk;
+    else if (PHYSICAL_ATTRS.has(attr)) d = phys;
+    else d = ovrD;
+    d += rng.randint(-2, 2);
+    p.attributes[attr] = clamp(val + d, 20, 99);
+  }
+  p.squad_role = roleFor(p);
+  p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+  if (p.contract_years_remaining > 0) p.contract_years_remaining -= 1;
+  if (
+    p.contract_years_remaining <= 1 &&
+    (p.overall >= 76 || ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role))
+  ) {
+    if (rng.random() < 0.75) {
+      p.contract_years_remaining = rng.randint(2, 4);
+    }
+  }
+  if (p.contract_years_remaining <= 0) {
+    p.contract_years_remaining = rng.randint(1, 3);
+  }
+}
+
+function shouldRetire(p: Player, rng: RNG): boolean {
+  const a = p.age;
+  if (a < 33) return false;
+  if (a >= 38) return true;
+  const probs: Record<number, number> = { 33: 0.05, 34: 0.15, 35: 0.3, 36: 0.55, 37: 0.75 };
+  return rng.random() < (probs[a] ?? 0);
+}
+
+function generateName(used: Set<string>, rng: RNG, homeNat?: string | null): [string, string] {
+  const groups = Object.keys(NAME_GROUPS);
+  const weights = groups.map((g) => 1.0 + (homeNat && g === homeNat ? 4.0 : 0.0));
+  for (let i = 0; i < 80; i++) {
+    let first: string;
+    let last: string;
+    if (rng.random() < 0.7) {
+      const g = rng.weightedChoice(groups, weights);
+      first = rng.choice(NAME_GROUPS[g]);
+      last = rng.choice(NAME_GROUPS[g]);
+    } else {
+      first = rng.choice(FIRST_NAMES);
+      last = rng.choice(LAST_NAMES);
+    }
+    const nm = `${first} ${last}`;
+    if (!used.has(nm)) {
+      used.add(nm);
+      return [nm, NAME_TO_NAT[last] || NAME_TO_NAT[first] || homeNat || 'ENG'];
+    }
+  }
+  const first = rng.choice(FIRST_NAMES);
+  const last = rng.choice(LAST_NAMES);
+  let i = 2;
+  while (used.has(`${first} ${last} ${i}`)) i++;
+  const nm = `${first} ${last} ${i}`;
+  used.add(nm);
+  return [nm, NAME_TO_NAT[last] || NAME_TO_NAT[first] || homeNat || 'ENG'];
+}
+
+function generateNewgen(
+  clubRep: number,
+  clubAcademy: number,
+  used: Set<string>,
+  neededPos: string[],
+  clubId: string,
+  newgenCounter: number,
+  season: number,
+  rng: RNG,
+  leagueCode: string,
+  clubName: string
+): Player {
+  const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
+  const age = rng.randint(16, 19);
+
+  // Gen-5 calibrated Gaussian potential (prevents 90+ OVR inflation)
+  const meanPot = NEWGEN_POT_BASE + clubRep * NEWGEN_POT_REP + clubAcademy * NEWGEN_POT_ACADEMY;
+  let rawPotential = rng.gauss(meanPot, NEWGEN_POT_SIGMA);
+  if (rng.random() < NEWGEN_WONDERKID_CHANCE) {
+    rawPotential += rng.randint(6, 12);
+  }
+  const potential = clamp(rawPotential, 55, 97);
+  const initial = Math.max(45, potential - rng.randint(8, 18));
+
+  let role: string;
+  if (potential >= 92) role = 'Generational';
+  else if (potential >= 88) role = 'Star';
+  else if (potential >= 84) role = 'Important';
+  else if (potential >= 79) role = 'Starting';
+  else if (potential >= 73) role = 'Squad';
+  else role = 'Fringe';
+
+  const isGk = pos === 'GK';
+  const isAtt = pos === 'ST' || pos === 'LW' || pos === 'RW' || pos === 'CAM';
+  const isMid = pos === 'CM' || pos === 'CDM' || pos === 'CAM' || pos === 'LM' || pos === 'RM';
+  const isDef = pos === 'CB' || pos === 'LB' || pos === 'RB' || pos === 'CDM';
+  const [hLo, hHi] = HEIGHT_RANGE[pos] || [170, 185];
+  const height = rng.randint(hLo, hHi);
+  const foot = rng.choice(['Right', 'Right', 'Left', 'Both']);
+  const jump = clamp(
+    30 + (height - 155) * 1.3 + (pos === 'GK' || pos === 'CB' || pos === 'ST' ? 5 : 0) + (initial - 75) * 0.15 + rng.randint(-3, 3)
+  );
+
+  const attrs = {
+    Finishing: clamp(isGk ? rng.randint(10, 22) : initial + (isAtt ? rng.randint(-2, 6) : rng.randint(-22, -6))),
+    Longshots: clamp(isGk ? rng.randint(10, 20) : initial + (isAtt || isMid ? rng.randint(-4, 5) : rng.randint(-20, -5))),
+    Dribbling: clamp(isGk ? rng.randint(15, 30) : initial + (isAtt || isMid ? rng.randint(-2, 6) : rng.randint(-18, -4))),
+    Technique: clamp(isGk ? rng.randint(25, 45) : initial + rng.randint(-4, 5)),
+    Flair: clamp(isGk ? rng.randint(15, 35) : initial + (isAtt ? rng.randint(-3, 8) : rng.randint(-20, 2))),
+    Composure: clamp(initial + rng.randint(-5, 6)),
+    Aggression: clamp(rng.randint(45, 92)),
+    Tackling: clamp(isGk ? rng.randint(12, 25) : initial + (isDef ? rng.randint(-2, 6) : rng.randint(-32, -10))),
+    Pace: clamp(isGk ? rng.randint(35, 58) : initial + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
+    Acceleration: clamp(isGk ? rng.randint(38, 60) : initial + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
+    Stamina: clamp(isGk ? rng.randint(45, 68) : initial + rng.randint(-5, 6)),
+    Goalkeeping: clamp(isGk ? initial + rng.randint(-2, 4) : rng.randint(8, 22)),
+    Punching_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
+    Rushing_Out_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
+    Jumping_Reach: jump,
+    Heading: clamp(isGk ? rng.randint(12, 28) : initial + (pos === 'CB' || pos === 'ST' ? rng.randint(-3, 6) : rng.randint(-18, 2))),
+    Vision: clamp(isGk ? rng.randint(25, 50) : initial + (isMid ? rng.randint(-2, 6) : rng.randint(-16, 2))),
+    Crossing: clamp(isGk ? rng.randint(12, 25) : initial + (['LW', 'RW', 'LB', 'RB'].includes(pos) ? rng.randint(-2, 6) : rng.randint(-22, -4))),
+    Passing: clamp(isGk ? rng.randint(35, 62) : initial + (isMid ? rng.randint(-2, 6) : rng.randint(-12, 3))),
+    Tempo: clamp(initial + rng.randint(-5, 5)),
+  };
+
+  const pool = isGk ? GK_TRAITS : OUTFIELD_TRAITS;
+  const nTr = rng.weightedChoice([1, 2, 3], [50, 35, 15]);
+  const tr: string[] = [];
+  while (tr.length < nTr) {
+    const t = rng.choice(pool);
+    if (!tr.includes(t)) tr.push(t);
+  }
+
+  const [name, nationality] = generateName(used, rng, LEAGUE_HOME_NAT[leagueCode] ?? null);
+
+  return {
+    id: `${clubId}_Y${season}_${String(newgenCounter).padStart(4, '0')}`,
+    name,
+    nationality,
+    position: pos,
+    squad_role: role,
+    overall: initial,
+    peak_overall: initial,
+    peak_overall_year: season,
+    peak_club: clubName,
+    potential,
+    age,
+    height_cm: height,
+    preferred_foot: foot,
+    attributes: attrs,
+    traits: tr,
+    contract_years_remaining: rng.randint(3, 5),
+    market_value: marketValue(initial, potential, age, role),
+    career_stats: blankCareerStats(),
+    season_stats: blankSeasonStats(),
+  };
+}
+
+function starterAvg(squad: Player[]): Record<string, number> {
+  const byPos: Record<string, number[]> = {};
+  for (const pl of squad) {
+    if (!byPos[pl.position]) byPos[pl.position] = [];
+    byPos[pl.position].push(pl.overall);
+  }
+  const out: Record<string, number> = {};
+  for (const [pos, need] of Object.entries(STARTER_NEED)) {
+    const vals = [...(byPos[pos] || [])].sort((a, b) => b - a).slice(0, need);
+    while (vals.length < need) vals.push(55);
+    out[pos] = vals.reduce((s, v) => s + v, 0) / need;
+  }
+  return out;
+}
+
+function hashPlayerId(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function isOneClubLoyal(p: Player, club: Club): boolean {
+  if ((p.career_stats?.transfers?.length || 0) > 0) return false;
+  const roll = hashPlayerId(p.id || p.name) % 100;
+  const isCaptain = (p.traits || []).includes('Captain Material');
+  const isEliteIcon =
+    (p.squad_role === 'Generational' || p.squad_role === 'Star') && (club.reputation ?? 3.5) >= 4.2;
+  const loyalSoul = roll < 14 || (isCaptain && roll < 52) || (isEliteIcon && roll < 40);
+  return loyalSoul && p.overall >= 75;
+}
+
+function executeTransferMove(
+  target: Player,
+  sLg: string,
+  sName: string,
+  seller: Club,
+  bLg: string,
+  bName: string,
+  buyer: Club,
+  season: number,
+  windowName: string,
+  kind: 'ambition' | 'surplus' | 'peer' | 'youth',
+  rng: RNG
+): boolean {
+  if ((target.career_stats?.transfers || []).some(t => t.season === season)) return false;
+  const prevS = target.season_stats || blankSeasonStats();
+  const prevR =
+    prevS.rating_count > 0 ? Math.round((prevS.rating_sum / prevS.rating_count) * 100) / 100 : 0.0;
+  const cw = careerWithSeason(target);
+
+  const idx = seller.players.indexOf(target);
+  if (idx !== -1) seller.players.splice(idx, 1);
+  buyer.players.push(target);
+  adjustMorale(buyer, kind === 'ambition' ? +0.6 : kind === 'peer' ? +0.4 : +0.2);
+  adjustMorale(seller, kind === 'ambition' ? -0.5 : kind === 'peer' ? -0.3 : -0.1);
+  target.contract_years_remaining = rng.randint(2, 5);
+  target.career_stats = target.career_stats || blankCareerStats();
+  target.career_stats.transfers = target.career_stats.transfers || [];
+  target.career_stats.transfers.push({
+    season,
+    window: windowName,
+    kind,
+    from: sName,
+    from_lg: sLg,
+    to: bName,
+    to_lg: bLg,
+    prev_goals: prevS.goals || 0,
+    prev_assists: prevS.assists || 0,
+    prev_rating: prevR,
+    age_at_transfer: target.age,
+    overall_at_transfer: target.overall,
+    market_value_at_transfer: target.market_value,
+    bdor_wins_at_transfer: target.career_stats.ballon_dor_wins || 0,
+    career_goals_at_transfer: cw.goals || 0,
+    career_apps_at_transfer: cw.apps || 0,
+  });
+  return true;
+}
+
+function runTransferWindow(
+  db: Record<string, LeagueEntry>,
+  season: number,
+  rng: RNG,
+  windowName = 'Summer',
+  maxMoves?: number
+): number {
+  let moved = 0;
+  const isSummer = windowName === 'Summer';
+  const minKeep = isSummer ? 18 : 19;
+  const maxBuysPerClub = isSummer ? 2 : 1;
+  const maxSellsPerClub = isSummer ? 4 : 2;
+  const movedKeys = new Set<string>();
+  const buysCount: Record<string, number> = {};
+  const sellsCount: Record<string, number> = {};
+
+  const allClubsRaw: Array<{ lg: string; cname: string; club: Club; sortScore: number }> = [];
+  for (const [lg, info] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(info.clubs)) {
+      const sortScore = cinfo.reputation + ((cinfo.morale ?? 75.0) - 75.0) * 0.04 + rng.uniform(-0.25, 0.25);
+      allClubsRaw.push({ lg, cname, club: cinfo, sortScore });
+    }
+  }
+  allClubsRaw.sort((a, b) => b.sortScore - a.sortScore);
+  const allClubs = allClubsRaw.map((x) => [x.lg, x.cname, x.club] as [string, string, Club]);
+
+  const starterRanksByClub = new Map<Club, Set<string>>();
+  const buildStartersSet = (club: Club): Set<string> => {
+    const cached = starterRanksByClub.get(club);
+    if (cached) return cached;
+    const set = new Set<string>();
+    const byPos: Record<string, Player[]> = {};
+    for (const p of club.players) {
+      if (!byPos[p.position]) byPos[p.position] = [];
+      byPos[p.position].push(p);
+    }
+    for (const [pos, list] of Object.entries(byPos)) {
+      list.sort((a, b) => b.overall - a.overall);
+      const need = STARTER_NEED[pos] ?? 1;
+      for (const sp of list.slice(0, need)) set.add(playerKey(sp));
+    }
+    starterRanksByClub.set(club, set);
+    return set;
+  };
+
+  const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
+    if (movedKeys.has(playerKey(p))) return false;
+    if (seller.players.length <= minKeep) return false;
+    if ((sellsCount[sName] || 0) >= maxSellsPerClub) return false;
+    const depth = seller.players.filter((sp) => sp.position === p.position).length;
+    if (depth <= (MIN_DEPTH[p.position] ?? 1)) return false;
+    return true;
+  };
+
+  const commitMove = (
+    p: Player,
+    sLg: string,
+    sName: string,
+    seller: Club,
+    bLg: string,
+    bName: string,
+    buyer: Club,
+    kind: 'ambition' | 'surplus' | 'peer' | 'youth'
+  ) => {
+    const success = executeTransferMove(p, sLg, sName, seller, bLg, bName, buyer, season, windowName, kind, rng);
+    if (!success) return;
+    movedKeys.add(playerKey(p));
+    starterRanksByClub.delete(seller);
+    starterRanksByClub.delete(buyer);
+    buysCount[bName] = (buysCount[bName] || 0) + 1;
+    sellsCount[sName] = (sellsCount[sName] || 0) + 1;
+    moved++;
+  };
+
+  // 1) Ambition transfers: clubs upgrade weakest starter positions (up to 2 buys in Summer)
+  for (let pass = 0; pass < maxBuysPerClub; pass++) {
+    const buyers = [...allClubs];
+    if (pass > 0) rng.shuffle(buyers);
+    for (const [buyerLg, buyerName, buyer] of buyers) {
+      if (maxMoves !== undefined && moved >= maxMoves) break;
+      if ((buysCount[buyerName] || 0) >= maxBuysPerClub) continue;
+      const squad = buyer.players;
+      if (squad.length >= MAX_SQUAD_BUY || !squad.length) continue;
+
+      const starters = starterAvg(squad);
+      const weakPositions = Object.entries(starters)
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 3)
+        .map(([pos]) => pos);
+      const targetPos = weakPositions[pass % weakPositions.length] || 'ST';
+      const currentNeedOvr = starters[targetPos] ?? 70;
+
+      let bestTarget: { sLg: string; sName: string; seller: Club; p: Player; score: number } | null = null;
+      for (const [sLg, sName, seller] of allClubs) {
+        if (seller === buyer) continue;
+        const repGap = buyer.reputation - seller.reputation;
+        if (repGap < -0.25) continue;
+        if (seller.players.length <= minKeep) continue;
+
+        const sellerStarters = buildStartersSet(seller);
+        for (const p of seller.players) {
+          if (p.position !== targetPos) continue;
+          if (!canMoveOut(sName, seller, p)) continue;
+          if (isOneClubLoyal(p, seller)) continue;
+          const isSellerStarter = sellerStarters.has(playerKey(p));
+          if (repGap < 0.05 && isSellerStarter) continue;
+          if (p.overall < Math.max(70, Math.round(currentNeedOvr + 1))) continue;
+          const contractLeft = p.contract_years_remaining ?? 2;
+          if (contractLeft > 3 && repGap < 0.5 && isSellerStarter) continue;
+
+          const score =
+            (p.overall - currentNeedOvr) * 2.0 +
+            (4 - contractLeft) * 1.4 +
+            (isSellerStarter ? 0 : 2.2) +
+            repGap * 1.5 +
+            rng.uniform(-1.5, 1.5);
+          if (!bestTarget || score > bestTarget.score) {
+            bestTarget = { sLg, sName, seller, p, score };
+          }
+        }
+      }
+      if (!bestTarget) continue;
+      commitMove(
+        bestTarget.p,
+        bestTarget.sLg,
+        bestTarget.sName,
+        bestTarget.seller,
+        buyerLg,
+        buyerName,
+        buyer,
+        'ambition'
+      );
+    }
+  }
+
+  // 2) Peer / Prime Churn: comparable-tier clubs sign prime players wanting a fresh challenge
+  const peerLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 18) : isSummer ? 55 : 18;
+  let peerMoves = 0;
+  const peerBuyers = [...allClubs];
+  rng.shuffle(peerBuyers);
+  for (const [buyerLg, buyerName, buyer] of peerBuyers) {
+    if (maxMoves !== undefined && moved >= maxMoves) break;
+    if (peerMoves >= peerLimit) break;
+    if (buyer.players.length >= MAX_SQUAD_BUY) continue;
+
+    const bStarters = starterAvg(buyer.players);
+    let bestPeer: { sLg: string; sName: string; seller: Club; p: Player; score: number } | null = null;
+    for (const [sLg, sName, seller] of allClubs) {
+      if (seller === buyer) continue;
+      if (Math.abs(buyer.reputation - seller.reputation) > 0.85) continue;
+      if (seller.players.length <= minKeep) continue;
+
+      for (const p of seller.players) {
+        if (p.age < 22 || p.age > 31 || p.overall < 72) continue;
+        if (!canMoveOut(sName, seller, p)) continue;
+        if (isOneClubLoyal(p, seller)) continue;
+        const gain = p.overall - (bStarters[p.position] ?? 65);
+        if (gain < -1) continue;
+        const contractLeft = p.contract_years_remaining ?? 2;
+        if (contractLeft > 3 && rng.random() > 0.35) continue;
+        const styleFit = buyer.playing_style === seller.playing_style ? 0.5 : 0;
+        const score = gain * 1.8 + (4 - contractLeft) + styleFit + rng.uniform(-2.0, 2.0);
+        if (!bestPeer || score > bestPeer.score) {
+          bestPeer = { sLg, sName, seller, p, score };
+        }
+      }
+    }
+    if (!bestPeer) continue;
+    commitMove(bestPeer.p, bestPeer.sLg, bestPeer.sName, bestPeer.seller, buyerLg, buyerName, buyer, 'peer');
+    peerMoves++;
+  }
+
+  // 3) Young Prospect Mobility: U23 rotation players seek first-team football at smaller/mid-tier clubs
+  const youthLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 12) : isSummer ? 40 : 12;
+  let youthMoves = 0;
+  const youthPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
+  for (const [sLg, sName, seller] of allClubs) {
+    const sellerStarters = buildStartersSet(seller);
+    for (const p of seller.players) {
+      if (p.age <= 23 && p.overall >= 65 && p.overall <= 83 && !sellerStarters.has(playerKey(p))) {
+        youthPool.push({ sLg, sName, seller, p });
+      }
+    }
+  }
+  rng.shuffle(youthPool);
+  for (const cand of youthPool) {
+    if (maxMoves !== undefined && moved >= maxMoves) break;
+    if (youthMoves >= youthLimit) break;
+    if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
+    if (isOneClubLoyal(cand.p, cand.seller)) continue;
+
+    let bestDest: { bLg: string; bName: string; buyer: Club; score: number } | null = null;
+    for (const [bLg, bName, buyer] of allClubs) {
+      if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
+      if (buyer.reputation > cand.seller.reputation + 0.1) continue;
+      const bStarters = starterAvg(buyer.players);
+      const gain = cand.p.overall - (bStarters[cand.p.position] ?? 55);
+      if (gain < -1) continue;
+      const score = gain * 1.5 + (cand.p.potential - cand.p.overall) * 0.4 + rng.uniform(-1.5, 1.5);
+      if (!bestDest || score > bestDest.score) {
+        bestDest = { bLg, bName, buyer, score };
+      }
+    }
+    if (!bestDest) continue;
+    commitMove(cand.p, cand.sLg, cand.sName, cand.seller, bestDest.bLg, bestDest.bName, bestDest.buyer, 'youth');
+    youthMoves++;
+  }
+
+  // 4) Trickle-down surplus & veteran movement: clubs >= 20 players offload non-starters or aging rotation
+  const donors = allClubs.filter(([, , c]) => c.players.length >= 20);
+  rng.shuffle(donors);
+  for (const [sLg, sName, seller] of donors) {
+    const outgoingPasses = isSummer ? 2 : 1;
+    for (let op = 0; op < outgoingPasses; op++) {
+      if (maxMoves !== undefined && moved >= maxMoves) break;
+      if (seller.players.length <= minKeep) break;
+
+      const sellerStarters = buildStartersSet(seller);
+      const cands = seller.players.filter((p) => {
+        if (!canMoveOut(sName, seller, p)) return false;
+        const isStarter = sellerStarters.has(playerKey(p));
+        if (!isStarter) return true;
+        return p.age >= 32 && (p.contract_years_remaining ?? 1) <= 2 && !isOneClubLoyal(p, seller);
+      });
+      if (!cands.length) break;
+
+      const expOrVet = cands.filter((p) => (p.contract_years_remaining ?? 1) <= 2 || p.age >= 30);
+      const pool = expOrVet.length ? expOrVet : cands;
+      const player = rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 3));
+
+      let best: { score: number; bLg: string; bName: string; b: Club } | null = null;
+      for (const [bLg, bName, b] of allClubs) {
+        if (b === seller || b.players.length >= MAX_SQUAD_BUY) continue;
+        if (b.reputation > seller.reputation + 0.25) continue;
+        const bStarters = starterAvg(b.players);
+        const gain = player.overall - (bStarters[player.position] ?? 55);
+        if (gain < 0) continue;
+        const score = gain - Math.abs(seller.reputation - b.reputation) * 1.5 + rng.uniform(-1.5, 1.5);
+        if (!best || score > best.score) {
+          best = { score, bLg, bName, b };
+        }
+      }
+      if (!best) continue;
+      commitMove(player, sLg, sName, seller, best.bLg, best.bName, best.b, 'surplus');
+    }
+  }
+
+  return moved;
+}
+
+function slotFitPenalty(player: Player, slot: string): number {
+  const pos = player.position;
+  if (pos === slot) return 0.0;
+  if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) return 2.0;
+  return 6.0;
+}
+
+function benchBalance(poolInput: Player[]): Player[] {
+  const groups: ReadonlyArray<ReadonlyArray<string>> = [
+    ['CB', 'LB', 'RB'],
+    ['CDM', 'CM', 'CAM'],
+    ['LW', 'RW', 'ST'],
+  ];
+  const pool = [...poolInput].sort((a, b) => b.overall - a.overall);
+  const bench: Player[] = [];
+  const gk = pool.find((p) => p.position === 'GK');
+  if (gk) bench.push(gk);
+  for (const positions of groups) {
+    const cand = pool.find((p) => positions.includes(p.position) && !bench.includes(p));
+    if (cand) bench.push(cand);
+  }
+  for (const p of pool) {
+    if (bench.length >= 7) break;
+    if (!bench.includes(p) && p.position !== 'GK') bench.push(p);
+  }
+  return bench;
+}
+
+function selectStartingXi(
+  roster: Player[],
+  formation: string,
+  rng: RNG
+): [Array<[string, Player]>, Player[]] {
+  if (!roster.length) return [[], []];
+  const fit = roster.filter((p) => (p.season_stats?.injured_weeks || 0) <= 0);
+  const injured = roster
+    .filter((p) => (p.season_stats?.injured_weeks || 0) > 0)
+    .sort((a, b) => (a.season_stats.injured_weeks || 0) - (b.season_stats.injured_weeks || 0) || b.overall - a.overall);
+
+  const remaining = [...fit];
+  const emergency = [...injured];
+  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const pairs: Array<[string, Player]> = [];
+
+  for (const slot of slots) {
+    let candidates: Player[];
+    if (slot === 'GK') {
+      const fitKeepers = remaining.filter((p) => p.position === 'GK');
+      const injKeepers = emergency.filter((p) => p.position === 'GK');
+      candidates = fitKeepers.length
+        ? fitKeepers
+        : injKeepers.length
+        ? injKeepers
+        : remaining.length
+        ? remaining
+        : emergency;
+    } else {
+      const outfieldFit = remaining.filter((p) => p.position !== 'GK');
+      const outfieldInj = emergency.filter((p) => p.position !== 'GK');
+      candidates = outfieldFit.length
+        ? outfieldFit
+        : outfieldInj.length
+        ? outfieldInj
+        : remaining.length
+        ? remaining
+        : emergency;
+      const compat = POSITION_COMPAT[slot] || [slot];
+      const roleCands = candidates.filter((p) => compat.includes(p.position));
+      if (roleCands.length) candidates = roleCands;
+    }
+    if (!candidates.length) continue;
+
+    let bestPlayer = candidates[0];
+    let bestScore = -Infinity;
+    for (const p of candidates) {
+      const pos = p.position;
+      let score = p.overall ?? 60;
+      if (pos === slot) score += 5.0;
+      else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score += 2.0;
+      else score -= 7.0;
+      if (slot === 'GK' && pos !== 'GK') score -= 25.0;
+      if ((p.season_stats?.injured_weeks || 0) > 0) score -= 6.0;
+      score += rng.uniform(-2.0, 2.0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestPlayer = p;
+      }
+    }
+    pairs.push([slot, bestPlayer]);
+    const remIdx = remaining.indexOf(bestPlayer);
+    if (remIdx !== -1) remaining.splice(remIdx, 1);
+    const emIdx = emergency.indexOf(bestPlayer);
+    if (emIdx !== -1) emergency.splice(emIdx, 1);
+  }
+
+  return [pairs, benchBalance(remaining)];
+}
+
+function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player]> {
+  const slots = FORMATIONS[outFormation] || FORMATIONS['4-4-2'];
+  const result: Array<Player | null> = new Array(slots.length).fill(null);
+  const used = new Set<string>();
+
+  slots.forEach((slot, i) => {
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (used.has(k)) continue;
+      if (p.position === slot) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    const compat = POSITION_COMPAT[slot] || [slot];
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && compat.includes(p.position)) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((_, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k)) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  const pairs: Array<[string, Player]> = [];
+  for (let i = 0; i < slots.length; i++) {
+    const pl = result[i];
+    if (pl) pairs.push([slots[i], pl]);
+  }
+  return pairs;
+}
+
+function unitRating(pairs: Array<[string, Player]>, weights: Record<string, number>): number {
+  if (!pairs.length) return 60.0;
+  let total = 0;
+  for (const [slot, p] of pairs) {
+    const attrs = p.attributes || {};
+    let value = 0;
+    for (const [attr, w] of Object.entries(weights)) {
+      value += (attrs[attr] ?? 60) * w;
+    }
+    value -= slotFitPenalty(p, slot);
+    if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
+    total += value;
+  }
+  return total / pairs.length;
+}
+
+function goalkeeperRating(gk: Player | null | undefined): number {
+  if (!gk) return 50.0;
+  const attrs = gk.attributes || {};
+  let val =
+    (attrs.Goalkeeping ?? 60) * 0.7 +
+    (attrs.Composure ?? 60) * 0.2 +
+    (attrs.Jumping_Reach ?? 60) * 0.1;
+  const traits = gk.traits || [];
+  if (traits.includes('One-on-One Wall') || traits.includes('Reflex Cat')) val += 2.5;
+  if (traits.includes('Commanding Presence')) val += 1.5;
+  if (traits.includes('Sweeper Keeper')) val += 1.0;
+  if ((gk.season_stats?.injured_weeks || 0) > 0) val -= 4.0;
+  return clampFloat(val, 20.0, 99.0);
+}
+
+function calcStrengths(
+  inPairs: Array<[string, Player]>,
+  outPairs: Array<[string, Player]>,
+  style: string,
+  managerBonus: { att?: number; mid?: number; def?: number } | undefined,
+  morale: number
+): [number, number, number, number] {
+  const mod: { att: number; mid: number; def: number } = {
+    att: STYLE_MODS[style]?.att ?? 0,
+    mid: STYLE_MODS[style]?.mid ?? 0,
+    def: STYLE_MODS[style]?.def ?? 0,
+  };
+  if (managerBonus) {
+    mod.att += managerBonus.att ?? 0;
+    mod.mid += managerBonus.mid ?? 0;
+    mod.def += managerBonus.def ?? 0;
+  }
+  const moraleShift = (morale - 75.0) * 0.08;
+  const gk = inPairs.find(([slot]) => slot === 'GK')?.[1] || inPairs.find(([, p]) => p.position === 'GK')?.[1];
+  const gkR = goalkeeperRating(gk);
+
+  const attPairs = inPairs.filter(([slot]) => ['ST', 'LW', 'RW', 'CAM'].includes(slot));
+  const midPairs = inPairs.filter(([slot]) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(slot));
+  const defPairs = outPairs.filter(([slot]) => ['CB', 'LB', 'RB', 'CDM'].includes(slot));
+
+  const backLine = defPairs.filter(([slot]) => ['CB', 'LB', 'RB'].includes(slot)).length;
+  const screen = 0.6 * defPairs.filter(([slot]) => slot === 'CDM').length;
+
+  const att =
+    unitRating(attPairs, { Finishing: 0.45, Dribbling: 0.3, Pace: 0.25 }) +
+    mod.att +
+    moraleShift +
+    (attPairs.length - 3) * ATT_SLOT_COEF;
+  const mid =
+    unitRating(midPairs, { Passing: 0.4, Vision: 0.35, Tempo: 0.25 }) +
+    mod.mid +
+    moraleShift +
+    (midPairs.length - 3) * MID_SLOT_COEF;
+  const defense =
+    unitRating(defPairs, { Tackling: 0.5, Composure: 0.25, Heading: 0.25 }) +
+    mod.def +
+    moraleShift +
+    (backLine + screen - 4.4) * DEF_SHIELD_COEF;
+  return [att, mid, defense, gkR];
+}
+
+function attemptInjury(p: Player, rng: RNG): number {
+  let base = 0.006;
+  if ((p.traits || []).includes('Injury Prone')) base *= 3;
+  if ((p.age ?? 25) >= 32) base *= 1.4;
+  else if ((p.age ?? 25) <= 20) base *= 0.8;
+  if (rng.random() < base) {
+    return rng.weightedChoice([1, 2, 3, 4, 5, 6], [30, 30, 20, 12, 5, 3]);
+  }
+  return 0;
+}
+
+function computeShotDist(xi: Player[]): [Player[], number[]] {
+  const outfield = xi.filter((p) => p.position !== 'GK');
+  const multMap: Record<string, number> = {
+    ST: 3.0,
+    LW: 1.8,
+    RW: 1.8,
+    CAM: 1.6,
+    CM: 0.8,
+    CDM: 0.4,
+    CB: 0.2,
+    LB: 0.5,
+    RB: 0.5,
+    LM: 0.9,
+    RM: 0.9,
+  };
+  const weights = outfield.map((p) => {
+    const attrs = p.attributes || {};
+    const mult = multMap[p.position] ?? 0.5;
+    const traits = p.traits || [];
+    const traitMult = traits.includes('Clinical Finisher') || traits.includes('Long-Range Cannon') ? 1.2 : 1.0;
+    const score =
+      ((attrs.Finishing ?? 60) * 1.2 + (attrs.Longshots ?? 60) * 0.5 + (attrs.Composure ?? 60) * 0.3) *
+      mult *
+      traitMult;
+    return Math.max(1.0, score ** 2);
+  });
+  return [outfield, weights];
+}
+
+function penSkill(p: Player): number {
+  const a = p.attributes || {};
+  let s = (a.Finishing ?? 60) * 0.3 + (a.Composure ?? 60) * 0.45 + (a.Technique ?? 60) * 0.25;
+  const t = p.traits || [];
+  if (t.includes('Clinical Finisher')) s += 3;
+  if (t.includes('Big-Game Clutch')) s += 3;
+  return s;
+}
+
+function penaltyShootout(
+  hPlayers: Player[],
+  aPlayers: Player[],
+  hGk: Player | null,
+  aGk: Player | null,
+  rng: RNG
+): [number, number] {
+  const kickRates = (players: Player[], oppGk: Player | null): number[] => {
+    const outfield = players.filter((p) => p.position !== 'GK').sort((a, b) => penSkill(b) - penSkill(a));
+    const gks = players.filter((p) => p.position === 'GK');
+    let takers = [...outfield, ...gks];
+    if (!takers.length) takers = [...players];
+    if (!takers.length) return [0.75];
+    const gkR = goalkeeperRating(oppGk);
+    const saveBonus = oppGk && (oppGk.traits || []).includes('Penalty Saver') ? 0.03 : 0.0;
+    return takers.map((p) => {
+      let r = 0.76 + (penSkill(p) - 72) * 0.004 - (gkR - 72) * 0.0025 - saveBonus;
+      if (p.position === 'GK') r -= 0.12;
+      return Math.max(0.45, Math.min(0.93, r));
+    });
+  };
+
+  const hRates = kickRates(hPlayers, aGk);
+  const aRates = kickRates(aPlayers, hGk);
+  let hs = 0;
+  let as_ = 0;
+  let hTaken = 0;
+  let aTaken = 0;
+
+  for (let rnd = 0; rnd < 5; rnd++) {
+    if (rng.random() < hRates[hTaken % hRates.length]) hs++;
+    hTaken++;
+    if (hs > as_ + (5 - aTaken)) break;
+    if (rng.random() < aRates[aTaken % aRates.length]) as_++;
+    aTaken++;
+    if (as_ > hs + (5 - hTaken) || hs > as_ + (5 - aTaken)) break;
+  }
+  while (hs === as_) {
+    if (rng.random() < hRates[hTaken % hRates.length]) hs++;
+    hTaken++;
+    if (rng.random() < aRates[aTaken % aRates.length]) as_++;
+    aTaken++;
+  }
+  return [hs, as_];
+}
+
+interface MatchTrack {
+  player: Player;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  on_target: number;
+  key_passes: number;
+  yellow: number;
+  red: number;
+  saves: number;
+  conceded: number;
+  started: boolean;
+  xg: number;
+  goal_types: Partial<Record<GoalType, number>>;
+  team_conceded?: number;
+}
+
+const HIGH_LINE_STYLES = new Set(['High Press', 'Gegenpress', 'Total Football']);
+const COUNTER_STYLES = new Set(['Counter-Attack', 'Direct Football', 'Long Ball', 'Route One']);
+const WING_STYLES = new Set(['Wing Play', 'Total Football', 'Long Ball']);
+const POSS_STYLES = new Set(['Tiki-Taka', 'Possession', 'Vertical Tiki-Taka']);
+const LOW_BLOCK_STYLES = new Set(['Park the Bus', 'Catenaccio', 'Counter-Attack']);
+
+function chooseGoalType(
+  shooter: Player,
+  attStyle: string,
+  defStyle: string,
+  shotXg: number,
+  rng: RNG
+): GoalType {
+  const attrs = shooter.attributes || {};
+  const traits = shooter.traits || [];
+  const fin = attrs.Finishing ?? 65;
+  const lng = attrs.Longshots ?? 65;
+  const hdg = attrs.Heading ?? 65;
+  const jmp = attrs.Jumping_Reach ?? 65;
+  const drb = attrs.Dribbling ?? 65;
+  const flr = attrs.Flair ?? 65;
+  const pac = attrs.Pace ?? 65;
+  const tech = attrs.Technique ?? 65;
+  const cmp = attrs.Composure ?? 65;
+
+  const w: Array<[GoalType, number]> = [
+    ['Open Play', 30 + Math.max(0, fin - 60) * 0.45 + (POSS_STYLES.has(attStyle) ? 10 : 0)],
+    [
+      'Counter',
+      11 +
+        Math.max(0, pac - 60) * 0.45 +
+        (COUNTER_STYLES.has(attStyle) ? 14 : 0) +
+        (HIGH_LINE_STYLES.has(defStyle) ? 10 : 0),
+    ],
+    [
+      'Header',
+      10 +
+        Math.max(0, (hdg + jmp) * 0.5 - 58) * 0.55 +
+        ((shooter.height_cm ?? 180) > 186 ? 6 : 0) +
+        (traits.includes('Aerial Titan') ? 10 : 0) +
+        (WING_STYLES.has(attStyle) ? 9 : 0),
+    ],
+    [
+      'Long Shot',
+      (shotXg <= 0.14 ? 14 : 4) +
+        Math.max(0, lng - 60) * 0.55 +
+        (traits.includes('Long-Range Cannon') ? 12 : 0) +
+        (LOW_BLOCK_STYLES.has(defStyle) ? 5 : 0),
+    ],
+    ['Penalty', (shotXg >= 0.25 ? 8 : 3.5) + (traits.includes('Clinical Finisher') ? 2 : 0)],
+    [
+      'Free Kick',
+      3.5 +
+        Math.max(0, (tech + lng) * 0.5 - 65) * 0.22 +
+        (traits.includes('Set-Piece Specialist') ? 8 : 0),
+    ],
+    [
+      'Tap-In',
+      (shotXg >= 0.22 ? 15 : 6) +
+        Math.max(0, cmp - 60) * 0.35 +
+        (POSS_STYLES.has(attStyle) || attStyle === 'Wing Play' ? 7 : 0),
+    ],
+    [
+      'Solo Run',
+      5 +
+        Math.max(0, (drb + flr + pac) / 3 - 62) * 0.45 +
+        (traits.includes('Dribble Wizard') ? 9 : 0) +
+        (attStyle === 'Samba Football' ? 6 : 0),
+    ],
+  ];
+
+  return rng.weightedChoice(
+    w.map((x) => x[0]),
+    w.map((x) => Math.max(0.5, x[1]))
+  );
+}
+
+function calculateRating(
+  t: MatchTrack,
+  position: string,
+  attrs: Record<string, number>,
+  conceded: number,
+  minutes: number,
+  rng: RNG
+): number {
+  const mf = Math.min(1.0, minutes / 75.0);
+  let rating = 6.0 + rng.uniform(-0.15, 0.15);
+  rating += t.goals * 1.0 + t.assists * 0.85;
+  rating += Math.min(0.35, t.on_target * 0.08);
+  rating += Math.min(0.9, t.key_passes * 0.12);
+  if (position === 'GK') {
+    rating += Math.min(1.2, t.saves * 0.15);
+    rating -= conceded * 0.2 * mf;
+    if (conceded === 0) rating += 0.9 * mf;
+  } else if (position === 'CB' || position === 'CDM') {
+    rating += Math.min(0.55, Math.max(0, (attrs.Tackling ?? 60) - 60) * 0.02) * mf;
+    if (conceded === 0) rating += 0.6 * mf;
+    rating += Math.min(0.3, t.key_passes * 0.06);
+  } else if (position === 'LB' || position === 'RB') {
+    rating += Math.min(0.25, (attrs.Crossing ?? 60) * 0.004) * mf;
+    if (conceded === 0) rating += 0.45 * mf;
+  } else if (position === 'CM' || position === 'CAM') {
+    rating += Math.min(0.5, (attrs.Passing ?? 60) * 0.006) * mf;
+    rating += Math.min(0.35, t.key_passes * 0.08);
+    if (conceded === 0) rating += 0.25 * mf;
+  } else if (position === 'LW' || position === 'RW') {
+    rating += Math.min(0.3, (attrs.Dribbling ?? 60) * 0.004) * mf;
+  } else if (position === 'ST') {
+    rating += t.goals * 0.15;
+    rating += Math.min(0.2, t.on_target * 0.04);
+  }
+  rating -= t.yellow * 0.15 + t.red * 1.0;
+  return Math.round(Math.max(4.5, Math.min(10.0, rating)) * 100) / 100;
+}
+
+export function simulateMatch(
+  homeName: string,
+  awayName: string,
+  hInfo: Club,
+  aInfo: Club,
+  rng: RNG,
+  isKnockout = false,
+  bucket: 'league' | 'cup' | 'champions' = 'league',
+  matchLabel?: string,
+  matchOpts?: {
+    allowExtraTime?: boolean;
+    allowPenalties?: boolean;
+    maxSubs?: number;
+    extraSubInET?: boolean;
+    neutralVenue?: boolean;
+  }
+): MatchResult {
+  const hInForm = hInfo.in_possession_formation || '4-3-3';
+  const aInForm = aInfo.in_possession_formation || '4-3-3';
+  const [hPairs, hBench] = selectStartingXi(hInfo.players || [], hInForm, rng);
+  const [aPairs, aBench] = selectStartingXi(aInfo.players || [], aInForm, rng);
+  const hXi = hPairs.map(([, p]) => p);
+  const aXi = aPairs.map(([, p]) => p);
+  const hOutPairs = remapToSlots(hXi, hInfo.out_of_possession_formation || '4-4-2');
+  const aOutPairs = remapToSlots(aXi, aInfo.out_of_possession_formation || '4-4-2');
+
+  const hStyle = hInfo.playing_style || 'Balanced';
+  const aStyle = aInfo.playing_style || 'Balanced';
+  let [hAtt, hMid, hDef] = calcStrengths(hPairs, hOutPairs, hStyle, hInfo.manager?.tactic_bonus, hInfo.morale ?? 75.0);
+  let [aAtt, aMid, aDef] = calcStrengths(aPairs, aOutPairs, aStyle, aInfo.manager?.tactic_bonus, aInfo.morale ?? 75.0);
+
+  // Subtle rock-paper-scissors tactical interaction preserved alongside zero-mean style mods
+  if (COUNTER_STYLES.has(hStyle) && HIGH_LINE_STYLES.has(aStyle)) hAtt += 1.0;
+  if (COUNTER_STYLES.has(aStyle) && HIGH_LINE_STYLES.has(hStyle)) aAtt += 1.0;
+  if (POSS_STYLES.has(hStyle) && LOW_BLOCK_STYLES.has(aStyle)) hMid += 0.9;
+  if (POSS_STYLES.has(aStyle) && LOW_BLOCK_STYLES.has(hStyle)) aMid += 0.9;
+
+  const homeEdge = matchOpts?.neutralVenue !== undefined ? !matchOpts.neutralVenue : !isKnockout;
+  const hPoss = Math.max(
+    30,
+    Math.min(
+      70,
+      50 + (hMid - aMid) * POSSESSION_SLOPE + (homeEdge ? HOME_POSSESSION : 0.0) + rng.uniform(-4, 4)
+    )
+  );
+
+  const shotMean = (att: number, oppDef: number, poss: number, boost: number) => {
+    const edge = Math.max(0.45, 1.0 + SHOT_ATT_SLOPE * (att - oppDef));
+    const flow = Math.max(0.6, 1.0 + SHOT_MID_SLOPE * (poss - 50));
+    return SHOT_BASE * edge * flow * boost;
+  };
+
+  const hShotsMean = shotMean(hAtt, aDef, hPoss, homeEdge ? HOME_SHOT_BOOST : 1.0);
+  const aShotsMean = shotMean(aAtt, hDef, 100 - hPoss, homeEdge ? 1.0 / HOME_SHOT_BOOST : 1.0);
+  const hShotN = Math.max(3, Math.round(rng.gauss(hShotsMean, SHOT_NOISE)));
+  const aShotN = Math.max(3, Math.round(rng.gauss(aShotsMean, SHOT_NOISE)));
+  const teamDef: Record<'H' | 'A', number> = { H: hDef, A: aDef };
+
+  const track: Record<string, MatchTrack> = {};
+  const playerSide: Record<string, 'H' | 'A'> = {};
+  const onField: Record<'H' | 'A', Record<string, Player>> = { H: {}, A: {} };
+  for (const p of hXi) onField.H[p.name] = p;
+  for (const p of aXi) onField.A[p.name] = p;
+  const bench: Record<'H' | 'A', Player[]> = { H: [...hBench], A: [...aBench] };
+  const onSince: Record<string, number> = {};
+
+  const hStarterSet = new Set(hXi);
+  const aStarterSet = new Set(aXi);
+  for (const [side, starters, subs] of [
+    ['H', hXi, hBench] as const,
+    ['A', aXi, aBench] as const,
+  ]) {
+    const starterSet = side === 'H' ? hStarterSet : aStarterSet;
+    for (const p of [...starters, ...subs]) {
+      track[p.name] = {
+        player: p,
+        minutes: 0,
+        goals: 0,
+        assists: 0,
+        shots: 0,
+        on_target: 0,
+        key_passes: 0,
+        yellow: 0,
+        red: 0,
+        saves: 0,
+        conceded: 0,
+        started: starterSet.has(p),
+        xg: 0.0,
+        goal_types: {},
+      };
+      playerSide[p.name] = side;
+      if (starterSet.has(p)) onSince[p.name] = 0;
+    }
+  }
+
+  const baseSubLimit = matchOpts?.maxSubs ?? MAX_SUBSTITUTIONS;
+  const subLimit: Record<'H' | 'A', number> = { H: baseSubLimit, A: baseSubLimit };
+  const subsUsed: Record<'H' | 'A', number> = { H: 0, A: 0 };
+  const rawEvents: Array<{ minute: number; type: string; team: 'H' | 'A'; [key: string]: unknown }> = [];
+  let homeGoals = 0;
+  let awayGoals = 0;
+  let homeOnTarget = 0;
+  let awayOnTarget = 0;
+  let homeShotsTaken = 0;
+  let awayShotsTaken = 0;
+  let homeXgTotal = 0;
+  let awayXgTotal = 0;
+  let homeCorners = Math.max(
+    1,
+    Math.round(hShotN * 0.34 + (WING_STYLES.has(hStyle) ? 1.5 : 0) + rng.uniform(-1, 2))
+  );
+  let awayCorners = Math.max(
+    1,
+    Math.round(aShotN * 0.34 + (WING_STYLES.has(aStyle) ? 1.5 : 0) + rng.uniform(-1, 2))
+  );
+  let homeFouls = rng.randint(6, 12) + (HIGH_LINE_STYLES.has(hStyle) ? 2 : 0);
+  let awayFouls = rng.randint(6, 12) + (HIGH_LINE_STYLES.has(aStyle) ? 2 : 0);
+  let homeBigChances = 0;
+  let awayBigChances = 0;
+  const matchGoalTypes: {
+    H: Partial<Record<GoalType, number>>;
+    A: Partial<Record<GoalType, number>>;
+  } = { H: {}, A: {} };
+
+  type CombinedEvent =
+    | { kind: 'shot'; minute: number; side: 'H' | 'A' }
+    | { kind: 'card'; minute: number; side: 'H' | 'A'; cardType: 'Y' | 'R' }
+    | { kind: 'injury'; minute: number; side: 'H' | 'A'; player: string; weeks: number }
+    | { kind: 'sub'; minute: number; side: 'H' | 'A' };
+
+  const currentGk = (side: 'H' | 'A') =>
+    Object.values(onField[side]).find((p) => p.position === 'GK') || null;
+
+  const removePlayer = (side: 'H' | 'A', playerName: string, minute: number) => {
+    const p = onField[side][playerName];
+    if (!p) return null;
+    track[playerName].minutes += Math.max(0, minute - (onSince[playerName] ?? 0));
+    delete onField[side][playerName];
+    return p;
+  };
+
+  const chooseReplacement = (side: 'H' | 'A', outgoing: Player | null) => {
+    const available = bench[side];
+    if (!available.length) return null;
+    const outPos = outgoing?.position;
+    const compat = outPos ? POSITION_COMPAT[outPos] || [outPos] : [];
+    let chosen = available[0];
+    let bestScore = -Infinity;
+    for (const p of available) {
+      let score = (p.overall ?? 60) + (p.attributes?.Stamina ?? 60) * 0.05;
+      if (p.position === outPos) score += 8;
+      else if (compat.includes(p.position)) score += 4;
+      else score -= 8;
+      if (outPos !== 'GK' && p.position === 'GK') score -= 40;
+      if (outPos === 'GK' && p.position !== 'GK') score -= 30;
+      score += rng.uniform(-1.5, 1.5);
+      if (score > bestScore) {
+        bestScore = score;
+        chosen = p;
+      }
+    }
+    const idx = available.indexOf(chosen);
+    if (idx !== -1) available.splice(idx, 1);
+    return chosen;
+  };
+
+  const completeSub = (side: 'H' | 'A', minute: number, outgoingName?: string, injuryWeeks = 0) => {
+    if (!outgoingName && subsUsed[side] >= subLimit[side]) return false;
+    if (!outgoingName) {
+      const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+      if (!activeOutfield.length) return false;
+      let minVal = Infinity;
+      let picked = activeOutfield[0];
+      for (const p of activeOutfield) {
+        const val = (p.attributes?.Stamina ?? 65) * 0.45 + (p.overall ?? 60) * 0.55 + rng.uniform(-2, 2);
+        if (val < minVal) {
+          minVal = val;
+          picked = p;
+        }
+      }
+      outgoingName = picked.name;
+    }
+    if (!onField[side][outgoingName]) return false;
+    const outgoing = removePlayer(side, outgoingName, minute);
+    if (injuryWeeks > 0 && outgoing) {
+      outgoing.season_stats = outgoing.season_stats || blankSeasonStats();
+      outgoing.season_stats.injured_weeks = Math.max(outgoing.season_stats.injured_weeks || 0, injuryWeeks);
+      outgoing.season_stats.injuries = (outgoing.season_stats.injuries || 0) + 1;
+      outgoing.season_stats.injury_log = outgoing.season_stats.injury_log || [];
+      outgoing.season_stats.injury_log.push({ weeks: injuryWeeks, competition: matchLabel || bucket });
+      rawEvents.push({ minute, type: 'I', team: side, player: outgoingName, weeks: injuryWeeks });
+    }
+    const replacement = subsUsed[side] < subLimit[side] ? chooseReplacement(side, outgoing) : null;
+    if (replacement) {
+      subsUsed[side] += 1;
+      onField[side][replacement.name] = replacement;
+      onSince[replacement.name] = minute;
+      rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
+    }
+    return true;
+  };
+
+  const priority: Record<CombinedEvent['kind'], number> = { card: 0, injury: 1, sub: 2, shot: 3 };
+  const processEvents = (eventsList: CombinedEvent[]) => {
+    eventsList.sort((a, b) => a.minute - b.minute || priority[a.kind] - priority[b.kind]);
+    for (const ev of eventsList) {
+      const side = ev.side;
+      if (ev.kind === 'card') {
+        const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+        if (!activeOutfield.length) continue;
+        if (side === 'H') homeFouls += 1;
+        else awayFouls += 1;
+        const weights = activeOutfield.map((p) => Math.max(1.0, (p.attributes?.Aggression ?? 60) ** 1.5));
+        const booked = rng.weightedChoice(activeOutfield, weights);
+        const name = booked.name;
+        if (ev.cardType === 'Y') {
+          track[name].yellow += 1;
+          rawEvents.push({ minute: ev.minute, type: 'Y', team: side, player: name });
+          if (track[name].yellow >= 2) {
+            track[name].red += 1;
+            rawEvents.push({ minute: ev.minute, type: 'R', team: side, player: name });
+            removePlayer(side, name, ev.minute);
+          }
+        } else {
+          track[name].red += 1;
+          rawEvents.push({ minute: ev.minute, type: 'R', team: side, player: name });
+          removePlayer(side, name, ev.minute);
+        }
+      } else if (ev.kind === 'injury') {
+        completeSub(side, ev.minute, ev.player, ev.weeks);
+      } else if (ev.kind === 'sub') {
+        completeSub(side, ev.minute);
+      } else if (ev.kind === 'shot') {
+        const activePlayers = Object.values(onField[side]);
+        const [outfield, weights] = computeShotDist(activePlayers);
+        if (!outfield.length) continue;
+        const shooter = rng.weightedChoice(outfield, weights);
+        const shooterName = shooter.name;
+        const defSide: 'H' | 'A' = side === 'H' ? 'A' : 'H';
+        const oppGk = currentGk(defSide);
+        const oppGkRating = goalkeeperRating(oppGk);
+        const attStyle = side === 'H' ? hStyle : aStyle;
+        const defStyle = defSide === 'H' ? hStyle : aStyle;
+
+        track[shooterName].shots += 1;
+        if (side === 'H') homeShotsTaken++;
+        else awayShotsTaken++;
+
+        let shotXg = computeShotXg(shooter, oppGkRating, (teamDef[defSide] - 72.0) * XG_DEF_SLOPE);
+        const menDown = Math.max(0, 11 - Object.keys(onField[side]).length);
+        const oppMenDown = Math.max(0, 11 - Object.keys(onField[defSide]).length);
+        shotXg *= Math.max(0.72, 1.0 - 0.07 * menDown + 0.035 * oppMenDown);
+        if (homeEdge && side === 'H') shotXg *= HOME_XG_BOOST;
+        if (ev.minute > MATCH_MINUTES) shotXg *= ET_XG_FATIGUE;
+        if ((shooter.season_stats?.injured_weeks || 0) > 0) shotXg *= 0.82;
+        if (ev.minute >= 75 && (shooter.attributes?.Stamina ?? 65) < 60) {
+          shotXg *= 0.9;
+        } else if (
+          ev.minute >= 80 &&
+          ((shooter.traits || []).includes('Big-Game Clutch') || (shooter.attributes?.Composure ?? 65) >= 85)
+        ) {
+          shotXg = Math.min(0.65, shotXg * 1.08);
+        }
+        shotXg = Math.max(0.01, Math.min(0.65, shotXg));
+        if (shotXg >= 0.24) {
+          if (side === 'H') homeBigChances++;
+          else awayBigChances++;
+        }
+        track[shooterName].xg = Math.round((track[shooterName].xg + shotXg) * 1000) / 1000;
+        if (side === 'H') homeXgTotal += shotXg;
+        else awayXgTotal += shotXg;
+
+        const traits = shooter.traits || [];
+        const tech = shooter.attributes?.Technique ?? 65;
+        let onTargetProb = 0.4 + (tech - 65) * 0.0015;
+        if (traits.includes('Clinical Finisher') || traits.includes('Finesse Shot')) onTargetProb += 0.04;
+        onTargetProb = Math.max(0.25, Math.min(0.6, onTargetProb));
+        const isGoal = rng.random() < shotXg;
+        const isOnTarget = isGoal || rng.random() < onTargetProb;
+
+        if (isOnTarget) {
+          track[shooterName].on_target += 1;
+          if (side === 'H') homeOnTarget++;
+          else awayOnTarget++;
+          if (isGoal) {
+            track[shooterName].goals += 1;
+            const goalType = chooseGoalType(shooter, attStyle, defStyle, shotXg, rng);
+            track[shooterName].goal_types[goalType] = (track[shooterName].goal_types[goalType] || 0) + 1;
+            matchGoalTypes[side][goalType] = (matchGoalTypes[side][goalType] || 0) + 1;
+            if (goalType === 'Penalty') {
+              if (defSide === 'H') homeFouls += 1;
+              else awayFouls += 1;
+            }
+
+            const activeGk = currentGk(defSide);
+            if (activeGk) track[activeGk.name].conceded += 1;
+            let assistName: string | null = null;
+            const assistPool = Object.values(onField[side]).filter(
+              (p) => p.position !== 'GK' && p.name !== shooterName
+            );
+            const allowAssist =
+              goalType !== 'Penalty' &&
+              goalType !== 'Free Kick' &&
+              (goalType === 'Solo Run' ? rng.random() < 0.25 : rng.random() < 0.8);
+            if (assistPool.length && allowAssist) {
+              const aWeights = assistPool.map((p) => {
+                const vis = p.attributes?.Vision ?? 60;
+                const pas = p.attributes?.Passing ?? 60;
+                const crs = p.attributes?.Crossing ?? 60;
+                const base =
+                  goalType === 'Header'
+                    ? crs * 1.65 + pas * 0.85 + vis * 0.7
+                    : goalType === 'Counter'
+                    ? vis * 1.45 + pas * 1.25 + (p.attributes?.Pace ?? 60) * 0.5
+                    : vis * 1.2 + pas * 1.2 + crs * 0.8;
+                return (base + ((p.traits || []).includes('Killer Through-Balls') ? 10 : 0)) ** 2;
+              });
+              const assister = rng.weightedChoice(assistPool, aWeights);
+              assistName = assister.name;
+              track[assistName].assists += 1;
+              track[assistName].key_passes += 1;
+            }
+            rawEvents.push({
+              minute: ev.minute,
+              type: 'G',
+              team: side,
+              scorer: shooterName,
+              assist: assistName,
+              goalType,
+            });
+            if (side === 'H') homeGoals++;
+            else awayGoals++;
+          } else {
+            if (oppGk) track[oppGk.name].saves += 1;
+            if (rng.random() < 0.42) {
+              if (side === 'H') homeCorners += 1;
+              else awayCorners += 1;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  // ---------------- Regular time (90') ----------------
+  const regularEvents: CombinedEvent[] = [];
+  for (let i = 0; i < hShotN; i++) regularEvents.push({ kind: 'shot', minute: rng.randint(1, MATCH_MINUTES), side: 'H' });
+  for (let i = 0; i < aShotN; i++) regularEvents.push({ kind: 'shot', minute: rng.randint(1, MATCH_MINUTES), side: 'A' });
+  for (const side of ['H', 'A'] as const) {
+    const yc = rng.weightedChoice([0, 1, 2, 3], [30, 40, 22, 8]);
+    const rc = rng.random() < 0.015 ? 1 : 0;
+    for (let i = 0; i < yc; i++) regularEvents.push({ kind: 'card', minute: rng.randint(10, 88), side, cardType: 'Y' });
+    for (let i = 0; i < rc; i++) regularEvents.push({ kind: 'card', minute: rng.randint(15, 88), side, cardType: 'R' });
+  }
+  for (const [side, starters] of [
+    ['H', hXi] as const,
+    ['A', aXi] as const,
+  ]) {
+    for (const minute of [20, 35, 50, 65, 78]) {
+      const cands = [...starters];
+      rng.shuffle(cands);
+      for (const p of cands) {
+        const weeks = attemptInjury(p, rng);
+        if (weeks) {
+          regularEvents.push({ kind: 'injury', minute, side, player: p.name, weeks });
+          break;
+        }
+      }
+    }
+  }
+  for (const side of ['H', 'A'] as const) {
+    regularEvents.push({ kind: 'sub', minute: rng.randint(58, 68), side });
+    regularEvents.push({ kind: 'sub', minute: rng.randint(72, 82), side });
+  }
+  processEvents(regularEvents);
+  let matchEnd = MATCH_MINUTES;
+
+  // ---------------- Extra Time (Knockouts level after 90') ----------------
+  let wentExtraTime = false;
+  const allowExtraTime = matchOpts?.allowExtraTime ?? true;
+  if (isKnockout && allowExtraTime && homeGoals === awayGoals && hXi.length && aXi.length) {
+    wentExtraTime = true;
+    matchEnd = EXTRA_TIME_MINUTES;
+    if (matchOpts?.extraSubInET ?? true) {
+      subLimit.H += 1;
+      subLimit.A += 1;
+    }
+    const extraEvents: CombinedEvent[] = [];
+    for (const [side, mean] of [
+      ['H', hShotsMean] as const,
+      ['A', aShotsMean] as const,
+    ]) {
+      const n = Math.max(0, Math.round(rng.gauss(mean * ET_SHOT_SCALE, 1.3)));
+      for (let i = 0; i < n; i++) {
+        extraEvents.push({ kind: 'shot', minute: rng.randint(MATCH_MINUTES + 1, EXTRA_TIME_MINUTES), side });
+      }
+    }
+    for (const side of ['H', 'A'] as const) {
+      if (rng.random() < 0.3) extraEvents.push({ kind: 'card', minute: rng.randint(92, 118), side, cardType: 'Y' });
+      if (rng.random() < 0.004) extraEvents.push({ kind: 'card', minute: rng.randint(95, 118), side, cardType: 'R' });
+      extraEvents.push({ kind: 'sub', minute: rng.randint(92, 105), side });
+      for (const minute of [100, 112]) {
+        const tired = Object.values(onField[side]);
+        rng.shuffle(tired);
+        for (const p of tired) {
+          const weeks = attemptInjury(p, rng);
+          if (weeks) {
+            extraEvents.push({ kind: 'injury', minute, side, player: p.name, weeks });
+            break;
+          }
+        }
+      }
+    }
+    processEvents(extraEvents);
+  }
+
+  for (const side of ['H', 'A'] as const) {
+    for (const pname of Object.keys(onField[side])) {
+      track[pname].minutes += Math.max(0, matchEnd - (onSince[pname] ?? 0));
+    }
+  }
+
+  for (const side of ['H', 'A'] as const) {
+    const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+    if (activeOutfield.length) {
+      const kpWeights = activeOutfield.map(
+        (p) =>
+          ((p.attributes?.Vision ?? 60) * 1.3 +
+            (p.attributes?.Passing ?? 60) * 1.1 +
+            (p.attributes?.Technique ?? 60) * 0.7) **
+          2
+      );
+      const count = rng.randint(2, 5);
+      for (let i = 0; i < count; i++) {
+        const creator = rng.weightedChoice(activeOutfield, kpWeights);
+        track[creator.name].key_passes += 1;
+      }
+    }
+  }
+
+  for (const [pname, entry] of Object.entries(track)) {
+    entry.team_conceded = playerSide[pname] === 'H' ? awayGoals : homeGoals;
+  }
+
+  // Cameo appearances (< 15') are not rated so they don't dilute averages with free 6.0s
+  const validRatings: Record<string, number> = {};
+  let motm: string | null = null;
+  let bestRating = -Infinity;
+  for (const [pname, entry] of Object.entries(track)) {
+    if (entry.minutes < 15) continue;
+    const r = calculateRating(
+      entry,
+      entry.player.position || 'CM',
+      entry.player.attributes || {},
+      entry.team_conceded ?? 0,
+      entry.minutes,
+      rng
+    );
+    validRatings[pname] = r;
+    if (r > bestRating) {
+      bestRating = r;
+      motm = pname;
+    }
+  }
+
+  for (const [pname, entry] of Object.entries(track)) {
+    if (entry.minutes <= 0) continue;
+    const p = entry.player;
+    const s = (p.season_stats = p.season_stats || blankSeasonStats());
+    s.apps += 1;
+    s.minutes += entry.minutes;
+    if (entry.started) s.starts += 1;
+    else s.sub_apps += 1;
+    s.goals += entry.goals;
+    s.assists += entry.assists;
+    s.shots += entry.shots;
+    s.key_passes += entry.key_passes;
+    s.yellow_cards += entry.yellow;
+    s.red_cards += entry.red;
+    s.xg = Math.round(((s.xg || 0) + entry.xg) * 1000) / 1000;
+    s.goal_types = s.goal_types || {};
+    for (const [gt, cnt] of Object.entries(entry.goal_types) as Array<[GoalType, number]>) {
+      if (cnt > 0) s.goal_types[gt] = (s.goal_types[gt] || 0) + cnt;
+    }
+    if (p.position === 'GK') {
+      s.saves += entry.saves;
+      s.goals_conceded += entry.conceded;
+    }
+    const cleanSheet =
+      ['GK', 'CB', 'LB', 'RB', 'CDM'].includes(p.position) &&
+      entry.team_conceded === 0 &&
+      entry.minutes >= 60;
+    if (cleanSheet) s.clean_sheets += 1;
+    const rating = validRatings[pname];
+    if (rating !== undefined) {
+      s.rating_sum += rating;
+      s.rating_count += 1;
+    }
+    if (pname === motm) s.motm += 1;
+
+    const comp = s[bucket];
+    comp.apps += 1;
+    comp.starts = (comp.starts || 0) + (entry.started ? 1 : 0);
+    comp.sub_apps = (comp.sub_apps || 0) + (entry.started ? 0 : 1);
+    comp.goals += entry.goals;
+    comp.assists += entry.assists;
+    comp.minutes += entry.minutes;
+    comp.shots = (comp.shots || 0) + entry.shots;
+    comp.key_passes = (comp.key_passes || 0) + entry.key_passes;
+    comp.yellow_cards = (comp.yellow_cards || 0) + entry.yellow;
+    comp.red_cards = (comp.red_cards || 0) + entry.red;
+    comp.xg = Math.round(((comp.xg || 0) + entry.xg) * 1000) / 1000;
+    if (p.position === 'GK') {
+      comp.saves = (comp.saves || 0) + entry.saves;
+      comp.goals_conceded = (comp.goals_conceded || 0) + entry.conceded;
+    }
+    if (cleanSheet) comp.clean_sheets = (comp.clean_sheets || 0) + 1;
+    if (rating !== undefined) {
+      comp.rating_sum = (comp.rating_sum || 0) + rating;
+      comp.rating_count = (comp.rating_count || 0) + 1;
+    }
+    if (pname === motm) comp.motm += 1;
+
+    if (bucket === 'champions') {
+      p.career_stats = p.career_stats || blankCareerStats();
+      p.career_stats.champions_cup_apps = (p.career_stats.champions_cup_apps || 0) + 1;
+    }
+  }
+
+  rawEvents.sort((a, b) => a.minute - b.minute);
+  const compactEvents: MatchEventTuple[] = rawEvents.map((e) => {
+    if (e.type === 'G') {
+      return [
+        e.minute,
+        'G',
+        e.team,
+        e.scorer as string,
+        (e.assist as string | null) ?? null,
+        (e.goalType as GoalType) || 'Open Play',
+      ];
+    }
+    if (e.type === 'Y' || e.type === 'R') return [e.minute, e.type, e.team, e.player as string, null];
+    if (e.type === 'S') return [e.minute, 'S', e.team, e.out as string, e.in as string];
+    return [e.minute, 'I', e.team, e.player as string, e.weeks as number];
+  });
+
+  const result: MatchResult = {
+    h: homeName,
+    a: awayName,
+    sc: `${homeGoals}-${awayGoals}`,
+    hg: homeGoals,
+    ag: awayGoals,
+    pos: [Math.round(hPoss), Math.round(100 - hPoss)],
+    shots: [homeShotsTaken, awayShotsTaken],
+    sot: [homeOnTarget, awayOnTarget],
+    xg: [Math.round(homeXgTotal * 100) / 100, Math.round(awayXgTotal * 100) / 100],
+    corners: [homeCorners, awayCorners],
+    fouls: [homeFouls, awayFouls],
+    bigChances: [homeBigChances, awayBigChances],
+    goalTypes: matchGoalTypes,
+    ev: compactEvents,
+    motm,
+    ratings: validRatings,
+  };
+  if (wentExtraTime) result.et = true;
+
+  let decidedOnPens = false;
+  if (isKnockout) {
+    if (homeGoals === awayGoals) {
+      if (matchOpts?.allowPenalties !== false) {
+        const hKeeper = currentGk('H') || hXi.find((p) => p.position === 'GK') || hXi[0] || null;
+        const aKeeper = currentGk('A') || aXi.find((p) => p.position === 'GK') || aXi[0] || null;
+        let hPens = 0;
+        let aPens = 0;
+        if (hKeeper && aKeeper) {
+          [hPens, aPens] = penaltyShootout(
+            Object.values(onField.H),
+            Object.values(onField.A),
+            hKeeper,
+            aKeeper,
+            rng
+          );
+        } else {
+          [hPens, aPens] = rng.random() < 0.5 ? [1, 0] : [0, 1];
+        }
+        result.pens = { H: hPens, A: aPens };
+        result.winner = hPens > aPens ? homeName : awayName;
+        decidedOnPens = true;
+      } else {
+        result.winner = homeXgTotal >= awayXgTotal ? homeName : awayName;
+      }
+    } else {
+      result.winner = homeGoals > awayGoals ? homeName : awayName;
+    }
+  }
+
+  if (decidedOnPens) {
+    const winnerSide = result.winner === homeName ? 'H' : 'A';
+    adjustMorale(winnerSide === 'H' ? hInfo : aInfo, +1.5);
+    adjustMorale(winnerSide === 'H' ? aInfo : hInfo, -1.2);
+  } else if (homeGoals > awayGoals) {
+    const boost = homeGoals - awayGoals >= 3 ? 0.7 : 0.0;
+    adjustMorale(hInfo, +1.8 + boost);
+    adjustMorale(aInfo, -1.5 - boost);
+  } else if (awayGoals > homeGoals) {
+    const boost = awayGoals - homeGoals >= 3 ? 0.7 : 0.0;
+    adjustMorale(aInfo, +2.0 + boost);
+    adjustMorale(hInfo, -1.5 - boost);
+  } else {
+    adjustMorale(hInfo, +0.1);
+    adjustMorale(aInfo, +0.1);
+  }
+
+  return result;
+}
+
+export function recoverInjuries(clubs: Record<string, Club>, teamNames?: string[]) {
+  const selected = teamNames ? teamNames.map((t) => clubs[t]).filter(Boolean) : Object.values(clubs);
+  for (const club of selected) {
+    for (const p of club.players || []) {
+      p.season_stats = p.season_stats || blankSeasonStats();
+      if ((p.season_stats.injured_weeks || 0) > 0) {
+        p.season_stats.injured_weeks -= 1;
+      }
+    }
+  }
+}
+
+function generateFixtures(clubNames: string[], rng: RNG): Array<Array<[string, string]>> {
+  const list = [...clubNames];
+  if (list.length < 2) return [];
+  if (list.length % 2 === 1) list.push('__BYE__');
+  const n = list.length;
+  let teams = [...list];
+  const fixtures: Array<Array<[string, string]>> = [];
+  for (let r = 0; r < n - 1; r++) {
+    const week: Array<[string, string]> = [];
+    for (let i = 0; i < Math.floor(n / 2); i++) {
+      let home = teams[i];
+      let away = teams[n - 1 - i];
+      if (home === '__BYE__' || away === '__BYE__') continue;
+      if (rng.random() < 0.5) [home, away] = [away, home];
+      week.push([home, away]);
+    }
+    if (week.length) fixtures.push(week);
+    teams = [teams[0], teams[teams.length - 1], ...teams.slice(1, -1)];
+  }
+  const mirrored = fixtures.map((week) => week.map(([h, a]) => [a, h] as [string, string]));
+  return [...fixtures, ...mirrored];
+}
+
+export function roundRobinGroup(teams: string[]): Array<Array<[string, string]>> {
+  const list = [...teams];
+  if (list.length < 2) return [];
+  if (list.length % 2 === 1) list.push('__BYE__');
+  const n = list.length;
+  let rotation = [...list];
+  const weeks: Array<Array<[string, string]>> = [];
+  for (let r = 0; r < n - 1; r++) {
+    const week: Array<[string, string]> = [];
+    for (let i = 0; i < Math.floor(n / 2); i++) {
+      const a = rotation[i];
+      const b = rotation[n - 1 - i];
+      if (a !== '__BYE__' && b !== '__BYE__') week.push([a, b]);
+    }
+    if (week.length) weeks.push(week);
+    rotation = [rotation[0], rotation[rotation.length - 1], ...rotation.slice(1, -1)];
+  }
+  return weeks;
+}
+
+export function extractHattricks(match: MatchResult, competitionName: string, leagueCode: string | null) {
+  const scorerGoals: Record<string, number[]> = {};
+  const scorerSide: Record<string, 'H' | 'A'> = {};
+  for (const ev of match.ev || []) {
+    if (ev[1] === 'G') {
+      const scorer = ev[3];
+      const side = ev[2];
+      if (!scorerGoals[scorer]) {
+        scorerGoals[scorer] = [];
+        scorerSide[scorer] = side;
+      }
+      scorerGoals[scorer].push(ev[0]);
+    }
+  }
+  const out = [];
+  for (const [scorer, minutes] of Object.entries(scorerGoals)) {
+    if (minutes.length >= 3) {
+      const side = scorerSide[scorer];
+      out.push({
+        player: scorer,
+        club: side === 'H' ? match.h : match.a,
+        opponent: side === 'H' ? match.a : match.h,
+        score: match.sc,
+        goals: minutes.length,
+        minutes: [...minutes].sort((a, b) => a - b),
+        competition: competitionName,
+        league: leagueCode,
+        motm: match.motm,
+      });
+    }
+  }
+  return out;
+}
+
+function isStandardChampionsCup(cup?: CustomCupTemplate): boolean {
+  if (!cup) return true;
+  return (
+    cup.frequency === 'ANNUAL' &&
+    cup.qualificationType === 'TOP_N_PER_LEAGUE' &&
+    (cup.topNPerLeague ?? 2) === 2 &&
+    cup.formatType === 'GROUP_STAGE_THEN_KNOCKOUT' &&
+    (cup.groupCount ?? 4) === 4 &&
+    cup.knockoutLegs === 'SINGLE_LEG'
+  );
+}
+
+function isStandardCwc(cup?: CustomCupTemplate): boolean {
+  if (!cup) return true;
+  return (
+    cup.frequency === 'QUADRENNIAL' &&
+    cup.qualificationType === 'ALL_CLUBS' &&
+    cup.formatType === 'GROUP_STAGE_THEN_KNOCKOUT' &&
+    cup.knockoutLegs === 'SINGLE_LEG'
+  );
+}
+
+export function simulateSeason(
+  prevStateInput: StateFile,
+  targetSeason?: number,
+  seed?: number | null,
+  onProgress?: SimProgressCallback
+): SimResult {
+  const activeSeed =
+    seed !== undefined && seed !== null && Number.isFinite(seed)
+      ? Math.floor(seed)
+      : Math.floor(Math.random() * 2147483647) + 1;
+  const rng = new RNG(activeSeed);
+  const { state } = migrateState(prevStateInput, activeSeed);
+
+  // Re-register any custom formations / styles inside worker or host scope
+  if (state.custom_formations) {
+    for (const [fname, slots] of Object.entries(state.custom_formations)) {
+      registerCustomFormation(fname, slots);
+    }
+  }
+  if (state.custom_tactical_styles) {
+    for (const [sname, mod] of Object.entries(state.custom_tactical_styles)) {
+      registerCustomTacticalStyle(sname, { att: mod.att, mid: mod.mid, def: mod.def }, {
+        in: mod.in || STYLE_FORMS.Balanced.in,
+        out: mod.out || STYLE_FORMS.Balanced.out,
+      });
+    }
+  }
+
+  const season = targetSeason ?? state.meta.year + 1;
+  const isCupYear = season % 4 === 0;
+  const db = state.players;
+  const allTimeRecords = state.records;
+  const history = state.history;
+  const retiredPlayers = state.retired_players;
+  const clubHistories = state.club_histories;
+
+  // Off-season morale regression halfway back to 75.0
+  for (const lg of Object.values(db)) {
+    for (const club of Object.values(lg.clubs)) {
+      club.morale = Math.round((75.0 + ((club.morale ?? 75.0) - 75.0) * 0.5) * 10) / 10;
+    }
+  }
+
+  onProgress?.('Summer Transfer Window', 5);
+
+  const usedNames = new Set<string>();
+  for (const rp of retiredPlayers) if (rp.name) usedNames.add(rp.name);
+  for (const lg of Object.values(db)) {
+    for (const club of Object.values(lg.clubs)) {
+      for (const p of club.players) usedNames.add(p.name);
+    }
+  }
+
+  runTransferWindow(db, season, rng, 'Summer');
+
+  onProgress?.('Player Progression & Youth Intake', 14);
+
+  const retiredList: YearbookDigest['retiredThisYear'] = [];
+  let totalNewgens = 0;
+
+  for (const [lgCode, lg] of Object.entries(db)) {
+    for (const [cname, club] of Object.entries(lg.clubs)) {
+      // Roll up previous simulated season stats into career_stats before blanking for new season
+      for (const p of club.players) {
+        const s = p.season_stats || blankSeasonStats();
+        const c = p.career_stats || blankCareerStats();
+        if ((s.apps || 0) > 0) {
+          c.apps += s.apps || 0;
+          c.starts += s.starts || 0;
+          c.goals += s.goals || 0;
+          c.assists += s.assists || 0;
+          c.minutes += s.minutes || 0;
+          c.motm += s.motm || 0;
+          c.clean_sheets += s.clean_sheets || 0;
+          c.saves += s.saves || 0;
+          c.seasons += 1;
+          c.xg = Math.round(((c.xg || 0) + (s.xg || 0)) * 100) / 100;
+          if (s.goal_types) {
+            c.goal_types = c.goal_types || {};
+            for (const [gt, cnt] of Object.entries(s.goal_types) as Array<[GoalType, number]>) {
+              if (cnt > 0) c.goal_types[gt] = (c.goal_types[gt] || 0) + cnt;
+            }
+          }
+        }
+        p.career_stats = c;
+        p.season_stats = blankSeasonStats();
+      }
+
+      const survivors: Player[] = [];
+      for (const p of club.players) {
+        progressPlayer(p, rng, season, cname);
+        if (shouldRetire(p, rng)) {
+          const peakOvr = p.peak_overall ?? p.overall;
+          retiredList.push({
+            name: p.name,
+            age: p.age,
+            club: cname,
+            league: lgCode,
+            overall: p.overall,
+            peak_overall: peakOvr,
+            position: p.position,
+            career_apps: p.career_stats.apps,
+            career_goals: p.career_stats.goals,
+            career_assists: p.career_stats.assists,
+            career_seasons: p.career_stats.seasons,
+            career_motm: p.career_stats.motm,
+            career_champions_cup_wins: p.career_stats.champions_cup_wins || 0,
+            career_ballon_dor_wins: p.career_stats.ballon_dor_wins || 0,
+            career_xg: p.career_stats.xg || 0.0,
+          });
+          retiredPlayers.push({
+            id: p.id,
+            name: p.name,
+            age_at_retirement: p.age,
+            club_at_retirement: cname,
+            league_at_retirement: lgCode,
+            overall_at_retirement: p.overall,
+            peak_overall: peakOvr,
+            peak_overall_year: p.peak_overall_year,
+            peak_club: p.peak_club ?? cname,
+            position: p.position,
+            nationality: p.nationality || 'ENG',
+            career_stats: p.career_stats,
+            retired_year: season,
+          });
+        } else {
+          survivors.push(p);
+        }
+      }
+      club.players = survivors;
+    }
+  }
+
+  for (const [lgCode, lg] of Object.entries(db)) {
+    for (const [cname, club] of Object.entries(lg.clubs)) {
+      const rep = club.reputation ?? 3.5;
+      const academy = club.academy_rating ?? 0.6;
+      const clubId = club.id || 'LEGACY';
+      const current = club.players;
+      const targetSize = Math.max(20, club.squad_size || 20);
+      const posCount: Record<string, number> = {};
+      for (const p of current) posCount[p.position] = (posCount[p.position] || 0) + 1;
+
+      const squadPosCounts: Record<string, number> = {};
+      for (const pos of SQUAD_POSITIONS) squadPosCounts[pos] = (squadPosCounts[pos] || 0) + 1;
+
+      let needed = SQUAD_POSITIONS.filter((pos) => (posCount[pos] || 0) < squadPosCounts[pos]);
+      if (!needed.length) needed = ['CM', 'ST', 'CB'];
+      const forced: string[] = Array.from({ length: Math.max(0, 2 - (posCount.GK || 0)) }, () => 'GK');
+
+      while (current.length < targetSize || forced.length > 0) {
+        totalNewgens++;
+        const prefs = forced.length ? [forced.pop()!] : needed;
+        const ng = generateNewgen(
+          rep,
+          academy,
+          usedNames,
+          prefs,
+          clubId,
+          totalNewgens,
+          season,
+          rng,
+          lgCode,
+          cname
+        );
+        current.push(ng);
+        const idx = needed.indexOf(ng.position);
+        if (idx !== -1) needed.splice(idx, 1);
+        if (!needed.length) needed = ['CM', 'ST', 'CB', 'GK'];
+      }
+    }
+  }
+
+  const preSeasonPredictions = computePreSeasonPredictions(state);
+
+  // League Simulation
+  onProgress?.('League Season Simulation', 25);
+
+  const leagueData: Record<string, { name: string; weeks: MatchResult[][]; champion: string | null }> = {};
+  const standingsSummary: Record<string, { name: string; table: StandingRow[] }> = {};
+  const leaguePositions: Record<string, Record<string, number>> = {};
+  const notableMatches: YearbookDigest['notableMatches'] = [];
+  const allHattricks: ReturnType<typeof extractHattricks> = [];
+
+  const leagueFixtures: Record<string, Array<Array<[string, string]>>> = {};
+  const leagueTables: Record<string, Record<string, Omit<StandingRow, 'pos' | 'club'>>> = {};
+  const leagueWeeks: Record<string, MatchResult[][]> = {};
+  const leagueBiggestWins: Record<string, { margin: number; home?: string; away?: string; score?: string; match: MatchResult | null }> = {};
+
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const clubNames = Object.keys(lgInfo.clubs);
+    leagueFixtures[lgCode] = generateFixtures(clubNames, rng);
+    leagueTables[lgCode] = {};
+    for (const c of clubNames) leagueTables[lgCode][c] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+    leagueWeeks[lgCode] = [];
+    leagueBiggestWins[lgCode] = { margin: 0, match: null };
+  }
+
+  const maxMatchweeks = Math.max(...Object.values(leagueFixtures).map((f) => f.length), 0);
+  const winterWindowWeek = Math.max(1, Math.floor(maxMatchweeks / 2));
+  let winterWindowRan = false;
+
+  for (let mwIdx = 0; mwIdx < maxMatchweeks; mwIdx++) {
+    const mwNum = mwIdx + 1;
+    if (!winterWindowRan && mwNum === winterWindowWeek + 1) {
+      runTransferWindow(db, season, rng, 'Winter', 55);
+      winterWindowRan = true;
+    }
+
+    for (const lgInfo of Object.values(db)) recoverInjuries(lgInfo.clubs);
+
+    for (const [lgCode, lgInfo] of Object.entries(db)) {
+      const fixtures = leagueFixtures[lgCode];
+      if (mwIdx >= fixtures.length) continue;
+      const clubs = lgInfo.clubs;
+      const table = leagueTables[lgCode];
+      const weekMatches: MatchResult[] = [];
+      for (const [home, away] of fixtures[mwIdx]) {
+        const match = simulateMatch(
+          home,
+          away,
+          clubs[home],
+          clubs[away],
+          rng,
+          false,
+          'league',
+          `League MW${mwNum}`
+        );
+        allHattricks.push(...extractHattricks(match, `League MW${mwNum}`, lgCode));
+        const { hg, ag } = match;
+        table[home].P += 1;
+        table[away].P += 1;
+        table[home].GF += hg;
+        table[home].GA += ag;
+        table[away].GF += ag;
+        table[away].GA += hg;
+        if (hg > ag) {
+          table[home].W += 1;
+          table[home].Pts += 3;
+          table[away].L += 1;
+        } else if (ag > hg) {
+          table[away].W += 1;
+          table[away].Pts += 3;
+          table[home].L += 1;
+        } else {
+          table[home].D += 1;
+          table[away].D += 1;
+          table[home].Pts += 1;
+          table[away].Pts += 1;
+        }
+
+        const margin = Math.abs(hg - ag);
+        const biggest = leagueBiggestWins[lgCode];
+        if (margin > biggest.margin) {
+          leagueBiggestWins[lgCode] = { margin, home, away, score: `${hg}-${ag}`, match };
+        }
+        weekMatches.push(match);
+      }
+      leagueWeeks[lgCode].push(weekMatches);
+    }
+
+    if (mwNum % 10 === 0 && maxMatchweeks > 0) {
+      onProgress?.(`League Matchweek ${mwNum}/${maxMatchweeks}`, 25 + Math.round((mwNum / maxMatchweeks) * 30));
+    }
+  }
+
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const ranked = Object.entries(leagueTables[lgCode]).sort((a, b) => {
+      if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
+      const gdA = a[1].GF - a[1].GA;
+      const gdB = b[1].GF - b[1].GA;
+      if (gdB !== gdA) return gdB - gdA;
+      return b[1].GF - a[1].GF;
+    });
+    standingsSummary[lgCode] = {
+      name: lgInfo.name,
+      table: ranked.map(([club, st], idx) => ({ pos: idx + 1, club, ...st })),
+    };
+    leaguePositions[lgCode] = {};
+    ranked.forEach(([club], idx) => {
+      leaguePositions[lgCode][club] = idx + 1;
+    });
+    leagueData[lgCode] = {
+      name: lgInfo.name,
+      weeks: leagueWeeks[lgCode],
+      champion: ranked.length ? ranked[0][0] : null,
+    };
+    if (ranked.length) {
+      const champName = ranked[0][0];
+      lgInfo.clubs[champName].trophies.league_titles += 1;
+      const bw = leagueBiggestWins[lgCode];
+      if (bw.margin >= 4 && bw.home && bw.away && bw.score) {
+        notableMatches.push({ league: lgCode, home: bw.home, away: bw.away, score: bw.score, margin: bw.margin });
+      }
+    }
+  }
+
+  // Track club histories
+  for (const [lgCode, data] of Object.entries(standingsSummary)) {
+    if (!clubHistories[lgCode]) clubHistories[lgCode] = {};
+    for (const row of data.table) {
+      if (!clubHistories[lgCode][row.club]) clubHistories[lgCode][row.club] = {};
+      clubHistories[lgCode][row.club][String(season)] = row.pos;
+    }
+  }
+
+  const clubLookup: Record<string, Club> = {};
+  const clubLeague: Record<string, string> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+      clubLookup[cname] = cinfo;
+      clubLeague[cname] = lgCode;
+    }
+  }
+
+  // ==================================================
+  // CHAMPIONS CUP (Built-in 12-team OR Custom Cup override)
+  // ==================================================
+  onProgress?.('Continental & Custom Cups', 60);
+
+  const cupDefs = state.cups;
+  const runBuiltinChampions =
+    (!cupDefs || (Boolean(cupDefs.champions_cup) && isStandardChampionsCup(cupDefs.champions_cup))) &&
+    Object.keys(clubLookup).length >= 12;
+
+  let championsData: ChampionsData | null = null;
+  let championsWinner: string | null = null;
+  let championsRunnerUp: string | null = null;
+  let championsAwards: ChampionsAwards | null = null;
+  const championsHattricks: ReturnType<typeof extractHattricks> = [];
+  const championsRuns: Record<string, string> = {};
+  const knockoutMatchesForHealth: Array<{ et?: boolean; pens?: { H: number; A: number } | null }> = [];
+  const allChMatches: MatchResult[] = [];
+
+  if (runBuiltinChampions) {
+    const championsEntries: Array<{ club: string; league: string; pot: number }> = [];
+    for (let rank = 1; rank <= 20 && championsEntries.length < 12; rank++) {
+      for (const lgCode of Object.keys(db)) {
+        if (championsEntries.length >= 12) break;
+        const row = standingsSummary[lgCode]?.table.find((r) => r.pos === rank);
+        if (row && !championsEntries.some((e) => e.club === row.club)) {
+          championsEntries.push({ club: row.club, league: lgCode, pot: row.pos });
+        }
+      }
+    }
+
+    if (championsEntries.length === 12) {
+      const drawChampionsGroups = (entries: typeof championsEntries) => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const groups: Record<string, typeof championsEntries> = { A: [], B: [], C: [], D: [] };
+          const pool = [...entries];
+          rng.shuffle(pool);
+          let ok = true;
+          for (const team of pool) {
+            const candidates = ['A', 'B', 'C', 'D'].filter(
+              (g) => groups[g].length < 3 && !groups[g].some((t) => t.league === team.league)
+            );
+            if (!candidates.length) {
+              ok = false;
+              break;
+            }
+            groups[rng.choice(candidates)].push(team);
+          }
+          if (ok && ['A', 'B', 'C', 'D'].every((g) => groups[g].length === 3)) {
+            return groups;
+          }
+        }
+        const pool = [...entries];
+        rng.shuffle(pool);
+        return {
+          A: pool.slice(0, 3),
+          B: pool.slice(3, 6),
+          C: pool.slice(6, 9),
+          D: pool.slice(9, 12),
+        };
+      };
+
+      const chGroups = drawChampionsGroups(championsEntries);
+      const championsGroupsStandings: Record<string, StandingRow[]> = {};
+      const championsGroupResults: Record<string, MatchResult[]> = {};
+      const championsGroupWinners: string[] = [];
+
+      for (const letter of ['A', 'B', 'C', 'D']) {
+        const teams = chGroups[letter].map((t) => t.club);
+        const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
+        for (const t of teams) table[t] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+        const pairs: Array<[string, string]> = [
+          [teams[0], teams[1]],
+          [teams[1], teams[2]],
+          [teams[0], teams[2]],
+        ];
+        rng.shuffle(pairs);
+        const matchRecords: MatchResult[] = [];
+        for (let [home, away] of pairs) {
+          recoverInjuries(clubLookup, teams);
+          if (rng.random() < 0.5) [home, away] = [away, home];
+          const m = simulateMatch(
+            home,
+            away,
+            clubLookup[home],
+            clubLookup[away],
+            rng,
+            false,
+            'champions',
+            `Champions Cup Group ${letter}`
+          );
+          championsHattricks.push(...extractHattricks(m, `Champions Cup Group ${letter}`, null));
+          allChMatches.push(m);
+          const { hg, ag } = m;
+          table[home].P += 1;
+          table[away].P += 1;
+          table[home].GF += hg;
+          table[home].GA += ag;
+          table[away].GF += ag;
+          table[away].GA += hg;
+          if (hg > ag) {
+            table[home].W += 1;
+            table[home].Pts += 3;
+            table[away].L += 1;
+          } else if (ag > hg) {
+            table[away].W += 1;
+            table[away].Pts += 3;
+            table[home].L += 1;
+          } else {
+            table[home].D += 1;
+            table[away].D += 1;
+            table[home].Pts += 1;
+            table[away].Pts += 1;
+          }
+          matchRecords.push(m);
+        }
+        const ranked = Object.entries(table).sort((a, b) => {
+          if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
+          const gdA = a[1].GF - a[1].GA;
+          const gdB = b[1].GF - b[1].GA;
+          if (gdB !== gdA) return gdB - gdA;
+          return b[1].GF - a[1].GF;
+        });
+        championsGroupsStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
+        championsGroupResults[letter] = matchRecords;
+        championsGroupWinners.push(ranked[0][0]);
+      }
+
+      const sfTeams: Array<[string, string]> = [
+        [championsGroupWinners[0], championsGroupWinners[1]],
+        [championsGroupWinners[2], championsGroupWinners[3]],
+      ];
+      const championsSemis: MatchResult[] = [];
+      const sfWinners: string[] = [];
+      sfTeams.forEach(([home, away], idx) => {
+        recoverInjuries(clubLookup, [home, away]);
+        const m = simulateMatch(
+          home,
+          away,
+          clubLookup[home],
+          clubLookup[away],
+          rng,
+          true,
+          'champions',
+          `Champions Cup SF${idx + 1}`
+        );
+        championsHattricks.push(...extractHattricks(m, `Champions Cup SF${idx + 1}`, null));
+        allChMatches.push(m);
+        championsSemis.push(m);
+        knockoutMatchesForHealth.push(m);
+        sfWinners.push(m.winner!);
+      });
+
+      let [sfHome, sfAway] = [sfWinners[0], sfWinners[1]];
+      if (rng.random() < 0.5) [sfHome, sfAway] = [sfAway, sfHome];
+      recoverInjuries(clubLookup, [sfHome, sfAway]);
+      const championsFinal = simulateMatch(
+        sfHome,
+        sfAway,
+        clubLookup[sfHome],
+        clubLookup[sfAway],
+        rng,
+        true,
+        'champions',
+        'Champions Cup FINAL'
+      );
+      championsHattricks.push(...extractHattricks(championsFinal, 'Champions Cup FINAL', null));
+      allChMatches.push(championsFinal);
+      knockoutMatchesForHealth.push(championsFinal);
+      championsWinner = championsFinal.winner!;
+      championsRunnerUp = championsWinner === championsFinal.h ? championsFinal.a : championsFinal.h;
+
+      clubLookup[championsWinner].trophies.champions_cup_titles += 1;
+      clubLookup[championsWinner].trophies.champions_cup_finals += 1;
+      clubLookup[championsRunnerUp].trophies.champions_cup_finals += 1;
+      for (const p of clubLookup[championsWinner].players) {
+        p.career_stats.champions_cup_wins = (p.career_stats.champions_cup_wins || 0) + 1;
+      }
+
+      const getChampionsRun = (teamName: string): string | null => {
+        if (teamName === championsWinner) return 'WINNER';
+        if (teamName === championsRunnerUp) return 'RUNNER-UP';
+        for (const m of championsSemis) {
+          if (m.h === teamName || m.a === teamName) return 'SEMIFINAL';
+        }
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          if (championsGroupsStandings[letter][0]?.club === teamName) return 'GROUP_WINNER';
+        }
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          if (championsGroupsStandings[letter].some((r) => r.club === teamName)) return 'GROUP';
+        }
+        return null;
+      };
+
+      for (const lg of Object.values(db)) {
+        for (const cname of Object.keys(lg.clubs)) {
+          const run = getChampionsRun(cname);
+          if (run) championsRuns[cname] = run;
+        }
+      }
+
+      const champActiveHere: Array<{ club: string; league: string; player: Player }> = [];
+      for (const [lgCode, lgInfo] of Object.entries(db)) {
+        for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+          for (const p of cinfo.players) {
+            if ((p.season_stats?.champions?.apps || 0) > 0) {
+              champActiveHere.push({ club: cname, league: lgCode, player: p });
+            }
+          }
+        }
+      }
+
+      if (champActiveHere.length) {
+        const gbC = champActiveHere.reduce((best, cur) => {
+          const bs = best.player.season_stats.champions;
+          const cs = cur.player.season_stats.champions;
+          if (cs.goals !== bs.goals) return cs.goals > bs.goals ? cur : best;
+          return cs.assists > bs.assists ? cur : best;
+        });
+        const mvpPool = champActiveHere.filter((e) => e.player.season_stats.champions.apps >= 3);
+        const mvp = mvpPool.length
+          ? mvpPool.reduce((best, cur) =>
+              competitionAvgRating(cur.player, 'champions') > competitionAvgRating(best.player, 'champions')
+                ? cur
+                : best
+            )
+          : null;
+        const gkPool = champActiveHere.filter((e) => e.player.position === 'GK');
+        const ggC = gkPool.length
+          ? gkPool.reduce((best, cur) =>
+              (cur.player.season_stats.champions.clean_sheets || 0) >
+              (best.player.season_stats.champions.clean_sheets || 0)
+                ? cur
+                : best
+            )
+          : null;
+
+        championsAwards = {
+          golden_boot: { name: gbC.player.name, club: gbC.club, g: gbC.player.season_stats.champions.goals },
+          mvp: mvp
+            ? { name: mvp.player.name, club: mvp.club, r: competitionAvgRating(mvp.player, 'champions') }
+            : null,
+          golden_glove: ggC
+            ? { name: ggC.player.name, club: ggC.club, cs: ggC.player.season_stats.champions.clean_sheets || 0 }
+            : null,
+        };
+      }
+
+      const mapChKo = (m: MatchResult): ChampionsKnockoutMatch => ({
+        home: m.h,
+        away: m.a,
+        score: m.sc,
+        winner: m.winner,
+        et: m.et,
+        pens: m.pens ?? null,
+        motm: m.motm,
+        pos: m.pos,
+        shots: m.shots,
+        sot: m.sot,
+        xg: m.xg,
+        corners: m.corners,
+        fouls: m.fouls,
+        bigChances: m.bigChances,
+        goalTypes: m.goalTypes,
+        ev: m.ev,
+        ratings: m.ratings,
+      });
+
+      championsData = {
+        groups: championsGroupsStandings,
+        group_results: championsGroupResults,
+        semis: championsSemis.map(mapChKo),
+        final: mapChKo(championsFinal),
+        champion: championsWinner,
+        runner_up: championsRunnerUp,
+      };
+    }
+  }
+
+  // ==================================================
+  // CLUB WORLD CUP (Built-in 96-club OR Custom Cup override)
+  // ==================================================
+  const runBuiltinCwc =
+    (!cupDefs || (Boolean(cupDefs.club_world_cup) && isStandardCwc(cupDefs.club_world_cup))) &&
+    isCupYear &&
+    Object.keys(clubLookup).length >= 96;
+
+  let cupData: CupData | null = null;
+  let cupWinner: string | null = null;
+  let cupRunnerUp: string | null = null;
+
+  if (runBuiltinCwc) {
+    onProgress?.('Club World Cup (96 Clubs)', 72);
+    const allClubs = Object.keys(clubLookup);
+    rng.shuffle(allClubs);
+    const groupsCwc: Record<string, string[]> = {};
+    for (let i = 0; i < 16; i++) {
+      const letter = String.fromCharCode(65 + i);
+      groupsCwc[letter] = allClubs.slice(i * 6, (i + 1) * 6);
+    }
+    const qualifiers: Array<{ club: string; group: string; pos: number; pts: number }> = [];
+    const groupStandings: Record<string, StandingRow[]> = {};
+    const groupResults: Record<string, MatchResult[][]> = {};
+
+    for (const [letter, teams] of Object.entries(groupsCwc)) {
+      const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
+      for (const t of teams) table[t] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+      const weeks = roundRobinGroup(teams);
+      const weekData: MatchResult[][] = [];
+      for (const week of weeks) {
+        recoverInjuries(clubLookup, teams);
+        const wm: MatchResult[] = [];
+        for (const [home, away] of week) {
+          const m = simulateMatch(
+            home,
+            away,
+            clubLookup[home],
+            clubLookup[away],
+            rng,
+            false,
+            'cup',
+            `CWC Group ${letter}`
+          );
+          allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null));
+          const { hg, ag } = m;
+          table[home].P += 1;
+          table[away].P += 1;
+          table[home].GF += hg;
+          table[home].GA += ag;
+          table[away].GF += ag;
+          table[away].GA += hg;
+          if (hg > ag) {
+            table[home].W += 1;
+            table[home].Pts += 3;
+            table[away].L += 1;
+          } else if (ag > hg) {
+            table[away].W += 1;
+            table[away].Pts += 3;
+            table[home].L += 1;
+          } else {
+            table[home].D += 1;
+            table[away].D += 1;
+            table[home].Pts += 1;
+            table[away].Pts += 1;
+          }
+          wm.push(m);
+        }
+        weekData.push(wm);
+      }
+      const ranked = Object.entries(table).sort((a, b) => {
+        if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
+        const gdA = a[1].GF - a[1].GA;
+        const gdB = b[1].GF - b[1].GA;
+        if (gdB !== gdA) return gdB - gdA;
+        return b[1].GF - a[1].GF;
+      });
+      groupStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
+      groupResults[letter] = weekData;
+      ranked.slice(0, 2).forEach(([club, st], idx) => {
+        qualifiers.push({ club, group: letter, pos: idx + 1, pts: st.Pts });
+      });
+    }
+
+    const qmap: Record<string, string> = {};
+    for (const q of qualifiers) qmap[`${q.group}:${q.pos}`] = q.club;
+    const pairs = [
+      ['A', 'B'],
+      ['C', 'D'],
+      ['E', 'F'],
+      ['G', 'H'],
+      ['I', 'J'],
+      ['K', 'L'],
+      ['M', 'N'],
+      ['O', 'P'],
+    ];
+    const r32: Array<[string, string]> = [];
+    for (const [g1, g2] of pairs) {
+      r32.push([qmap[`${g1}:1`], qmap[`${g2}:2`]]);
+      r32.push([qmap[`${g2}:1`], qmap[`${g1}:2`]]);
+    }
+
+    const knockoutRounds: Record<string, MatchResult[]> = {};
+    let winners: string[] = [];
+    const r32Res: MatchResult[] = [];
+    for (const [home, away] of r32) {
+      recoverInjuries(clubLookup, [home, away]);
+      const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', 'CWC R32');
+      allHattricks.push(...extractHattricks(m, 'CWC R32', null));
+      r32Res.push(m);
+      knockoutMatchesForHealth.push(m);
+      winners.push(m.winner!);
+    }
+    knockoutRounds.R32 = r32Res;
+
+    for (const rname of ['R16', 'QF', 'SF']) {
+      const roundPairs: Array<[string, string]> = [];
+      for (let i = 0; i < winners.length; i += 2) roundPairs.push([winners[i], winners[i + 1]]);
+      const res: MatchResult[] = [];
+      winners = [];
+      for (const [home, away] of roundPairs) {
+        recoverInjuries(clubLookup, [home, away]);
+        const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${rname}`);
+        allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null));
+        res.push(m);
+        knockoutMatchesForHealth.push(m);
+        winners.push(m.winner!);
+      }
+      knockoutRounds[rname] = res;
+    }
+
+    recoverInjuries(clubLookup, [winners[0], winners[1]]);
+    const finalMatch = simulateMatch(
+      winners[0],
+      winners[1],
+      clubLookup[winners[0]],
+      clubLookup[winners[1]],
+      rng,
+      true,
+      'cup',
+      'CWC FINAL'
+    );
+    allHattricks.push(...extractHattricks(finalMatch, 'CWC FINAL', null));
+    knockoutMatchesForHealth.push(finalMatch);
+    knockoutRounds.FINAL = [finalMatch];
+    cupWinner = finalMatch.winner!;
+    cupRunnerUp = cupWinner === finalMatch.h ? finalMatch.a : finalMatch.h;
+    clubLookup[cupWinner].trophies.cwc_titles += 1;
+
+    const koFormatted: Record<string, ChampionsKnockoutMatch[]> = {};
+    for (const [r, matches] of Object.entries(knockoutRounds)) {
+      koFormatted[r] = matches.map((m) => ({
+        home: m.h,
+        away: m.a,
+        score: m.sc,
+        winner: m.winner,
+        et: m.et,
+        pens: m.pens ?? null,
+        motm: m.motm,
+        pos: m.pos,
+        shots: m.shots,
+        sot: m.sot,
+        xg: m.xg,
+        corners: m.corners,
+        fouls: m.fouls,
+        bigChances: m.bigChances,
+        goalTypes: m.goalTypes,
+        ev: m.ev,
+        ratings: m.ratings,
+      }));
+    }
+    cupData = {
+      groups: groupStandings,
+      group_results: groupResults,
+      knockout: koFormatted,
+      champion: cupWinner,
+    };
+  }
+
+  // ==================================================
+  // DYNAMIC & CUSTOM CUPS (Sandbox Cups)
+  // ==================================================
+  const customCupsDb: Record<string, DynamicCupData> = {};
+  const customCupChampions: Record<string, string> = {};
+  const customCupRunnersUp: Record<string, string> = {};
+  const customCupAwards: NonNullable<YearbookDigest['customCupAwards']> = {};
+
+  if (cupDefs) {
+    for (const cupTemplate of Object.values(cupDefs)) {
+      if (cupTemplate.id === 'champions_cup' && runBuiltinChampions) continue;
+      if (cupTemplate.id === 'club_world_cup' && runBuiltinCwc) continue;
+
+      const res = simulateCustomCup(
+        cupTemplate,
+        db,
+        standingsSummary,
+        clubLookup,
+        clubLeague,
+        simulateMatch,
+        recoverInjuries,
+        rng,
+        season
+      );
+      if (res) {
+        customCupsDb[cupTemplate.id] = res;
+        customCupChampions[cupTemplate.id] = res.champion;
+        customCupRunnersUp[cupTemplate.id] = res.runner_up;
+        customCupAwards[cupTemplate.id] = {
+          name: res.name,
+          shortName: res.shortName,
+          champion: res.champion,
+          runner_up: res.runner_up,
+          golden_boot: res.golden_boot,
+          mvp: res.mvp ?? null,
+          color: res.color,
+        };
+        for (const rMatches of Object.values(res.rounds || {})) {
+          for (const km of rMatches) {
+            knockoutMatchesForHealth.push(km);
+          }
+        }
+      }
+    }
+  }
+
+  const cupRuns: Record<string, string> = {};
+  if (isCupYear && cupData) {
+    const getCwcRun = (teamName: string): string | null => {
+      if (teamName === cupData!.champion) return 'CHAMPION';
+      for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+        for (const m of cupData!.knockout[roundName] || []) {
+          if ((m.home === teamName || m.away === teamName) && m.winner !== teamName) {
+            return roundName === 'FINAL' ? 'RUNNER-UP' : roundName;
+          }
+        }
+      }
+      for (const results of Object.values(cupData!.group_results)) {
+        for (const week of results) {
+          for (const m of week) {
+            if (m.h === teamName || m.a === teamName) return 'GROUP';
+          }
+        }
+      }
+      return null;
+    };
+    for (const lg of Object.values(db)) {
+      for (const cname of Object.keys(lg.clubs)) {
+        const run = getCwcRun(cname);
+        if (run) cupRuns[cname] = run;
+      }
+    }
+  }
+
+  onProgress?.("Ballon d'Or Vote & Records", 86);
+
+  const allActive: Array<{ club: string; league: string; player: Player }> = [];
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+      for (const p of cinfo.players) {
+        if ((p.season_stats?.apps || 0) > 0) {
+          allActive.push({ club: cname, league: lgCode, player: p });
+        }
+      }
+    }
+  }
+
+  const seasonGames: Record<string, number> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    seasonGames[lgCode] = Math.max(1, (Object.keys(lgInfo.clubs).length - 1) * 2);
+  }
+
+  const ballonDor = computeBallonDorFromState(
+    {
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION },
+      players: db,
+      records: allTimeRecords,
+      history,
+      retired_players: retiredPlayers,
+      club_histories: clubHistories,
+    },
+    null,
+    500,
+    rng.randint(1, 2147483647),
+    undefined,
+    {
+      leaguePositions,
+      championsRuns,
+      cupRuns,
+    }
+  );
+  const bdorRankByKey: Record<string, number> = {};
+  if (ballonDor) {
+    for (const c of ballonDor.top_100 || ballonDor.top_10) {
+      bdorRankByKey[c.id || c.name] = c.rank;
+    }
+    const winnerCand = ballonDor.top_10[0];
+    if (winnerCand) {
+      const winnerEntry = allActive.find((e) =>
+        winnerCand.id ? playerKey(e.player) === winnerCand.id : e.player.name === winnerCand.name
+      );
+      if (winnerEntry) {
+        winnerEntry.player.career_stats.ballon_dor_wins =
+          (winnerEntry.player.career_stats.ballon_dor_wins || 0) + 1;
+      }
+    }
+  }
+
+  // Records
+  const newRecords: YearbookDigest['newRecords'] = [];
+  const checkRecord = (
+    key: string,
+    value: number,
+    meta: { player?: string; club?: string; team?: string; home?: string; away?: string; score?: string }
+  ) => {
+    const cur = allTimeRecords[key];
+    if (!cur) {
+      allTimeRecords[key] = { value, year: season, tied_years: [], ...meta };
+      newRecords.push({ record: key, value, year: season, ...meta });
+      return;
+    }
+    if (value > cur.value) {
+      allTimeRecords[key] = { value, year: season, tied_years: [], ...meta };
+      newRecords.push({ record: key, value, year: season, ...meta });
+    } else if (value === cur.value) {
+      cur.tied_years = cur.tied_years || [];
+      cur.tied_years.push(season);
+    }
+  };
+
+  for (const [lgCode, data] of Object.entries(standingsSummary)) {
+    if (!data.table.length) continue;
+    const champ = data.table[0];
+    checkRecord(`most_pts_${lgCode}`, champ.Pts, { team: champ.club });
+    checkRecord(`biggest_gd_${lgCode}`, champ.GF - champ.GA, { team: champ.club });
+  }
+
+  if (allActive.length) {
+    const topG = allActive.reduce((b, c) =>
+      c.player.season_stats.goals > b.player.season_stats.goals ? c : b
+    );
+    checkRecord('most_goals_season', topG.player.season_stats.goals, {
+      player: topG.player.name,
+      club: topG.club,
+    });
+    const qualRated = allActive.filter((e) => e.player.season_stats.apps >= 15);
+    if (qualRated.length) {
+      const topR = qualRated.reduce((b, c) =>
+        playerAvgRating(c.player) > playerAvgRating(b.player) ? c : b
+      );
+      checkRecord('highest_avg_rating', playerAvgRating(topR.player), {
+        player: topR.player.name,
+        club: topR.club,
+      });
+    }
+    const topM = allActive.reduce((b, c) =>
+      c.player.season_stats.motm > b.player.season_stats.motm ? c : b
+    );
+    checkRecord('most_motm_season', topM.player.season_stats.motm, {
+      player: topM.player.name,
+      club: topM.club,
+    });
+    const topXgP = allActive.reduce((b, c) =>
+      (c.player.season_stats.xg || 0) > (b.player.season_stats.xg || 0) ? c : b
+    );
+    if ((topXgP.player.season_stats.xg || 0) > 0) {
+      checkRecord('most_xg_season', Math.round((topXgP.player.season_stats.xg || 0) * 100) / 100, {
+        player: topXgP.player.name,
+        club: topXgP.club,
+      });
+    }
+  }
+
+  const champActive = allActive.filter((e) => (e.player.season_stats?.champions?.apps || 0) > 0);
+  if (champActive.length) {
+    const chTopG = champActive.reduce((b, c) =>
+      c.player.season_stats.champions.goals > b.player.season_stats.champions.goals ? c : b
+    );
+    checkRecord('champions_cup_most_goals_season', chTopG.player.season_stats.champions.goals, {
+      player: chTopG.player.name,
+      club: chTopG.club,
+    });
+    const chRated = champActive.filter((e) => e.player.season_stats.champions.apps >= 3);
+    if (chRated.length) {
+      const chBest = chRated.reduce((b, c) =>
+        competitionAvgRating(c.player, 'champions') > competitionAvgRating(b.player, 'champions') ? c : b
+      );
+      checkRecord('champions_cup_highest_avg_rating', competitionAvgRating(chBest.player, 'champions'), {
+        player: chBest.player.name,
+        club: chBest.club,
+      });
+    }
+    const chTopM = champActive.reduce((b, c) =>
+      c.player.season_stats.champions.motm > b.player.season_stats.champions.motm ? c : b
+    );
+    if (chTopM.player.season_stats.champions.motm > 0) {
+      checkRecord('champions_cup_most_motm', chTopM.player.season_stats.champions.motm, {
+        player: chTopM.player.name,
+        club: chTopM.club,
+      });
+    }
+  }
+
+  let biggestChMargin = 0;
+  let biggestChMatch: MatchResult | null = null;
+  for (const m of allChMatches) {
+    const margin = Math.abs(m.hg - m.ag);
+    if (margin > biggestChMargin) {
+      biggestChMargin = margin;
+      biggestChMatch = m;
+    }
+  }
+  if (biggestChMatch && biggestChMargin > 0) {
+    checkRecord('champions_cup_biggest_win', biggestChMargin, {
+      home: biggestChMatch.h,
+      away: biggestChMatch.a,
+      score: biggestChMatch.sc,
+    });
+  }
+
+  for (const bm of notableMatches) {
+    if (bm.margin > (allTimeRecords.biggest_win_margin?.value ?? 0)) {
+      checkRecord('biggest_win_margin', bm.margin, {
+        home: bm.home,
+        away: bm.away,
+        score: bm.score,
+      });
+    }
+  }
+
+  // World Health computation
+  const computeWorldHealth = (): WorldHealthStats => {
+    let games = 0;
+    let goals = 0;
+    let homeW = 0;
+    let draws = 0;
+    for (const data of Object.values(leagueData)) {
+      for (const wk of data.weeks) {
+        for (const m of wk) {
+          games += 1;
+          goals += m.hg + m.ag;
+          if (m.hg > m.ag) homeW += 1;
+          else if (m.hg === m.ag) draws += 1;
+        }
+      }
+    }
+    const ovrs: number[] = [];
+    const ages: number[] = [];
+    let nTr = 0;
+    for (const lg of Object.values(db)) {
+      for (const c of Object.values(lg.clubs)) {
+        for (const p of c.players) {
+          ovrs.push(p.overall);
+          ages.push(p.age);
+          nTr += (p.career_stats?.transfers || []).filter((t) => t.season === season).length;
+        }
+      }
+    }
+    const sumOvr = ovrs.reduce((s, v) => s + v, 0);
+    const sumAge = ages.reduce((s, v) => s + v, 0);
+    return {
+      year: season,
+      games,
+      goals_per_game: Math.round((goals / Math.max(1, games)) * 100) / 100,
+      home_win_pct: Math.round((1000 * homeW) / Math.max(1, games)) / 10,
+      draw_pct: Math.round((1000 * draws) / Math.max(1, games)) / 10,
+      mean_ovr: Math.round((sumOvr / Math.max(1, ovrs.length)) * 10) / 10,
+      players_90plus: ovrs.filter((o) => o >= 90).length,
+      players_95plus: ovrs.filter((o) => o >= 95).length,
+      mean_age: Math.round((sumAge / Math.max(1, ages.length)) * 10) / 10,
+      players: ovrs.length,
+      transfers: nTr,
+      extra_time_games: knockoutMatchesForHealth.filter((m) => Boolean(m.et)).length,
+      shootouts: knockoutMatchesForHealth.filter((m) => Boolean(m.pens)).length,
+      knockout_games: knockoutMatchesForHealth.length,
+    };
+  };
+
+  const worldHealth = computeWorldHealth();
+
+  // Milestones (check cumulative career INCLUDING current season)
+  const seasonMilestones: YearbookDigest['seasonMilestones'] = [];
+  const thresholds: Array<[keyof Player['career_stats'], number, string]> = [
+    ['apps', 100, 'Centurion'],
+    ['apps', 300, 'Veteran'],
+    ['apps', 500, 'Iron Man'],
+    ['goals', 50, 'Half-Century'],
+    ['goals', 100, 'Century Scorer'],
+    ['goals', 200, 'Double Century'],
+    ['goals', 300, 'Elite Striker'],
+    ['assists', 100, 'Playmaker'],
+    ['motm', 50, 'Big-Game Player'],
+    ['champions_cup_wins', 1, 'Champion of Europe'],
+    ['champions_cup_wins', 3, 'European Dynasty'],
+    ['ballon_dor_wins', 2, "Back-to-Back Ballon d'Or"],
+  ];
+  for (const lgInfo of Object.values(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+      for (const p of cinfo.players) {
+        const cw = careerWithSeason(p);
+        for (const [stat, threshold, label] of thresholds) {
+          const curVal = Number(cw[stat] ?? 0);
+          const seenKey = `${stat}_${threshold}`;
+          const prev = p._milestones_seen?.[seenKey];
+          if (curVal >= threshold && !prev) {
+            seasonMilestones.push({
+              player: p.name,
+              club: cname,
+              age: p.age,
+              milestone: label,
+              stat,
+              value: curVal,
+            });
+            p._milestones_seen = p._milestones_seen || {};
+            p._milestones_seen[seenKey] = true;
+          }
+        }
+      }
+    }
+  }
+
+  // Manager of season
+  let managerOfSeason: YearbookDigest['managerOfSeason'] = null;
+  for (const [lg, data] of Object.entries(standingsSummary)) {
+    const preds = preSeasonPredictions[lg] || {};
+    for (const row of data.table) {
+      const ppos = preds[row.club] || 0;
+      if (!ppos) continue;
+      const delta = ppos - row.pos;
+      if (!managerOfSeason || delta > managerOfSeason.delta) {
+        const mgr = db[lg].clubs[row.club].manager;
+        managerOfSeason = {
+          league: lg,
+          club: row.club,
+          delta,
+          predicted: ppos,
+          actual: row.pos,
+          manager: mgr?.name || 'Unknown',
+          style: mgr?.preferred_style || '?',
+        };
+      }
+    }
+  }
+
+  // Bounded, mean-reverting Dynamic Club Reputation Drift
+  const repChanges: RepChangeEntry[] = [];
+  for (const [lgCode, data] of Object.entries(standingsSummary)) {
+    const nClubs = data.table.length;
+    if (!nClubs) continue;
+    const preds = preSeasonPredictions[lgCode] || {};
+    for (const row of data.table) {
+      const club = db[lgCode].clubs[row.club];
+      const old = club.reputation ?? 3.5;
+      const pos = row.pos;
+      let delta = ((preds[row.club] ?? pos) - pos) / Math.max(1, nClubs - 1) * 0.1;
+      if (pos === 1) delta += 0.04;
+      else if (pos <= 3) delta += 0.02;
+      else if (pos >= nClubs - 2) delta -= 0.03;
+      const chRun = championsRuns[row.club];
+      if (chRun === 'WINNER') delta += 0.08;
+      else if (chRun === 'RUNNER-UP') delta += 0.04;
+      else if (chRun === 'SEMIFINAL') delta += 0.02;
+      if (isCupYear && cupRuns[row.club] === 'CHAMPION') delta += 0.05;
+      delta -= (old - 3.75) * 0.015;
+      const updated = Math.round(Math.max(2.5, Math.min(5.0, old + delta)) * 100) / 100;
+      if (updated !== old) {
+        club.reputation = updated;
+        repChanges.push({
+          club: row.club,
+          league: lgCode,
+          old,
+          new: updated,
+          delta: Math.round((updated - old) * 100) / 100,
+        });
+      }
+    }
+  }
+
+  // Record Season Snapshot into every active player's career_stats.season_history (for Best Seasons & Season Log)
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+      for (const p of cinfo.players) {
+        const s = p.season_stats;
+        if (!s || s.apps <= 0) continue;
+        p.career_stats = p.career_stats || blankCareerStats();
+        const hist = (p.career_stats.season_history = p.career_stats.season_history || []);
+        if (!hist.some((sh) => sh.year === season)) {
+          hist.push({
+            year: season,
+            club: cname,
+            league: lgCode,
+            age: p.age,
+            overall: p.overall,
+            apps: s.apps,
+            starts: s.starts,
+            minutes: s.minutes,
+            goals: s.goals,
+            assists: s.assists,
+            motm: s.motm,
+            clean_sheets: s.clean_sheets,
+            saves: s.saves,
+            xg: Math.round((s.xg || 0) * 100) / 100,
+            avg_rating: playerAvgRating(p),
+            ballon_dor_rank: bdorRankByKey[playerKey(p)],
+          });
+        }
+      }
+    }
+  }
+
+  const leagueChamps: Record<string, string> = {};
+  for (const [lg, data] of Object.entries(standingsSummary)) {
+    if (data.table.length) leagueChamps[lg] = data.table[0].club;
+  }
+
+  const matchesDb: MatchesDatabase = {
+    year: season,
+    leagues: leagueData,
+    champions_cup: championsData,
+    cup: cupData,
+    custom_cups: Object.keys(customCupsDb).length ? customCupsDb : undefined,
+  };
+
+  const digest = buildYearbookDigest(
+    {
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION },
+      players: db,
+      records: allTimeRecords,
+      history,
+      retired_players: retiredPlayers,
+      club_histories: clubHistories,
+      cups: state.cups,
+      custom_formations: state.custom_formations,
+      custom_tactical_styles: state.custom_tactical_styles,
+    },
+    matchesDb,
+    {
+      retiredThisYear: retiredList,
+      totalNewgens,
+      preSeasonPredictions,
+      championsAwards,
+      customCupAwards: Object.keys(customCupAwards).length ? customCupAwards : undefined,
+      ballonDor,
+      managerOfSeason,
+      seasonMilestones,
+      notableMatches,
+      newRecords,
+      allHattricks,
+      championsHattricks,
+      worldHealth,
+      repChanges,
+    }
+  );
+
+  // Build per-season Award Winners summary for Past Winners Archive
+  const awardSummary: SeasonAwardWinnersSummary = {
+    golden_boot: digest.globalBoot,
+    manager_of_season: managerOfSeason
+      ? {
+          league: managerOfSeason.league,
+          club: managerOfSeason.club,
+          manager: managerOfSeason.manager,
+          delta: managerOfSeason.delta,
+        }
+      : null,
+    champions_golden_boot: digest.championsAwards?.golden_boot ?? null,
+    champions_mvp: digest.championsAwards?.mvp ?? null,
+    champions_golden_glove: digest.championsAwards?.golden_glove ?? null,
+    cwc_golden_boot: digest.cupAwards?.golden_boot ?? null,
+    ballon_dor_podium: (ballonDor?.top_10 || []).slice(0, 3).map((c) => ({
+      rank: c.rank,
+      name: c.name,
+      club: c.club,
+      league: c.league,
+      position: c.position,
+      vote_pct: c.vote_pct,
+    })),
+    league_awards: Object.fromEntries(
+      Object.entries(digest.leagueAwards).map(([lg, aw]) => [
+        lg,
+        {
+          golden_boot: aw.golden_boot,
+          golden_glove: aw.golden_glove,
+          playmaker: aw.playmaker,
+          player_of_season: aw.player_of_season,
+          young_player: aw.young_player,
+        },
+      ])
+    ),
+  };
+
+  history.push({
+    year: season,
+    league_champions: leagueChamps,
+    champions_cup_champion: championsWinner,
+    champions_cup_runner_up: championsRunnerUp,
+    cup_champion: cupWinner,
+    cup_runner_up: cupRunnerUp,
+    custom_cup_champions: Object.keys(customCupChampions).length ? customCupChampions : undefined,
+    custom_cup_runners_up: Object.keys(customCupRunnersUp).length ? customCupRunnersUp : undefined,
+    ballon_dor: ballonDor?.winner ?? null,
+    world: worldHealth,
+    award_winners: awardSummary,
+  });
+
+  onProgress?.('Compiling Yearbook & Leaderboards', 95);
+
+  const stateOut: StateFile = {
+    meta: {
+      year: season,
+      generated: new Date().toISOString(),
+      seed: activeSeed,
+      sim_version: SIM_VERSION,
+    },
+    players: db,
+    records: allTimeRecords,
+    history,
+    retired_players: retiredPlayers,
+    club_histories: clubHistories,
+    cups: state.cups,
+    custom_formations: state.custom_formations,
+    custom_tactical_styles: state.custom_tactical_styles,
+  };
+
+  const yearbookText = renderYearbookText(stateOut, matchesDb, digest);
+  onProgress?.('Season Complete', 100);
+
+  return { state: stateOut, matchesDb, digest, yearbookText };
+}

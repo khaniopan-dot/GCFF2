@@ -1,0 +1,2658 @@
+import json
+import secrets
+import time
+import os
+import random
+from datetime import datetime, timezone
+from typing import Optional
+
+# ==================================================
+# REPRODUCIBILITY
+# ==================================================
+SEED: Optional[int] = None
+rng = random.Random(SEED) if SEED is not None else secrets.SystemRandom()
+SEASON = 2029
+IS_CUP_YEAR = (SEASON % 4 == 0)
+MATCH_MINUTES = 90
+MAX_SUBSTITUTIONS = 5
+START_TIME = time.time()
+
+# ==================================================
+# CONSTANTS
+# ==================================================
+FORMATIONS = {
+    "4-3-3":   ["GK","LB","CB","CB","RB","CM","CM","CM","LW","ST","RW"],
+    "4-2-3-1": ["GK","LB","CB","CB","RB","CDM","CDM","CAM","LW","RW","ST"],
+    "4-4-2":   ["GK","LB","CB","CB","RB","LM","CM","CM","RM","ST","ST"],
+    "3-4-3":   ["GK","CB","CB","CB","LM","CM","CM","RM","LW","ST","RW"],
+    "5-3-2":   ["GK","LB","CB","CB","CB","RB","CM","CM","CAM","ST","ST"],
+    "5-4-1":   ["GK","LB","CB","CB","CB","RB","LM","CM","CM","RM","ST"],
+    "4-5-1":   ["GK","LB","CB","CB","RB","LM","CM","CM","CAM","RM","ST"],
+    "4-1-2-3": ["GK","LB","CB","CB","RB","CDM","CM","CM","LW","ST","RW"],
+    "4-2-1-3": ["GK","LB","CB","CB","RB","CDM","CDM","CAM","LW","ST","RW"],
+    "4-4-1-1": ["GK","LB","CB","CB","RB","LM","CM","CM","RM","CAM","ST"],
+    "4-2-2-2": ["GK","LB","CB","CB","RB","CDM","CDM","CAM","CAM","ST","ST"],
+    "4-1-4-1": ["GK","LB","CB","CB","RB","CDM","LM","CM","CM","RM","ST"],
+}
+POSITION_COMPAT = {
+    "GK":["GK"],"CB":["CB","CDM"],"LB":["LB","LW","CM"],"RB":["RB","RW","CM"],
+    "LM":["LW","LB","CM"],"RM":["RW","RB","CM"],"CDM":["CDM","CM","CB"],
+    "CM":["CM","CDM","CAM"],"CAM":["CAM","CM","LW","RW"],
+    "LW":["LW","RW","CAM"],"RW":["RW","LW","CAM"],"ST":["ST","LW","RW","CAM"],
+}
+STYLE_MODS = {
+    "Tiki-Taka":{"mid":3,"def":-1},"Total Football":{"mid":2,"att":1,"def":1},
+    "Possession":{"mid":3,"def":-1},"Wing Play":{"att":2,"def":-1},
+    "Long Ball":{"att":1,"def":-1},"Direct Football":{"att":2,"mid":-2},
+    "Balanced":{},"Counter-Attack":{"def":2,"att":1,"mid":-2},
+    "High Press":{"mid":2,"att":1,"def":-1},"Gegenpress":{"mid":3,"att":1,"def":-1},
+    "Park the Bus":{"def":4,"mid":-1,"att":-3},"Catenaccio":{"def":3,"mid":-1,"att":-2},
+    "Route One":{"att":1,"def":-1},"Vertical Tiki-Taka":{"mid":2,"att":1},
+    "Samba Football":{"att":3,"def":-2},
+}
+SQUAD_POSITIONS = ["GK","GK","CB","CB","CB","LB","RB","CDM","CM","CM","CAM","LW","RW","ST","ST","CB","CM","CAM","LW","ST"]
+PHYSICAL_ATTRS = {"Pace","Acceleration","Stamina","Jumping_Reach"}
+GK_ATTRS = {"Goalkeeping","Punching_Tendency","Rushing_Out_Tendency"}
+HEIGHT_RANGE = {"GK":(188,203),"CB":(180,198),"ST":(175,195),"LB":(170,188),"RB":(170,188),
+                "CDM":(175,190),"CM":(172,188),"CAM":(168,185),"LW":(165,185),"RW":(165,185),
+                "LM":(165,185),"RM":(165,185)}
+FIRST_NAMES = ["Liam","Noah","Lucas","Mateo","Leo","Gabriel","Julian","Sebastien","Dante","Kai","Nico","Tariq","Zander","Emil","Kasper","Felix","Jonas","Hugo","Rafael","Esteban","Callum","Declan","Kieran","Arthur","Bastien","Clement","Maximilian","Lukas","Timo","Soren","Henrik","Kenji","Zlatko","Milo","Bastian","Antoine","Victor","Adrian","Roman","Ivan","Matteo","Lorenzo","Enzo","Marco","Thiago","Diego","Santiago","Rodrigo","Pablo","Alvaro","Carlos","Javier","Andres","Pedro","Joaquin","Youssef","Omar","Karim","Rayan","Idris","Ibrahima","Moussa","Adama","Malik","Jamal","Ethan","Marcus","Tyler","Jordan","Brandon","Aiden","Dylan","Mason","Logan","Ryan","Oscar","Elias","Adam","Erik","Nils","Pierre","Thomas","Alexandre","Baptiste","Gael","Remy","Mathis","Nicolas","Damien","Dorian","Lorenz","Benedikt","Tom","Alex","Kwame","Kofi","Chidi","Emeka","Tunde","Kwesi","Ayo","Femi","Sekou","Akira","Haruto","Ren","Sota","Yuki","Kaito","Min-jun","Ji-ho","Seo-jun","Ansel","Emre","Kerem","Berk","Tarik","Aurel","Ciprian","Vlad","Marek","Pavel","Jiri","Dusan","Milos","Rastko","Nikola","Vuk","Luka","Stefan"]
+LAST_NAMES = ["Silva","Vance","Fontaine","Bouchard","Sterling","Moreau","Gallagher","Petrov","Lindemann","Becker","Weber","Novak","Kovacic","Okafor","Alvarez","Delacroix","Beaumont","Mercer","Thorne","Blackwell","Richter","Sommer","Wagner","Rossi","Moretti","Costa","Navarro","Laurent","Garnier","Bernard","Hayes","Brooks","Pendelton","Reid","Ruiz","Sanchez","Werner","Koster","Wirtz","Brandt","Krueger","Hoffmann","Wolf","Lindholm","Kensington","Valmont","Gomez","Mendes","Dias","Verratti","Marchetti","Bianchi","Romano","Ferraro","Castro","Hernandez","Morales","Vega","Fuentes","Reyes","Toure","Diallo","Traoré","Sarr","Ndoye","Gueye","Camara","Koné","Bamba","Yilmaz","Demir","Kaya","Ozturk","Aksoy","Ivanov","Kuznetsov","Popov","Volkov","Sokolov","Larsen","Berg","Nilsson","Eriksen","Dahl","Jansen","Visser","Bakker","Meyer","Schmid","Fischer","Huber","Bauer","Keller","Neumann","Zimmer","Hartmann","Klein","Schulz","Behrens","Krause","Mensah","Owusu","Asante","Boateng","Appiah","Acheampong","Agyemang","Sarpong","Addo","Nakamura","Tanaka","Suzuki","Yamamoto","Watanabe","Ito","Kobayashi","Kato","Yoshida","Sato","Kim","Lee","Park","Choi","Jung","Kang","Cho","Yoon","Jang","Lim","Marinov","Dimitrov","Georgiev","Stoyanov","Iliev","Angelov","Todorov","Kovac","Horvat","Babic"]
+OUTFIELD_TRAITS = ["Clinical Finisher","Big-Game Clutch","Finesse Shot","Long-Range Cannon","Killer Through-Balls","Dribble Wizard","Set-Piece Specialist","Aerial Titan","Ball-Playing Defender","Hard Tackler","Engine Room","Speed Merchant","Pressing Monster","Injury Prone","Captain Material"]
+GK_TRAITS = ["Sweeper Keeper","Penalty Saver","One-on-One Wall","Commanding Presence","Reflex Cat","Long Thrower","Big-Game Clutch"]
+
+def clamp(v, lo=20, hi=99): return max(lo, min(hi, int(round(v))))
+def clamp_float(v, lo, hi): return max(lo, min(hi, float(v)))
+def pick(seq): return rng.choice(seq)
+def pos_suffix(n):
+    if 10 <= n % 100 <= 20: return "th"
+    return {1:"st",2:"nd",3:"rd"}.get(n % 10, "th")
+
+def weighted_choice(items, weights):
+    total = sum(weights)
+    if total <= 0: return items[rng.randint(0, len(items)-1)]
+    r = rng.uniform(0, total); acc = 0
+    for it, w in zip(items, weights):
+        acc += w
+        if acc >= r: return it
+    return items[-1]
+
+def blank_competition_stats():
+    return {
+        "apps": 0, "starts": 0, "sub_apps": 0, "minutes": 0,
+        "goals": 0, "assists": 0, "shots": 0, "key_passes": 0,
+        "yellow_cards": 0, "red_cards": 0, "saves": 0,
+        "clean_sheets": 0, "goals_conceded": 0, "motm": 0,
+        "rating_sum": 0.0, "rating_count": 0, "xg": 0.0,
+    }
+
+
+def blank_season_stats():
+    return {
+        "apps": 0, "starts": 0, "sub_apps": 0, "minutes": 0,
+        "goals": 0, "assists": 0, "shots": 0, "key_passes": 0,
+        "yellow_cards": 0, "red_cards": 0, "saves": 0,
+        "clean_sheets": 0, "goals_conceded": 0, "motm": 0,
+        "injuries": 0, "injured_weeks": 0,
+        "rating_sum": 0.0, "rating_count": 0, "xg": 0.0,
+        "injury_log": [],
+        "league": blank_competition_stats(),
+        "cup": blank_competition_stats(),
+        "champions": blank_competition_stats(),
+    }
+
+
+def blank_career_stats():
+    return {"apps":0,"starts":0,"goals":0,"assists":0,"minutes":0,"motm":0,
+            "clean_sheets":0,"saves":0,"seasons":0,"transfers":[],
+            "champions_cup_apps":0,"champions_cup_wins":0,
+            "xg": 0.0,
+            "ballon_dor_wins": 0}
+
+def blank_club_trophies():
+    return {"league_titles":0,"champions_cup_titles":0,
+            "champions_cup_finals":0,"cwc_titles":0}
+
+def player_avg_rating(p):
+    stats = p.get("season_stats", {})
+    count = stats.get("rating_count", 0)
+    return round(stats.get("rating_sum", 0.0) / count, 2) if count else 0.0
+
+
+def competition_avg_rating(p, competition):
+    stats = p.get("season_stats", {}).get(competition, {})
+    count = stats.get("rating_count", 0)
+    return round(stats.get("rating_sum", 0.0) / count, 2) if count else 0.0
+
+
+def market_value(ovr, potential, age, role):
+    base = (max(0, ovr-60)**2)*6000
+    upside = max(0, potential-ovr)*400_000
+    if age<=20: age_mult=1.6
+    elif age<=23: age_mult=1.35
+    elif age<=26: age_mult=1.0
+    elif age<=29: age_mult=0.75
+    elif age<=32: age_mult=0.45
+    else: age_mult=0.20
+    value = (base+upside)*age_mult
+    if role=="Generational": value*=1.8
+    elif role=="Star": value*=1.3
+    return int(round(value/100_000)*100_000)
+
+def compute_shot_xg(shooter, gk_attr):
+    attrs = shooter["attributes"]
+    traits = shooter.get("traits", [])
+    fin = attrs.get("Finishing", 65)
+    ls = attrs.get("Longshots", 65)
+    comp = attrs.get("Composure", 65)
+    base = 0.10 + (fin - 65) * 0.003 + (comp - 65) * 0.001 - (gk_attr - 65) * 0.002
+    if "Clinical Finisher" in traits:
+        base += 0.045
+    if "Finesse Shot" in traits:
+        base += 0.025
+    if "Long-Range Cannon" in traits:
+        base += max(0.0, (ls - 70) * 0.0012)
+    return max(0.02, min(0.60, base))
+
+def adjust_morale(club, delta):
+    cur = club.get("morale", 75.0)
+    club["morale"] = round(clamp_float(cur + delta, 45.0, 100.0), 1)
+
+# ==================================================
+# LOAD PREVIOUS STATE
+# ==================================================
+prev_state_path = f"state_{SEASON-1}.json"
+if not os.path.exists(prev_state_path):
+    print(f"ERROR: {prev_state_path} not found.")
+    print(f"Run PlayerGeneration.py first (writes state_{SEASON}.json), or check your previous state file.")
+    raise SystemExit
+
+print(f"Loading previous state: {prev_state_path}")
+with open(prev_state_path, "r", encoding="utf-8") as f:
+    prev_state = json.load(f)
+db = prev_state["players"]
+all_time_records = prev_state.get("records", {})
+history = prev_state.get("history", [])
+retired_players = prev_state.get("retired_players", [])
+club_histories = prev_state.get("club_histories", {})
+
+# ==================================================
+# MIGRATION
+# ==================================================
+migrated_count = 0
+for lg in db.values():
+    for cname, club in lg["clubs"].items():
+        if "trophies" not in club:
+            club["trophies"] = blank_club_trophies()
+            migrated_count += 1
+        else:
+            for k in ("league_titles","champions_cup_titles","champions_cup_finals","cwc_titles"):
+                club["trophies"].setdefault(k, 0)
+        if "morale" not in club:
+            club["morale"] = 75.0
+            migrated_count += 1
+        for i, p in enumerate(club["players"]):
+            changed = False
+            if "id" not in p:
+                p["id"] = f"{club.get('id','LEGACY_'+cname.replace(' ',''))}_P{i+1:02d}"; changed=True
+            if "potential" not in p:
+                bonus = rng.randint(0, 6 if p["age"]<23 else 3)
+                p["potential"] = min(99, p["overall"]+bonus); changed=True
+            if "nationality" not in p: p["nationality"]="ENG"; changed=True
+            if "contract_years_remaining" not in p: p["contract_years_remaining"]=rng.randint(1,5); changed=True
+            if "market_value" not in p:
+                p["market_value"]=market_value(p["overall"],p["potential"],p["age"],p.get("squad_role","Squad")); changed=True
+            c = p.setdefault("career_stats", blank_career_stats())
+            if "transfers" not in c: c["transfers"]=[]; changed=True
+            for k, v in (("champions_cup_apps",0),("champions_cup_wins",0),("xg",0.0),("ballon_dor_wins",0)):
+                if k not in c: c[k]=v; changed=True
+            s = p.setdefault("season_stats", blank_season_stats())
+            for bucket_name in ("league", "cup", "champions"):
+                bucket = s.get(bucket_name)
+                if not isinstance(bucket, dict):
+                    s[bucket_name] = blank_competition_stats()
+                    changed = True
+                else:
+                    for stat_key, default_value in blank_competition_stats().items():
+                        if stat_key not in bucket:
+                            bucket[stat_key] = default_value
+                            changed = True
+            for stat_key, default_value in blank_season_stats().items():
+                if stat_key not in ("league", "cup", "champions") and stat_key not in s:
+                    s[stat_key] = default_value
+                    changed = True
+            if changed: migrated_count+=1
+if migrated_count: print(f"⚠  Migrated {migrated_count} entries to new schema.")
+
+# ==================================================
+# PROGRESSION
+# ==================================================
+def phys_curve(age):
+    if age<=18:return 6
+    if age<=20:return 4
+    if age<=22:return 2
+    if age<=24:return 1
+    if age<=26:return 0
+    if age<=28:return -1
+    if age<=30:return -2
+    if age<=32:return -4
+    if age<=34:return -6
+    return -10
+
+def gk_curve(age):
+    if age<=20:return 5
+    if age<=24:return 3
+    if age<=28:return 2
+    if age<=31:return 1
+    if age<=33:return 0
+    if age<=35:return -1
+    if age<=37:return -3
+    return -5
+
+def progress_player(p):
+    p["age"] += 1
+    age = p["age"]
+    cur = p["overall"]
+    pot = p.get("potential", cur)
+    gap = pot - cur
+    if age<=17:base=6
+    elif age<=19:base=4
+    elif age<=21:base=3
+    elif age<=23:base=2
+    elif age<=25:base=1
+    elif age<=27:base=0
+    elif age<=29:base=-1
+    elif age<=31:base=-2
+    elif age<=33:base=-3
+    elif age==34:base=-4
+    elif age==35:base=-6
+    else:base=-9
+    if base>0:
+        if gap<=0: base=max(0,base//3)
+        elif gap<=2: base=max(1,base//2)
+    if cur>=92 and base>0: base=max(0,base-3)
+    elif cur>=88 and base>0: base=max(0,base-2)
+    ovr_d = base + rng.randint(-2,2)
+    p["overall"] = clamp(cur+ovr_d, 55, 99)
+    if p["overall"] > pot+1: p["overall"] = pot+1
+    phys = phys_curve(age); gk = gk_curve(age)
+    for attr, val in list(p["attributes"].items()):
+        if attr in GK_ATTRS: d=gk
+        elif attr in PHYSICAL_ATTRS: d=phys
+        else: d=ovr_d
+        d += rng.randint(-2,2)
+        p["attributes"][attr] = clamp(val+d, 20, 99)
+    p["market_value"] = market_value(p["overall"], pot, p["age"], p.get("squad_role","Squad"))
+    if p["contract_years_remaining"] > 0:
+        p["contract_years_remaining"] -= 1
+    if p["contract_years_remaining"] <= 1 and (p["overall"] >= 76 or p.get("squad_role") in ("Generational","Star","Important","Starting")):
+        if rng.random() < 0.75:
+            p["contract_years_remaining"] = rng.randint(2, 4)
+
+def should_retire(p):
+    a = p["age"]
+    if a<33: return False
+    if a>=38: return True
+    probs = {33:0.05,34:0.15,35:0.30,36:0.55,37:0.75}
+    return rng.random() < probs.get(a,0)
+
+def generate_name(used):
+    for _ in range(80):
+        nm = f"{pick(FIRST_NAMES)} {pick(LAST_NAMES)}"
+        if nm not in used:
+            used.add(nm); return nm
+    base = f"{pick(FIRST_NAMES)} {pick(LAST_NAMES)}"
+    i = 2
+    while f"{base} {i}" in used: i+=1
+    nm = f"{base} {i}"; used.add(nm); return nm
+
+def generate_newgen(club_rep, club_academy, used, needed_pos, club_id, newgen_counter):
+    pos = pick(needed_pos) if needed_pos else pick(SQUAD_POSITIONS)
+    age = rng.randint(16,19)
+    mean_pot = 60 + club_rep*5 + club_academy*20
+    potential = int(rng.gauss(mean_pot, 6))
+    potential = clamp(potential, 55, 97)
+    initial = max(45, potential - rng.randint(8,18))
+    is_gk = pos=="GK"
+    is_att = pos in ("ST","LW","RW","CAM")
+    is_mid = pos in ("CM","CDM","CAM","LM","RM")
+    is_def = pos in ("CB","LB","RB","CDM")
+    h_lo, h_hi = HEIGHT_RANGE.get(pos,(170,185))
+    height = rng.randint(h_lo,h_hi)
+    foot = pick(["Right","Right","Left","Both"])
+    jump = clamp(30+(height-155)*1.3+(5 if pos in ("GK","CB","ST") else 0)+(initial-75)*0.15+rng.randint(-3,3))
+    attrs = {
+        "Finishing":clamp(rng.randint(10,22) if is_gk else initial+(rng.randint(-2,6) if is_att else rng.randint(-22,-6))),
+        "Longshots":clamp(rng.randint(10,20) if is_gk else initial+(rng.randint(-4,5) if (is_att or is_mid) else rng.randint(-20,-5))),
+        "Dribbling":clamp(rng.randint(15,30) if is_gk else initial+(rng.randint(-2,6) if (is_att or is_mid) else rng.randint(-18,-4))),
+        "Technique":clamp(rng.randint(25,45) if is_gk else initial+rng.randint(-4,5)),
+        "Flair":clamp(rng.randint(15,35) if is_gk else initial+(rng.randint(-3,8) if is_att else rng.randint(-20,2))),
+        "Composure":clamp(initial+rng.randint(-5,6)),
+        "Aggression":clamp(rng.randint(45,92)),
+        "Tackling":clamp(rng.randint(12,25) if is_gk else initial+(rng.randint(-2,6) if is_def else rng.randint(-32,-10))),
+        "Pace":clamp(rng.randint(35,58) if is_gk else initial+(rng.randint(-3,6) if pos in ("LW","RW","LB","RB","ST") else rng.randint(-14,2))),
+        "Acceleration":clamp(rng.randint(38,60) if is_gk else initial+(rng.randint(-3,6) if pos in ("LW","RW","LB","RB","ST") else rng.randint(-14,2))),
+        "Stamina":clamp(rng.randint(45,68) if is_gk else initial+rng.randint(-5,6)),
+        "Goalkeeping":clamp(initial+rng.randint(-2,4) if is_gk else rng.randint(8,22)),
+        "Punching_Tendency":clamp(rng.randint(30,92) if is_gk else rng.randint(5,20)),
+        "Rushing_Out_Tendency":clamp(rng.randint(30,92) if is_gk else rng.randint(5,20)),
+        "Jumping_Reach":jump,
+        "Heading":clamp(rng.randint(12,28) if is_gk else initial+(rng.randint(-3,6) if pos in ("CB","ST") else rng.randint(-18,2))),
+        "Vision":clamp(rng.randint(25,50) if is_gk else initial+(rng.randint(-2,6) if is_mid else rng.randint(-16,2))),
+        "Crossing":clamp(rng.randint(12,25) if is_gk else initial+(rng.randint(-2,6) if pos in ("LW","RW","LB","RB") else rng.randint(-22,-4))),
+        "Passing":clamp(rng.randint(35,62) if is_gk else initial+(rng.randint(-2,6) if is_mid else rng.randint(-12,3))),
+        "Tempo":clamp(initial+rng.randint(-5,5)),
+    }
+    pool = GK_TRAITS if is_gk else OUTFIELD_TRAITS
+    n_tr = rng.choices([1,2,3], weights=[50,35,15])[0]
+    tr = []
+    while len(tr) < n_tr:
+        t = pick(pool)
+        if t not in tr: tr.append(t)
+    if potential>=92: role="Generational"
+    elif potential>=88: role="Star"
+    elif potential>=84: role="Important"
+    elif potential>=79: role="Starting"
+    elif potential>=73: role="Squad"
+    else: role="Fringe"
+    return {
+        "id": f"{club_id}_Y{SEASON}_{newgen_counter:04d}",
+        "name": generate_name(used), "nationality": "ENG", "position": pos, "squad_role": role,
+        "overall": initial, "potential": potential, "age": age,
+        "height_cm": height, "preferred_foot": foot,
+        "attributes": attrs, "traits": tr,
+        "contract_years_remaining": rng.randint(3,5),
+        "market_value": market_value(initial, potential, age, role),
+        "career_stats": blank_career_stats(),
+        "season_stats": blank_season_stats(),
+    }
+
+# ==================================================
+# SEASON SETUP
+# ==================================================
+print(f"\n{'='*88}\n  GCFF {SEASON} — Season Setup\n{'='*88}\n")
+
+used_names = {rp.get("name") for rp in retired_players if rp.get("name")}
+for lg in db.values():
+    for club in lg["clubs"].values():
+        for p in club["players"]: used_names.add(p["name"])
+
+# ==================================================
+# TRANSFER WINDOW (greed, ambition & expiring leverage)
+# ==================================================
+def run_transfer_window(db, window_name="Summer", max_moves=None):
+    moved = 0
+    all_clubs = []
+    for lg, info in db.items():
+        for cname, cinfo in info["clubs"].items():
+            all_clubs.append((lg, cname, cinfo))
+    all_clubs.sort(key=lambda x: -(x[2]["reputation"] + (x[2].get("morale", 75.0) - 75.0) * 0.03))
+    for buyer_lg, buyer_name, buyer in all_clubs:
+        if max_moves is not None and moved >= max_moves:
+            break
+        squad = buyer["players"]
+        # Avoid accumulating bloated squads through repeated transfer windows.
+        if len(squad) >= 23: continue
+        pos_ovr = {}
+        for p in squad:
+            pos_ovr.setdefault(p["position"], []).append(p["overall"])
+        if not pos_ovr: continue
+        pos_avg = {pos: sum(v)/len(v) for pos, v in pos_ovr.items()}
+        weak_pos = min(pos_avg, key=pos_avg.get)
+        best_target = None
+        for s_lg, s_name, seller in all_clubs:
+            if seller is buyer: continue
+            if seller["reputation"] >= buyer["reputation"]: continue
+            if buyer["reputation"] - seller["reputation"] < 0.5: continue
+            # A seller must retain at least 20 players after the deal.
+            if len(seller["players"]) <= 20: continue
+            seller_pos_count = {}
+            for sp in seller["players"]:
+                seller_pos_count[sp["position"]] = seller_pos_count.get(sp["position"], 0) + 1
+            for p in seller["players"]:
+                if p["position"] != weak_pos: continue
+                # Do not strip a club of its only player in a position.
+                if seller_pos_count.get(p["position"], 0) <= 1: continue
+                if p["overall"] <= pos_avg[weak_pos]+2: continue
+                if p.get("contract_years_remaining",1) > 2: continue
+                greed_score = p["overall"] + (3 - p.get("contract_years_remaining", 1)) * 1.5
+                if best_target is None or greed_score > best_target[3]:
+                    best_target = (s_lg, s_name, p, greed_score)
+        if best_target is None: continue
+        s_lg, s_name, target, _ = best_target
+        seller = db[s_lg]["clubs"][s_name]
+        prev_s = target.get("season_stats", blank_season_stats())
+        prev_r = round(prev_s["rating_sum"]/prev_s["rating_count"], 2) if prev_s["rating_count"] > 0 else 0.0
+        seller["players"].remove(target)
+        buyer["players"].append(target)
+        adjust_morale(buyer, +0.6)
+        adjust_morale(seller, -0.5)
+        target["contract_years_remaining"] = rng.randint(2,5)
+        target["career_stats"].setdefault("transfers", []).append({
+            "season": SEASON, "window": window_name,
+            "from": s_name, "from_lg": s_lg, "to": buyer_name, "to_lg": buyer_lg,
+            "prev_goals": prev_s.get("goals",0),
+            "prev_assists": prev_s.get("assists",0),
+            "prev_rating": prev_r,
+            "age_at_transfer": target["age"],
+            "overall_at_transfer": target["overall"],
+            "market_value_at_transfer": target["market_value"],
+            "bdor_wins_at_transfer": target["career_stats"].get("ballon_dor_wins",0),
+            "career_goals_at_transfer": target["career_stats"].get("goals",0),
+            "career_apps_at_transfer": target["career_stats"].get("apps",0),
+        })
+        moved += 1
+    print(f"  {window_name} transfer window: {moved} transfers completed")
+    return moved
+
+run_transfer_window(db, "Summer")
+
+# ==================================================
+# PROGRESSION + RETIREMENT (with full retiree archive)
+# ==================================================
+retired_list = []
+total_newgens = 0
+print("Progressing players...")
+for lg_code, lg in db.items():
+    for cname, club in lg["clubs"].items():
+        for p in club["players"]:
+            s = p.get("season_stats", blank_season_stats())
+            c = p.get("career_stats", blank_career_stats())
+            c["apps"] += s.get("apps",0); c["starts"] += s.get("starts",0)
+            c["goals"] += s.get("goals",0); c["assists"] += s.get("assists",0)
+            c["minutes"] += s.get("minutes",0); c["motm"] += s.get("motm",0)
+            c["clean_sheets"] += s.get("clean_sheets",0); c["saves"] += s.get("saves",0)
+            c["seasons"] += 1
+            c["xg"] = round(c.get("xg", 0.0) + s.get("xg", 0.0), 2)
+            p["career_stats"] = c
+            p["season_stats"] = blank_season_stats()
+        survivors = []
+        for p in club["players"]:
+            progress_player(p)
+            if should_retire(p):
+                retired_list.append({
+                    "name":p["name"],"age":p["age"],"club":cname,"league":lg_code,
+                    "overall":p["overall"],"position":p["position"],
+                    "career_apps":p["career_stats"]["apps"],"career_goals":p["career_stats"]["goals"],
+                    "career_assists":p["career_stats"]["assists"],"career_seasons":p["career_stats"]["seasons"],
+                    "career_motm":p["career_stats"]["motm"],
+                    "career_champions_cup_wins":p["career_stats"].get("champions_cup_wins",0),
+                    "career_ballon_dor_wins":p["career_stats"].get("ballon_dor_wins",0),
+                    "career_xg":p["career_stats"].get("xg",0.0),
+                })
+                retired_players.append({
+                    "id": p["id"], "name": p["name"],
+                    "age_at_retirement": p["age"],
+                    "club_at_retirement": cname,
+                    "league_at_retirement": lg_code,
+                    "overall_at_retirement": p["overall"],
+                    "position": p["position"],
+                    "nationality": p.get("nationality","ENG"),
+                    "career_stats": p["career_stats"],
+                    "retired_year": SEASON,
+                })
+            else: survivors.append(p)
+        club["players"] = survivors
+
+print("Adding youth intake...")
+for lg in db.values():
+    for cname, club in lg["clubs"].items():
+        rep = club.get("reputation",3.5)
+        academy = club.get("academy_rating",0.6)
+        club_id = club.get("id","LEGACY")
+        current = club["players"]
+        pos_count = {}
+        for p in current: pos_count[p["position"]] = pos_count.get(p["position"],0)+1
+        needed = [pos for pos in SQUAD_POSITIONS if pos_count.get(pos,0) < SQUAD_POSITIONS.count(pos)]
+        if not needed: needed = ["CM","ST","CB"]
+        while len(current) < 20:
+            total_newgens += 1
+            ng = generate_newgen(rep, academy, used_names, needed, club_id, total_newgens)
+            current.append(ng)
+            if ng["position"] in needed: needed.remove(ng["position"])
+            if not needed: needed = ["CM","ST","CB","GK"]
+
+print(f"  Retired: {len(retired_list)}")
+print(f"  Newgens: {total_newgens}")
+print(f"  Active: {sum(len(c['players']) for lg in db.values() for c in lg['clubs'].values())}")
+
+# ==================================================
+# PRE-SEASON PREDICTIONS
+# ==================================================
+pre_season_predictions = {}
+for lg_code, lg_info in db.items():
+    club_strengths = []
+    for cname, cinfo in lg_info["clubs"].items():
+        players = cinfo["players"]
+        if not players: continue
+        avg_ovr = sum(p["overall"] for p in players) / len(players)
+        top_11 = sorted([p["overall"] for p in players], reverse=True)[:11]
+        top_11_avg = sum(top_11)/len(top_11) if top_11 else avg_ovr
+        strength = avg_ovr*0.35 + top_11_avg*0.55 + cinfo["reputation"]*2.5
+        club_strengths.append((cname, strength))
+    club_strengths.sort(key=lambda x: x[1], reverse=True)
+    pre_season_predictions[lg_code] = {c: i+1 for i, (c, _) in enumerate(club_strengths)}
+
+# ==================================================
+# MATCH ENGINE
+# ==================================================
+def _player_key(player):
+    return player.get("id") or player["name"]
+
+
+def select_starting_xi(roster, formation):
+    if not roster:
+        return [], []
+
+    fit = [p for p in roster if p.get("season_stats", {}).get("injured_weeks", 0) <= 0]
+    injured = sorted(
+        [p for p in roster if p.get("season_stats", {}).get("injured_weeks", 0) > 0],
+        key=lambda p: (p["season_stats"].get("injured_weeks", 0), -p["overall"]),
+    )
+    remaining = list(fit)
+    emergency = list(injured)
+    slots = FORMATIONS.get(formation, FORMATIONS["4-3-3"])
+    xi = []
+    used = set()
+
+    for slot in slots:
+        candidates = remaining
+        if slot == "GK":
+            keepers = [p for p in remaining if p.get("position") == "GK"]
+            if keepers:
+                candidates = keepers
+            else:
+                injured_keepers = [p for p in emergency if p.get("position") == "GK"]
+                if injured_keepers:
+                    candidates = injured_keepers
+                else:
+                    candidates = remaining or emergency
+        elif not candidates:
+            candidates = emergency
+
+        if slot != "GK" and candidates:
+            compatible = POSITION_COMPAT.get(slot, [slot])
+            role_candidates = [p for p in candidates if p.get("position") in compatible]
+            if role_candidates:
+                candidates = role_candidates
+        if not candidates:
+            continue
+
+        def selection_score(player):
+            pos = player.get("position")
+            score = player.get("overall", 60)
+            if pos == slot:
+                score += 5.0
+            elif pos in POSITION_COMPAT.get(slot, [slot]):
+                score += 2.0
+            else:
+                score -= 7.0
+            if slot == "GK" and pos != "GK":
+                score -= 25.0
+            if player.get("season_stats", {}).get("injured_weeks", 0) > 0:
+                score -= 6.0
+            return score + rng.uniform(-2.0, 2.0)
+
+        chosen = max(candidates, key=selection_score)
+        xi.append(chosen)
+        used.add(_player_key(chosen))
+        if chosen in remaining:
+            remaining.remove(chosen)
+        if chosen in emergency:
+            emergency.remove(chosen)
+
+    bench = sorted(remaining, key=lambda p: p["overall"], reverse=True)[:7]
+    return xi, bench
+
+
+def remap_to_formation(xi, out_formation):
+    slots = FORMATIONS.get(out_formation, FORMATIONS["4-4-2"])
+    result = [None] * len(slots)
+    used = set()
+    for i, slot in enumerate(slots):
+        for player in xi:
+            key = _player_key(player)
+            if key in used:
+                continue
+            if player.get("position") == slot:
+                result[i] = player
+                used.add(key)
+                break
+    for i, slot in enumerate(slots):
+        if result[i] is not None:
+            continue
+        compat = POSITION_COMPAT.get(slot, [slot])
+        for player in xi:
+            key = _player_key(player)
+            if key not in used and player.get("position") in compat:
+                result[i] = player
+                used.add(key)
+                break
+    for i in range(len(slots)):
+        if result[i] is not None:
+            continue
+        for player in xi:
+            key = _player_key(player)
+            if key not in used:
+                result[i] = player
+                used.add(key)
+                break
+    return [player for player in result if player is not None]
+
+
+def unit_rating(players, weights):
+    if not players:
+        return 60.0
+    total = 0.0
+    injury_penalty = 0.0
+    for player in players:
+        attrs = player.get("attributes", {})
+        total += sum(attrs.get(attr, 60) * weight for attr, weight in weights.items())
+        if player.get("season_stats", {}).get("injured_weeks", 0) > 0:
+            injury_penalty += 4.0
+    return total / len(players) - injury_penalty / len(players)
+
+
+def goalkeeper_rating(gk):
+    if not gk:
+        return 50.0
+    attrs = gk.get("attributes", {})
+    value = (attrs.get("Goalkeeping", 60) * 0.70
+             + attrs.get("Composure", 60) * 0.20
+             + attrs.get("Jumping_Reach", 60) * 0.10)
+    traits = gk.get("traits", [])
+    if "One-on-One Wall" in traits or "Reflex Cat" in traits:
+        value += 2.5
+    if "Commanding Presence" in traits:
+        value += 1.5
+    if "Sweeper Keeper" in traits:
+        value += 1.0
+    if gk.get("season_stats", {}).get("injured_weeks", 0) > 0:
+        value -= 4.0
+    return clamp_float(value, 20.0, 99.0)
+
+
+def calc_strengths(xi_att, xi_def, style, manager_bonus=None, morale=75.0):
+    mod = dict(STYLE_MODS.get(style, {}))
+    if manager_bonus:
+        for key in ("att", "mid", "def"):
+            if key in manager_bonus:
+                mod[key] = mod.get(key, 0) + manager_bonus[key]
+    morale_shift = (morale - 75.0) * 0.08
+    gk = next((p for p in xi_att if p.get("position") == "GK"), None)
+    gk_r = goalkeeper_rating(gk)
+    att_players = [p for p in xi_att if p.get("position") in ("ST", "LW", "RW", "CAM")]
+    mid_players = [p for p in xi_att if p.get("position") in ("CDM", "CM", "CAM", "LM", "RM")]
+    def_players = [p for p in xi_def if p.get("position") in ("CB", "LB", "RB", "CDM", "LM", "RM")]
+    att = unit_rating(att_players, {"Finishing": 0.45, "Dribbling": 0.30, "Pace": 0.25}) + mod.get("att", 0) + morale_shift
+    mid = unit_rating(mid_players, {"Passing": 0.40, "Vision": 0.35, "Tempo": 0.25}) + mod.get("mid", 0) + morale_shift
+    defense = unit_rating(def_players, {"Tackling": 0.50, "Composure": 0.25, "Heading": 0.25}) + mod.get("def", 0) + morale_shift
+    return att, mid, defense, gk_r
+
+
+def attempt_injury(p):
+    base = 0.006
+    if "Injury Prone" in p.get("traits", []):
+        base *= 3
+    if p.get("age", 25) >= 32:
+        base *= 1.4
+    elif p.get("age", 25) <= 20:
+        base *= 0.8
+    if rng.random() < base:
+        return rng.choices([1, 2, 3, 4, 5, 6], weights=[30, 30, 20, 12, 5, 3])[0]
+    return 0
+
+
+def compute_shot_dist(xi):
+    outfield = [p for p in xi if p.get("position") != "GK"]
+    weights = []
+    for player in outfield:
+        attrs = player.get("attributes", {})
+        multiplier = {
+            "ST": 3.0, "LW": 1.8, "RW": 1.8, "CAM": 1.6,
+            "CM": 0.8, "CDM": 0.4, "CB": 0.2, "LB": 0.5,
+            "RB": 0.5, "LM": 0.9, "RM": 0.9,
+        }.get(player.get("position"), 0.5)
+        traits = player.get("traits", [])
+        trait_multiplier = 1.2 if ("Clinical Finisher" in traits or "Long-Range Cannon" in traits) else 1.0
+        score = ((attrs.get("Finishing", 60) * 1.2
+                  + attrs.get("Longshots", 60) * 0.5
+                  + attrs.get("Composure", 60) * 0.3) * multiplier * trait_multiplier)
+        weights.append(max(1.0, score ** 2))
+    return outfield, weights
+
+
+def penalty_shootout(h_gk, a_gk, h_att, a_att):
+    h_gk_bonus = 0.03 if "Penalty Saver" in h_gk.get("traits", []) else 0.0
+    a_gk_bonus = 0.03 if "Penalty Saver" in a_gk.get("traits", []) else 0.0
+    h_rate = max(0.60, min(0.90, 0.75 + (h_att - a_gk["attributes"].get("Goalkeeping", 60)) * 0.003 - a_gk_bonus))
+    a_rate = max(0.60, min(0.90, 0.75 + (a_att - h_gk["attributes"].get("Goalkeeping", 60)) * 0.003 - h_gk_bonus))
+    home_score = away_score = 0
+    for _ in range(5):
+        if rng.random() < h_rate:
+            home_score += 1
+        if rng.random() < a_rate:
+            away_score += 1
+    while home_score == away_score:
+        if rng.random() < h_rate:
+            home_score += 1
+        if rng.random() < a_rate:
+            away_score += 1
+    return home_score, away_score
+
+
+def calculate_rating(t, position, attrs, conceded):
+    rating = 6.0 + rng.uniform(-0.15, 0.15)
+    rating += t["goals"] * 1.0 + t["assists"] * 0.85
+    rating += min(0.35, t["on_target"] * 0.08)
+    rating += min(0.9, t["key_passes"] * 0.12)
+    if position == "GK":
+        rating += min(1.2, t["saves"] * 0.15)
+        rating -= conceded * 0.20
+        if conceded == 0:
+            rating += 0.9
+    elif position in ("CB", "CDM"):
+        rating += min(0.55, max(0, (attrs.get("Tackling", 60) - 60)) * 0.02)
+        if conceded == 0:
+            rating += 0.6
+        rating += min(0.3, t["key_passes"] * 0.06)
+    elif position in ("LB", "RB"):
+        rating += min(0.25, attrs.get("Crossing", 60) * 0.004)
+        if conceded == 0:
+            rating += 0.45
+    elif position in ("CM", "CAM"):
+        rating += min(0.5, attrs.get("Passing", 60) * 0.006)
+        rating += min(0.35, t["key_passes"] * 0.08)
+        if conceded == 0:
+            rating += 0.25
+    elif position in ("LW", "RW"):
+        rating += min(0.3, attrs.get("Dribbling", 60) * 0.004)
+    elif position == "ST":
+        rating += t["goals"] * 0.15
+        rating += min(0.2, t["on_target"] * 0.04)
+    rating -= t["yellow"] * 0.15 + t["red"] * 1.0
+    return round(max(4.5, min(10.0, rating)), 2)
+
+
+def simulate_match(home_name, away_name, h_info, a_info, is_knockout=False, bucket="league", match_label=None):
+    h_xi, h_bench = select_starting_xi(h_info.get("players", []), h_info.get("in_possession_formation", "4-3-3"))
+    a_xi, a_bench = select_starting_xi(a_info.get("players", []), a_info.get("in_possession_formation", "4-3-3"))
+    h_xi_def = remap_to_formation(h_xi, h_info.get("out_of_possession_formation", "4-4-2"))
+    a_xi_def = remap_to_formation(a_xi, a_info.get("out_of_possession_formation", "4-4-2"))
+    h_mgr = h_info.get("manager", {}).get("tactic_bonus")
+    a_mgr = a_info.get("manager", {}).get("tactic_bonus")
+    h_morale = h_info.get("morale", 75.0)
+    a_morale = a_info.get("morale", 75.0)
+    h_att, h_mid, h_def, h_gk = calc_strengths(h_xi, h_xi_def, h_info.get("playing_style", "Balanced"), h_mgr, h_morale)
+    a_att, a_mid, a_def, a_gk = calc_strengths(a_xi, a_xi_def, a_info.get("playing_style", "Balanced"), a_mgr, a_morale)
+
+    if not is_knockout:
+        h_att += 1.5
+        h_mid += 1.0
+    h_possession = max(30, min(70, 50 + (h_mid - a_mid) * 1.2 + rng.uniform(-4, 4)))
+    h_possession_fraction = h_possession / 100.0
+    a_possession_fraction = 1.0 - h_possession_fraction
+    h_effective = h_att * h_possession_fraction + h_def * (1 - h_possession_fraction) + h_mid * 0.3
+    a_effective = a_att * a_possession_fraction + a_def * (1 - a_possession_fraction) + a_mid * 0.3
+    h_shot_opportunities = max(3, int(10 + (h_effective - a_def) * 0.22 + rng.uniform(-2, 2)))
+    a_shot_opportunities = max(3, int(10 + (a_effective - h_def) * 0.22 + rng.uniform(-2, 2)))
+
+    track = {}
+    player_side = {}
+    on_field = {
+        "H": {p["name"]: p for p in h_xi},
+        "A": {p["name"]: p for p in a_xi},
+    }
+    bench = {"H": list(h_bench), "A": list(a_bench)}
+    on_since = {}
+    for side, starters, substitutes in (("H", h_xi, h_bench), ("A", a_xi, a_bench)):
+        for player in starters + substitutes:
+            name = player["name"]
+            track[name] = {
+                "player": player, "minutes": 0, "goals": 0, "assists": 0,
+                "shots": 0, "on_target": 0, "key_passes": 0,
+                "yellow": 0, "red": 0, "saves": 0, "conceded": 0,
+                "started": player in starters, "xg": 0.0,
+            }
+            player_side[name] = side
+            if player in starters:
+                on_since[name] = 0
+
+    substitutions_used = {"H": 0, "A": 0}
+    events = []
+    home_goals = away_goals = 0
+    home_on_target = away_on_target = 0
+    home_shots_taken = away_shots_taken = 0
+    home_xg_total = away_xg_total = 0.0
+
+    shot_events = []
+    for side, count in (("H", h_shot_opportunities), ("A", a_shot_opportunities)):
+        for _ in range(count):
+            shot_events.append(("shot", rng.randint(1, MATCH_MINUTES), {"side": side}))
+
+    card_events = []
+    for side in ("H", "A"):
+        yellow_count = rng.choices([0, 1, 2, 3], weights=[30, 40, 22, 8])[0]
+        red_count = 1 if rng.random() < 0.015 else 0
+        for _ in range(yellow_count):
+            card_events.append(("card", rng.randint(10, 88), {"side": side, "type": "Y"}))
+        for _ in range(red_count):
+            card_events.append(("card", rng.randint(15, 88), {"side": side, "type": "R"}))
+
+    injury_events = []
+    for side, starters in (("H", h_xi), ("A", a_xi)):
+        for minute in (20, 35, 50, 65, 78):
+            candidates = list(starters)
+            rng.shuffle(candidates)
+            for player in candidates:
+                weeks = attempt_injury(player)
+                if weeks:
+                    injury_events.append(("injury", minute, {"side": side, "player": player["name"], "weeks": weeks}))
+                    break
+
+    tactical_sub_events = []
+    for side in ("H", "A"):
+        tactical_sub_events.append(("sub", rng.randint(58, 68), {"side": side}))
+        tactical_sub_events.append(("sub", rng.randint(72, 82), {"side": side}))
+
+    combined_events = shot_events + card_events + injury_events + tactical_sub_events
+    event_priority = {"card": 0, "injury": 1, "sub": 2, "shot": 3}
+    combined_events.sort(key=lambda item: (item[1], event_priority[item[0]]))
+
+    def current_goalkeeper(side):
+        return next((p for p in on_field[side].values() if p.get("position") == "GK"), None)
+
+    def remove_player(side, player_name, minute):
+        if player_name not in on_field[side]:
+            return None
+        track[player_name]["minutes"] += max(0, minute - on_since.get(player_name, 0))
+        return on_field[side].pop(player_name)
+
+    def choose_replacement(side, outgoing):
+        available = bench[side]
+        if not available:
+            return None
+        out_pos = outgoing.get("position") if outgoing else None
+        compat = POSITION_COMPAT.get(out_pos, [out_pos])
+
+        def replacement_score(player):
+            pos = player.get("position")
+            score = player.get("overall", 60) + player.get("attributes", {}).get("Stamina", 60) * 0.05
+            if pos == out_pos:
+                score += 8
+            elif pos in compat:
+                score += 4
+            else:
+                score -= 8
+            if out_pos != "GK" and pos == "GK":
+                score -= 40
+            if out_pos == "GK" and pos != "GK":
+                score -= 30
+            return score + rng.uniform(-1.5, 1.5)
+
+        chosen = max(available, key=replacement_score)
+        available.remove(chosen)
+        return chosen
+
+    def complete_substitution(side, minute, outgoing_name=None, injury_weeks=0):
+        if outgoing_name is None and substitutions_used[side] >= MAX_SUBSTITUTIONS:
+            return False
+        if outgoing_name is None:
+            active_outfield = [p for p in on_field[side].values() if p.get("position") != "GK"]
+            if not active_outfield:
+                return False
+            outgoing = min(
+                active_outfield,
+                key=lambda p: (p.get("attributes", {}).get("Stamina", 65) * 0.45
+                               + p.get("overall", 60) * 0.55 + rng.uniform(-2, 2)),
+            )
+            outgoing_name = outgoing["name"]
+        if outgoing_name not in on_field[side]:
+            return False
+
+        outgoing = remove_player(side, outgoing_name, minute)
+        if injury_weeks > 0:
+            season_stats = outgoing.setdefault("season_stats", blank_season_stats())
+            season_stats["injured_weeks"] = max(season_stats.get("injured_weeks", 0), injury_weeks)
+            season_stats["injuries"] = season_stats.get("injuries", 0) + 1
+            season_stats.setdefault("injury_log", []).append({
+                "weeks": injury_weeks,
+                "competition": match_label or bucket,
+            })
+            events.append({"minute": minute, "type": "I", "team": side,
+                           "player": outgoing_name, "weeks": injury_weeks})
+
+        replacement = choose_replacement(side, outgoing) if substitutions_used[side] < MAX_SUBSTITUTIONS else None
+        if replacement:
+            substitutions_used[side] += 1
+            on_field[side][replacement["name"]] = replacement
+            on_since[replacement["name"]] = minute
+            events.append({"minute": minute, "type": "S", "team": side,
+                           "out": outgoing_name, "in": replacement["name"]})
+        return True
+
+    for event_type, minute, data in combined_events:
+        side = data.get("side")
+
+        if event_type == "card":
+            active_outfield = [p for p in on_field[side].values() if p.get("position") != "GK"]
+            if not active_outfield:
+                continue
+            card_weights = [max(1.0, p.get("attributes", {}).get("Aggression", 60) ** 1.5) for p in active_outfield]
+            booked_player = weighted_choice(active_outfield, card_weights)
+            name = booked_player["name"]
+            if data["type"] == "Y":
+                track[name]["yellow"] += 1
+                events.append({"minute": minute, "type": "Y", "team": side, "player": name})
+                if track[name]["yellow"] >= 2:
+                    track[name]["red"] += 1
+                    events.append({"minute": minute, "type": "R", "team": side, "player": name})
+                    remove_player(side, name, minute)
+            else:
+                track[name]["red"] += 1
+                events.append({"minute": minute, "type": "R", "team": side, "player": name})
+                remove_player(side, name, minute)
+
+        elif event_type == "injury":
+            complete_substitution(side, minute, data["player"], data["weeks"])
+
+        elif event_type == "sub":
+            complete_substitution(side, minute)
+
+        elif event_type == "shot":
+            active_players = list(on_field[side].values())
+            outfield, weights = compute_shot_dist(active_players)
+            if not outfield:
+                continue
+            shooter = weighted_choice(outfield, weights)
+            shooter_name = shooter["name"]
+            defending_side = "A" if side == "H" else "H"
+            opposing_keeper = current_goalkeeper(defending_side)
+            opposing_keeper_rating = goalkeeper_rating(opposing_keeper)
+
+            track[shooter_name]["shots"] += 1
+            if side == "H":
+                home_shots_taken += 1
+            else:
+                away_shots_taken += 1
+
+            shot_xg = compute_shot_xg(shooter, opposing_keeper_rating)
+            men_down = max(0, 11 - len(on_field[side]))
+            opposition_men_down = max(0, 11 - len(on_field[defending_side]))
+            shot_xg *= max(0.72, 1.0 - 0.07 * men_down + 0.035 * opposition_men_down)
+            if shooter.get("season_stats", {}).get("injured_weeks", 0) > 0:
+                shot_xg *= 0.82
+            if minute >= 75 and shooter.get("attributes", {}).get("Stamina", 65) < 60:
+                shot_xg *= 0.90
+            elif minute >= 80 and ("Big-Game Clutch" in shooter.get("traits", [])
+                                   or shooter.get("attributes", {}).get("Composure", 65) >= 85):
+                shot_xg = min(0.65, shot_xg * 1.08)
+            shot_xg = max(0.01, min(0.65, shot_xg))
+            track[shooter_name]["xg"] = round(track[shooter_name]["xg"] + shot_xg, 3)
+            if side == "H":
+                home_xg_total += shot_xg
+            else:
+                away_xg_total += shot_xg
+
+            traits = shooter.get("traits", [])
+            technique = shooter.get("attributes", {}).get("Technique", 65)
+            on_target_probability = 0.40 + (technique - 65) * 0.0015
+            if "Clinical Finisher" in traits or "Finesse Shot" in traits:
+                on_target_probability += 0.04
+            on_target_probability = max(0.25, min(0.60, on_target_probability))
+            is_goal = rng.random() < shot_xg
+            is_on_target = is_goal or rng.random() < on_target_probability
+
+            if is_on_target:
+                track[shooter_name]["on_target"] += 1
+                if side == "H":
+                    home_on_target += 1
+                else:
+                    away_on_target += 1
+                if is_goal:
+                    track[shooter_name]["goals"] += 1
+                    active_keeper = current_goalkeeper(defending_side)
+                    if active_keeper:
+                        track[active_keeper["name"]]["conceded"] += 1
+                    assist_name = None
+                    assist_pool = [p for p in on_field[side].values()
+                                   if p.get("position") != "GK" and p["name"] != shooter_name]
+                    if assist_pool and rng.random() < 0.80:
+                        assist_weights = [
+                            (p.get("attributes", {}).get("Vision", 60) * 1.2
+                             + p.get("attributes", {}).get("Passing", 60) * 1.2
+                             + p.get("attributes", {}).get("Crossing", 60) * 0.8
+                             + (10 if "Killer Through-Balls" in p.get("traits", []) else 0)) ** 2
+                            for p in assist_pool
+                        ]
+                        assister = weighted_choice(assist_pool, assist_weights)
+                        assist_name = assister["name"]
+                        track[assist_name]["assists"] += 1
+                        track[assist_name]["key_passes"] += 1
+                    events.append({"minute": minute, "type": "G", "team": side,
+                                   "scorer": shooter_name, "assist": assist_name})
+                    if side == "H":
+                        home_goals += 1
+                    else:
+                        away_goals += 1
+                elif opposing_keeper:
+                    track[opposing_keeper["name"]]["saves"] += 1
+
+    for side in ("H", "A"):
+        for player_name in on_field[side]:
+            track[player_name]["minutes"] += max(0, MATCH_MINUTES - on_since.get(player_name, 0))
+
+    for side in ("H", "A"):
+        active_outfield = [p for p in on_field[side].values() if p.get("position") != "GK"]
+        if active_outfield:
+            key_pass_weights = [
+                (p.get("attributes", {}).get("Vision", 60) * 1.3
+                 + p.get("attributes", {}).get("Passing", 60) * 1.1
+                 + p.get("attributes", {}).get("Technique", 60) * 0.7) ** 2
+                for p in active_outfield
+            ]
+            for _ in range(rng.randint(2, 5)):
+                creator = weighted_choice(active_outfield, key_pass_weights)
+                track[creator["name"]]["key_passes"] += 1
+
+    for player_name, entry in track.items():
+        side = player_side[player_name]
+        entry["team_conceded"] = away_goals if side == "H" else home_goals
+
+    ratings = {}
+    for player_name, entry in track.items():
+        if entry["minutes"] <= 0:
+            ratings[player_name] = None
+            continue
+        ratings[player_name] = calculate_rating(
+            entry, entry["player"].get("position", "CM"),
+            entry["player"].get("attributes", {}), entry["team_conceded"],
+        )
+    valid_ratings = {name: rating for name, rating in ratings.items() if rating is not None}
+    motm = max(valid_ratings, key=valid_ratings.get) if valid_ratings else None
+
+    for player_name, entry in track.items():
+        player = entry["player"]
+        if entry["minutes"] <= 0:
+            continue
+        season_stats = player.setdefault("season_stats", blank_season_stats())
+        season_stats["apps"] += 1
+        season_stats["minutes"] += entry["minutes"]
+        season_stats["starts" if entry["started"] else "sub_apps"] += 1
+        season_stats["goals"] += entry["goals"]
+        season_stats["assists"] += entry["assists"]
+        season_stats["shots"] += entry["shots"]
+        season_stats["key_passes"] += entry["key_passes"]
+        season_stats["yellow_cards"] += entry["yellow"]
+        season_stats["red_cards"] += entry["red"]
+        season_stats["xg"] = round(season_stats.get("xg", 0.0) + entry["xg"], 3)
+        if player.get("position") == "GK":
+            season_stats["saves"] += entry["saves"]
+            season_stats["goals_conceded"] += entry["conceded"]
+        earned_clean_sheet = (
+            player.get("position") in ("GK", "CB", "LB", "RB", "CDM")
+            and entry["team_conceded"] == 0 and entry["minutes"] >= 60
+        )
+        if earned_clean_sheet:
+            season_stats["clean_sheets"] += 1
+        rating = ratings[player_name]
+        if rating is not None:
+            season_stats["rating_sum"] += rating
+            season_stats["rating_count"] += 1
+        if player_name == motm:
+            season_stats["motm"] += 1
+
+        competition_stats = season_stats[bucket]
+        competition_stats["apps"] += 1
+        competition_stats["starts" if entry["started"] else "sub_apps"] += 1
+        competition_stats["goals"] += entry["goals"]
+        competition_stats["assists"] += entry["assists"]
+        competition_stats["minutes"] += entry["minutes"]
+        competition_stats["shots"] += entry["shots"]
+        competition_stats["key_passes"] += entry["key_passes"]
+        competition_stats["yellow_cards"] += entry["yellow"]
+        competition_stats["red_cards"] += entry["red"]
+        competition_stats["xg"] = round(competition_stats.get("xg", 0.0) + entry["xg"], 3)
+        if player.get("position") == "GK":
+            competition_stats["saves"] += entry["saves"]
+            competition_stats["goals_conceded"] += entry["conceded"]
+        if earned_clean_sheet:
+            competition_stats["clean_sheets"] += 1
+        if rating is not None:
+            competition_stats["rating_sum"] += rating
+            competition_stats["rating_count"] += 1
+        if player_name == motm:
+            competition_stats["motm"] += 1
+
+        if bucket == "champions":
+            career_stats = player.setdefault("career_stats", blank_career_stats())
+            career_stats["champions_cup_apps"] = career_stats.get("champions_cup_apps", 0) + 1
+
+    compact_events = []
+    for event in sorted(events, key=lambda item: item["minute"]):
+        event_type = event["type"]
+        if event_type == "G":
+            compact_events.append([event["minute"], "G", event["team"], event["scorer"], event["assist"]])
+        elif event_type in ("Y", "R"):
+            compact_events.append([event["minute"], event_type, event["team"], event["player"], None])
+        elif event_type == "S":
+            compact_events.append([event["minute"], "S", event["team"], event["out"], event["in"]])
+        elif event_type == "I":
+            compact_events.append([event["minute"], "I", event["team"], event["player"], event["weeks"]])
+
+    result = {
+        "h": home_name, "a": away_name,
+        "sc": f"{home_goals}-{away_goals}", "hg": home_goals, "ag": away_goals,
+        "pos": [round(h_possession), round(100 - h_possession)],
+        "shots": [home_shots_taken, away_shots_taken],
+        "sot": [home_on_target, away_on_target],
+        "xg": [round(home_xg_total, 2), round(away_xg_total, 2)],
+        "ev": compact_events, "motm": motm, "ratings": valid_ratings,
+    }
+
+    if is_knockout:
+        if home_goals == away_goals:
+            home_keeper = current_goalkeeper("H") or next((p for p in h_xi if p.get("position") == "GK"), h_xi[0] if h_xi else None)
+            away_keeper = current_goalkeeper("A") or next((p for p in a_xi if p.get("position") == "GK"), a_xi[0] if a_xi else None)
+            if home_keeper and away_keeper:
+                home_pens, away_pens = penalty_shootout(home_keeper, away_keeper, h_att + h_mid, a_att + a_mid)
+            else:
+                home_pens, away_pens = (1, 0) if rng.random() < 0.5 else (0, 1)
+            result["pens"] = {"H": home_pens, "A": away_pens}
+            result["winner"] = home_name if home_pens > away_pens else away_name
+        else:
+            result["winner"] = home_name if home_goals > away_goals else away_name
+
+    if home_goals > away_goals:
+        margin_boost = 0.7 if home_goals - away_goals >= 3 else 0.0
+        adjust_morale(h_info, +1.8 + margin_boost)
+        adjust_morale(a_info, -1.5 - margin_boost)
+    elif away_goals > home_goals:
+        margin_boost = 0.7 if away_goals - home_goals >= 3 else 0.0
+        adjust_morale(a_info, +2.0 + margin_boost)
+        adjust_morale(h_info, -1.5 - margin_boost)
+    else:
+        adjust_morale(h_info, +0.1)
+        adjust_morale(a_info, +0.1)
+    return result
+
+
+def recover_injuries(clubs, team_names=None):
+    selected = clubs.values() if team_names is None else (clubs[name] for name in team_names if name in clubs)
+    for club in selected:
+        for player in club.get("players", []):
+            stats = player.setdefault("season_stats", blank_season_stats())
+            if stats.get("injured_weeks", 0) > 0:
+                stats["injured_weeks"] -= 1
+
+
+# ==================================================
+# FIXTURES
+# ==================================================
+def generate_fixtures(club_names):
+    n = len(club_names); teams = list(club_names); fixtures = []
+    for r in range(n-1):
+        week = []
+        for i in range(n//2):
+            home, away = teams[i], teams[n-1-i]
+            if rng.random() < 0.5: home, away = away, home
+            week.append((home, away))
+        fixtures.append(week)
+        teams = [teams[0]] + [teams[-1]] + teams[1:-1]
+    mirrored = [[(a, h) for (h, a) in week] for week in fixtures]
+    return fixtures + mirrored
+
+def round_robin_group(teams):
+    n = len(teams); rotation = list(teams); weeks = []
+    for r in range(n-1):
+        week = []
+        for i in range(n//2): week.append((rotation[i], rotation[n-1-i]))
+        weeks.append(week)
+        rotation = [rotation[0]] + [rotation[-1]] + rotation[1:-1]
+    return weeks
+
+def extract_hattricks_from_match(match, competition_name, league_code=None):
+    hattricks = []
+    scorer_goals = {}; scorer_side = {}
+    for ev in match.get("ev", []):
+        if ev[1]=="G":
+            scorer = ev[3]; side = ev[2]
+            if scorer not in scorer_goals:
+                scorer_goals[scorer] = []; scorer_side[scorer] = side
+            scorer_goals[scorer].append(ev[0])
+    for scorer, minutes in scorer_goals.items():
+        if len(minutes) >= 3:
+            side = scorer_side[scorer]
+            team = match["h"] if side=="H" else match["a"]
+            opp = match["a"] if side=="H" else match["h"]
+            hattricks.append({"player":scorer,"club":team,"opponent":opp,"score":match["sc"],
+                              "goals":len(minutes),"minutes":sorted(minutes),
+                              "competition":competition_name,"league":league_code,"motm":match.get("motm")})
+    return hattricks
+
+# ==================================================
+# LEAGUE SIMULATION
+# ==================================================
+print(f"\n{'='*88}\n  LEAGUE SIMULATION\n{'='*88}\n")
+league_data = {}
+standings_summary = {}
+league_positions = {}
+biggest_matches = []
+all_hattricks = []
+
+league_fixtures = {}
+league_tables = {}
+league_weeks = {}
+league_biggest_wins = {}
+for lg_code, lg_info in db.items():
+    club_names = list(lg_info["clubs"].keys())
+    league_fixtures[lg_code] = generate_fixtures(club_names)
+    league_tables[lg_code] = {
+        club: {"P": 0, "W": 0, "D": 0, "L": 0, "GF": 0, "GA": 0, "Pts": 0}
+        for club in club_names
+    }
+    league_weeks[lg_code] = []
+    league_biggest_wins[lg_code] = {"margin": 0, "match": None}
+
+max_matchweeks = max((len(fixtures) for fixtures in league_fixtures.values()), default=0)
+winter_window_week = max(1, max_matchweeks // 2)
+winter_window_ran = False
+
+for matchweek_index in range(max_matchweeks):
+    matchweek_number = matchweek_index + 1
+    if not winter_window_ran and matchweek_number == winter_window_week + 1:
+        run_transfer_window(db, "Winter", max_moves=8)
+        winter_window_ran = True
+
+    # One recovery tick per actual matchweek, shared across all leagues.
+    for league_info in db.values():
+        recover_injuries(league_info["clubs"])
+
+    for lg_code, lg_info in db.items():
+        fixtures = league_fixtures[lg_code]
+        if matchweek_index >= len(fixtures):
+            continue
+        clubs = lg_info["clubs"]
+        table = league_tables[lg_code]
+        week_matches = []
+        for home, away in fixtures[matchweek_index]:
+            match = simulate_match(
+                home, away, clubs[home], clubs[away],
+                is_knockout=False, bucket="league",
+                match_label=f"League MW{matchweek_number}",
+            )
+            all_hattricks.extend(extract_hattricks_from_match(match, f"League MW{matchweek_number}", lg_code))
+            home_goals, away_goals = match["hg"], match["ag"]
+            table[home]["P"] += 1
+            table[away]["P"] += 1
+            table[home]["GF"] += home_goals
+            table[home]["GA"] += away_goals
+            table[away]["GF"] += away_goals
+            table[away]["GA"] += home_goals
+            if home_goals > away_goals:
+                table[home]["W"] += 1
+                table[home]["Pts"] += 3
+                table[away]["L"] += 1
+            elif away_goals > home_goals:
+                table[away]["W"] += 1
+                table[away]["Pts"] += 3
+                table[home]["L"] += 1
+            else:
+                table[home]["D"] += 1
+                table[away]["D"] += 1
+                table[home]["Pts"] += 1
+                table[away]["Pts"] += 1
+
+            margin = abs(home_goals - away_goals)
+            biggest = league_biggest_wins[lg_code]
+            if margin > biggest["margin"]:
+                league_biggest_wins[lg_code] = {
+                    "margin": margin, "home": home, "away": away,
+                    "score": f"{home_goals}-{away_goals}", "match": match,
+                }
+            week_matches.append(match)
+        league_weeks[lg_code].append(week_matches)
+
+    if matchweek_number % 5 == 0 or matchweek_number == max_matchweeks:
+        print(f"  Global matchweek {matchweek_number:>2}/{max_matchweeks}")
+
+for lg_code, lg_info in db.items():
+    ranked = sorted(
+        league_tables[lg_code].items(),
+        key=lambda item: (item[1]["Pts"], item[1]["GF"] - item[1]["GA"], item[1]["GF"]),
+        reverse=True,
+    )
+    standings_summary[lg_code] = {
+        "name": lg_info["name"],
+        "table": [{"pos": index + 1, "club": club, **stats}
+                  for index, (club, stats) in enumerate(ranked)],
+    }
+    league_positions[lg_code] = {club: index + 1 for index, (club, _) in enumerate(ranked)}
+    league_data[lg_code] = {
+        "name": lg_info["name"], "weeks": league_weeks[lg_code],
+        "champion": ranked[0][0] if ranked else None,
+    }
+    if ranked:
+        champion_name = ranked[0][0]
+        lg_info["clubs"][champion_name]["trophies"]["league_titles"] += 1
+        biggest_win = league_biggest_wins[lg_code]
+        if biggest_win["margin"] >= 4:
+            biggest_matches.append({"type": "biggest_win", "league": lg_code, **biggest_win})
+        print(f"  ✓ [{lg_code}] champion: {champion_name} ({ranked[0][1]['Pts']} pts)")
+
+
+# ==================================================
+# CLUB HISTORIES — track final positions
+# ==================================================
+for lg_code, data in standings_summary.items():
+    for row in data["table"]:
+        club_histories.setdefault(lg_code, {}).setdefault(row["club"], {})[str(SEASON)] = row["pos"]
+
+# ==================================================
+# CHAMPIONS CUP
+# ==================================================
+print(f"\n{'='*88}\n  CHAMPIONS CUP {SEASON}\n{'='*88}\n")
+
+club_lookup = {}
+club_league = {}
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        club_lookup[cname] = cinfo
+        club_league[cname] = lg_code
+
+champions_entries = []
+for lg_code, lg_info in db.items():
+    top2 = standings_summary[lg_code]["table"][:2]
+    for row in top2:
+        champions_entries.append({"club": row["club"], "league": lg_code, "pot": row["pos"]})
+
+def draw_champions_groups(entries):
+    for _attempt in range(200):
+        groups = {"A":[], "B":[], "C":[], "D":[]}
+        pool = list(entries)
+        rng.shuffle(pool)
+        ok = True
+        for team in pool:
+            candidates = [g for g in "ABCD" if len(groups[g]) < 3
+                          and not any(t["league"] == team["league"] for t in groups[g])]
+            if not candidates:
+                ok = False; break
+            groups[rng.choice(candidates)].append(team)
+        if ok and all(len(groups[g]) == 3 for g in "ABCD"):
+            return groups
+    raise RuntimeError("Champions Cup draw failed!")
+
+groups = draw_champions_groups(champions_entries)
+
+champions_groups_standings = {}
+champions_group_results = {}
+champions_hattricks = []
+champions_group_winners = []
+
+for letter in "ABCD":
+    teams = [t["club"] for t in groups[letter]]
+    print(f"  Group {letter}: {', '.join(teams)}")
+    table = {t:{"P":0,"W":0,"D":0,"L":0,"GF":0,"GA":0,"Pts":0} for t in teams}
+    pairs = [(teams[0], teams[1]), (teams[1], teams[2]), (teams[0], teams[2])]
+    rng.shuffle(pairs)
+    match_records = []
+    for home, away in pairs:
+        recover_injuries(club_lookup, teams)
+        if rng.random() < 0.5: home, away = away, home
+        m = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                           is_knockout=False, bucket="champions",
+                           match_label=f"Champions Cup Group {letter}")
+        champions_hattricks.extend(extract_hattricks_from_match(m, f"Champions Cup Group {letter}", None))
+        hg, ag = m["hg"], m["ag"]
+        table[home]["P"]+=1; table[away]["P"]+=1
+        table[home]["GF"]+=hg; table[home]["GA"]+=ag
+        table[away]["GF"]+=ag; table[away]["GA"]+=hg
+        if hg>ag: table[home]["W"]+=1; table[home]["Pts"]+=3; table[away]["L"]+=1
+        elif ag>hg: table[away]["W"]+=1; table[away]["Pts"]+=3; table[home]["L"]+=1
+        else: table[home]["D"]+=1; table[away]["D"]+=1; table[home]["Pts"]+=1; table[away]["Pts"]+=1
+        match_records.append(m)
+    ranked = sorted(table.items(), key=lambda x: (x[1]["Pts"],x[1]["GF"]-x[1]["GA"],x[1]["GF"]), reverse=True)
+    champions_groups_standings[letter] = [{"pos":i+1,"club":c,**st} for i,(c,st) in enumerate(ranked)]
+    champions_group_results[letter] = match_records
+    champions_group_winners.append(ranked[0][0])
+    top = ranked[0]
+    print(f"    Winner: {top[0]} ({top[1]['Pts']} pts)")
+
+print("  SEMIFINALS...")
+sf_teams = [(champions_group_winners[0], champions_group_winners[1]),
+            (champions_group_winners[2], champions_group_winners[3])]
+champions_semis = []
+sf_winners = []
+for i, (home, away) in enumerate(sf_teams, 1):
+    recover_injuries(club_lookup, (home, away))
+    m = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                       is_knockout=True, bucket="champions",
+                       match_label=f"Champions Cup SF{i}")
+    champions_hattricks.extend(extract_hattricks_from_match(m, f"Champions Cup SF{i}", None))
+    champions_semis.append(m); sf_winners.append(m["winner"])
+    pens = f" ({m['pens']['H']}-{m['pens']['A']} pens)" if m.get("pens") else ""
+    print(f"    {m['h']} {m['sc']} {m['a']}{pens} → {m['winner']}")
+
+print("  FINAL...")
+sf_home, sf_away = sf_winners[0], sf_winners[1]
+if rng.random() < 0.5: sf_home, sf_away = sf_away, sf_home
+recover_injuries(club_lookup, (sf_home, sf_away))
+champions_final = simulate_match(sf_home, sf_away, club_lookup[sf_home], club_lookup[sf_away],
+                                  is_knockout=True, bucket="champions",
+                                  match_label=f"Champions Cup FINAL")
+champions_hattricks.extend(extract_hattricks_from_match(champions_final, "Champions Cup FINAL", None))
+champions_winner = champions_final["winner"]
+champions_runner_up = champions_final["a"] if champions_winner == champions_final["h"] else champions_final["h"]
+pens = f" ({champions_final['pens']['H']}-{champions_final['pens']['A']} pens)" if champions_final.get("pens") else ""
+print(f"    {champions_final['h']} {champions_final['sc']} {champions_final['a']}{pens} → {champions_winner}")
+print(f"\n  🏆 CHAMPIONS CUP CHAMPION: {champions_winner}")
+
+club_lookup[champions_winner]["trophies"]["champions_cup_titles"] += 1
+club_lookup[champions_winner]["trophies"]["champions_cup_finals"] += 1
+club_lookup[champions_runner_up]["trophies"]["champions_cup_finals"] += 1
+for p in club_lookup[champions_winner]["players"]:
+    c = p.setdefault("career_stats", blank_career_stats())
+    c["champions_cup_wins"] = c.get("champions_cup_wins", 0) + 1
+
+def get_champions_run_for_team(team_name):
+    if team_name == champions_winner: return "WINNER"
+    if team_name == champions_runner_up: return "RUNNER-UP"
+    for m in champions_semis:
+        if team_name in (m["h"], m["a"]): return "SEMIFINAL"
+    for letter in "ABCD":
+        if champions_groups_standings[letter][0]["club"] == team_name:
+            return "GROUP_WINNER"
+    for letter in "ABCD":
+        for row in champions_groups_standings[letter]:
+            if row["club"] == team_name: return "GROUP"
+    return None
+
+champions_runs = {}
+for lg in db.values():
+    for cname in lg["clubs"]:
+        run = get_champions_run_for_team(cname)
+        if run: champions_runs[cname] = run
+
+champions_awards = None
+champ_active = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        for p in cinfo["players"]:
+            if p["season_stats"]["champions"]["apps"] > 0:
+                champ_active.append({"club":cname,"league":lg_code,"player":p})
+
+if champ_active:
+    gb_c = max(champ_active, key=lambda e: (e["player"]["season_stats"]["champions"]["goals"],
+                                             e["player"]["season_stats"]["champions"]["assists"]))
+    mvp_pool = [e for e in champ_active if e["player"]["season_stats"]["champions"]["apps"] >= 3]
+    mvp = max(mvp_pool, key=lambda e: competition_avg_rating(e["player"], "champions")) if mvp_pool else None
+    gg_c = None
+    gk_pool = [e for e in champ_active if e["player"]["position"] == "GK"]
+    if gk_pool:
+        gg_c = max(gk_pool, key=lambda e: e["player"]["season_stats"]["champions"]["clean_sheets"])
+    champions_awards = {
+        "golden_boot": {"name":gb_c["player"]["name"],"club":gb_c["club"],
+                        "g":gb_c["player"]["season_stats"]["champions"]["goals"]},
+        "mvp": {"name":mvp["player"]["name"],"club":mvp["club"],
+                "r":competition_avg_rating(mvp["player"], "champions")} if mvp else None,
+        "golden_glove": {"name":gg_c["player"]["name"],"club":gg_c["club"],
+                          "cs":gg_c["player"]["season_stats"]["champions"]["clean_sheets"]} if gg_c else None,
+    }
+
+champions_data = {
+    "groups": champions_groups_standings,
+    "group_results": {k:[{"h":m["h"],"a":m["a"],"sc":m["sc"]} for m in v]
+                       for k,v in champions_group_results.items()},
+    "semis": [{"home":m["h"],"away":m["a"],"score":m["sc"],"winner":m.get("winner"),
+               "pens":m.get("pens"),"motm":m["motm"]} for m in champions_semis],
+    "final": {"home":champions_final["h"],"away":champions_final["a"],
+              "score":champions_final["sc"],"winner":champions_winner,
+              "pens":champions_final.get("pens"),"motm":champions_final["motm"]},
+    "champion": champions_winner,
+    "runner_up": champions_runner_up,
+}
+
+# ==================================================
+# CWC (only in cup years)
+# ==================================================
+cup_data = None
+cup_winner = None
+if IS_CUP_YEAR:
+    print(f"\n{'='*88}\n  CLUB WORLD CUP {SEASON}\n{'='*88}\n")
+    all_clubs = list(club_lookup.keys())
+    rng.shuffle(all_clubs)
+    groups_cwc = {}
+    for i in range(16):
+        letter = chr(ord('A')+i)
+        groups_cwc[letter] = all_clubs[i*6:(i+1)*6]
+    qualifiers = []
+    group_standings = {}
+    group_results = {}
+    for letter, teams in groups_cwc.items():
+        print(f"  Group {letter}...", end=" ")
+        table = {t:{"P":0,"W":0,"D":0,"L":0,"GF":0,"GA":0,"Pts":0} for t in teams}
+        weeks = round_robin_group(teams); week_data = []
+        for week in weeks:
+            recover_injuries(club_lookup, teams)
+            wm = []
+            for home, away in week:
+                m = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                                   is_knockout=False, bucket="cup",
+                                   match_label=f"CWC Group {letter}")
+                all_hattricks.extend(extract_hattricks_from_match(m, f"CWC Group {letter}", None))
+                hg, ag = m["hg"], m["ag"]
+                table[home]["P"]+=1; table[away]["P"]+=1
+                table[home]["GF"]+=hg; table[home]["GA"]+=ag
+                table[away]["GF"]+=ag; table[away]["GA"]+=hg
+                if hg>ag: table[home]["W"]+=1; table[home]["Pts"]+=3; table[away]["L"]+=1
+                elif ag>hg: table[away]["W"]+=1; table[away]["Pts"]+=3; table[home]["L"]+=1
+                else: table[home]["D"]+=1; table[away]["D"]+=1; table[home]["Pts"]+=1; table[away]["Pts"]+=1
+                wm.append(m)
+            week_data.append(wm)
+        ranked = sorted(table.items(), key=lambda x: (x[1]["Pts"],x[1]["GF"]-x[1]["GA"],x[1]["GF"]), reverse=True)
+        group_standings[letter] = [{"pos":i+1,"club":c,**st} for i,(c,st) in enumerate(ranked)]
+        group_results[letter] = week_data
+        for pos, (club, st) in enumerate(ranked[:2], 1):
+            qualifiers.append({"club":club,"group":letter,"pos":pos,"pts":st["Pts"]})
+        print(f"{ranked[0][0]} & {ranked[1][0]}")
+    qmap = {(q["group"],q["pos"]): q["club"] for q in qualifiers}
+    pairs = [("A","B"),("C","D"),("E","F"),("G","H"),("I","J"),("K","L"),("M","N"),("O","P")]
+    r32 = []
+    for g1, g2 in pairs:
+        r32.append((qmap[(g1,1)], qmap[(g2,2)]))
+        r32.append((qmap[(g2,1)], qmap[(g1,2)]))
+    knockout_rounds = {}
+    winners = []
+    print("  R32...")
+    results = []
+    for home, away in r32:
+        recover_injuries(club_lookup, (home, away))
+        m = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                           is_knockout=True, bucket="cup", match_label="CWC R32")
+        all_hattricks.extend(extract_hattricks_from_match(m, "CWC R32", None))
+        results.append(m); winners.append(m["winner"])
+    knockout_rounds["R32"] = results
+    for rname in ["R16","QF","SF"]:
+        print(f"  {rname}...")
+        pairs = [(winners[i], winners[i+1]) for i in range(0, len(winners), 2)]
+        results = []; winners = []
+        for home, away in pairs:
+            recover_injuries(club_lookup, (home, away))
+            m = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                               is_knockout=True, bucket="cup", match_label=f"CWC {rname}")
+            all_hattricks.extend(extract_hattricks_from_match(m, f"CWC {rname}", None))
+            results.append(m); winners.append(m["winner"])
+        knockout_rounds[rname] = results
+    print("  FINAL...")
+    home, away = winners[0], winners[1]
+    recover_injuries(club_lookup, (home, away))
+    final_match = simulate_match(home, away, club_lookup[home], club_lookup[away],
+                                  is_knockout=True, bucket="cup", match_label="CWC FINAL")
+    all_hattricks.extend(extract_hattricks_from_match(final_match, "CWC FINAL", None))
+    knockout_rounds["FINAL"] = [final_match]
+    cup_winner = final_match["winner"]
+    club_lookup[cup_winner]["trophies"]["cwc_titles"] += 1
+    cup_data = {
+        "groups": group_standings, "group_results": group_results,
+        "knockout": {r:[{"home":m["h"],"away":m["a"],"score":m["sc"],"winner":m.get("winner"),
+                         "pens":m.get("pens"),"motm":m["motm"]} for m in matches]
+                     for r, matches in knockout_rounds.items()},
+        "champion": cup_winner}
+    print(f"\n  🏆 CWC CHAMPION: {cup_winner}")
+
+def get_cwc_run_for_team(team_name, cup_data):
+    if not cup_data: return None
+    if team_name == cup_data["champion"]: return "CHAMPION"
+    for round_name in ["R32","R16","QF","SF","FINAL"]:
+        for m in cup_data["knockout"].get(round_name, []):
+            if team_name in (m["home"], m["away"]) and team_name != m["winner"]:
+                return "RUNNER-UP" if round_name=="FINAL" else round_name
+    for letter, results in cup_data["group_results"].items():
+        for week in results:
+            for m in week:
+                if team_name in (m["h"], m["a"]): return "GROUP"
+    return None
+
+cup_runs = {}
+if IS_CUP_YEAR and cup_data:
+    for lg in db.values():
+        for cname in lg["clubs"]:
+            run = get_cwc_run_for_team(cname, cup_data)
+            if run: cup_runs[cname] = run
+
+SEASON_GAMES = {
+    league_code: max(1, (len(league_info["clubs"]) - 1) * 2)
+    for league_code, league_info in db.items()
+}
+
+# ==================================================
+# AWARDS — League
+# ==================================================
+all_active = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        for p in cinfo["players"]:
+            if p["season_stats"]["apps"] > 0:
+                all_active.append({"club":cname,"league":lg_code,"player":p})
+
+league_awards = {}
+for lg_code, lg_info in db.items():
+    league_players = [
+        entry for entry in all_active
+        if entry["league"] == lg_code
+        and entry["player"]["season_stats"]["league"]["apps"] > 0
+    ]
+    if not league_players:
+        continue
+
+    def league_stats(entry):
+        return entry["player"]["season_stats"]["league"]
+
+    golden_boot = max(league_players, key=lambda entry: (league_stats(entry)["goals"], league_stats(entry)["assists"]))
+    golden_glove_pool = [entry for entry in league_players if entry["player"]["position"] == "GK"]
+    golden_glove = max(golden_glove_pool, key=lambda entry: league_stats(entry)["clean_sheets"], default=None)
+    playmaker = max(league_players, key=lambda entry: league_stats(entry)["assists"])
+
+    minimum_appearances = max(5, int(SEASON_GAMES[lg_code] * 0.25))
+    qualified = [entry for entry in league_players if league_stats(entry)["apps"] >= minimum_appearances]
+    rating_pool = qualified or league_players
+    player_of_season = max(rating_pool, key=lambda entry: competition_avg_rating(entry["player"], "league"))
+    young_pool = [entry for entry in rating_pool if entry["player"]["age"] <= 21]
+    young_player = max(young_pool, key=lambda entry: competition_avg_rating(entry["player"], "league"), default=None)
+    rated_in_league = sorted(
+        qualified,
+        key=lambda entry: competition_avg_rating(entry["player"], "league"),
+        reverse=True,
+    )[:5]
+    league_top5 = [{
+        "name": entry["player"]["name"], "club": entry["club"],
+        "pos": entry["player"]["position"], "age": entry["player"]["age"],
+        "apps": league_stats(entry)["apps"], "g": league_stats(entry)["goals"],
+        "a": league_stats(entry)["assists"], "motm": league_stats(entry)["motm"],
+        "r": competition_avg_rating(entry["player"], "league"),
+    } for entry in rated_in_league]
+
+    league_awards[lg_code] = {
+        "golden_boot": {"name": golden_boot["player"]["name"], "club": golden_boot["club"], "g": league_stats(golden_boot)["goals"]},
+        "golden_glove": {"name": golden_glove["player"]["name"], "club": golden_glove["club"], "cs": league_stats(golden_glove)["clean_sheets"]} if golden_glove else None,
+        "playmaker": {"name": playmaker["player"]["name"], "club": playmaker["club"], "a": league_stats(playmaker)["assists"]},
+        "player_of_season": {"name": player_of_season["player"]["name"], "club": player_of_season["club"], "r": competition_avg_rating(player_of_season["player"], "league")},
+        "young_player": {"name": young_player["player"]["name"], "club": young_player["club"], "age": young_player["player"]["age"], "r": competition_avg_rating(young_player["player"], "league")} if young_player else None,
+        "top5_contenders": league_top5,
+    }
+
+cup_awards = None
+if IS_CUP_YEAR and any(e["player"]["season_stats"]["cup"]["apps"] > 0 for e in all_active):
+    cup_candidates = [e for e in all_active if e["player"]["season_stats"]["cup"]["apps"] > 0]
+    gb = max(cup_candidates, key=lambda e: (e["player"]["season_stats"]["cup"]["goals"], e["player"]["season_stats"]["cup"]["assists"]))
+    cup_awards = {"golden_boot":{"name":gb["player"]["name"],"club":gb["club"],"g":gb["player"]["season_stats"]["cup"]["goals"]},
+                  "champion":cup_winner}
+
+global_boot = max(all_active, key=lambda e: e["player"]["season_stats"]["goals"]) if all_active else None
+
+# ==================================================
+# BALLON D'OR
+# ==================================================
+POSITION_WEIGHT = {"ST":1.15,"CAM":1.10,"LW":1.08,"RW":1.08,"CM":1.05,"GK":1.05,
+                   "CDM":1.00,"CB":0.95,"LB":0.95,"RB":0.95}
+CUP_PRESTIGE = {"CHAMPION":9.0,"RUNNER-UP":6.0,"SF":4.5,"QF":2.5,"R16":1.0,"R32":0.3,"GROUP":0.0}
+CHAMPIONS_CUP_PRESTIGE = {"WINNER":12.0,"RUNNER-UP":8.0,"SEMIFINAL":5.5,
+                           "GROUP_WINNER":3.5,"GROUP":1.0}
+LEAGUE_POSITION_PRESTIGE = {1:4.0, 2:2.0, 3:1.0, 4:0.5}
+
+def compute_prestige(player, club, cup_run, champions_run, league_pos, season_games):
+    s = player["season_stats"]
+    apps = s["apps"]
+    if apps < 0.40 * season_games: return None
+    avg_r = player_avg_rating(player)
+    pos_w = POSITION_WEIGHT.get(player["position"], 1.0)
+    rating_score = (avg_r - 6.0) * 8.0 * pos_w
+    contrib = (s["goals"]*0.35 + s["assists"]*0.25) / max(1,apps) * 8.0
+    league_bonus = 0.0
+    if league_pos in LEAGUE_POSITION_PRESTIGE:
+        league_apps = s["league"]["apps"]
+        league_bonus = LEAGUE_POSITION_PRESTIGE[league_pos] * min(1.0, league_apps / 20.0)
+    champions_bonus = 0.0
+    if champions_run:
+        ch_apps = s["champions"]["apps"]
+        if ch_apps >= 1:
+            ch_scale = min(1.0, ch_apps / 5.0)
+            champions_bonus = CHAMPIONS_CUP_PRESTIGE.get(champions_run, 0.0) * ch_scale
+    cup_bonus = 0.0
+    if IS_CUP_YEAR and cup_run:
+        cup_apps = s["cup"]["apps"]
+        if cup_apps >= 2:
+            cup_apps_ratio = min(1.0, cup_apps/6.0)
+            cup_bonus = CUP_PRESTIGE.get(cup_run, 0.0) * cup_apps_ratio
+    club_bonus = (club.get("reputation",3.5) - 3.5) * 2.0
+    def_bonus = 0.0
+    if player["position"] in ("CB","LB","RB","CDM"):
+        def_bonus = min(3.0, s.get("clean_sheets",0) * 0.20)
+    motm_bonus = min(3.0, s["motm"] * 0.20)
+    return (rating_score + contrib + league_bonus + champions_bonus
+            + cup_bonus + club_bonus + def_bonus + motm_bonus)
+
+def run_ballon_dor(all_active, db, cup_runs, champions_runs, league_positions,
+                    season_games, num_coaches=500):
+    entries = []
+    for e in all_active:
+        p = e["player"]
+        cup_run = cup_runs.get(e["club"]) if IS_CUP_YEAR else None
+        champions_run = champions_runs.get(e["club"])
+        league_pos = league_positions.get(e["league"], {}).get(e["club"])
+        games_for_league = (season_games.get(e["league"], 30)
+                             if isinstance(season_games, dict) else season_games)
+        prestige = compute_prestige(p, db[e["league"]]["clubs"][e["club"]],
+                                     cup_run, champions_run, league_pos, games_for_league)
+        if prestige is None: continue
+        entries.append({**e, "prestige":prestige})
+    if not entries: return None
+    n = len(entries)
+    entry_by_name = {e["player"]["name"]: e for e in entries}
+    total_points = {e["player"]["name"]: 0 for e in entries}
+    bands = [(0.02,6),(0.07,5),(0.20,4),(0.45,3),(0.75,2)]
+    NOISE_SIGMA = 4.0
+    for _ in range(num_coaches):
+        perceptions = [(e["player"]["name"], e["prestige"]+rng.gauss(0,NOISE_SIGMA)) for e in entries]
+        perceptions.sort(key=lambda x: -x[1])
+        for rank, (name, _) in enumerate(perceptions):
+            pct = rank/n
+            pts = 1
+            for thresh, band_pts in bands:
+                if pct < thresh: pts = band_pts; break
+            total_points[name] += pts
+    ranked = sorted(total_points.items(), key=lambda x: -x[1])
+    top10 = []
+    for rank, (name, pts) in enumerate(ranked[:10], 1):
+        entry = entry_by_name[name]
+        p = entry["player"]; s = p["season_stats"]
+        top10.append({"rank":rank,"name":name,"club":entry["club"],"league":entry["league"],
+                      "position":p["position"],"age":p["age"],"overall":p["overall"],
+                      "apps":s["apps"],"goals":s["goals"],"assists":s["assists"],"motm":s["motm"],
+                      "avg_rating":player_avg_rating(p),"prestige":round(entry["prestige"],2),
+                      "votes":pts,"vote_pct":round(pts/(num_coaches*6)*100,1),
+                      "cup_run":cup_runs.get(entry["club"]) if IS_CUP_YEAR else None,
+                      "champions_run":champions_runs.get(entry["club"]),
+                      "league_pos":league_positions.get(entry["league"], {}).get(entry["club"])})
+    return {"top_10":top10,"winner":top10[0]["name"] if top10 else None,"num_coaches":num_coaches}
+
+ballon_dor = run_ballon_dor(all_active, db, cup_runs, champions_runs, league_positions,
+                              SEASON_GAMES, num_coaches=500)
+global_top10_players = ballon_dor["top_10"] if ballon_dor else []
+global_player = next((e for e in all_active if ballon_dor and e["player"]["name"]==ballon_dor["winner"]), None)
+
+if global_player:
+    c = global_player["player"].setdefault("career_stats", blank_career_stats())
+    c["ballon_dor_wins"] = c.get("ballon_dor_wins", 0) + 1
+
+# ==================================================
+# RECORDS
+# ==================================================
+new_records = []
+def check_record(key, value, meta):
+    cur = all_time_records.get(key)
+    if cur is None:
+        all_time_records[key] = {"value":value,"year":SEASON,"tied_years":[],**meta}
+        new_records.append({"record":key,"value":value,"year":SEASON,**meta}); return
+    if value > cur["value"]:
+        all_time_records[key] = {"value":value,"year":SEASON,"tied_years":[],**meta}
+        new_records.append({"record":key,"value":value,"year":SEASON,**meta})
+    elif value == cur["value"]:
+        cur.setdefault("tied_years", []).append(SEASON)
+
+for lg_code, data in standings_summary.items():
+    if not data["table"]: continue
+    champ = data["table"][0]
+    check_record(f"most_pts_{lg_code}", champ["Pts"], {"team":champ["club"]})
+    check_record(f"biggest_gd_{lg_code}", champ["GF"]-champ["GA"], {"team":champ["club"]})
+
+if all_active:
+    top_goals = max(e["player"]["season_stats"]["goals"] for e in all_active)
+    top_g = max(all_active, key=lambda e: e["player"]["season_stats"]["goals"])
+    check_record("most_goals_season", top_goals, {"player":top_g["player"]["name"],"club":top_g["club"]})
+    qualified_rated = [e for e in all_active if e["player"]["season_stats"]["apps"]>=15]
+    if qualified_rated:
+        top_rating_p = max(qualified_rated, key=lambda e: player_avg_rating(e["player"]))
+        check_record("highest_avg_rating", player_avg_rating(top_rating_p["player"]), {"player":top_rating_p["player"]["name"],"club":top_rating_p["club"]})
+    top_motm = max(e["player"]["season_stats"]["motm"] for e in all_active)
+    top_m = max(all_active, key=lambda e: e["player"]["season_stats"]["motm"])
+    check_record("most_motm_season", top_motm, {"player":top_m["player"]["name"],"club":top_m["club"]})
+    top_xg = max(e["player"]["season_stats"].get("xg",0) for e in all_active)
+    if top_xg > 0:
+        top_xg_p = max(all_active, key=lambda e: e["player"]["season_stats"].get("xg",0))
+        check_record("most_xg_season", round(top_xg,2),
+                     {"player":top_xg_p["player"]["name"],"club":top_xg_p["club"]})
+
+if champ_active:
+    ch_top_goals = max(e["player"]["season_stats"]["champions"]["goals"] for e in champ_active)
+    ch_top_g = max(champ_active, key=lambda e: e["player"]["season_stats"]["champions"]["goals"])
+    check_record("champions_cup_most_goals_season", ch_top_goals,
+                 {"player":ch_top_g["player"]["name"],"club":ch_top_g["club"]})
+    ch_rated = [e for e in champ_active if e["player"]["season_stats"]["champions"]["apps"] >= 3]
+    if ch_rated:
+        ch_best = max(ch_rated, key=lambda e: competition_avg_rating(e["player"], "champions"))
+        check_record("champions_cup_highest_avg_rating", competition_avg_rating(ch_best["player"], "champions"),
+                     {"player":ch_best["player"]["name"],"club":ch_best["club"]})
+    ch_top_motm = max(e["player"]["season_stats"]["champions"]["motm"] for e in champ_active)
+    if ch_top_motm > 0:
+        ch_top_m = max(champ_active, key=lambda e: e["player"]["season_stats"]["champions"]["motm"])
+        check_record("champions_cup_most_motm", ch_top_motm,
+                     {"player":ch_top_m["player"]["name"],"club":ch_top_m["club"]})
+
+biggest_ch_margin = 0; biggest_ch_match = None
+all_ch_matches = [m for letter in "ABCD" for m in champions_group_results[letter]]
+all_ch_matches += champions_semis + [champions_final]
+for m in all_ch_matches:
+    margin = abs(m["hg"]-m["ag"])
+    if margin > biggest_ch_margin:
+        biggest_ch_margin = margin
+        biggest_ch_match = m
+if biggest_ch_match and biggest_ch_margin > 0:
+    check_record("champions_cup_biggest_win", biggest_ch_margin,
+                 {"home":biggest_ch_match["h"],"away":biggest_ch_match["a"],
+                  "score":biggest_ch_match["sc"]})
+
+for bm in biggest_matches:
+    if bm["margin"] > all_time_records.get("biggest_win_margin", {"value":0})["value"]:
+        check_record("biggest_win_margin", bm["margin"], {"home":bm["home"],"away":bm["away"],"score":bm["score"]})
+
+history.append({"year":SEASON,
+    "league_champions": {lg: standings_summary[lg]["table"][0]["club"] for lg in standings_summary if standings_summary[lg]["table"]},
+    "champions_cup_champion": champions_winner,
+    "cup_champion":cup_winner,
+    "ballon_dor": ballon_dor["winner"] if ballon_dor else None})
+
+# ==================================================
+# CAREER MILESTONES
+# ==================================================
+def check_career_milestones():
+    milestones = []
+    thresholds = [("apps",100,"Centurion"),("apps",300,"Veteran"),("apps",500,"Iron Man"),
+                  ("goals",50,"Half-Century"),("goals",100,"Century Scorer"),("goals",200,"Double Century"),
+                  ("goals",300,"Elite Striker"),("assists",100,"Playmaker"),("motm",50,"Big-Game Player"),
+                  ("champions_cup_wins",1,"Champion of Europe"),("champions_cup_wins",3,"European Dynasty"),
+                  ("ballon_dor_wins",2,"Back-to-Back Ballon d'Or")]
+    for lg_code, lg_info in db.items():
+        for cname, cinfo in lg_info["clubs"].items():
+            for p in cinfo["players"]:
+                for stat, threshold, label in thresholds:
+                    cur_val = p["career_stats"].get(stat, 0)
+                    prev = p.get("_milestones_seen", {}).get(f"{stat}_{threshold}", False)
+                    if cur_val >= threshold and not prev:
+                        milestones.append({"player":p["name"],"club":cname,"age":p["age"],
+                                           "milestone":label,"stat":stat,"value":cur_val})
+                        p.setdefault("_milestones_seen", {})[f"{stat}_{threshold}"] = True
+    return milestones
+
+season_milestones = check_career_milestones()
+
+# ==================================================
+# MANAGER OF THE SEASON
+# ==================================================
+manager_of_season = None
+for lg, data in standings_summary.items():
+    preds = pre_season_predictions.get(lg, {})
+    actual = {row["club"]: row["pos"] for row in data["table"]}
+    for club, pos in actual.items():
+        ppos = preds.get(club, 0)
+        if not ppos: continue
+        delta = ppos - pos
+        if manager_of_season is None or delta > manager_of_season["delta"]:
+            mgr = db[lg]["clubs"][club].get("manager", {})
+            manager_of_season = {"league":lg,"club":club,"delta":delta,
+                                  "predicted":ppos,"actual":pos,
+                                  "manager":mgr.get("name","Unknown"),
+                                  "style":mgr.get("preferred_style","?")}
+
+# ==================================================
+# SAVE
+# ==================================================
+def atomic_write_text(path, content, encoding="utf-8"):
+    temporary_path = f"{path}.tmp"
+    try:
+        with open(temporary_path, "w", encoding=encoding) as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+
+def atomic_write_json(path, data):
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+
+
+print("\n" + "="*88 + "\n  SAVING FILES\n" + "="*88)
+
+state_out = {"meta":{"year":SEASON,"generated":datetime.now(timezone.utc).isoformat()},
+             "players":db,"records":all_time_records,"history":history,
+             "retired_players":retired_players,"club_histories":club_histories}
+state_filename = f"state_{SEASON}.json"
+atomic_write_json(state_filename, state_out)
+print(f"  ✓ {state_filename}  ({os.path.getsize(state_filename)/1024:.1f} KB) [SAVE FOR NEXT SEASON]")
+
+matches_db = {"year":SEASON,"leagues":{},"champions_cup":champions_data,"cup":cup_data}
+for lg_code, data in league_data.items():
+    matches_db["leagues"][lg_code] = {"name":data["name"],"champion":data["champion"],"weeks":data["weeks"]}
+matches_filename = f"db_matches_{SEASON}.json"
+atomic_write_json(matches_filename, matches_db)
+print(f"  ✓ {matches_filename}  ({os.path.getsize(matches_filename)/1024:.1f} KB) [database]")
+
+# ==================================================
+# TRANSFER ACTIVITY (this season)
+# ==================================================
+this_season_transfers = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        for p in cinfo["players"]:
+            for t in p["career_stats"].get("transfers", []):
+                if t.get("season") == SEASON:
+                    this_season_transfers.append({**t,
+                        "player_name": p["name"], "player_pos": p["position"],
+                        "current_club": cname, "current_league": lg_code,
+                        "career_bdor_wins_now": p["career_stats"].get("ballon_dor_wins",0)})
+
+# ==================================================
+# SIGNIFICANT INJURIES (this season)
+# ==================================================
+significant_injuries = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        for p in cinfo["players"]:
+            log = p["season_stats"].get("injury_log", [])
+            for entry in log:
+                weeks = entry.get("weeks", 0)
+                if weeks >= 4 and (p["overall"] >= 82 or weeks >= 6):
+                    significant_injuries.append({
+                        "name": p["name"], "club": cname, "league": lg_code,
+                        "overall": p["overall"], "position": p["position"],
+                        "age": p["age"], "weeks_out": weeks,
+                        "competition": entry.get("competition", "?"),
+                    })
+significant_injuries.sort(key=lambda x: (-x["weeks_out"], -x["overall"]))
+
+# ==================================================
+# CLUB TRAJECTORIES
+# ==================================================
+trajectory_climbers = []
+trajectory_fallers = []
+for lg_code, data in standings_summary.items():
+    for row in data["table"]:
+        club = row["club"]
+        current = row["pos"]
+        hist = club_histories.get(lg_code, {}).get(club, {})
+        prev_years = [v for k, v in hist.items() if int(k) < SEASON]
+        if not prev_years: continue
+        best_before = min(prev_years)
+        worst_before = max(prev_years)
+        if worst_before >= 8 and current <= 5:
+            trajectory_climbers.append({
+                "club": club, "league": lg_code,
+                "current": current, "past_worst": worst_before,
+                "past_years": prev_years,
+            })
+        if best_before <= 4 and current >= 10:
+            trajectory_fallers.append({
+                "club": club, "league": lg_code,
+                "current": current, "past_best": best_before,
+                "past_years": prev_years,
+            })
+trajectory_climbers.sort(key=lambda x: (-(x["past_worst"] - x["current"])))
+trajectory_fallers.sort(key=lambda x: (-(x["current"] - x["past_best"])))
+
+# ==================================================
+# ALL-TIME LEADERBOARDS (active + retired)
+# ==================================================
+def build_all_time_leaders():
+    all_players = []
+    for lg_code, lg_info in db.items():
+        for cname, cinfo in lg_info["clubs"].items():
+            for p in cinfo["players"]:
+                all_players.append({
+                    "name": p["name"],
+                    "status": "active",
+                    "age": p["age"],
+                    "club": cname, "league": lg_code,
+                    "position": p["position"],
+                    "career": p["career_stats"],
+                })
+    for rp in retired_players:
+        all_players.append({
+            "name": rp["name"],
+            "status": "retired",
+            "age": rp["age_at_retirement"],
+            "club": rp["club_at_retirement"], "league": rp["league_at_retirement"],
+            "position": rp["position"],
+            "retired_year": rp.get("retired_year", "?"),
+            "career": rp["career_stats"],
+        })
+    return all_players
+
+all_leaders = build_all_time_leaders()
+
+def leaderboard(key_fn, top_n=10):
+    ranked = sorted(all_leaders, key=lambda x: -key_fn(x))
+    return [p for p in ranked if key_fn(p) > 0][:top_n]
+
+top_goals_all_time = leaderboard(lambda p: p["career"].get("goals",0))
+top_apps_all_time = leaderboard(lambda p: p["career"].get("apps",0))
+top_assists_all_time = leaderboard(lambda p: p["career"].get("assists",0))
+top_motm_all_time = leaderboard(lambda p: p["career"].get("motm",0))
+top_cleansheets_all_time = leaderboard(lambda p: p["career"].get("clean_sheets",0))
+top_xg_all_time = leaderboard(lambda p: p["career"].get("xg",0))
+top_bdor_all_time = leaderboard(lambda p: p["career"].get("ballon_dor_wins",0))
+
+bdor_winner_names = set()
+for h in history:
+    if h.get("ballon_dor"):
+        bdor_winner_names.add(h["ballon_dor"])
+
+retired_bdor_winners = [rp for rp in retired_players if rp["name"] in bdor_winner_names]
+
+# ==================================================
+# RETIREMENT WATCH
+# ==================================================
+twilight_players = []
+for lg in db.values():
+    for cname, cinfo in lg["clubs"].items():
+        for p in cinfo["players"]:
+            if p["age"] >= 34:
+                twilight_players.append({"name":p["name"],"age":p["age"],"club":cname,
+                                          "overall":p["overall"],"position":p["position"],
+                                          "career_apps":p["career_stats"]["apps"],
+                                          "career_goals":p["career_stats"]["goals"],
+                                          "career_assists":p["career_stats"]["assists"],
+                                          "career_seasons":p["career_stats"]["seasons"],
+                                          "career_motm":p["career_stats"]["motm"]})
+twilight_players.sort(key=lambda x: (-x["age"], -x["career_apps"]))
+last_legs_shown = twilight_players[:20]
+
+# ==================================================
+# HEADLINES
+# ==================================================
+headlines = []
+
+if champions_winner:
+    w_lg = club_league.get(champions_winner)
+    w_lg_pos = league_positions.get(w_lg, {}).get(champions_winner)
+    if w_lg_pos == 1:
+        headlines.append(f"🏆 CONTINENTAL DOUBLE — {champions_winner} won the {SEASON} Champions Cup after already clinching the {w_lg} title. The best team in world football just proved it twice.")
+    else:
+        headlines.append(f"🏆 KINGS OF EUROPE — {champions_winner} ({w_lg}, {w_lg_pos}{pos_suffix(w_lg_pos)} in league) won the {SEASON} Champions Cup, beating {champions_runner_up} in the final.")
+    if champions_runner_up:
+        r_lg = club_league.get(champions_runner_up)
+        r_pos = league_positions.get(r_lg, {}).get(champions_runner_up)
+        if r_pos and r_pos > 1:
+            headlines.append(f"🐺 CINDERELLA STORY — {champions_runner_up} ({r_lg}, {r_pos}{pos_suffix(r_pos)} in league) stormed to the Champions Cup final as a Pot 2 wildcard before falling to {champions_winner}.")
+
+for lg_code, data in standings_summary.items():
+    t = data["table"]
+    if len(t) >= 2:
+        gap = t[0]["Pts"] - t[1]["Pts"]
+        if gap <= 2:
+            headlines.append(f"🏆 DOWN TO THE WIRE — {t[0]['club']} held off {t[1]['club']} by just {gap} point{'s' if gap!=1 else ''} to win the {data['name']}. Final tally: {t[0]['Pts']} to {t[1]['Pts']}.")
+for lg_code, data in standings_summary.items():
+    t = data["table"]
+    if len(t) >= 2:
+        gap = t[0]["Pts"] - t[1]["Pts"]
+        if gap >= 7:
+            headlines.append(f"🏆 TOTAL DOMINANCE — {t[0]['club']} ran away with the {data['name']}, finishing {gap} points clear of {t[1]['club']}.")
+            break
+
+if trajectory_climbers:
+    for tc in trajectory_climbers[:2]:
+        headlines.append(f"📈 FAIRY TALE — {tc['club']} ({tc['league']}) finished {tc['current']}{pos_suffix(tc['current'])} after previously sitting as low as {tc['past_worst']}{pos_suffix(tc['past_worst'])}. What a turnaround.")
+if trajectory_fallers:
+    for tf in trajectory_fallers[:2]:
+        headlines.append(f"📉 FALL FROM GRACE — {tf['club']} ({tf['league']}) once finished as high as {tf['past_best']}{pos_suffix(tf['past_best'])}; this season they slumped to {tf['current']}{pos_suffix(tf['current'])}.")
+
+worst_overall = None
+for lg_code, data in standings_summary.items():
+    t = data["table"]
+    if t:
+        bottom = t[-1]
+        if worst_overall is None or bottom["Pts"] < worst_overall[1]:
+            worst_overall = (lg_code, bottom["Pts"], data["name"], bottom["club"], bottom["W"], bottom["D"], bottom["L"])
+if worst_overall:
+    lg, pts, lname, club, w, d, l = worst_overall
+    headlines.append(f"💔 A SEASON TO FORGET — {club} finished bottom of the {lname} with just {pts} point{'s' if pts!=1 else ''} ({w}W {d}D {l}L). The rebuild starts now.")
+
+if all_active:
+    young = [e for e in all_active if e["player"]["age"]<=21 and e["player"]["season_stats"]["apps"]>=15]
+    if young:
+        star = max(young, key=lambda e: player_avg_rating(e["player"]))
+        headlines.append(f"🌟 BREAKOUT STAR — {star['player']['name']} ({star['player']['age']}yo, {star['player']['position']}, {star['club']} in the {star['league']}) averaged {player_avg_rating(star['player'])} across {star['player']['season_stats']['apps']} matches. Remember the name.")
+all_hts = all_hattricks + champions_hattricks
+if all_hts:
+    best_ht = max(all_hts, key=lambda h: (h["goals"], -min(h["minutes"])))
+    goal_word = {3:"a hat-trick",4:"a poker",5:"a double hat-trick"}.get(best_ht["goals"], f"{best_ht['goals']} goals")
+    headlines.append(f"⚽ GOAL MACHINE — {best_ht['player']} of {best_ht['club']} scored {goal_word} against {best_ht['opponent']} in the {best_ht['competition']}, final score {best_ht['score']}.")
+if global_boot:
+    headlines.append(f"🥇 GOLDEN BOOT — {global_boot['player']['name']} of {global_boot['club']} ({global_boot['league']}) finishes the season with {global_boot['player']['season_stats']['goals']} goals and {global_boot['player']['season_stats']['assists']} assists.")
+if champions_awards and champions_awards.get("golden_boot"):
+    cb = champions_awards["golden_boot"]
+    headlines.append(f"👟 CHAMPIONS CUP GOLDEN BOOT — {cb['name']} ({cb['club']}) tops the continental scoring charts with {cb['g']} goals.")
+if ballon_dor and global_top10_players:
+    p1 = global_top10_players[0]
+    runner_up = global_top10_players[1] if len(global_top10_players) > 1 else None
+    line = f"👑 BALLON D'OR — {p1['name']} ({p1['club']}, {p1['league']}) wins with {p1['votes']} points from the 500-coach vote ({p1['vote_pct']}% of maximum)."
+    if runner_up:
+        line += f" {runner_up['name']} of {runner_up['club']} was second with {runner_up['votes']} pts."
+    headlines.append(line)
+if significant_injuries:
+    worst_inj = significant_injuries[0]
+    if worst_inj["weeks_out"] >= 6:
+        headlines.append(f"🚑 CROCKED — {worst_inj['name']} ({worst_inj['club']}, OVR {worst_inj['overall']}) was ruled out for {worst_inj['weeks_out']} weeks with injury during the {worst_inj['competition']}.")
+if biggest_matches:
+    biggest = max(biggest_matches, key=lambda m: m["margin"])
+    if biggest["margin"] >= 5:
+        headlines.append(f"🔥 STATEMENT WIN — {biggest['home']} obliterated {biggest['away']} {biggest['score']} in the {biggest['league']}. A {biggest['margin']}-goal humiliation.")
+if new_records:
+    r = new_records[0]
+    extra = ""
+    if "player" in r: extra = f" by {r['player']}"
+    elif "team" in r: extra = f" by {r['team']}"
+    headlines.append(f"📜 HISTORY MADE — {len(new_records)} record{'s' if len(new_records)!=1 else ''} fell this season, including {r['record'].replace('_',' ')}{extra}.")
+if total_newgens >= 10:
+    headlines.append(f"🌱 NEW BLOOD — {total_newgens} young players entered the world this season. The next generation is already knocking on the door.")
+if retired_list:
+    top_retirees = sorted(retired_list, key=lambda x: -x["career_goals"])[:3]
+    names = [f"{r['name']} ({r['club']}, {r['career_goals']} career goals)" for r in top_retirees]
+    if len(retired_list) == 1:
+        r = retired_list[0]
+        headlines.append(f"🎭 END OF AN ERA — {r['name']} of {r['club']} retires at age {r['age']} after {r['career_seasons']} seasons, {r['career_apps']} appearances, and {r['career_goals']} goals.")
+    else:
+        headline = f"🎭 END OF AN ERA — {len(retired_list)} players hung up the boots this season, led by " + ", ".join(names[:-1]) + f", and {names[-1]}."
+        headlines.append(headline)
+if retired_bdor_winners:
+    for rb in retired_bdor_winners:
+        headlines.append(f"👑 LEGEND HANGS UP — {rb['name']} retires with {rb['career_stats'].get('ballon_dor_wins',0)}× Ballon d'Or, {rb['career_stats']['goals']} career goals, and {rb['career_stats']['apps']} appearances.")
+if last_legs_shown:
+    top_three = last_legs_shown[:3]
+    names = [f"{p['name']} ({p['club']}, {p['age']}yo, OVR {p['overall']})" for p in top_three]
+    if len(names) == 1:
+        headlines.append(f"⏳ ONE MORE SEASON — {names[0]} enters what could be the final year of a storied career.")
+    elif len(names) == 2:
+        headlines.append(f"⏳ ONE MORE SEASON — {names[0]} and {names[1]} approach the final years of their careers.")
+    else:
+        headlines.append(f"⏳ ONE MORE SEASON — {names[0]}, {names[1]}, and {names[2]} are among those approaching the end of their careers.")
+
+# ==================================================
+# YEARBOOK
+# ==================================================
+L = []
+def w(line=""): L.append(line)
+def bar(ch="=", n=88): L.append(ch*n)
+
+bar(); w(f"  GCFF {SEASON} SEASON YEARBOOK"); bar()
+w(f"  Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
+w(f"  Season type: {'League + Champions Cup + Club World Cup' if IS_CUP_YEAR else 'League + Champions Cup'}")
+w(f"  Players retired this year: {len(retired_list)}")
+w(f"  Newgens introduced: {total_newgens}")
+w(f"  Active players in the world: {sum(len(c['players']) for lg in db.values() for c in lg['clubs'].values())}")
+w(f"  Historical records: {len(retired_players)} retired players archived, {len(all_time_records)} all-time records tracked")
+w()
+
+for lg_code, data in standings_summary.items():
+    bar()
+    w(f"  [{lg_code}] {data['name']} — FINAL STANDINGS")
+    bar()
+    w(f"  {'Pos':<4}{'Club':<30}{'P':>3}{'W':>3}{'D':>3}{'L':>3}{'GF':>4}{'GA':>4}{'GD':>5}{'Pts':>5}")
+    L.append("  " + "-" * 84)
+    for row in data["table"]:
+        gd = row["GF"] - row["GA"]
+        marker = "🏆" if row["pos"]==1 else "  "
+        cup_marker = " ⭐" if row["pos"] <= 2 else ""
+        w(f"  {marker}{row['pos']:<2} {row['club']:<30}{row['P']:>3}{row['W']:>3}{row['D']:>3}{row['L']:>3}{row['GF']:>4}{row['GA']:>4}{gd:>+5}{row['Pts']:>5}{cup_marker}")
+    w()
+w("  ⭐ = qualified for Champions Cup (top 2)")
+w()
+
+bar(); w(f"  🏆 CHAMPIONS CUP {SEASON} 🏆"); bar()
+w(f"  The 12 finest clubs in world football. Top 2 from every league.")
+w(f"  One trophy. One champion.")
+w()
+w(f"  QUALIFIERS:")
+for lg_code in standings_summary.keys():
+    top2 = standings_summary[lg_code]["table"][:2]
+    names = " · ".join([f"{r['club']} ({'champion' if r['pos']==1 else '2nd'})" for r in top2])
+    w(f"    {lg_code}: {names}")
+w()
+w(f"  GROUP STAGE:")
+for letter in "ABCD":
+    standings = champions_groups_standings[letter]
+    group_line = " · ".join([f"{r['club']} {r['Pts']}pts" for r in standings])
+    w(f"    Group {letter}: {group_line}")
+w()
+w(f"  KNOCKOUT:")
+for i, m in enumerate(champions_semis, 1):
+    pens = f" ({m['pens']['H']}-{m['pens']['A']} pens)" if m.get("pens") else ""
+    w(f"    SF{i}: {m['h']} {m['sc']} {m['a']}{pens}  →  {m['winner']}")
+pens_f = f" ({champions_final['pens']['H']}-{champions_final['pens']['A']} pens)" if champions_final.get("pens") else ""
+w(f"    FINAL: {champions_final['h']} {champions_final['sc']} {champions_final['a']}{pens_f}  →  {champions_winner}")
+w(f"           [MOTM: {champions_final['motm']}]")
+w()
+trophy_count = club_lookup[champions_winner]["trophies"]["champions_cup_titles"]
+w(f"  🏆 CHAMPIONS: {champions_winner} ({club_league[champions_winner]}) — {trophy_count} title{'s' if trophy_count!=1 else ''}")
+w()
+if champions_awards:
+    w(f"  CHAMPIONS CUP AWARDS:")
+    if champions_awards.get("golden_boot"):
+        g = champions_awards["golden_boot"]
+        w(f"    🥇 Champions Cup Golden Boot: {g['name']} ({g['club']}) — {g['g']} goals")
+    if champions_awards.get("mvp"):
+        m = champions_awards["mvp"]
+        w(f"    ⭐ Champions Cup MVP: {m['name']} ({m['club']}) — {m['r']} avg rating")
+    if champions_awards.get("golden_glove"):
+        g = champions_awards["golden_glove"]
+        w(f"    🧤 Champions Cup Golden Glove: {g['name']} ({g['club']}) — {g['cs']} clean sheets")
+    w()
+
+if IS_CUP_YEAR and cup_data:
+    bar(); w(f"  CLUB WORLD CUP {SEASON}"); bar()
+    w(f"  🏆 CHAMPION: {cup_data['champion']}"); w()
+    w("  Group stage qualifiers:")
+    for letter in sorted(cup_data["groups"].keys()):
+        top2 = cup_data["groups"][letter][:2]
+        w(f"    Group {letter}: {top2[0]['club']} ({top2[0]['Pts']} pts) · {top2[1]['club']} ({top2[1]['Pts']} pts)")
+    w()
+    w("  Knockout results:")
+    for rname in ["R32","R16","QF","SF","FINAL"]:
+        if rname not in cup_data["knockout"]: continue
+        w(f"    {rname}:")
+        for m in cup_data["knockout"][rname]:
+            pens_str = f" ({m['pens']['H']}-{m['pens']['A']} pens)" if m.get("pens") else ""
+            w(f"      {m['home']} {m['score']} {m['away']}{pens_str}  →  {m['winner']}  [MOTM: {m['motm']}]")
+    w()
+    if cup_awards:
+        w("  Cup Awards:")
+        w(f"    🥇 CWC Golden Boot: {cup_awards['golden_boot']['name']} ({cup_awards['golden_boot']['club']}) — {cup_awards['golden_boot']['g']} goals")
+    w()
+
+bar(); w("  LEAGUE AWARDS"); bar()
+for lg_code, aw in league_awards.items():
+    w()
+    w(f"  [{lg_code}] {standings_summary[lg_code]['name']}")
+    w(f"    🥇 Golden Boot:       {aw['golden_boot']['name']} ({aw['golden_boot']['club']}) — {aw['golden_boot']['g']} goals")
+    if aw.get("golden_glove"):
+        w(f"    🧤 Golden Glove:      {aw['golden_glove']['name']} ({aw['golden_glove']['club']}) — {aw['golden_glove']['cs']} clean sheets")
+    w(f"    🎯 Playmaker:         {aw['playmaker']['name']} ({aw['playmaker']['club']}) — {aw['playmaker']['a']} assists")
+    w(f"    ⭐ Player of Season:  {aw['player_of_season']['name']} ({aw['player_of_season']['club']}) — {aw['player_of_season']['r']} avg rating")
+    if aw.get("young_player"):
+        w(f"    🌱 Young Player:      {aw['young_player']['name']} ({aw['young_player']['club']}, {aw['young_player']['age']}yo) — {aw['young_player']['r']} avg rating")
+    if aw.get("top5_contenders"):
+        w()
+        w(f"    Top 5 — Player of Season Contenders:")
+        w(f"    {'#':<3}{'Name':<26}{'Club':<24}{'Pos':<4}{'Age':>3}{'G':>3}{'A':>3}{'MOTM':>5}{'Avg':>6}")
+        for i, c in enumerate(aw["top5_contenders"], 1):
+            w(f"    {i:<3}{c['name']:<26}{c['club']:<24}{c['pos']:<4}{c['age']:>3}{c['g']:>3}{c['a']:>3}{c['motm']:>5}{c['r']:>6.2f}")
+w()
+
+if global_boot:
+    bar(); w("  GLOBAL AWARDS"); bar()
+    w(f"  🌍 World Golden Boot:      {global_boot['player']['name']} ({global_boot['club']}, {global_boot['league']}) — {global_boot['player']['season_stats']['goals']} goals")
+    if manager_of_season:
+        w(f"  👔 Manager of the Season:  {manager_of_season['manager']} ({manager_of_season['club']}, {manager_of_season['league']}) — {manager_of_season['delta']:+d} places vs. prediction")
+    w()
+
+if global_top10_players:
+    bar(); w("  🏅 BALLON D'OR — TOP 10 (500 head-coach vote) 🏅"); bar()
+    w("  500 head coaches rated every eligible player 1-6. Highest total wins.")
+    w("  Prestige factors: avg rating (position-weighted), goals/assists, LEAGUE FINISH,")
+    w("  CHAMPIONS CUP run, CWC run, club rep, clean sheets, MOTM.")
+    w("  Ghost rule: players under 40% of league games are excluded.")
+    w()
+    for p in global_top10_players:
+        medal = {1:"🥇",2:"🥈",3:"🥉"}.get(p["rank"], f"{p['rank']:>2}.")
+        cup_tag = f" · CWC {p['cup_run']}" if p.get("cup_run") else ""
+        champ_tag = f" · ChCup {p['champions_run']}" if p.get("champions_run") else ""
+        league_tag = f" · League {p['league_pos']}{pos_suffix(p['league_pos'])}" if p.get("league_pos") else ""
+        w(f"  {medal} {p['name']}")
+        w(f"       {p['club']} ({p['league']}) · {p['position']} · {p['age']}yo · OVR {p['overall']}{league_tag}{champ_tag}{cup_tag}")
+        w(f"       {p['apps']} apps · {p['goals']}G {p['assists']}A · {p['motm']} MOTM · Avg {p['avg_rating']}")
+        w(f"       Prestige {p['prestige']} · {p['votes']} pts ({p['vote_pct']}% of max)")
+        w()
+
+if all_active:
+    bar(); w("  TOP 10 GLOBAL SCORERS"); bar()
+    top10 = sorted(all_active, key=lambda e: e["player"]["season_stats"]["goals"], reverse=True)[:10]
+    for i, e in enumerate(top10, 1):
+        p = e["player"]; s = p["season_stats"]
+        w(f"  {i:>2}. {p['name']:<26} ({e['club']:<26}, {e['league']}) {s['goals']:>2}G ({s.get('xg',0):>5.1f} xG) {s['assists']:>2}A  {player_avg_rating(p)} avg")
+    w()
+
+    bar(); w("  CLINICAL FINISHERS — GOALS VS. xG (MIN 8 GOALS)"); bar()
+    finishers = [e for e in all_active if e["player"]["season_stats"]["goals"] >= 8 and e["player"]["season_stats"].get("xg", 0) > 0]
+    finishers.sort(key=lambda e: -(e["player"]["season_stats"]["goals"] - e["player"]["season_stats"].get("xg", 0)))
+    for i, e in enumerate(finishers[:10], 1):
+        p = e["player"]; s = p["season_stats"]
+        diff = s["goals"] - s.get("xg", 0.0)
+        w(f"  {i:>2}. {p['name']:<26} ({e['club']:<24}) {s['goals']:>2}G vs {s.get('xg',0):>5.1f} xG ({diff:>+5.1f})")
+    w()
+
+# ==================================================
+# GREED, MIND & SURVIVAL LEDGER
+# ==================================================
+bar(); w(f"  💀 GREED, MIND & SURVIVAL — {SEASON} 💀"); bar()
+morale_board = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        morale_board.append((cinfo.get("morale", 75.0), cname, lg_code))
+morale_board.sort(key=lambda x: -x[0])
+if morale_board:
+    top_m = morale_board[0]
+    low_m = morale_board[-1]
+    w(f"  📈 Highest Morale / Hype:  {top_m[1]} ({top_m[2]}) — {top_m[0]:.1f} morale")
+    w(f"  📉 Lowest Morale / Stress: {low_m[1]} ({low_m[2]}) — {low_m[0]:.1f} morale")
+if this_season_transfers:
+    richest_move = max(this_season_transfers, key=lambda t: t.get("market_value_at_transfer", 0))
+    w(f"  🤑 Biggest Money Move:     {richest_move['player_name']} ({richest_move['from']} → {richest_move['to']}, val ${richest_move.get('market_value_at_transfer',0):,})")
+w()
+
+# ==================================================
+# ALL-TIME CAREER LEADERS
+# ==================================================
+bar(); w("  📜 ALL-TIME CAREER LEADERS 📜"); bar()
+w("  Historical records across all active and retired players in the save.")
+w()
+
+def render_leaderboard(title, entries, value_key, extra_fmt=None):
+    w(f"  ── {title} ──")
+    if not entries:
+        w("  No entries yet.")
+        w()
+        return
+    for i, p in enumerate(entries, 1):
+        status = "" if p["status"]=="active" else f" (retired {p.get('retired_year','?')})"
+        val = p["career"].get(value_key, 0)
+        if isinstance(val, float):
+            vstr = f"{val:.2f}"
+        else:
+            vstr = str(val)
+        extra = ""
+        if extra_fmt:
+            extra = " · " + extra_fmt(p)
+        w(f"    {i:>2}. {p['name']:<26} {p['club']:<24} ({p['league']}){status} — {vstr}{extra}")
+    w()
+
+render_leaderboard("Most Career Goals", top_goals_all_time, "goals",
+                   lambda p: f"{p['career'].get('apps',0)} apps")
+render_leaderboard("Most Career Appearances", top_apps_all_time, "apps",
+                   lambda p: f"{p['career'].get('goals',0)} goals")
+render_leaderboard("Most Career Assists", top_assists_all_time, "assists")
+render_leaderboard("Most Career MOTM Awards", top_motm_all_time, "motm")
+render_leaderboard("Most Career Clean Sheets", top_cleansheets_all_time, "clean_sheets")
+render_leaderboard("Highest Career xG", top_xg_all_time, "xg",
+                   lambda p: f"{p['career'].get('goals',0)} goals")
+render_leaderboard("Most Ballon d'Or Wins", top_bdor_all_time, "ballon_dor_wins")
+
+# ==================================================
+# TRANSFER ACTIVITY
+# ==================================================
+bar(); w(f"  💰 TRANSFER ACTIVITY — {SEASON} 💰"); bar()
+w(f"  Total transfers completed: {len(this_season_transfers)}")
+w()
+
+def render_transfer_row(t):
+    win_tag = f" [{t.get('window','Summer')}]"
+    w(f"    {t['player_name']} ({t['player_pos']}, {t['age_at_transfer']}yo, OVR {t['overall_at_transfer']}){win_tag}")
+    w(f"      {t['from']} ({t['from_lg']}) → {t['to']} ({t['to_lg']})")
+    prev_line = f"      Prev season: {t['prev_goals']}G {t['prev_assists']}A"
+    if t['prev_rating'] > 0:
+        prev_line += f" · {t['prev_rating']} avg"
+    w(prev_line)
+    career_line = f"      Career: {t['career_apps_at_transfer']} apps · {t['career_goals_at_transfer']} goals"
+    if t['bdor_wins_at_transfer'] > 0:
+        career_line += f" · {t['bdor_wins_at_transfer']}× Ballon d'Or winner"
+    w(career_line)
+    w()
+
+bdor_transfers = [t for t in this_season_transfers if t['bdor_wins_at_transfer'] > 0]
+if bdor_transfers:
+    w(f"  👑 BALLON D'OR WINNERS ON THE MOVE ({len(bdor_transfers)}):")
+    for t in bdor_transfers:
+        render_transfer_row(t)
+else:
+    w(f"  👑 BALLON D'OR WINNERS ON THE MOVE: None this window.")
+    w()
+
+inform_transfers = [t for t in this_season_transfers if t['prev_goals'] >= 15 or (t['prev_rating'] >= 7.5 and t['prev_rating'] > 0)]
+if inform_transfers:
+    w(f"  🔥 IN-FORM MOVES (top performers from last season, {len(inform_transfers)} total):")
+    for t in inform_transfers[:10]:
+        render_transfer_row(t)
+    if len(inform_transfers) > 10:
+        w(f"    ... and {len(inform_transfers)-10} more.")
+        w()
+else:
+    w(f"  🔥 IN-FORM MOVES: None this window.")
+    w()
+
+veteran_transfers = [t for t in this_season_transfers if t['age_at_transfer'] >= 34]
+if veteran_transfers:
+    w(f"  👴 VETERAN MOVES (34+ at transfer, {len(veteran_transfers)} total):")
+    for t in veteran_transfers[:10]:
+        render_transfer_row(t)
+    if len(veteran_transfers) > 10:
+        w(f"    ... and {len(veteran_transfers)-10} more.")
+        w()
+else:
+    w(f"  👴 VETERAN MOVES: None this window.")
+    w()
+
+if this_season_transfers:
+    biggest = sorted(this_season_transfers, key=lambda t: -t['overall_at_transfer'])[:5]
+    w(f"  💎 HEADLINE SIGNINGS (highest OVR moves):")
+    for t in biggest:
+        render_transfer_row(t)
+
+# ==================================================
+# SIGNIFICANT INJURIES
+# ==================================================
+bar(); w(f"  🚑 SIGNIFICANT INJURIES — {SEASON} 🚑"); bar()
+if significant_injuries:
+    w(f"  Players who missed ≥ 4 matchdays (or ≥ 6 weeks regardless of rating).")
+    w(f"  Total significant injuries: {len(significant_injuries)}")
+    w()
+    for inj in significant_injuries[:30]:
+        w(f"  🚑 {inj['name']} ({inj['club']}, {inj['league']}, {inj['age']}yo, OVR {inj['overall']})")
+        w(f"      Out for {inj['weeks_out']} weeks · {inj['competition']}")
+    if len(significant_injuries) > 30:
+        w(f"  ... and {len(significant_injuries)-30} more significant injuries.")
+else:
+    w("  No significant injuries (4+ weeks) this season. Remarkable luck.")
+w()
+
+# ==================================================
+# CLUB TRAJECTORIES
+# ==================================================
+bar(); w("  📊 CLUB TRAJECTORIES 📊"); bar()
+if trajectory_climbers or trajectory_fallers:
+    if trajectory_climbers:
+        w("  📈 CLIMBERS — clubs that rose from lower finishes into the top 5:")
+        for tc in trajectory_climbers[:8]:
+            w(f"    {tc['club']} ({tc['league']}) — finished {tc['current']}{pos_suffix(tc['current'])} this year,")
+            w(f"      previous lows: {', '.join(f'{v}{pos_suffix(v)}' for v in sorted(set(tc['past_years'])))}")
+        w()
+    if trajectory_fallers:
+        w("  📉 FALLERS — clubs that slipped from the top 4 into the bottom half:")
+        for tf in trajectory_fallers[:8]:
+            w(f"    {tf['club']} ({tf['league']}) — finished {tf['current']}{pos_suffix(tf['current'])} this year,")
+            w(f"      previous highs: {', '.join(f'{v}{pos_suffix(v)}' for v in sorted(set(tf['past_years'])))}")
+        w()
+else:
+    w("  First year of tracking club histories. Trajectories will appear from next season.")
+    w()
+
+# ==================================================
+# TROPHY CABINET
+# ==================================================
+bar(); w("  🏆 TROPHY CABINET — ALL-TIME 🏆"); bar()
+w("  Top clubs by total major trophies across all seasons tracked.")
+w()
+all_clubs_trophies = []
+for lg_code, lg_info in db.items():
+    for cname, cinfo in lg_info["clubs"].items():
+        t = cinfo.get("trophies", blank_club_trophies())
+        total = t["league_titles"] + t["champions_cup_titles"] + t["cwc_titles"]
+        if total > 0:
+            all_clubs_trophies.append({
+                "club": cname, "league": lg_code,
+                "league_titles": t["league_titles"],
+                "champions": t["champions_cup_titles"],
+                "champions_finals": t["champions_cup_finals"],
+                "cwc": t["cwc_titles"],
+                "total": total,
+            })
+all_clubs_trophies.sort(key=lambda x: (-x["total"], -x["champions"], -x["league_titles"]))
+if all_clubs_trophies:
+    w(f"  {'#':<3}{'Club':<28}{'Lg':<5}{'LgTitles':>9}{'ChCup':>7}{'ChFinals':>10}{'CWC':>5}{'Total':>7}")
+    L.append("  " + "-" * 74)
+    for i, c in enumerate(all_clubs_trophies[:25], 1):
+        w(f"  {i:<3}{c['club']:<28}{c['league']:<5}{c['league_titles']:>9}{c['champions']:>7}{c['champions_finals']:>10}{c['cwc']:>5}{c['total']:>7}")
+    if len(all_clubs_trophies) > 25:
+        w(f"  ... and {len(all_clubs_trophies)-25} more clubs with at least one trophy.")
+else:
+    w("  No trophies awarded yet — this was the first season of the save.")
+w()
+
+bar(); w("  CAREER MILESTONES REACHED"); bar()
+if season_milestones:
+    for m in season_milestones[:40]:
+        w(f"  ✦ {m['player']} ({m['club']}, {m['age']}yo) — {m['milestone']} ({m['value']} {m['stat']})")
+    if len(season_milestones) > 40:
+        w(f"  ... and {len(season_milestones)-40} more milestones.")
+    w()
+else:
+    w("  No new career milestones this season.")
+    w()
+
+bar(); w("  THE FINAL WHISTLE — RETIREMENTS"); bar()
+if retired_list:
+    w(f"  {len(retired_list)} player{'s' if len(retired_list)!=1 else ''} said goodbye to the game this season.")
+    w()
+    for r in sorted(retired_list, key=lambda x: (-x.get('career_ballon_dor_wins',0), -x["career_goals"])):
+        bdor_badge = f" · 👑 {r['career_ballon_dor_wins']}× Ballon d'Or" if r.get('career_ballon_dor_wins',0) > 0 else ""
+        w(f"  🎭 {r['name']} (age {r['age']}, {r['club']}, {r['overall']} OVR){bdor_badge}")
+        w(f"     {r['career_seasons']} seasons · {r['career_apps']} apps · {r['career_goals']}G · {r['career_assists']}A · {r['career_motm']} MOTM · {r.get('career_champions_cup_wins',0)}× Champions Cup")
+    w()
+else:
+    w("  No retirements this year. The veterans held on for one more campaign.")
+    w()
+
+if retired_bdor_winners:
+    bar(); w("  👑 RETIRED BALLON D'OR WINNERS 👑"); bar()
+    w(f"  {len(retired_bdor_winners)} former Ballon d'Or winner(s) have retired from the game.")
+    w()
+    for rb in sorted(retired_bdor_winners, key=lambda x: -x['career_stats'].get('ballon_dor_wins',0)):
+        wins = rb['career_stats'].get('ballon_dor_wins',0)
+        w(f"  👑 {rb['name']} — {wins}× Ballon d'Or winner")
+        w(f"     Retired {rb.get('retired_year','?')} at age {rb['age_at_retirement']}")
+        w(f"     Last club: {rb['club_at_retirement']} ({rb['league_at_retirement']}) · {rb['position']}")
+        w(f"     Career: {rb['career_stats']['seasons']} seasons · {rb['career_stats']['apps']} apps · {rb['career_stats']['goals']}G · {rb['career_stats']['assists']}A · {rb['career_stats']['motm']} MOTM")
+        if rb['career_stats'].get('champions_cup_wins',0) > 0:
+            w(f"     Also: {rb['career_stats']['champions_cup_wins']}× Champions Cup winner")
+        w()
+
+bar(); w("  FAREWELL SEASON — ON THE BRINK"); bar()
+if last_legs_shown:
+    w(f"  {len(twilight_players)} players are 34 or older. These {len(last_legs_shown)} are the most decorated among them —")
+    w("  every season from now could be their last.")
+    w()
+    for i, p in enumerate(last_legs_shown, 1):
+        w(f"  {i:>2}. {p['name']} — {p['age']}yo · {p['position']} · {p['club']} · OVR {p['overall']}")
+        w(f"      Career: {p['career_seasons']} seasons · {p['career_apps']} apps · {p['career_goals']}G · {p['career_assists']}A · {p['career_motm']} MOTM")
+    w()
+    if len(twilight_players) > len(last_legs_shown):
+        w(f"  ... and {len(twilight_players)-len(last_legs_shown)} other veterans aged 34+.")
+        w()
+else:
+    w("  No players above 34 currently active. The next generation runs the show.")
+    w()
+
+bar(); w("  HEADLINES OF THE SEASON"); bar()
+if headlines:
+    for hl in headlines:
+        w(f"  {hl}")
+        w()
+else:
+    w("  A quiet season. Nothing to report.")
+    w()
+
+if biggest_matches:
+    bar(); w("  NOTABLE MATCHES"); bar()
+    for bm in biggest_matches:
+        w(f"  Biggest win: [{bm['league']}] {bm['home']} {bm['score']} {bm['away']}  ({bm['margin']}-goal margin)")
+    w()
+
+bar(); w("  RECORDS BROKEN THIS SEASON"); bar()
+if new_records:
+    for r in new_records:
+        extra = ""
+        if "player" in r: extra = f" — {r['player']} ({r.get('club','')})"
+        elif "team" in r: extra = f" — {r['team']}"
+        elif "home" in r: extra = f" — {r['home']} {r['score']} {r['away']}"
+        w(f"  ✦ {r['record']}: {r['value']}{extra} ({r['year']})")
+else:
+    w("  No new records broken this season.")
+w()
+
+bar(); w("  ALL-TIME RECORDS (as of end of " + str(SEASON) + ")"); bar()
+for key, r in all_time_records.items():
+    extra = ""
+    if "player" in r: extra = f" — {r['player']} ({r.get('club','')})"
+    elif "team" in r: extra = f" — {r['team']}"
+    elif "home" in r: extra = f" — {r['home']} {r['score']} {r['away']}"
+    tied = f" [tied {len(r.get('tied_years',[]))}x]" if r.get("tied_years") else ""
+    w(f"  {key:<34} {r['value']:>8}  ({r['year']}){extra}{tied}")
+w()
+
+if history:
+    bar(); w("  SEASON HISTORY — ALL PAST YEARBOOKS"); bar()
+    for h in history:
+        league_champs = " | ".join([f"{lg}: {club}" for lg, club in h["league_champions"].items()])
+        champ_str = f" | 🏆 CC: {h['champions_cup_champion']}" if h.get("champions_cup_champion") else ""
+        cup_str = f" | 🏆 CWC: {h['cup_champion']}" if h.get("cup_champion") else ""
+        bdor_str = f" | 👑 {h['ballon_dor']}" if h.get("ballon_dor") else ""
+        w(f"  {h['year']}: {league_champs}{champ_str}{cup_str}{bdor_str}")
+    w()
+    w("  (Full historical detail for each year is preserved in yearbook_YYYY.txt files.)")
+    w()
+
+bar(); w(f"  END OF GCFF {SEASON} YEARBOOK"); bar()
+
+yearbook_filename = f"yearbook_{SEASON}.txt"
+atomic_write_text(yearbook_filename, "\n".join(L))
+print(f"  ✓ {yearbook_filename}  ({os.path.getsize(yearbook_filename)/1024:.1f} KB) [DOWNLOAD THIS]")
+
+# ==================================================
+# SUMMARY
+# ==================================================
+elapsed = time.time() - START_TIME
+print(f"\n{'='*88}\n  SEASON {SEASON} COMPLETE — {elapsed:.1f}s\n{'='*88}")
+print(f"\n  League champions:")
+for lg, data in standings_summary.items():
+    if data["table"]:
+        print(f"    [{lg}] {data['table'][0]['club']} ({data['table'][0]['Pts']} pts)")
+print(f"\n  🏆 Champions Cup: {champions_winner} (beat {champions_runner_up} in final)")
+if cup_winner: print(f"\n  🏆 CWC champion: {cup_winner}")
+if global_boot: print(f"\n  🌍 World Golden Boot: {global_boot['player']['name']} ({global_boot['club']}) — {global_boot['player']['season_stats']['goals']}G")
+if ballon_dor and global_top10_players:
+    p1 = global_top10_players[0]
+    print(f"\n  🏅 Ballon d'Or: {p1['name']} ({p1['club']}) — {p1['votes']} pts ({p1['vote_pct']}% of max)")
+    print(f"      (League {p1.get('league_pos','?')}{pos_suffix(p1.get('league_pos',0))}, Champions Cup {p1.get('champions_run','—')})")
+if manager_of_season:
+    print(f"  👔 Manager of the Season: {manager_of_season['manager']} ({manager_of_season['club']})")
+if new_records: print(f"\n  📜 {len(new_records)} record(s) broken this year")
+print(f"  Retired: {len(retired_list)} players")
+print(f"  Newgens: {total_newgens}")
+print(f"  Transfers completed: {len(this_season_transfers)}")
+print(f"  Significant injuries: {len(significant_injuries)}")
+
+print(f"\n  Download:")
+print(f"    from google.colab import files")
+print(f"    files.download('{state_filename}')")
+print(f"    files.download('{yearbook_filename}')")
+print(f"\n  NEXT SEASON: set SEASON = {SEASON+1} at the top and run again")
