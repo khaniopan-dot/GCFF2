@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Send, Sparkles, Trash2, User, ArrowRight } from 'lucide-react';
-import type { InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
+import { AlertTriangle, Bot, RotateCcw, Send, Sparkles, Trash2, User, ArrowRight } from 'lucide-react';
+import type { AiChatMessage, InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
 import { buildUniverseFacts } from '../utils/universeContext';
 
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'model';
-  text: string;
-  timestamp: string;
-  source?: 'gemini' | 'local' | 'local_fallback';
-}
+export type ChatMessage = AiChatMessage;
 
 interface AiChatSectionProps {
   state: StateFile;
   digest: YearbookDigest;
+  messages: AiChatMessage[];
+  loading: boolean;
+  loadingStatus?: string | null;
+  onSendMessage: (prompt: string, isRetry?: boolean) => void;
+  onClearChat: () => void;
   onInspect?: (target: InspectorTarget) => void;
   compact?: boolean;
 }
@@ -30,19 +29,14 @@ const PRESET_PROMPTS = [
 export function AiChatSection({
   state,
   digest,
-  onInspect,
+  messages,
+  loading,
+  loadingStatus,
+  onSendMessage,
+  onClearChat,
   compact = false,
 }: AiChatSectionProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    {
-      id: 'welcome',
-      role: 'model',
-      text: `Hello! I'm your AI Football Desk Host & Universe Oracle. I have the entire historical archive of your football universe in memory (Season ${state.meta?.year || 2026}, ${state.history?.length || 0} seasons simulated).\n\nYou can ask me anything—from historical trivia like *"who was the oldest ever player"* or *"who won the most Ballon d'Ors"*, to scouting wonderkids and analyzing dynasty clubs!`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
   const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const universeFacts = useMemo(() => {
@@ -57,70 +51,15 @@ export function AiChatSection({
     scrollToBottom();
   }, [messages, loading]);
 
-  const handleSend = async (customPrompt?: string) => {
+  const handleSend = (customPrompt?: string, isRetry = false) => {
     const textToSend = (customPrompt || input).trim();
     if (!textToSend || loading) return;
-
-    const userMsg: ChatMessage = {
-      id: `user_${Date.now()}`,
-      role: 'user',
-      text: textToSend,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    if (!customPrompt) setInput('');
-    setLoading(true);
-
-    try {
-      const history = messages
-        .filter((m) => m.id !== 'welcome')
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      const response = await fetch('/api/universe-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: textToSend,
-          history,
-          context: universeFacts,
-        }),
-      });
-
-      const data = await response.json();
-      const replyText = data.reply || data.error || 'No response received from the oracle.';
-
-      const botMsg: ChatMessage = {
-        id: `bot_${Date.now()}`,
-        role: 'model',
-        text: replyText,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        source: data.source,
-      };
-
-      setMessages((prev) => [...prev, botMsg]);
-    } catch (err) {
-      const errorMsg: ChatMessage = {
-        id: `err_${Date.now()}`,
-        role: 'model',
-        text: `Error communicating with AI Desk: ${err instanceof Error ? err.message : 'Unknown error'}. Please try asking again.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, errorMsg]);
-    } finally {
-      setLoading(false);
-    }
+    if (!customPrompt && !isRetry) setInput('');
+    onSendMessage(textToSend, isRetry);
   };
 
   const handleClear = () => {
-    setMessages([
-      {
-        id: `reset_${Date.now()}`,
-        role: 'model',
-        text: `Conversation cleared. Ask me any question about your universe (e.g. oldest players, Ballon d'Or winners, club records, or wonderkids)!`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    onClearChat();
   };
 
   // Render text with basic markdown formatting (bold, bullet lines)
@@ -186,7 +125,7 @@ export function AiChatSection({
             <h3 className="font-display text-sm font-bold text-slate-100 flex items-center gap-2">
               AI Football Historian &amp; Universe Oracle
               <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-mono text-amber-300 border border-amber-400/30">
-                gemini-4-hydrogen
+                gemini-3.1-flash-lite
               </span>
             </h3>
             <p className="text-xs text-slate-400">
@@ -239,26 +178,47 @@ export function AiChatSection({
                 className={`shrink-0 rounded-full p-2 text-xs ${
                   isUser
                     ? 'bg-amber-400 text-[#0B0F17]'
+                    : m.isError
+                    ? 'bg-red-500/20 text-red-300 border border-red-500/40'
                     : 'bg-white/10 text-amber-400 border border-white/10'
                 }`}
               >
-                {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+                {isUser ? (
+                  <User className="h-3.5 w-3.5" />
+                ) : m.isError ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : (
+                  <Bot className="h-3.5 w-3.5" />
+                )}
               </div>
 
               <div
                 className={`max-w-[85%] rounded-lg p-4 text-xs ${
                   isUser
                     ? 'bg-amber-400/15 border border-amber-400/30 text-slate-100'
+                    : m.isError
+                    ? 'bg-red-950/40 border border-red-500/40 text-red-200 shadow-lg'
                     : 'bg-[#0B0F17] border border-white/10 text-slate-200 shadow-lg'
                 }`}
               >
                 <div className="flex items-center justify-between gap-4 mb-1.5 text-[10px] text-slate-400 font-mono">
-                  <span className="font-semibold text-slate-300">
-                    {isUser ? 'You' : 'Universe Oracle'}
+                  <span className={`font-semibold ${m.isError ? 'text-red-300' : 'text-slate-300'}`}>
+                    {isUser ? 'You' : m.isError ? 'AI Desk Error' : 'Universe Oracle'}
                   </span>
                   <span>{m.timestamp}</span>
                 </div>
                 {renderFormattedText(m.text)}
+                {m.isError && m.retryPrompt && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSend(m.retryPrompt, true)}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded border border-red-400/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Retry
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -271,7 +231,7 @@ export function AiChatSection({
             </div>
             <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 text-xs text-slate-400 flex items-center gap-2">
               <span className="inline-block h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-              <span>Consulting universe historical archive...</span>
+              <span>{loadingStatus || 'Consulting universe archive...'}</span>
             </div>
           </div>
         )}

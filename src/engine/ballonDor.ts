@@ -175,7 +175,9 @@ export function computeBallonDorFromState(
     const avgR = playerAvgRating(player);
     const posW = POSITION_WEIGHT[player.position] ?? 1.0;
     const ratingScore = (avgR - 6.0) * 10.0 * posW;
-    const contrib = ((s.goals * 0.18 + s.assists * 0.28 + (s.motm || 0) * 0.25) / Math.max(1, apps)) * 8.0;
+    const contrib =
+      ((s.goals * 0.18 + s.assists * 0.30 + (s.motm || 0) * 0.25) / Math.max(1, apps)) * 8.0 +
+      Math.min(5.0, (s.goals || 0) * 0.11);
 
     let leagueBonus = 0.0;
     if (leaguePos !== undefined && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
@@ -184,8 +186,8 @@ export function computeBallonDorFromState(
     let championsBonus = 0.0;
     if (championsRun) {
       const chApps = s.champions?.apps || 0;
-      if (chApps >= 1) {
-        championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 5.0);
+      if (chApps >= 2) {
+        championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 6.0);
       }
     }
     let cupBonus = 0.0;
@@ -195,13 +197,54 @@ export function computeBallonDorFromState(
         cupBonus = (CUP_PRESTIGE[cupRun] ?? 0) * Math.min(1.0, cupApps / 6.0);
       }
     }
-    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 2.0;
+    const trophyMult = 0.55 + 0.45 * posW;
+    const weightedTrophies = (leagueBonus + championsBonus + cupBonus) * trophyMult;
+    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 2.0 * trophyMult;
+
+    const cs = s.clean_sheets || 0;
+    const csRate = cs / Math.max(1, apps);
     let defBonus = 0.0;
-    if (['CB', 'LB', 'RB', 'CDM', 'CM', 'GK'].includes(player.position)) {
-      defBonus = Math.min(6.0, (s.clean_sheets || 0) * 0.35 + (s.saves || 0) * 0.08);
+    if (player.position === 'GK') {
+      const savesPerApp = (s.saves || 0) / Math.max(1, apps);
+      const historicBoost = csRate >= 0.45 && (championsRun === 'WINNER' || cupRun === 'CHAMPION') ? 2.0 : 0.0;
+      defBonus = Math.min(
+        6.0,
+        Math.max(0, csRate - 0.38) * 18.0 +
+          Math.max(0, cs - 19) * 0.30 +
+          Math.max(0, savesPerApp - 3.1) * 1.3 +
+          historicBoost
+      );
+    } else if (player.position === 'CB') {
+      defBonus = Math.min(
+        5.0,
+        Math.max(0, csRate - 0.38) * 15.0 +
+          Math.max(0, cs - 18) * 0.25 +
+          (avgR >= 7.4 ? (avgR - 7.4) * 8.0 : 0)
+      );
+    } else if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
+      defBonus = Math.min(2.0, Math.max(0, csRate - 0.38) * 8.0 + Math.max(0, cs - 18) * 0.15);
+    } else if (['CDM', 'CM'].includes(player.position)) {
+      defBonus = Math.min(2.0, Math.max(0, csRate - 0.40) * 6.0 + (avgR >= 7.65 ? (avgR - 7.65) * 3.5 : 0));
+    }
+
+    let playmakerBonus = 0.0;
+    if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
+      playmakerBonus = Math.min(4.5, Math.max(0, (s.assists || 0) - 8) * 0.50);
+    } else if (['CAM', 'CM', 'LM', 'RM', 'LW', 'RW'].includes(player.position)) {
+      const kpPerApp = (s.key_passes || 0) / Math.max(1, apps);
+      const cap = player.position === 'CM' ? 2.0 : 2.5;
+      playmakerBonus = Math.min(cap, (s.assists || 0) * 0.11 + kpPerApp * 0.65);
     }
     const motmBonus = Math.min(4.0, (s.motm || 0) * 0.3);
-    return ratingScore + contrib + leagueBonus + championsBonus + cupBonus + clubBonus + defBonus + motmBonus;
+    return (
+      ratingScore +
+      contrib +
+      weightedTrophies +
+      clubBonus +
+      defBonus +
+      playmakerBonus +
+      motmBonus
+    );
   };
 
   const entries: Array<{ key: string; club: string; league: string; player: Player; prestige: number }> = [];
@@ -238,13 +281,13 @@ export function computeBallonDorFromState(
   }
 
   const bands: Array<[number, number]> = [
-    [0.02, 6],
-    [0.07, 5],
-    [0.2, 4],
-    [0.45, 3],
-    [0.75, 2],
+    [0.002, 6],
+    [0.006, 5],
+    [0.015, 4],
+    [0.04, 3],
+    [0.12, 2],
   ];
-  const NOISE_SIGMA = 4.0;
+  const NOISE_SIGMA = 2.8;
   for (let c = 0; c < numCoaches; c++) {
     const perceptions = entries.map((e) => [e.key, e.prestige + rng.gauss(0, NOISE_SIGMA)] as const);
     perceptions.sort((a, b) => b[1] - a[1]);

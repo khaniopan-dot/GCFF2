@@ -9,6 +9,12 @@ import {
   posSuffix,
 } from '../../engine/generator';
 import { getPlayerPositionalRanks } from '../../utils/worldAnalytics';
+import {
+  computePlayerOvrForecast,
+  computePlayerStrengths,
+  computePlayerTacticalFit,
+  type PlayerOvrForecast,
+} from '../../utils/playerForecast';
 import type {
   ChampionsKnockoutMatch,
   Club,
@@ -75,6 +81,16 @@ function avgAttr(attrs: Record<string, number> | undefined, keys: string[]): num
   let sum = 0;
   for (const k of keys) sum += attrs[k] ?? 50;
   return sum / keys.length;
+}
+
+type RoleBucket = 'GK' | 'CB' | 'FB' | 'CDM' | 'MID' | 'FWD';
+function getRoleBucket(pos: string | undefined): RoleBucket {
+  if (pos === 'GK') return 'GK';
+  if (pos === 'CB') return 'CB';
+  if (pos === 'LB' || pos === 'RB' || pos === 'LWB' || pos === 'RWB') return 'FB';
+  if (pos === 'CDM') return 'CDM';
+  if (pos === 'CM' || pos === 'CAM' || pos === 'LM' || pos === 'RM') return 'MID';
+  return 'FWD';
 }
 
 function PlayerRadarChart({ player }: { player: Player }) {
@@ -209,13 +225,309 @@ function PlayerRadarChart({ player }: { player: Player }) {
   );
 }
 
+function trajectoryTone(status: PlayerOvrForecast['status']) {
+  if (status === 'Rising') {
+    return {
+      text: 'text-emerald-400',
+      border: 'border-emerald-400/30',
+      stroke: '#34D399',
+      band: 'rgba(52, 211, 153, 0.14)',
+    };
+  }
+  if (status === 'Near Ceiling') {
+    return {
+      text: 'text-sky-400',
+      border: 'border-sky-400/30',
+      stroke: '#38BDF8',
+      band: 'rgba(56, 189, 248, 0.14)',
+    };
+  }
+  if (status === 'Prime Plateau') {
+    return {
+      text: 'text-amber-400',
+      border: 'border-amber-400/30',
+      stroke: '#FBBF24',
+      band: 'rgba(251, 191, 36, 0.14)',
+    };
+  }
+  if (status === 'Declining') {
+    return {
+      text: 'text-orange-400',
+      border: 'border-orange-400/30',
+      stroke: '#FB923C',
+      band: 'rgba(251, 146, 60, 0.14)',
+    };
+  }
+  return {
+    text: 'text-red-400',
+    border: 'border-red-400/30',
+    stroke: '#F87171',
+    band: 'rgba(248, 113, 113, 0.14)',
+  };
+}
+
+function OvrTrajectoryCard({
+  player,
+  currentYear,
+  forecast,
+}: {
+  player: Player;
+  currentYear: number;
+  forecast: PlayerOvrForecast;
+}) {
+  const tone = trajectoryTone(forecast.status);
+
+  const histPoints = useMemo(() => {
+    const byYear = new Map<number, number>();
+    for (const sh of player.career_stats?.season_history || []) {
+      if (sh.year < currentYear && sh.overall > 0) byYear.set(sh.year, sh.overall);
+    }
+    return Array.from(byYear.entries())
+      .sort((a, b) => a[0] - b[0])
+      .slice(-6)
+      .map(([year, ovr]) => ({ year, ovr }));
+  }, [player.career_stats?.season_history, currentYear]);
+
+  const allSeries = useMemo(() => {
+    const past = histPoints.map((h) => ({ year: h.year, val: h.ovr }));
+    const now = { year: currentYear, val: player.overall };
+    const fut = forecast.points.map((pt) => ({
+      year: pt.year,
+      val: pt.expected,
+      min: pt.min,
+      max: pt.max,
+    }));
+    const allVals = [
+      ...past.map((p) => p.val),
+      now.val,
+      forecast.potential,
+      ...fut.map((p) => p.min),
+      ...fut.map((p) => p.max),
+    ];
+    const minY = Math.max(50, Math.min(...allVals) - 4);
+    const maxY = Math.min(99, Math.max(...allVals) + 3);
+    const totalCols = Math.max(1, past.length + 1 + fut.length - 1);
+    const xAt = (idx: number) => 28 + (idx / totalCols) * 392;
+    const yAt = (v: number) => 16 + ((maxY - v) / Math.max(1, maxY - minY)) * 84;
+
+    const pastCoords = [...past, now].map((p, i) => ({ ...p, x: xAt(i), y: yAt(p.val) }));
+    const futStartIdx = past.length;
+    const futCoords = [
+      { year: currentYear, val: player.overall, min: player.overall, max: player.overall },
+      ...fut,
+    ].map((p, i) => ({
+      ...p,
+      x: xAt(futStartIdx + i),
+      y: yAt(p.val),
+      yMin: yAt(p.min),
+      yMax: yAt(p.max),
+    }));
+    const bandPath = [
+      ...futCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yMax.toFixed(1)}`),
+      ...futCoords
+        .slice()
+        .reverse()
+        .map((p) => `L ${p.x.toFixed(1)} ${p.yMin.toFixed(1)}`),
+      'Z',
+    ].join(' ');
+
+    return {
+      minY,
+      maxY,
+      potY: yAt(forecast.potential),
+      pastCoords,
+      futCoords,
+      bandPath,
+    };
+  }, [histPoints, currentYear, player.overall, forecast]);
+
+  return (
+    <section className="border-t border-white/10 pt-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display text-sm font-semibold text-slate-100">
+            OVR Trajectory &amp; 5-Year Development Forecast
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-400">{forecast.summary}</p>
+        </div>
+        <div className="text-right font-mono tabular-nums">
+          <div className={`text-xs font-bold ${tone.text}`}>
+            {forecast.status} · {forecast.shortLabel}
+          </div>
+          <div className="text-[11px] text-slate-400">
+            Peak proj: {forecast.peakExpectedOvr} OVR (age {forecast.peakExpectedAge})
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+        <svg viewBox="0 0 440 120" className="w-full h-32 select-none">
+          <line x1="28" y1="16" x2="420" y2="16" stroke="rgba(255,255,255,0.06)" />
+          <line x1="28" y1="100" x2="420" y2="100" stroke="rgba(255,255,255,0.08)" />
+          <line
+            x1="28"
+            y1={allSeries.potY}
+            x2="420"
+            y2={allSeries.potY}
+            stroke="rgba(148,163,184,0.35)"
+            strokeDasharray="3 3"
+          />
+          <text x="24" y={allSeries.potY + 3} textAnchor="end" fill="#94A3B8" fontSize="8.5" fontFamily="monospace">
+            {forecast.potential}
+          </text>
+          <text x="24" y="102" textAnchor="end" fill="#64748B" fontSize="8" fontFamily="monospace">
+            {allSeries.minY}
+          </text>
+
+          <path d={allSeries.bandPath} fill={tone.band} />
+
+          {allSeries.pastCoords.length >= 2 && (
+            <polyline
+              fill="none"
+              stroke="#FBBF24"
+              strokeWidth="2"
+              strokeLinejoin="round"
+              points={allSeries.pastCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+            />
+          )}
+
+          <polyline
+            fill="none"
+            stroke={tone.stroke}
+            strokeWidth="2"
+            strokeDasharray="5 3"
+            strokeLinejoin="round"
+            points={allSeries.futCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+          />
+
+          {allSeries.pastCoords.map((p, idx) => {
+            const isNow = idx === allSeries.pastCoords.length - 1;
+            return (
+              <g key={`past-${p.year}`}>
+                <circle
+                  cx={p.x}
+                  cy={p.y}
+                  r={isNow ? '4' : '2.8'}
+                  fill="#FBBF24"
+                  stroke="#0B0F17"
+                  strokeWidth="1"
+                />
+                <text x={p.x} y="114" textAnchor="middle" fill={isNow ? '#FBBF24' : '#64748B'} fontSize="8" fontFamily="monospace">
+                  {String(p.year).slice(-2)}
+                </text>
+                <title>{`${p.year}: ${p.val} OVR`}</title>
+              </g>
+            );
+          })}
+
+          {allSeries.futCoords.slice(1).map((p) => (
+            <g key={`fut-${p.year}`}>
+              <circle cx={p.x} cy={p.y} r="3" fill={tone.stroke} stroke="#0B0F17" strokeWidth="1" />
+              <text x={p.x} y="114" textAnchor="middle" fill="#94A3B8" fontSize="8" fontFamily="monospace">
+                {String(p.year).slice(-2)}
+              </text>
+              <title>{`${p.year} projected: ${p.val} OVR (range ${p.min}-${p.max})`}</title>
+            </g>
+          ))}
+        </svg>
+
+        <div className="mt-2 grid grid-cols-5 gap-1.5 text-center text-[11px] font-mono tabular-nums">
+          {forecast.points.map((pt) => {
+            const diff = pt.expected - forecast.currentOvr;
+            return (
+              <div key={pt.year} className="rounded border border-white/5 bg-[#0B0F17]/75 px-1.5 py-1.5">
+                <div className="text-[10px] text-slate-400">
+                  {pt.year} · {pt.age}y
+                </div>
+                <div className="mt-0.5 text-xs font-bold text-slate-100">
+                  {pt.expected}{' '}
+                  <span
+                    className={`text-[10px] ${
+                      diff > 0 ? 'text-emerald-400' : diff < 0 ? 'text-red-400' : 'text-slate-400'
+                    }`}
+                  >
+                    ({diff >= 0 ? `+${diff}` : diff})
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {pt.min}–{pt.max}
+                  {pt.retireChancePct > 0 ? ` · ${pt.retireChancePct}% ret` : ''}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RetiredOvrArcCard({ history }: { history: PlayerSeasonSnapshot[] | undefined }) {
+  const ordered = useMemo(() => {
+    const byYear = new Map<number, PlayerSeasonSnapshot>();
+    for (const sh of history || []) byYear.set(sh.year, sh);
+    return Array.from(byYear.values()).sort((a, b) => a.year - b.year);
+  }, [history]);
+
+  if (ordered.length < 2) return null;
+
+  const minOvr = Math.max(50, Math.min(...ordered.map((o) => o.overall)) - 3);
+  const maxOvr = Math.min(99, Math.max(...ordered.map((o) => o.overall)) + 2);
+  const pts = ordered.map((o, i) => ({
+    ...o,
+    x: 24 + (i / Math.max(1, ordered.length - 1)) * 392,
+    y: 14 + ((maxOvr - o.overall) / Math.max(1, maxOvr - minOvr)) * 78,
+  }));
+
+  return (
+    <section className="border-t border-white/10 pt-4 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <h3 className="font-display text-sm font-semibold text-slate-100">Career OVR Progression Arc</h3>
+        <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+          {ordered[0].year}–{ordered[ordered.length - 1].year}
+        </span>
+      </div>
+      <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+        <svg viewBox="0 0 436 106" className="w-full h-24 select-none">
+          <line x1="24" y1="14" x2="416" y2="14" stroke="rgba(255,255,255,0.06)" />
+          <line x1="24" y1="92" x2="416" y2="92" stroke="rgba(255,255,255,0.08)" />
+          <text x="20" y="18" textAnchor="end" fill="#94A3B8" fontSize="8" fontFamily="monospace">
+            {maxOvr}
+          </text>
+          <text x="20" y="95" textAnchor="end" fill="#64748B" fontSize="8" fontFamily="monospace">
+            {minOvr}
+          </text>
+          <polyline
+            fill="none"
+            stroke="#34D399"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            points={pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+          />
+          {pts.map((p) => (
+            <g key={p.year}>
+              <circle cx={p.x} cy={p.y} r="3" fill="#FBBF24" stroke="#0B0F17" strokeWidth="1" />
+              <title>{`${p.year} (${p.age}yo, ${p.club}): ${p.overall} OVR`}</title>
+            </g>
+          ))}
+        </svg>
+      </div>
+    </section>
+  );
+}
+
 function BestSeasonsAndLogSection({
   history,
+  position,
   onInspectClub,
 }: {
   history: PlayerSeasonSnapshot[] | undefined;
+  position?: string;
   onInspectClub: (club: string, league: string) => void;
 }) {
+  const role = getRoleBucket(position);
+  const isDefensiveRole = role === 'GK' || role === 'CB' || role === 'FB' || role === 'CDM';
+
   const deduped = useMemo(() => {
     const byYear = new Map<number, PlayerSeasonSnapshot>();
     for (const h of history || []) {
@@ -231,13 +543,23 @@ function BestSeasonsAndLogSection({
       .slice()
       .sort((a, b) => b.avg_rating - a.avg_rating)[0];
     const topGoals = deduped.slice().sort((a, b) => b.goals - a.goals || b.avg_rating - a.avg_rating)[0];
+    const topAssists = deduped.slice().sort((a, b) => b.assists - a.assists || b.avg_rating - a.avg_rating)[0];
     const topGA = deduped
       .slice()
       .sort((a, b) => b.goals + b.assists - (a.goals + a.assists))[0];
+    const topCs = deduped
+      .slice()
+      .sort((a, b) => (b.clean_sheets || 0) - (a.clean_sheets || 0) || b.avg_rating - a.avg_rating)[0];
+    const topSaves = deduped
+      .slice()
+      .sort((a, b) => (b.saves || 0) - (a.saves || 0) || b.avg_rating - a.avg_rating)[0];
+    const topMotm = deduped
+      .slice()
+      .sort((a, b) => (b.motm || 0) - (a.motm || 0) || b.avg_rating - a.avg_rating)[0];
     const bdorRanked = deduped
       .filter((s) => s.ballon_dor_rank && s.ballon_dor_rank > 0)
       .sort((a, b) => (a.ballon_dor_rank || 999) - (b.ballon_dor_rank || 999))[0];
-    return { bestRating, topGoals, topGA, bdorRanked };
+    return { bestRating, topGoals, topAssists, topGA, topCs, topSaves, topMotm, bdorRanked };
   }, [deduped]);
 
   return (
@@ -263,22 +585,110 @@ function BestSeasonsAndLogSection({
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">{highlights.bestRating.club}</div>
               </div>
-              <div className="rounded border border-white/10 bg-[#121824] p-3">
-                <div className="text-[11px] text-slate-400">Top Scoring Season</div>
-                <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
-                  {highlights.topGoals.goals}G ({highlights.topGoals.year})
-                </div>
-                <div className="text-[11px] text-slate-500 truncate">{highlights.topGoals.club}</div>
-              </div>
-              <div className="rounded border border-white/10 bg-[#121824] p-3">
-                <div className="text-[11px] text-slate-400">Best G+A Season</div>
-                <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
-                  {highlights.topGA.goals + highlights.topGA.assists} G+A ({highlights.topGA.year})
-                </div>
-                <div className="text-[11px] text-slate-500 truncate">
-                  {highlights.topGA.goals}G {highlights.topGA.assists}A · {highlights.topGA.club}
-                </div>
-              </div>
+
+              {role === 'GK' ? (
+                <>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Most Clean Sheets</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {highlights.topCs.clean_sheets || 0} CS ({highlights.topCs.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topCs.apps} apps · {highlights.topCs.club}
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Most Saves Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
+                      {highlights.topSaves.saves || 0} Sv ({highlights.topSaves.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topSaves.clean_sheets || 0} CS · {highlights.topSaves.club}
+                    </div>
+                  </div>
+                </>
+              ) : role === 'CB' || role === 'CDM' ? (
+                <>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Most Clean Sheets</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {highlights.topCs.clean_sheets || 0} CS ({highlights.topCs.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topCs.apps} apps · {highlights.topCs.club}
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Most MOTM Awards</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
+                      {highlights.topMotm.motm || 0} MOTM ({highlights.topMotm.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topMotm.clean_sheets || 0} CS · {highlights.topMotm.club}
+                    </div>
+                  </div>
+                </>
+              ) : role === 'FB' ? (
+                <>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Most Clean Sheets</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {highlights.topCs.clean_sheets || 0} CS ({highlights.topCs.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topCs.apps} apps · {highlights.topCs.club}
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Top Assists Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
+                      {highlights.topAssists.assists}A ({highlights.topAssists.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topAssists.goals}G {highlights.topAssists.assists}A · {highlights.topAssists.club}
+                    </div>
+                  </div>
+                </>
+              ) : role === 'MID' ? (
+                <>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Top Assists Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {highlights.topAssists.assists}A ({highlights.topAssists.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{highlights.topAssists.club}</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Best G+A Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
+                      {highlights.topGA.goals + highlights.topGA.assists} G+A ({highlights.topGA.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topGA.goals}G {highlights.topGA.assists}A · {highlights.topGA.club}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Top Scoring Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {highlights.topGoals.goals}G ({highlights.topGoals.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{highlights.topGoals.club}</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Best G+A Season</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-400 tabular-nums">
+                      {highlights.topGA.goals + highlights.topGA.assists} G+A ({highlights.topGA.year})
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {highlights.topGA.goals}G {highlights.topGA.assists}A · {highlights.topGA.club}
+                    </div>
+                  </div>
+                </>
+              )}
+
               <div className="rounded border border-white/10 bg-[#121824] p-3">
                 <div className="text-[11px] text-slate-400">Best Ballon d&apos;Or Finish</div>
                 <div className="mt-1 font-mono text-sm font-bold text-amber-300 tabular-nums">
@@ -302,8 +712,28 @@ function BestSeasonsAndLogSection({
                   <th className="px-2 py-2 text-right">Age</th>
                   <th className="px-2 py-2 text-right">OVR</th>
                   <th className="px-2 py-2 text-right">Apps</th>
-                  <th className="px-2 py-2 text-right">G</th>
-                  <th className="px-2 py-2 text-right">A</th>
+                  {role === 'GK' ? (
+                    <>
+                      <th className="px-2 py-2 text-right">CS</th>
+                      <th className="px-2 py-2 text-right">Sv</th>
+                    </>
+                  ) : isDefensiveRole ? (
+                    <>
+                      <th className="px-2 py-2 text-right">CS</th>
+                      <th className="px-2 py-2 text-right">G</th>
+                      <th className="px-2 py-2 text-right">A</th>
+                    </>
+                  ) : role === 'MID' ? (
+                    <>
+                      <th className="px-2 py-2 text-right">A</th>
+                      <th className="px-2 py-2 text-right">G</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-2 py-2 text-right">G</th>
+                      <th className="px-2 py-2 text-right">A</th>
+                    </>
+                  )}
                   <th className="px-2 py-2 text-right">MOTM</th>
                   <th className="px-2 py-2 text-right">Avg</th>
                   <th className="px-3 py-2 text-right">BdO</th>
@@ -328,8 +758,34 @@ function BestSeasonsAndLogSection({
                       {sh.overall}
                     </td>
                     <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">{sh.apps}</td>
-                    <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-200">{sh.goals}</td>
-                    <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">{sh.assists}</td>
+                    {role === 'GK' ? (
+                      <>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                          {sh.clean_sheets || 0}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">
+                          {sh.saves || 0}
+                        </td>
+                      </>
+                    ) : isDefensiveRole ? (
+                      <>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                          {sh.clean_sheets || 0}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-200">{sh.goals}</td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">{sh.assists}</td>
+                      </>
+                    ) : role === 'MID' ? (
+                      <>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">{sh.assists}</td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-200">{sh.goals}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-200">{sh.goals}</td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">{sh.assists}</td>
+                      </>
+                    )}
                     <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-400">{sh.motm}</td>
                     <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-400">
                       {sh.avg_rating > 0 ? sh.avg_rating.toFixed(2) : '—'}
@@ -360,6 +816,7 @@ export function ActivePlayerDetailBody({
 }: ActivePlayerDetailProps) {
   const [tab, setTab] = useState<ActivePlayerTab>('overview');
   const [compSplit, setCompSplit] = useState<CompSplit>('total');
+  const role = getRoleBucket(player.position);
   const combinedCareer = useMemo(() => careerWithSeason(player), [player]);
   const posRanks = useMemo(
     () => getPlayerPositionalRanks(state, player.name, player.position, false),
@@ -371,6 +828,17 @@ export function ActivePlayerDetailBody({
   const avgR =
     compSplit === 'total' ? playerAvgRating(player) : competitionAvgRating(player, compSplit);
 
+  const forecast = useMemo(
+    () => computePlayerOvrForecast(player, state.meta?.year || 2026),
+    [player, state.meta?.year]
+  );
+  const clubStyle = state.players?.[league]?.clubs?.[club]?.playing_style || 'Balanced';
+  const tacticalFit = useMemo(
+    () => computePlayerTacticalFit(player, clubStyle),
+    [player, clubStyle]
+  );
+  const strengthsWeaknesses = useMemo(() => computePlayerStrengths(player), [player]);
+
   const per90 = useMemo(() => {
     const mins = activeStats?.minutes ?? 0;
     const apps = activeStats?.apps ?? 0;
@@ -381,6 +849,9 @@ export function ActivePlayerDetailBody({
     const kp = activeStats?.key_passes ?? 0;
     const saves = activeStats?.saves ?? 0;
     const gc = activeStats?.goals_conceded ?? 0;
+    const cs = activeStats?.clean_sheets ?? 0;
+    const motm = activeStats?.motm ?? 0;
+    const cards = (activeStats?.yellow_cards ?? 0) + (activeStats?.red_cards ?? 0);
     const f90 = mins > 0 ? 90 / mins : 0;
 
     return {
@@ -392,8 +863,15 @@ export function ActivePlayerDetailBody({
       shots90: mins > 0 ? (shots * f90).toFixed(2) : '0.00',
       kp90: mins > 0 ? (kp * f90).toFixed(2) : '0.00',
       minPerGoal: g > 0 ? Math.round(mins / g) : null,
+      minsPerApp: apps > 0 ? Math.round(mins / apps) : null,
       savePct: saves + gc > 0 ? ((saves / (saves + gc)) * 100).toFixed(1) : null,
       gaPer90: mins > 0 ? (gc * f90).toFixed(2) : '0.00',
+      saves90: mins > 0 ? (saves * f90).toFixed(2) : '0.00',
+      csPct: apps > 0 ? ((cs / apps) * 100).toFixed(1) : '0.0',
+      cards90: mins > 0 ? (cards * f90).toFixed(2) : '0.00',
+      cs,
+      saves,
+      motm,
       apps,
     };
   }, [activeStats]);
@@ -517,13 +995,43 @@ export function ActivePlayerDetailBody({
     return items;
   }, [matchesDb, league, club, player.name]);
 
+  const seasonFormSplits = useMemo(() => {
+    if (matchLog.length === 0) return null;
+    const home = matchLog.filter((m) => m.isHome);
+    const away = matchLog.filter((m) => !m.isHome);
+    const summarize = (arr: typeof matchLog) => {
+      const apps = arr.length;
+      const goals = arr.reduce((s, x) => s + x.goals, 0);
+      const assists = arr.reduce((s, x) => s + x.assists, 0);
+      const cleanSheets = arr.filter((x) => (x.isHome ? x.match.ag === 0 : x.match.hg === 0)).length;
+      const avg = apps > 0 ? arr.reduce((s, x) => s + x.rating, 0) / apps : 0;
+      return { apps, goals, assists, cleanSheets, avg };
+    };
+    const sortedByRtg = [...matchLog].sort((a, b) => b.rating - a.rating);
+    return {
+      last5: matchLog.slice(-5),
+      bestMatch: sortedByRtg[0],
+      worstMatch: sortedByRtg[sortedByRtg.length - 1],
+      home: summarize(home),
+      away: summarize(away),
+    };
+  }, [matchLog]);
+
   // Ballon d'Or rank this year + Career universe rankings + records held
   const careerRanks = useMemo(() => {
     const bdorList = digest?.ballonDor?.top_100?.length
       ? digest.ballonDor.top_100
       : digest?.ballonDor?.top_10 || [];
     const bdorCandidate = bdorList.find((c) => c.name === player.name) || null;
-    const allCareerPool: Array<{ name: string; goals: number; assists: number; apps: number; motm: number }> = [];
+    const allCareerPool: Array<{
+      name: string;
+      goals: number;
+      assists: number;
+      apps: number;
+      motm: number;
+      cleanSheets: number;
+      saves: number;
+    }> = [];
 
     for (const lgObj of Object.values(state.players || {})) {
       for (const c of Object.values(lgObj.clubs || {})) {
@@ -535,6 +1043,8 @@ export function ActivePlayerDetailBody({
             assists: cc.assists || 0,
             apps: cc.apps || 0,
             motm: cc.motm || 0,
+            cleanSheets: cc.clean_sheets || 0,
+            saves: cc.saves || 0,
           });
         }
       }
@@ -546,10 +1056,12 @@ export function ActivePlayerDetailBody({
         assists: rp.career_stats?.assists || 0,
         apps: rp.career_stats?.apps || 0,
         motm: rp.career_stats?.motm || 0,
+        cleanSheets: rp.career_stats?.clean_sheets || 0,
+        saves: rp.career_stats?.saves || 0,
       });
     }
 
-    const rankOf = (key: 'goals' | 'assists' | 'apps' | 'motm') => {
+    const rankOf = (key: 'goals' | 'assists' | 'apps' | 'motm' | 'cleanSheets' | 'saves') => {
       const sorted = [...allCareerPool].sort((a, b) => b[key] - a[key]);
       const idx = sorted.findIndex((x) => x.name === player.name);
       return idx >= 0 ? idx + 1 : null;
@@ -566,6 +1078,8 @@ export function ActivePlayerDetailBody({
       assistsRank: rankOf('assists'),
       appsRank: rankOf('apps'),
       motmRank: rankOf('motm'),
+      cleanSheetsRank: rankOf('cleanSheets'),
+      savesRank: rankOf('saves'),
       recordsHeld,
     };
   }, [state, digest, player.name]);
@@ -586,10 +1100,24 @@ export function ActivePlayerDetailBody({
     leaguePosPeers.sort((a, b) => b.overall - a.overall || playerAvgRating(b) - playerAvgRating(a));
     const lgOvrRank = leaguePosPeers.findIndex((p) => p.id === player.id || p.name === player.name) + 1;
 
-    const leagueGoalPeers = [...leaguePosPeers].sort(
-      (a, b) => (b.season_stats?.goals || 0) - (a.season_stats?.goals || 0)
+    const roleStatLabel =
+      role === 'GK' || role === 'CB' || role === 'FB' || role === 'CDM'
+        ? 'Clean Sheets Rank'
+        : role === 'MID'
+        ? 'Assists Rank'
+        : 'Goals Rank';
+    const roleStatVal = (p: Player) =>
+      role === 'GK' || role === 'CB' || role === 'FB' || role === 'CDM'
+        ? p.season_stats?.clean_sheets || 0
+        : role === 'MID'
+        ? p.season_stats?.assists || 0
+        : p.season_stats?.goals || 0;
+
+    const leagueStatPeers = [...leaguePosPeers].sort(
+      (a, b) => roleStatVal(b) - roleStatVal(a) || playerAvgRating(b) - playerAvgRating(a)
     );
-    const lgGoalRank = leagueGoalPeers.findIndex((p) => p.id === player.id || p.name === player.name) + 1;
+    const lgRoleStatRank =
+      leagueStatPeers.findIndex((p) => p.id === player.id || p.name === player.name) + 1;
 
     const universePosPeers: Array<{ player: Player; clubName: string; lgCode: string }> = [];
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
@@ -613,12 +1141,13 @@ export function ActivePlayerDetailBody({
       teammates,
       lgOvrRank,
       lgTotal: leaguePosPeers.length,
-      lgGoalRank,
+      lgRoleStatRank,
+      roleStatLabel,
       uniOvrRank,
       uniTotal: universePosPeers.length,
       topUniversePeers,
     };
-  }, [state, league, club, player.id, player.name, player.position]);
+  }, [state, league, club, player.id, player.name, player.position, role]);
 
   return (
     <div className="space-y-5">
@@ -677,7 +1206,7 @@ export function ActivePlayerDetailBody({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="rounded-md border border-white/10 bg-[#121824] px-3.5 py-2 text-center">
             <div className="text-[11px] text-slate-400">OVR</div>
             <div className="font-mono text-2xl font-bold text-amber-400 tabular-nums">{player.overall}</div>
@@ -700,6 +1229,15 @@ export function ActivePlayerDetailBody({
                 {player.peak_overall_year}
               </div>
             )}
+          </div>
+          <div className="rounded-md border border-white/10 bg-[#121824] px-3.5 py-2 text-center">
+            <div className="text-[11px] text-slate-400">OUTLOOK</div>
+            <div className={`font-mono text-base font-bold tabular-nums ${trajectoryTone(forecast.status).text}`}>
+              {forecast.shortLabel}
+            </div>
+            <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+              Next ~{forecast.points[0]?.expected ?? player.overall}
+            </div>
           </div>
         </div>
       </div>
@@ -758,14 +1296,60 @@ export function ActivePlayerDetailBody({
             </div>
 
             <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-              {[
-                ['Apps', activeStats?.apps ?? 0],
-                ['Goals', activeStats?.goals ?? 0],
-                ['Assists', activeStats?.assists ?? 0],
-                ['xG', (activeStats?.xg ?? 0).toFixed(1)],
-                ['MOTM', activeStats?.motm ?? 0],
-                ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
-              ].map(([label, val]) => (
+              {(role === 'GK'
+                ? [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Clean Sheets', activeStats?.clean_sheets ?? 0],
+                    ['Saves', activeStats?.saves ?? 0],
+                    ['Save %', per90.savePct ? `${per90.savePct}%` : '—'],
+                    ['Goals Conceded', activeStats?.goals_conceded ?? 0],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+                : role === 'CB'
+                ? [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Clean Sheets', activeStats?.clean_sheets ?? 0],
+                    ['CS %', `${per90.csPct}%`],
+                    ['MOTM', activeStats?.motm ?? 0],
+                    ['Goals / Ast', `${activeStats?.goals ?? 0}G / ${activeStats?.assists ?? 0}A`],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+                : role === 'FB'
+                ? [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Clean Sheets', activeStats?.clean_sheets ?? 0],
+                    ['Assists', activeStats?.assists ?? 0],
+                    ['Key Passes', activeStats?.key_passes ?? 0],
+                    ['MOTM', activeStats?.motm ?? 0],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+                : role === 'CDM'
+                ? [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Clean Sheets', activeStats?.clean_sheets ?? 0],
+                    ['Key Passes', activeStats?.key_passes ?? 0],
+                    ['Assists', activeStats?.assists ?? 0],
+                    ['MOTM', activeStats?.motm ?? 0],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+                : role === 'MID'
+                ? [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Assists', activeStats?.assists ?? 0],
+                    ['Key Passes', activeStats?.key_passes ?? 0],
+                    ['Goals', activeStats?.goals ?? 0],
+                    ['MOTM', activeStats?.motm ?? 0],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+                : [
+                    ['Apps', activeStats?.apps ?? 0],
+                    ['Goals', activeStats?.goals ?? 0],
+                    ['Assists', activeStats?.assists ?? 0],
+                    ['xG', (activeStats?.xg ?? 0).toFixed(1)],
+                    ['MOTM', activeStats?.motm ?? 0],
+                    ['Avg Rating', avgR > 0 ? avgR.toFixed(2) : '—'],
+                  ]
+              ).map(([label, val]) => (
                 <div key={String(label)} className="rounded border border-white/10 bg-[#121824] p-2.5">
                   <div className="text-[11px] text-slate-400">{label}</div>
                   <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
@@ -778,16 +1362,45 @@ export function ActivePlayerDetailBody({
                 Starts/Sub: {activeStats?.starts ?? 0} / {activeStats?.sub_apps ?? 0}
               </span>
               <span>Minutes: {activeStats?.minutes ?? 0}</span>
-              <span>Shots: {activeStats?.shots ?? 0}</span>
-              <span>Key Passes: {activeStats?.key_passes ?? 0}</span>
-              <span>Clean Sheets: {activeStats?.clean_sheets ?? 0}</span>
-              {player.position === 'GK' && <span>Saves: {activeStats?.saves ?? 0}</span>}
+              {role === 'GK' ? (
+                <>
+                  <span>MOTM: {activeStats?.motm ?? 0}</span>
+                  <span>GA / 90: {per90.gaPer90}</span>
+                  <span>Clean Sheet %: {per90.csPct}%</span>
+                </>
+              ) : role === 'CB' ? (
+                <>
+                  <span>Key Passes: {activeStats?.key_passes ?? 0}</span>
+                  <span>
+                    Tackling {player.attributes?.Tackling ?? '—'} · Heading {player.attributes?.Heading ?? '—'}
+                  </span>
+                </>
+              ) : role === 'FB' || role === 'CDM' ? (
+                <>
+                  <span>Goals: {activeStats?.goals ?? 0}</span>
+                  <span>Clean Sheet %: {per90.csPct}%</span>
+                  <span>Tackling: {player.attributes?.Tackling ?? '—'}</span>
+                </>
+              ) : role === 'MID' ? (
+                <>
+                  <span>xG: {(activeStats?.xg ?? 0).toFixed(1)}</span>
+                  <span>Shots: {activeStats?.shots ?? 0}</span>
+                </>
+              ) : (
+                <>
+                  <span>Shots: {activeStats?.shots ?? 0}</span>
+                  <span>Key Passes: {activeStats?.key_passes ?? 0}</span>
+                </>
+              )}
               <span>
                 Cards: {activeStats?.yellow_cards ?? 0}Y / {activeStats?.red_cards ?? 0}R
               </span>
             </div>
 
-            {compSplit === 'total' && s?.goal_types && Object.keys(s.goal_types).length > 0 && (
+            {compSplit === 'total' &&
+              role !== 'GK' &&
+              s?.goal_types &&
+              Object.keys(s.goal_types).length > 0 && (
               <div className="mt-3 rounded border border-white/10 bg-[#121824] p-3">
                 <div className="text-[11px] font-semibold text-slate-300 mb-2">Season Goal Types</div>
                 <div className="flex flex-wrap gap-1.5">
@@ -809,20 +1422,50 @@ export function ActivePlayerDetailBody({
 
           {/* Per-90 & Finishing Analytics */}
           <section className="border-t border-white/10 pt-4">
-            <h3 className="font-display text-sm font-semibold text-slate-100">Per-90 & Efficiency Analytics</h3>
+            <h3 className="font-display text-sm font-semibold text-slate-100">
+              {role === 'GK'
+                ? 'Goalkeeping Analytics'
+                : role === 'CB' || role === 'FB'
+                ? 'Defensive & Per-90 Analytics'
+                : 'Per-90 & Efficiency Analytics'}
+            </h3>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              {player.position === 'GK'
+              {(role === 'GK'
                 ? [
                     ['Save %', per90.savePct ? `${per90.savePct}%` : '—'],
                     ['GA / 90', per90.gaPer90],
-                    ['Clean Sheets', String(activeStats?.clean_sheets ?? 0)],
-                    ['Saves', String(activeStats?.saves ?? 0)],
-                  ].map(([lbl, val]) => (
-                    <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-3">
-                      <div className="text-[11px] text-slate-400">{lbl}</div>
-                      <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
-                    </div>
-                  ))
+                    ['Clean Sheet %', `${per90.csPct}%`],
+                    ['Saves / 90', per90.saves90],
+                    ['Clean Sheets', String(per90.cs)],
+                    ['Saves', String(per90.saves)],
+                    ['MOTM', String(per90.motm)],
+                    ['Mins / App', per90.minsPerApp ? `${per90.minsPerApp}'` : '—'],
+                  ]
+                : role === 'CB' || role === 'FB'
+                ? [
+                    ['Clean Sheet %', `${per90.csPct}%`],
+                    ['Clean Sheets', String(per90.cs)],
+                    ['Key Passes / 90', per90.kp90],
+                    ['Assists / 90', per90.a90],
+                    ['G+A / 90', per90.ga90],
+                    ['MOTM', String(per90.motm)],
+                    ['Cards / 90', per90.cards90],
+                    ['Mins / App', per90.minsPerApp ? `${per90.minsPerApp}'` : '—'],
+                  ]
+                : role === 'CDM' || role === 'MID'
+                ? [
+                    ['Assists / 90', per90.a90],
+                    ['Key Passes / 90', per90.kp90],
+                    ['Goals / 90', per90.g90],
+                    ['G+A / 90', per90.ga90],
+                    ['xG / 90', per90.xg90],
+                    [
+                      'G - xG Delta',
+                      `${per90.finishingDelta >= 0 ? '+' : ''}${per90.finishingDelta.toFixed(2)}`,
+                    ],
+                    role === 'CDM' ? ['Clean Sheet %', `${per90.csPct}%`] : ['Shots / 90', per90.shots90],
+                    ['Mins / App', per90.minsPerApp ? `${per90.minsPerApp}'` : '—'],
+                  ]
                 : [
                     ['Goals / 90', per90.g90],
                     ['Assists / 90', per90.a90],
@@ -835,24 +1478,93 @@ export function ActivePlayerDetailBody({
                     ['Shots / 90', per90.shots90],
                     ['Key Passes / 90', per90.kp90],
                     ['Mins / Goal', per90.minPerGoal ? `${per90.minPerGoal}'` : '—'],
-                  ].map(([lbl, val]) => (
-                    <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-3">
-                      <div className="text-[11px] text-slate-400">{lbl}</div>
-                      <div
-                        className={`mt-1 font-mono text-sm font-bold tabular-nums ${
-                          lbl === 'G - xG Delta'
-                            ? per90.finishingDelta > 0
-                              ? 'text-emerald-400'
-                              : per90.finishingDelta < 0
-                              ? 'text-red-400'
-                              : 'text-slate-100'
-                            : 'text-slate-100'
+                  ]
+              ).map(([lbl, val]) => (
+                <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-3">
+                  <div className="text-[11px] text-slate-400">{lbl}</div>
+                  <div
+                    className={`mt-1 font-mono text-sm font-bold tabular-nums ${
+                      lbl === 'G - xG Delta'
+                        ? per90.finishingDelta > 0
+                          ? 'text-emerald-400'
+                          : per90.finishingDelta < 0
+                          ? 'text-red-400'
+                          : 'text-slate-100'
+                        : 'text-slate-100'
+                    }`}
+                  >
+                    {val}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* OVR Trajectory & 5-Year Forecast */}
+          <OvrTrajectoryCard
+            player={player}
+            currentYear={state.meta?.year || 2026}
+            forecast={forecast}
+          />
+
+          {/* Tactical Fit & Season Form Splits */}
+          <section className="border-t border-white/10 pt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-md border border-white/10 bg-[#121824] p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">System Fit ({clubStyle})</span>
+                <span className="font-mono font-bold text-amber-400 tabular-nums">
+                  {tacticalFit.scorePct}% · {tacticalFit.label}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-3 text-[11px] font-mono tabular-nums text-slate-300">
+                {tacticalFit.keyAttrs.map((ka) => (
+                  <span key={ka.attr}>
+                    <span className="text-slate-400 font-sans">{ka.attr}:</span> {ka.val}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-md border border-white/10 bg-[#121824] p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Season Form &amp; Home/Away</span>
+                {seasonFormSplits && (
+                  <span className="font-mono text-[11px] text-slate-300 tabular-nums">
+                    Peak {seasonFormSplits.bestMatch.rating.toFixed(1)} · Low {seasonFormSplits.worstMatch.rating.toFixed(1)}
+                  </span>
+                )}
+              </div>
+              {!seasonFormSplits ? (
+                <div className="text-[11px] text-slate-500">
+                  Simulate with match database to inspect recent match form and Home/Away splits.
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                  <div className="text-slate-300">
+                    {role === 'GK' || role === 'CB'
+                      ? `H: ${seasonFormSplits.home.apps}a ${seasonFormSplits.home.cleanSheets}CS (${seasonFormSplits.home.avg.toFixed(2)}) · A: ${seasonFormSplits.away.apps}a ${seasonFormSplits.away.cleanSheets}CS (${seasonFormSplits.away.avg.toFixed(2)})`
+                      : role === 'FB' || role === 'CDM'
+                      ? `H: ${seasonFormSplits.home.apps}a ${seasonFormSplits.home.cleanSheets}CS/${seasonFormSplits.home.assists}A (${seasonFormSplits.home.avg.toFixed(2)}) · A: ${seasonFormSplits.away.apps}a ${seasonFormSplits.away.cleanSheets}CS/${seasonFormSplits.away.assists}A (${seasonFormSplits.away.avg.toFixed(2)})`
+                      : `H: ${seasonFormSplits.home.apps}a ${seasonFormSplits.home.goals}G/${seasonFormSplits.home.assists}A (${seasonFormSplits.home.avg.toFixed(2)}) · A: ${seasonFormSplits.away.apps}a ${seasonFormSplits.away.goals}G/${seasonFormSplits.away.assists}A (${seasonFormSplits.away.avg.toFixed(2)})`}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {seasonFormSplits.last5.map((m, i) => (
+                      <span
+                        key={i}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          m.rating >= 7.8
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : m.rating >= 6.8
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-white/5 text-slate-400'
                         }`}
                       >
-                        {val}
-                      </div>
-                    </div>
-                  ))}
+                        {m.rating.toFixed(1)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -1002,6 +1714,31 @@ export function ActivePlayerDetailBody({
               })}
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 border-t border-white/10 pt-4 text-xs">
+            <div className="rounded-md border border-white/10 bg-[#121824] p-3.5">
+              <div className="font-semibold text-emerald-400">Signature Strengths</div>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono tabular-nums">
+                {strengthsWeaknesses.strengths.map((st) => (
+                  <span key={st.label} className="text-slate-200">
+                    <span className="font-sans text-slate-400">{st.label}:</span>{' '}
+                    <strong className="text-emerald-400">{st.val}</strong>
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-md border border-white/10 bg-[#121824] p-3.5">
+              <div className="font-semibold text-amber-400">Development Priorities</div>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono tabular-nums">
+                {strengthsWeaknesses.weaknesses.map((wk) => (
+                  <span key={wk.label} className="text-slate-200">
+                    <span className="font-sans text-slate-400">{wk.label}:</span>{' '}
+                    <strong className="text-amber-300">{wk.val}</strong>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1023,14 +1760,42 @@ export function ActivePlayerDetailBody({
           <section>
             <h3 className="font-display text-sm font-semibold text-slate-100">Career Totals</h3>
             <div className="mt-2.5 grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-              {[
-                ['Seasons', combinedCareer.seasons],
-                ['Apps', combinedCareer.apps],
-                ['Starts', combinedCareer.starts || 0],
-                ['Goals', combinedCareer.goals],
-                ['Assists', combinedCareer.assists],
-                ['MOTM', combinedCareer.motm],
-              ].map(([label, val]) => (
+              {(role === 'GK'
+                ? [
+                    ['Seasons', combinedCareer.seasons],
+                    ['Apps', combinedCareer.apps],
+                    ['Starts', combinedCareer.starts || 0],
+                    ['Clean Sheets', combinedCareer.clean_sheets || 0],
+                    ['Saves', combinedCareer.saves || 0],
+                    ['MOTM', combinedCareer.motm],
+                  ]
+                : role === 'CB' || role === 'FB' || role === 'CDM'
+                ? [
+                    ['Seasons', combinedCareer.seasons],
+                    ['Apps', combinedCareer.apps],
+                    ['Clean Sheets', combinedCareer.clean_sheets || 0],
+                    ['Assists', combinedCareer.assists],
+                    ['Goals', combinedCareer.goals],
+                    ['MOTM', combinedCareer.motm],
+                  ]
+                : role === 'MID'
+                ? [
+                    ['Seasons', combinedCareer.seasons],
+                    ['Apps', combinedCareer.apps],
+                    ['Assists', combinedCareer.assists],
+                    ['Goals', combinedCareer.goals],
+                    ['Starts', combinedCareer.starts || 0],
+                    ['MOTM', combinedCareer.motm],
+                  ]
+                : [
+                    ['Seasons', combinedCareer.seasons],
+                    ['Apps', combinedCareer.apps],
+                    ['Starts', combinedCareer.starts || 0],
+                    ['Goals', combinedCareer.goals],
+                    ['Assists', combinedCareer.assists],
+                    ['MOTM', combinedCareer.motm],
+                  ]
+              ).map(([label, val]) => (
                 <div key={String(label)} className="rounded border border-white/10 bg-[#121824] p-2.5">
                   <div className="text-[11px] text-slate-400">{label}</div>
                   <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
@@ -1039,12 +1804,42 @@ export function ActivePlayerDetailBody({
             </div>
 
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
-              {[
-                ['Career xG', (combinedCareer.xg || 0).toFixed(2)],
-                ['ChCup Apps / Titles', `${combinedCareer.champions_cup_apps || 0} / ${combinedCareer.champions_cup_wins || 0}`],
-                ['Clean Sheets / Saves', `${combinedCareer.clean_sheets || 0} / ${combinedCareer.saves || 0}`],
-                ["Ballon d'Or Wins", String(combinedCareer.ballon_dor_wins || 0)],
-              ].map(([lbl, val]) => (
+              {(role === 'GK'
+                ? [
+                    [
+                      'Career CS %',
+                      combinedCareer.apps > 0
+                        ? `${(((combinedCareer.clean_sheets || 0) / combinedCareer.apps) * 100).toFixed(1)}%`
+                        : '0.0%',
+                    ],
+                    [
+                      'Saves / App',
+                      combinedCareer.apps > 0
+                        ? ((combinedCareer.saves || 0) / combinedCareer.apps).toFixed(2)
+                        : '0.00',
+                    ],
+                    ['ChCup Apps / Titles', `${combinedCareer.champions_cup_apps || 0} / ${combinedCareer.champions_cup_wins || 0}`],
+                    ["Ballon d'Or Wins", String(combinedCareer.ballon_dor_wins || 0)],
+                  ]
+                : role === 'CB' || role === 'FB' || role === 'CDM'
+                ? [
+                    [
+                      'Career CS %',
+                      combinedCareer.apps > 0
+                        ? `${(((combinedCareer.clean_sheets || 0) / combinedCareer.apps) * 100).toFixed(1)}%`
+                        : '0.0%',
+                    ],
+                    ['Career G + A', String((combinedCareer.goals || 0) + (combinedCareer.assists || 0))],
+                    ['ChCup Apps / Titles', `${combinedCareer.champions_cup_apps || 0} / ${combinedCareer.champions_cup_wins || 0}`],
+                    ["Ballon d'Or Wins", String(combinedCareer.ballon_dor_wins || 0)],
+                  ]
+                : [
+                    ['Career xG', (combinedCareer.xg || 0).toFixed(2)],
+                    ['Career Minutes', (combinedCareer.minutes || 0).toLocaleString()],
+                    ['ChCup Apps / Titles', `${combinedCareer.champions_cup_apps || 0} / ${combinedCareer.champions_cup_wins || 0}`],
+                    ["Ballon d'Or Wins", String(combinedCareer.ballon_dor_wins || 0)],
+                  ]
+              ).map(([lbl, val]) => (
                 <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
                   <div className="text-[11px] text-slate-400">{lbl}</div>
                   <div
@@ -1063,6 +1858,7 @@ export function ActivePlayerDetailBody({
 
           <BestSeasonsAndLogSection
             history={player.career_stats?.season_history}
+            position={player.position}
             onInspectClub={(cName, lg) => onInspect({ kind: 'club', name: cName, league: lg })}
           />
 
@@ -1072,12 +1868,34 @@ export function ActivePlayerDetailBody({
               All-Time Universe Standing (of {careerRanks.totalPool} active + retired)
             </h3>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              {[
-                ['Career Goals Rank', careerRanks.goalsRank],
-                ['Career Assists Rank', careerRanks.assistsRank],
-                ['Career Apps Rank', careerRanks.appsRank],
-                ['Career MOTM Rank', careerRanks.motmRank],
-              ].map(([lbl, rnk]) => (
+              {(role === 'GK'
+                ? [
+                    ['Career Clean Sheets Rank', careerRanks.cleanSheetsRank],
+                    ['Career Saves Rank', careerRanks.savesRank],
+                    ['Career Apps Rank', careerRanks.appsRank],
+                    ['Career MOTM Rank', careerRanks.motmRank],
+                  ]
+                : role === 'CB' || role === 'FB' || role === 'CDM'
+                ? [
+                    ['Career Clean Sheets Rank', careerRanks.cleanSheetsRank],
+                    ['Career Assists Rank', careerRanks.assistsRank],
+                    ['Career Apps Rank', careerRanks.appsRank],
+                    ['Career MOTM Rank', careerRanks.motmRank],
+                  ]
+                : role === 'MID'
+                ? [
+                    ['Career Assists Rank', careerRanks.assistsRank],
+                    ['Career Goals Rank', careerRanks.goalsRank],
+                    ['Career Apps Rank', careerRanks.appsRank],
+                    ['Career MOTM Rank', careerRanks.motmRank],
+                  ]
+                : [
+                    ['Career Goals Rank', careerRanks.goalsRank],
+                    ['Career Assists Rank', careerRanks.assistsRank],
+                    ['Career Apps Rank', careerRanks.appsRank],
+                    ['Career MOTM Rank', careerRanks.motmRank],
+                  ]
+              ).map(([lbl, rnk]) => (
                 <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-3">
                   <div className="text-[11px] text-slate-400">{lbl}</div>
                   <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
@@ -1180,9 +1998,11 @@ export function ActivePlayerDetailBody({
               </div>
             </div>
             <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
-              <div className="text-[11px] text-slate-400">League {player.position} Goals Rank</div>
+              <div className="text-[11px] text-slate-400">
+                League {player.position} {positionalCompare.roleStatLabel}
+              </div>
               <div className="mt-1 font-mono text-lg font-bold text-slate-100 tabular-nums">
-                #{positionalCompare.lgGoalRank}{' '}
+                #{positionalCompare.lgRoleStatRank}{' '}
                 <span className="text-xs font-normal text-slate-400">of {positionalCompare.lgTotal}</span>
               </div>
             </div>
@@ -1209,8 +2029,29 @@ export function ActivePlayerDetailBody({
                     <th className="px-2 py-2 text-right">OVR</th>
                     <th className="px-2 py-2 text-right">POT</th>
                     <th className="px-2 py-2 text-right">Apps</th>
-                    <th className="px-2 py-2 text-right">G</th>
-                    <th className="px-2 py-2 text-right">A</th>
+                    {role === 'GK' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">CS</th>
+                        <th className="px-2 py-2 text-right">Sv</th>
+                      </>
+                    ) : role === 'CB' || role === 'FB' || role === 'CDM' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">CS</th>
+                        <th className="px-2 py-2 text-right">A</th>
+                        <th className="px-2 py-2 text-right">G</th>
+                      </>
+                    ) : role === 'MID' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">A</th>
+                        <th className="px-2 py-2 text-right">KP</th>
+                        <th className="px-2 py-2 text-right">G</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="px-2 py-2 text-right">G</th>
+                        <th className="px-2 py-2 text-right">A</th>
+                      </>
+                    )}
                     <th className="px-3 py-2 text-right">Avg</th>
                   </tr>
                 </thead>
@@ -1240,10 +2081,47 @@ export function ActivePlayerDetailBody({
                         <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">
                           {tm.season_stats?.apps || 0}
                         </td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums">{tm.season_stats?.goals || 0}</td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums">
-                          {tm.season_stats?.assists || 0}
-                        </td>
+                        {role === 'GK' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                              {tm.season_stats?.clean_sheets || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">
+                              {tm.season_stats?.saves || 0}
+                            </td>
+                          </>
+                        ) : role === 'CB' || role === 'FB' || role === 'CDM' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                              {tm.season_stats?.clean_sheets || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {tm.season_stats?.assists || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {tm.season_stats?.goals || 0}
+                            </td>
+                          </>
+                        ) : role === 'MID' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">
+                              {tm.season_stats?.assists || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">
+                              {tm.season_stats?.key_passes || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {tm.season_stats?.goals || 0}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">{tm.season_stats?.goals || 0}</td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {tm.season_stats?.assists || 0}
+                            </td>
+                          </>
+                        )}
                         <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-400">
                           {avg > 0 ? avg.toFixed(2) : '—'}
                         </td>
@@ -1268,8 +2146,29 @@ export function ActivePlayerDetailBody({
                     <th className="px-3 py-2">Player</th>
                     <th className="px-2 py-2">Club</th>
                     <th className="px-2 py-2 text-right">OVR</th>
-                    <th className="px-2 py-2 text-right">G</th>
-                    <th className="px-2 py-2 text-right">A</th>
+                    {role === 'GK' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">CS</th>
+                        <th className="px-2 py-2 text-right">Sv</th>
+                      </>
+                    ) : role === 'CB' || role === 'FB' || role === 'CDM' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">CS</th>
+                        <th className="px-2 py-2 text-right">A</th>
+                        <th className="px-2 py-2 text-right">G</th>
+                      </>
+                    ) : role === 'MID' ? (
+                      <>
+                        <th className="px-2 py-2 text-right">A</th>
+                        <th className="px-2 py-2 text-right">KP</th>
+                        <th className="px-2 py-2 text-right">G</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="px-2 py-2 text-right">G</th>
+                        <th className="px-2 py-2 text-right">A</th>
+                      </>
+                    )}
                     <th className="px-3 py-2 text-right">Avg</th>
                   </tr>
                 </thead>
@@ -1305,12 +2204,49 @@ export function ActivePlayerDetailBody({
                         <td className="px-2 py-2 text-right font-mono font-bold tabular-nums text-amber-400">
                           {entry.player.overall}
                         </td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums">
-                          {entry.player.season_stats?.goals || 0}
-                        </td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums">
-                          {entry.player.season_stats?.assists || 0}
-                        </td>
+                        {role === 'GK' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                              {entry.player.season_stats?.clean_sheets || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">
+                              {entry.player.season_stats?.saves || 0}
+                            </td>
+                          </>
+                        ) : role === 'CB' || role === 'FB' || role === 'CDM' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-300">
+                              {entry.player.season_stats?.clean_sheets || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {entry.player.season_stats?.assists || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {entry.player.season_stats?.goals || 0}
+                            </td>
+                          </>
+                        ) : role === 'MID' ? (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-sky-300">
+                              {entry.player.season_stats?.assists || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-300">
+                              {entry.player.season_stats?.key_passes || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {entry.player.season_stats?.goals || 0}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {entry.player.season_stats?.goals || 0}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono tabular-nums">
+                              {entry.player.season_stats?.assists || 0}
+                            </td>
+                          </>
+                        )}
                         <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-400">
                           {avg > 0 ? avg.toFixed(2) : '—'}
                         </td>
@@ -1334,6 +2270,7 @@ export function RetiredPlayerDetailBody({
   onCompareH2H,
 }: RetiredPlayerDetailProps) {
   const [tab, setTab] = useState<RetiredPlayerTab>('summary');
+  const role = getRoleBucket(player.position);
   const c = player.career_stats;
   const posRanks = useMemo(
     () => getPlayerPositionalRanks(state, player.name, player.position, true),
@@ -1343,16 +2280,31 @@ export function RetiredPlayerDetailBody({
   const rates = useMemo(() => {
     const apps = c.apps || 0;
     const seasons = c.seasons || 0;
+    const cs = c.clean_sheets || 0;
+    const saves = c.saves || 0;
     return {
       goalsPerApp: apps > 0 ? (c.goals / apps).toFixed(2) : '0.00',
+      assistsPerApp: apps > 0 ? (c.assists / apps).toFixed(2) : '0.00',
       gaPerApp: apps > 0 ? ((c.goals + c.assists) / apps).toFixed(2) : '0.00',
       appsPerSeason: seasons > 0 ? (apps / seasons).toFixed(1) : '0.0',
       minPerGoal: c.goals > 0 ? Math.round(c.minutes / c.goals) : null,
+      csPct: apps > 0 ? ((cs / apps) * 100).toFixed(1) : '0.0',
+      savesPerApp: apps > 0 ? (saves / apps).toFixed(2) : '0.00',
+      motmPct: apps > 0 ? ((c.motm / apps) * 100).toFixed(1) : '0.0',
     };
   }, [c]);
 
   const legacyData = useMemo(() => {
-    const pool: Array<{ name: string; goals: number; assists: number; apps: number; motm: number; bdor: number }> = [];
+    const pool: Array<{
+      name: string;
+      goals: number;
+      assists: number;
+      apps: number;
+      motm: number;
+      cleanSheets: number;
+      saves: number;
+      bdor: number;
+    }> = [];
     for (const lgObj of Object.values(state.players || {})) {
       for (const cl of Object.values(lgObj.clubs || {})) {
         for (const p of cl.players || []) {
@@ -1363,6 +2315,8 @@ export function RetiredPlayerDetailBody({
             assists: cc.assists || 0,
             apps: cc.apps || 0,
             motm: cc.motm || 0,
+            cleanSheets: cc.clean_sheets || 0,
+            saves: cc.saves || 0,
             bdor: cc.ballon_dor_wins || 0,
           });
         }
@@ -1375,11 +2329,13 @@ export function RetiredPlayerDetailBody({
         assists: rp.career_stats?.assists || 0,
         apps: rp.career_stats?.apps || 0,
         motm: rp.career_stats?.motm || 0,
+        cleanSheets: rp.career_stats?.clean_sheets || 0,
+        saves: rp.career_stats?.saves || 0,
         bdor: rp.career_stats?.ballon_dor_wins || 0,
       });
     }
 
-    const rankOf = (key: 'goals' | 'assists' | 'apps' | 'motm' | 'bdor') => {
+    const rankOf = (key: 'goals' | 'assists' | 'apps' | 'motm' | 'cleanSheets' | 'saves' | 'bdor') => {
       const sorted = [...pool].sort((a, b) => b[key] - a[key]);
       const idx = sorted.findIndex((x) => x.name === player.name);
       return idx >= 0 ? idx + 1 : null;
@@ -1395,6 +2351,8 @@ export function RetiredPlayerDetailBody({
       assistsRank: rankOf('assists'),
       appsRank: rankOf('apps'),
       motmRank: rankOf('motm'),
+      cleanSheetsRank: rankOf('cleanSheets'),
+      savesRank: rankOf('saves'),
       bdorRank: rankOf('bdor'),
       recordsHeld,
     };
@@ -1499,14 +2457,42 @@ export function RetiredPlayerDetailBody({
       {tab === 'summary' && (
         <div className="space-y-5">
           <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-            {[
-              ['Seasons', c.seasons],
-              ['Apps', c.apps],
-              ['Starts', c.starts || 0],
-              ['Goals', c.goals],
-              ['Assists', c.assists],
-              ['MOTM', c.motm],
-            ].map(([label, val]) => (
+            {(role === 'GK'
+              ? [
+                  ['Seasons', c.seasons],
+                  ['Apps', c.apps],
+                  ['Starts', c.starts || 0],
+                  ['Clean Sheets', c.clean_sheets || 0],
+                  ['Saves', c.saves || 0],
+                  ['MOTM', c.motm],
+                ]
+              : role === 'CB' || role === 'FB' || role === 'CDM'
+              ? [
+                  ['Seasons', c.seasons],
+                  ['Apps', c.apps],
+                  ['Clean Sheets', c.clean_sheets || 0],
+                  ['Assists', c.assists],
+                  ['Goals', c.goals],
+                  ['MOTM', c.motm],
+                ]
+              : role === 'MID'
+              ? [
+                  ['Seasons', c.seasons],
+                  ['Apps', c.apps],
+                  ['Assists', c.assists],
+                  ['Goals', c.goals],
+                  ['Starts', c.starts || 0],
+                  ['MOTM', c.motm],
+                ]
+              : [
+                  ['Seasons', c.seasons],
+                  ['Apps', c.apps],
+                  ['Starts', c.starts || 0],
+                  ['Goals', c.goals],
+                  ['Assists', c.assists],
+                  ['MOTM', c.motm],
+                ]
+            ).map(([label, val]) => (
               <div key={String(label)} className="rounded border border-white/10 bg-[#121824] p-2.5">
                 <div className="text-[11px] text-slate-400">{label}</div>
                 <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
@@ -1515,13 +2501,30 @@ export function RetiredPlayerDetailBody({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-            {[
-              ['Career xG', (c.xg || 0).toFixed(2)],
-              ['Clean Sheets', String(c.clean_sheets || 0)],
-              ['Saves', String(c.saves || 0)],
-              ['ChCup Apps / Wins', `${c.champions_cup_apps || 0} / ${c.champions_cup_wins || 0}`],
-              ["Ballon d'Or Wins", String(c.ballon_dor_wins || 0)],
-            ].map(([lbl, val]) => (
+            {(role === 'GK'
+              ? [
+                  ['Clean Sheet %', `${rates.csPct}%`],
+                  ['Saves / App', rates.savesPerApp],
+                  ['Total Minutes', c.minutes.toLocaleString()],
+                  ['ChCup Apps / Wins', `${c.champions_cup_apps || 0} / ${c.champions_cup_wins || 0}`],
+                  ["Ballon d'Or Wins", String(c.ballon_dor_wins || 0)],
+                ]
+              : role === 'CB' || role === 'FB' || role === 'CDM'
+              ? [
+                  ['Clean Sheet %', `${rates.csPct}%`],
+                  ['Career G + A', String((c.goals || 0) + (c.assists || 0))],
+                  ['Starts', String(c.starts || 0)],
+                  ['ChCup Apps / Wins', `${c.champions_cup_apps || 0} / ${c.champions_cup_wins || 0}`],
+                  ["Ballon d'Or Wins", String(c.ballon_dor_wins || 0)],
+                ]
+              : [
+                  ['Career xG', (c.xg || 0).toFixed(2)],
+                  ['Career G + A', String((c.goals || 0) + (c.assists || 0))],
+                  ['Total Minutes', c.minutes.toLocaleString()],
+                  ['ChCup Apps / Wins', `${c.champions_cup_apps || 0} / ${c.champions_cup_wins || 0}`],
+                  ["Ballon d'Or Wins", String(c.ballon_dor_wins || 0)],
+                ]
+            ).map(([lbl, val]) => (
               <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
                 <div className="text-[11px] text-slate-400">{lbl}</div>
                 <div
@@ -1538,14 +2541,36 @@ export function RetiredPlayerDetailBody({
           </div>
 
           <section className="border-t border-white/10 pt-4">
-            <h3 className="font-display text-sm font-semibold text-slate-100">Career Longevity & Efficiency</h3>
+            <h3 className="font-display text-sm font-semibold text-slate-100">Career Longevity &amp; Efficiency</h3>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              {[
-                ['Goals / App', rates.goalsPerApp],
-                ['(G + A) / App', rates.gaPerApp],
-                ['Apps / Season', rates.appsPerSeason],
-                ['Mins / Goal', rates.minPerGoal ? `${rates.minPerGoal}'` : '—'],
-              ].map(([lbl, val]) => (
+              {(role === 'GK'
+                ? [
+                    ['Clean Sheet %', `${rates.csPct}%`],
+                    ['Saves / App', rates.savesPerApp],
+                    ['Apps / Season', rates.appsPerSeason],
+                    ['MOTM Rate', `${rates.motmPct}%`],
+                  ]
+                : role === 'CB' || role === 'FB' || role === 'CDM'
+                ? [
+                    ['Clean Sheet %', `${rates.csPct}%`],
+                    ['Assists / App', rates.assistsPerApp],
+                    ['(G + A) / App', rates.gaPerApp],
+                    ['Apps / Season', rates.appsPerSeason],
+                  ]
+                : role === 'MID'
+                ? [
+                    ['Assists / App', rates.assistsPerApp],
+                    ['Goals / App', rates.goalsPerApp],
+                    ['(G + A) / App', rates.gaPerApp],
+                    ['Apps / Season', rates.appsPerSeason],
+                  ]
+                : [
+                    ['Goals / App', rates.goalsPerApp],
+                    ['(G + A) / App', rates.gaPerApp],
+                    ['Apps / Season', rates.appsPerSeason],
+                    ['Mins / Goal', rates.minPerGoal ? `${rates.minPerGoal}'` : '—'],
+                  ]
+              ).map(([lbl, val]) => (
                 <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-3">
                   <div className="text-[11px] text-slate-400">{lbl}</div>
                   <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
@@ -1557,8 +2582,11 @@ export function RetiredPlayerDetailBody({
             </div>
           </section>
 
+          <RetiredOvrArcCard history={c.season_history} />
+
           <BestSeasonsAndLogSection
             history={c.season_history}
+            position={player.position}
             onInspectClub={(cName, lg) => onInspect({ kind: 'club', name: cName, league: lg })}
           />
         </div>
@@ -1572,13 +2600,38 @@ export function RetiredPlayerDetailBody({
               All-Time Universe Ranks (of {legacyData.totalPool} active + retired)
             </h3>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-              {[
-                ['Goals', legacyData.goalsRank],
-                ['Assists', legacyData.assistsRank],
-                ['Apps', legacyData.appsRank],
-                ['MOTM', legacyData.motmRank],
-                ["Ballon d'Or", (c.ballon_dor_wins || 0) > 0 ? legacyData.bdorRank : null],
-              ].map(([lbl, rnk]) => (
+              {(role === 'GK'
+                ? [
+                    ['Clean Sheets', legacyData.cleanSheetsRank],
+                    ['Saves', legacyData.savesRank],
+                    ['Apps', legacyData.appsRank],
+                    ['MOTM', legacyData.motmRank],
+                    ["Ballon d'Or", (c.ballon_dor_wins || 0) > 0 ? legacyData.bdorRank : null],
+                  ]
+                : role === 'CB' || role === 'FB' || role === 'CDM'
+                ? [
+                    ['Clean Sheets', legacyData.cleanSheetsRank],
+                    ['Assists', legacyData.assistsRank],
+                    ['Apps', legacyData.appsRank],
+                    ['MOTM', legacyData.motmRank],
+                    ["Ballon d'Or", (c.ballon_dor_wins || 0) > 0 ? legacyData.bdorRank : null],
+                  ]
+                : role === 'MID'
+                ? [
+                    ['Assists', legacyData.assistsRank],
+                    ['Goals', legacyData.goalsRank],
+                    ['Apps', legacyData.appsRank],
+                    ['MOTM', legacyData.motmRank],
+                    ["Ballon d'Or", (c.ballon_dor_wins || 0) > 0 ? legacyData.bdorRank : null],
+                  ]
+                : [
+                    ['Goals', legacyData.goalsRank],
+                    ['Assists', legacyData.assistsRank],
+                    ['Apps', legacyData.appsRank],
+                    ['MOTM', legacyData.motmRank],
+                    ["Ballon d'Or", (c.ballon_dor_wins || 0) > 0 ? legacyData.bdorRank : null],
+                  ]
+              ).map(([lbl, rnk]) => (
                 <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-3">
                   <div className="text-[11px] text-slate-400">{lbl}</div>
                   <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">

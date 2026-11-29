@@ -115,11 +115,90 @@ export interface UniverseFacts {
     ballonDor?: string | null;
     leagueWinners: Record<string, string>;
   }>;
+
+  allSeasonsSummary: Array<{
+    year: number;
+    championsCup?: string | null;
+    cup?: string | null;
+    ballonDor?: string | null;
+    leagueWinners: Record<string, string>;
+  }>;
+
+  leagueStandings: Record<
+    string,
+    {
+      name: string;
+      table: Array<{
+        pos: number;
+        club: string;
+        P: number;
+        W: number;
+        D: number;
+        L: number;
+        GF: number;
+        GA: number;
+        Pts: number;
+      }>;
+    }
+  >;
+
+  clubsDirectory: Array<{
+    name: string;
+    league: string;
+    rep: number;
+    morale: number;
+    style: string;
+    inFormation: string;
+    outFormation: string;
+    manager: string;
+    trophies: number;
+  }>;
+
+  currentSeasonDigest: {
+    championsCupWinner?: string | null;
+    championsCupRunnerUp?: string | null;
+    cwcWinner?: string | null;
+    globalGoldenBoot?: { name: string; club: string; league: string; goals: number; assists: number } | null;
+    managerOfSeason?: { league: string; club: string; manager: string; delta: number; predicted: number; actual: number } | null;
+    ballonDorTop15: Array<{
+      rank: number;
+      name: string;
+      club: string;
+      league: string;
+      position: string;
+      age: number;
+      overall: number;
+      goals: number;
+      assists: number;
+      avgRating: number;
+      votePct: number;
+    }>;
+    topTransfers: Array<{
+      player: string;
+      pos: string;
+      from: string;
+      to: string;
+      age: number;
+      ovr: number;
+      value: string;
+    }>;
+    notableRetirements: Array<{
+      name: string;
+      pos: string;
+      age: number;
+      club: string;
+      peakOvr: number;
+      careerApps: number;
+      careerGoals: number;
+      bdorWins: number;
+    }>;
+    headlines: string[];
+  };
 }
 
 /**
  * Builds an ultra-fast, pre-aggregated in-memory summary index of the entire universe.
- * Runs in under 3 milliseconds without loading disk/IndexedDB files.
+ * Runs in under 5 milliseconds without loading disk/IndexedDB files.
  */
 export function buildUniverseFacts(
   state: StateFile,
@@ -131,7 +210,17 @@ export function buildUniverseFacts(
   const totalSeasonsSimulated = history.length;
 
   const allActive: Array<{ player: Player; club: string; league: string }> = [];
-  const clubsList: Array<{ name: string; league: string; rep: number; morale: number; trophies: any }> = [];
+  const clubsList: Array<{
+    name: string;
+    league: string;
+    rep: number;
+    morale: number;
+    style: string;
+    inFormation: string;
+    outFormation: string;
+    manager: string;
+    trophies: { league_titles: number; champions_cup_titles: number; champions_cup_finals: number; cwc_titles: number };
+  }> = [];
 
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
     for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
@@ -140,6 +229,10 @@ export function buildUniverseFacts(
         league: lgCode,
         rep: club.reputation || 3.5,
         morale: club.morale || 75,
+        style: club.playing_style || 'Balanced',
+        inFormation: club.in_possession_formation || '4-3-3',
+        outFormation: club.out_of_possession_formation || '4-4-2',
+        manager: club.manager?.name || 'Unknown',
         trophies: club.trophies || { league_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, cwc_titles: 0 },
       });
       for (const p of club.players || []) {
@@ -188,8 +281,8 @@ export function buildUniverseFacts(
   const oldestEverPlayers = allOldestCandidates.slice(0, 10);
 
   // 2. Youngest active wonderkids & oldest active
-  const activeSortedByAge = [...allActive].sort((a, b) => a.player.age - b.player.age);
-  const youngestActivePlayers = activeSortedByAge.slice(0, 8).map((i) => ({
+  const activeSortedByAge = [...allActive].sort((a, b) => a.player.age - b.player.age || b.player.potential - a.player.potential);
+  const youngestActivePlayers = activeSortedByAge.slice(0, 12).map((i) => ({
     name: i.player.name,
     age: i.player.age,
     club: i.club,
@@ -200,7 +293,7 @@ export function buildUniverseFacts(
   }));
   const oldestActivePlayers = [...allActive]
     .sort((a, b) => b.player.age - a.player.age)
-    .slice(0, 8)
+    .slice(0, 10)
     .map((i) => ({
       name: i.player.name,
       age: i.player.age,
@@ -213,7 +306,6 @@ export function buildUniverseFacts(
   // 3. Ballon d'Or winners list across all history
   const bdorWinMap = new Map<string, { wins: number; years: number[]; club: string; status: 'active' | 'retired'; peakOvr: number; position: string }>();
 
-  // From state history entries
   for (const h of history) {
     if (h.ballon_dor) {
       const winnerName = h.ballon_dor;
@@ -224,7 +316,6 @@ export function buildUniverseFacts(
     }
   }
 
-  // Cross-reference active & retired for club, peak, position
   for (const item of allActive) {
     const p = item.player;
     const wins = p.career_stats?.ballon_dor_wins || 0;
@@ -258,7 +349,7 @@ export function buildUniverseFacts(
   const allCareerScorers = allOldestCandidates
     .filter((p) => p.goals > 0)
     .sort((a, b) => b.goals - a.goals);
-  const topGoalscorers = allCareerScorers.slice(0, 10).map((p) => ({
+  const topGoalscorers = allCareerScorers.slice(0, 15).map((p) => ({
     name: p.name,
     goals: p.goals,
     apps: p.apps,
@@ -270,7 +361,7 @@ export function buildUniverseFacts(
 
   // 5. All-time appearances
   const allAppearances = [...allOldestCandidates].sort((a, b) => b.apps - a.apps);
-  const topAppearances = allAppearances.slice(0, 10).map((p) => ({
+  const topAppearances = allAppearances.slice(0, 15).map((p) => ({
     name: p.name,
     apps: p.apps,
     goals: p.goals,
@@ -281,7 +372,7 @@ export function buildUniverseFacts(
 
   // 6. Highest peak ratings in history
   const allPeaks = [...allOldestCandidates].sort((a, b) => b.peakOvr - a.peakOvr || b.overall - a.overall);
-  const highestPeakPlayers = allPeaks.slice(0, 10).map((p) => ({
+  const highestPeakPlayers = allPeaks.slice(0, 15).map((p) => ({
     name: p.name,
     peakOvr: p.peakOvr,
     currentOvr: p.overall,
@@ -306,12 +397,12 @@ export function buildUniverseFacts(
       };
     })
     .sort((a, b) => b.totalTrophies - a.totalTrophies || b.championsCupTitles - a.championsCupTitles || b.reputation - a.reputation)
-    .slice(0, 10);
+    .slice(0, 15);
 
   // 8. Top clubs current (reputation & morale)
   const topClubsCurrent = [...clubsList]
     .sort((a, b) => b.rep - a.rep)
-    .slice(0, 8)
+    .slice(0, 12)
     .map((c) => ({
       name: c.name,
       league: c.league,
@@ -351,14 +442,101 @@ export function buildUniverseFacts(
     });
   }
 
-  // 10. Recent seasons recap
-  const recentSeasons = history.slice(-5).reverse().map((h) => ({
+  // 10. All seasons recap & recent seasons
+  const allSeasonsSummary = [...history].reverse().map((h) => ({
     year: h.year,
     championsCup: h.champions_cup_champion,
     cup: h.cup_champion,
     ballonDor: h.ballon_dor,
     leagueWinners: h.league_champions || {},
   }));
+  const recentSeasons = allSeasonsSummary.slice(0, 5);
+
+  // 11. League standings from digest
+  const leagueStandings: UniverseFacts['leagueStandings'] = {};
+  for (const [lgCode, s] of Object.entries(digest?.standings || {})) {
+    leagueStandings[lgCode] = {
+      name: s.name,
+      table: s.table.map((r) => ({
+        pos: r.pos,
+        club: r.club,
+        P: r.P,
+        W: r.W,
+        D: r.D,
+        L: r.L,
+        GF: r.GF,
+        GA: r.GA,
+        Pts: r.Pts,
+      })),
+    };
+  }
+
+  // 12. Compact directory of all clubs
+  const clubsDirectory = clubsList
+    .sort((a, b) => b.rep - a.rep)
+    .map((c) => ({
+      name: c.name,
+      league: c.league,
+      rep: c.rep,
+      morale: c.morale,
+      style: c.style,
+      inFormation: c.inFormation,
+      outFormation: c.outFormation,
+      manager: c.manager,
+      trophies: (c.trophies.league_titles || 0) + (c.trophies.champions_cup_titles || 0) + (c.trophies.cwc_titles || 0),
+    }));
+
+  // 13. Current season digest snapshot
+  const latestHist = history[history.length - 1];
+  const currentSeasonDigest: UniverseFacts['currentSeasonDigest'] = {
+    championsCupWinner: latestHist?.champions_cup_champion ?? null,
+    championsCupRunnerUp: latestHist?.champions_cup_runner_up ?? null,
+    cwcWinner: latestHist?.cup_champion ?? null,
+    globalGoldenBoot: digest?.globalBoot ?? null,
+    managerOfSeason: digest?.managerOfSeason
+      ? {
+          league: digest.managerOfSeason.league,
+          club: digest.managerOfSeason.club,
+          manager: digest.managerOfSeason.manager,
+          delta: digest.managerOfSeason.delta,
+          predicted: digest.managerOfSeason.predicted,
+          actual: digest.managerOfSeason.actual,
+        }
+      : null,
+    ballonDorTop15: (digest?.ballonDor?.top_100 || digest?.ballonDor?.top_10 || []).slice(0, 15).map((b) => ({
+      rank: b.rank,
+      name: b.name,
+      club: b.club,
+      league: b.league,
+      position: b.position,
+      age: b.age,
+      overall: b.overall,
+      goals: b.goals,
+      assists: b.assists,
+      avgRating: b.avg_rating,
+      votePct: b.vote_pct,
+    })),
+    topTransfers: (digest?.thisSeasonTransfers || []).slice(0, 15).map((t) => ({
+      player: t.player_name,
+      pos: t.player_pos,
+      from: t.from,
+      to: t.to,
+      age: t.age_at_transfer,
+      ovr: t.overall_at_transfer,
+      value: formatMarketValue(t.market_value_at_transfer),
+    })),
+    notableRetirements: (digest?.retiredThisYear || []).slice(0, 12).map((r) => ({
+      name: r.name,
+      pos: r.position,
+      age: r.age,
+      club: r.club,
+      peakOvr: r.peak_overall ?? r.overall,
+      careerApps: r.career_apps,
+      careerGoals: r.career_goals,
+      bdorWins: r.career_ballon_dor_wins,
+    })),
+    headlines: (digest?.headlines || []).slice(0, 12),
+  };
 
   return {
     currentYear,
@@ -378,104 +556,334 @@ export function buildUniverseFacts(
     topClubsCurrent,
     recordsSummary,
     recentSeasons,
+    allSeasonsSummary,
+    leagueStandings,
+    clubsDirectory,
+    currentSeasonDigest,
   };
 }
 
+export interface QueryEntityDossiers {
+  matchedPlayers: Array<{
+    name: string;
+    status: 'active' | 'retired';
+    club: string;
+    league: string;
+    position: string;
+    nationality: string;
+    age: number;
+    overall: number;
+    peakOverall?: number;
+    peakYear?: number;
+    potential?: number;
+    squadRole?: string;
+    marketValue?: string;
+    traits?: string[];
+    topAttributes?: Record<string, number>;
+    seasonStats?: {
+      apps: number;
+      goals: number;
+      assists: number;
+      motm: number;
+      xg: number;
+      avgRating: number;
+      cleanSheets: number;
+    };
+    careerStats: {
+      apps: number;
+      goals: number;
+      assists: number;
+      motm: number;
+      seasons: number;
+      bdorWins: number;
+      championsCupWins: number;
+      transfers: Array<{ year: number; from: string; to: string; ovr: number }>;
+    };
+    retiredYear?: number;
+  }>;
+  matchedClubs: Array<{
+    name: string;
+    league: string;
+    reputation: number;
+    morale: number;
+    playingStyle: string;
+    inPossessionFormation: string;
+    outOfPossessionFormation: string;
+    manager: string;
+    stadium: string;
+    capacity: number;
+    academyRating: number;
+    trophies: { leagueTitles: number; championsCupTitles: number; championsCupFinals: number; cwcTitles: number };
+    currentStanding?: { pos: number; P: number; W: number; D: number; L: number; GF: number; GA: number; Pts: number };
+    squad: Array<{
+      name: string;
+      pos: string;
+      age: number;
+      ovr: number;
+      pot: number;
+      role: string;
+      apps: number;
+      goals: number;
+      assists: number;
+      rating: number;
+    }>;
+  }>;
+  matchedSeasons: Array<{
+    year: number;
+    leagueChampions: Record<string, string>;
+    championsCupChampion?: string | null;
+    championsCupRunnerUp?: string | null;
+    cupChampion?: string | null;
+    ballonDor?: string | null;
+    awardWinners?: unknown;
+  }>;
+  topActivePlayersByPos?: Record<string, Array<{ name: string; club: string; league: string; age: number; ovr: number; pot: number; goals: number; assists: number }>>;
+}
+
 /**
- * Fast local instant answers for common trivia/queries so the AI assistant never fails
- * even if offline, without keys, or when rate limits are reached.
+ * Dynamically extracts detailed dossiers for any players, clubs, leagues, positions,
+ * or season years mentioned in the current query or recent conversation turns.
  */
-export function generateLocalAiAnswer(prompt: string, facts: UniverseFacts): string {
-  const p = prompt.toLowerCase();
+export function buildQueryEntityDossiers(
+  state: StateFile,
+  digest: YearbookDigest | null | undefined,
+  queryText: string,
+  recentTexts: string[] = []
+): QueryEntityDossiers {
+  const combinedText = [queryText, ...recentTexts.slice(-4)].join(' ').toLowerCase();
+  const tokens = combinedText
+    .replace(/[^a-z0-9\s'-]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
 
-  // 1. Oldest ever player
-  if (p.includes('oldest') && (p.includes('player') || p.includes('ever') || p.includes('history') || p.includes('who'))) {
-    const oldest = facts.oldestEverPlayers[0];
-    if (!oldest) return 'No player records found in the database yet.';
-    const runnerUps = facts.oldestEverPlayers.slice(1, 3);
-    const retiredNote = oldest.status === 'retired'
-      ? `retired at age **${oldest.age}** while playing for **${oldest.club}** in Season **${oldest.retiredYear || 'N/A'}**`
-      : `is currently active at age **${oldest.age}** playing for **${oldest.club}**`;
+  const matchedClubs: QueryEntityDossiers['matchedClubs'] = [];
+  const matchedPlayers: QueryEntityDossiers['matchedPlayers'] = [];
+  const matchedSeasons: QueryEntityDossiers['matchedSeasons'] = [];
 
-    let reply = `The oldest ever player in your football universe's history is **${oldest.name}** (${oldest.position}), who ${retiredNote}.\n\n`;
-    reply += `📊 **Career Highlights:**\n`;
-    reply += `- **Appearances:** ${oldest.apps.toLocaleString()} matches\n`;
-    reply += `- **Career Goals:** ${oldest.goals.toLocaleString()}\n`;
-    reply += `- **Peak Overall:** ${oldest.peakOvr} OVR\n`;
-    if (oldest.bdorWins > 0) reply += `- **Ballon d'Or Wins:** ${oldest.bdorWins}×\n`;
+  const standingsLookup = new Map<string, { pos: number; P: number; W: number; D: number; L: number; GF: number; GA: number; Pts: number }>();
+  for (const s of Object.values(digest?.standings || {})) {
+    for (const row of s.table) {
+      standingsLookup.set(row.club, row);
+    }
+  }
 
-    if (runnerUps.length > 0) {
-      reply += `\n**Close Contenders for Longevity:**\n`;
-      for (const r of runnerUps) {
-        reply += `- **${r.name}** (${r.position}, ${r.club}): Age ${r.age} (${r.status === 'retired' ? `Ret. ${r.retiredYear}` : 'Active'})\n`;
+  const formatPlayerDossier = (p: Player, club: string, league: string) => {
+    const topAttrs = Object.entries(p.attributes || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .reduce<Record<string, number>>((acc, [k, v]) => {
+        acc[k] = v;
+        return acc;
+      }, {});
+    return {
+      name: p.name,
+      status: 'active' as const,
+      club,
+      league,
+      position: p.position,
+      nationality: p.nationality,
+      age: p.age,
+      overall: p.overall,
+      peakOverall: p.peak_overall ?? p.overall,
+      peakYear: p.peak_overall_year,
+      potential: p.potential,
+      squadRole: String(p.squad_role),
+      marketValue: formatMarketValue(p.market_value),
+      traits: p.traits || [],
+      topAttributes: topAttrs,
+      seasonStats: {
+        apps: p.season_stats?.apps || 0,
+        goals: p.season_stats?.goals || 0,
+        assists: p.season_stats?.assists || 0,
+        motm: p.season_stats?.motm || 0,
+        xg: Math.round((p.season_stats?.xg || 0) * 100) / 100,
+        avgRating: playerAvgRating(p),
+        cleanSheets: p.season_stats?.clean_sheets || 0,
+      },
+      careerStats: {
+        apps: (p.career_stats?.apps || 0) + (p.season_stats?.apps || 0),
+        goals: (p.career_stats?.goals || 0) + (p.season_stats?.goals || 0),
+        assists: (p.career_stats?.assists || 0) + (p.season_stats?.assists || 0),
+        motm: (p.career_stats?.motm || 0) + (p.season_stats?.motm || 0),
+        seasons: p.career_stats?.seasons || 0,
+        bdorWins: p.career_stats?.ballon_dor_wins || 0,
+        championsCupWins: p.career_stats?.champions_cup_wins || 0,
+        transfers: (p.career_stats?.transfers || []).slice(-8).map((t) => ({
+          year: t.season,
+          from: t.from,
+          to: t.to,
+          ovr: t.overall_at_transfer,
+        })),
+      },
+    };
+  };
+
+  const formatRetiredDossier = (rp: RetiredPlayer) => ({
+    name: rp.name,
+    status: 'retired' as const,
+    club: rp.club_at_retirement,
+    league: rp.league_at_retirement,
+    position: rp.position,
+    nationality: rp.nationality,
+    age: rp.age_at_retirement,
+    overall: rp.overall_at_retirement,
+    peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
+    peakYear: rp.peak_overall_year,
+    retiredYear: rp.retired_year,
+    careerStats: {
+      apps: rp.career_stats?.apps || 0,
+      goals: rp.career_stats?.goals || 0,
+      assists: rp.career_stats?.assists || 0,
+      motm: rp.career_stats?.motm || 0,
+      seasons: rp.career_stats?.seasons || 0,
+      bdorWins: rp.career_stats?.ballon_dor_wins || 0,
+      championsCupWins: rp.career_stats?.champions_cup_wins || 0,
+      transfers: (rp.career_stats?.transfers || []).slice(-8).map((t) => ({
+        year: t.season,
+        from: t.from,
+        to: t.to,
+        ovr: t.overall_at_transfer,
+      })),
+    },
+  });
+
+  // Match clubs (full name or multi-word partial match)
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+      const cnameLower = cname.toLowerCase();
+      const clubTokens = cnameLower.split(/\s+/).filter((w) => w.length >= 4);
+      const isMatch =
+        combinedText.includes(cnameLower) ||
+        clubTokens.some((w) => tokens.includes(w));
+
+      if (isMatch && matchedClubs.length < 8) {
+        matchedClubs.push({
+          name: cname,
+          league: lgCode,
+          reputation: club.reputation,
+          morale: club.morale ?? 75,
+          playingStyle: club.playing_style,
+          inPossessionFormation: club.in_possession_formation,
+          outOfPossessionFormation: club.out_of_possession_formation,
+          manager: club.manager?.name || 'Unknown',
+          stadium: club.stadium?.name || 'Unknown',
+          capacity: club.stadium?.capacity || 0,
+          academyRating: club.academy_rating,
+          trophies: {
+            leagueTitles: club.trophies?.league_titles || 0,
+            championsCupTitles: club.trophies?.champions_cup_titles || 0,
+            championsCupFinals: club.trophies?.champions_cup_finals || 0,
+            cwcTitles: club.trophies?.cwc_titles || 0,
+          },
+          currentStanding: standingsLookup.get(cname),
+          squad: [...(club.players || [])]
+            .sort((a, b) => b.overall - a.overall)
+            .map((p) => ({
+              name: p.name,
+              pos: p.position,
+              age: p.age,
+              ovr: p.overall,
+              pot: p.potential,
+              role: String(p.squad_role),
+              apps: p.season_stats?.apps || 0,
+              goals: p.season_stats?.goals || 0,
+              assists: p.season_stats?.assists || 0,
+              rating: playerAvgRating(p),
+            })),
+        });
+      }
+
+      // Match active players
+      for (const p of club.players || []) {
+        const pnameLower = p.name.toLowerCase();
+        const nameParts = pnameLower.split(/\s+/).filter((w) => w.length >= 4);
+        const isPlayerMatch =
+          combinedText.includes(pnameLower) ||
+          (nameParts.length > 0 && nameParts.every((part) => tokens.includes(part))) ||
+          nameParts.some((part) => part.length >= 5 && tokens.includes(part));
+
+        if (isPlayerMatch && matchedPlayers.length < 14) {
+          matchedPlayers.push(formatPlayerDossier(p, cname, lgCode));
+        }
       }
     }
-    return reply;
   }
 
-  // 2. Ballon d'Or winners / most wins
-  if (p.includes('ballon') || p.includes('bdo') || (p.includes('gold') && p.includes('ball'))) {
-    if (facts.ballonDorLeaders.length === 0) {
-      return `No Ballon d'Or winners have been crowned yet. Complete at least one full season simulation to crown the first winner!`;
+  // Match retired players
+  for (const rp of state.retired_players || []) {
+    if (matchedPlayers.length >= 16) break;
+    const pnameLower = rp.name.toLowerCase();
+    const nameParts = pnameLower.split(/\s+/).filter((w) => w.length >= 4);
+    const isMatch =
+      combinedText.includes(pnameLower) ||
+      (nameParts.length > 0 && nameParts.every((part) => tokens.includes(part))) ||
+      nameParts.some((part) => part.length >= 5 && tokens.includes(part));
+
+    if (isMatch) {
+      matchedPlayers.push(formatRetiredDossier(rp));
     }
-    const leader = facts.ballonDorLeaders[0];
-    let reply = `👑 **All-Time Ballon d'Or Leaders in Your Universe:**\n\n`;
-    reply += `The most decorated player is **${leader.name}** (${leader.position}, Peak ${leader.peakOvr} OVR), having won **${leader.wins}× Ballon d'Or${leader.wins > 1 ? 's' : ''}**${leader.years.length ? ` in [${leader.years.join(', ')}]` : ''}!\n\n`;
-    reply += `**Top Ballon d'Or Laureates:**\n`;
-    for (const b of facts.ballonDorLeaders.slice(0, 5)) {
-      reply += `- **${b.name}** (${b.club}): **${b.wins}×** Winner · Peak ${b.peakOvr} OVR (${b.status})\n`;
-    }
-    return reply;
   }
 
-  // 3. Top goalscorer of all time
-  if ((p.includes('top') || p.includes('most') || p.includes('highest')) && (p.includes('goal') || p.includes('scorer'))) {
-    if (facts.topGoalscorers.length === 0) {
-      return 'No historical goalscoring data recorded yet.';
+  // Match specific years mentioned (e.g., 2026, 2031)
+  const yearMatches = combinedText.match(/\b(19|20|21)\d{2}\b/g);
+  if (yearMatches) {
+    const wantedYears = new Set(yearMatches.map(Number));
+    for (const h of state.history || []) {
+      if (wantedYears.has(h.year) && matchedSeasons.length < 6) {
+        matchedSeasons.push({
+          year: h.year,
+          leagueChampions: h.league_champions || {},
+          championsCupChampion: h.champions_cup_champion,
+          championsCupRunnerUp: h.champions_cup_runner_up,
+          cupChampion: h.cup_champion,
+          ballonDor: h.ballon_dor,
+          awardWinners: h.award_winners,
+        });
+      }
     }
-    const top = facts.topGoalscorers[0];
-    let reply = `⚽ **All-Time Top Goalscorer:**\n\n`;
-    reply += `The greatest finisher in your universe's history is **${top.name}**, who netted an astonishing **${top.goals.toLocaleString()} goals** across **${top.apps.toLocaleString()} appearances** (Peak ${top.peakOvr} OVR, ${top.status})!\n\n`;
-    reply += `**Top 5 All-Time Scorers:**\n`;
-    for (let i = 0; i < Math.min(5, facts.topGoalscorers.length); i++) {
-      const g = facts.topGoalscorers[i];
-      reply += `${i + 1}. **${g.name}** — **${g.goals.toLocaleString()} goals** (${g.apps} apps) · ${g.club}\n`;
-    }
-    return reply;
   }
 
-  // 4. Most titles / best club
-  if (p.includes('most title') || p.includes('most troph') || p.includes('best club') || p.includes('champions cup')) {
-    if (facts.topClubsByTrophies.length === 0) {
-      return 'No club trophy records recorded yet.';
+  // If user mentions a position or "best players" / "top players", attach top active players by overall
+  const posList = ['GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
+  const mentionedPositions = posList.filter((pos) => new RegExp(`\\b${pos.toLowerCase()}\\b`).test(combinedText));
+  const asksAboutPlayers =
+    mentionedPositions.length > 0 ||
+    /\b(best|top|highest|rated|squad|star|midfield|forward|striker|defender|keeper|goalkeeper|winger|scout|recommend|sign)\b/.test(combinedText);
+
+  let topActivePlayersByPos: QueryEntityDossiers['topActivePlayersByPos'];
+  if (asksAboutPlayers) {
+    const targetPositions = mentionedPositions.length > 0 ? mentionedPositions : ['ST', 'CAM', 'CM', 'CB', 'GK'];
+    topActivePlayersByPos = {};
+    for (const targetPos of targetPositions.slice(0, 5)) {
+      const pool: Array<{ name: string; club: string; league: string; age: number; ovr: number; pot: number; goals: number; assists: number }> = [];
+      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+        for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+          for (const p of club.players || []) {
+            if (p.position === targetPos) {
+              pool.push({
+                name: p.name,
+                club: cname,
+                league: lgCode,
+                age: p.age,
+                ovr: p.overall,
+                pot: p.potential,
+                goals: p.season_stats?.goals || 0,
+                assists: p.season_stats?.assists || 0,
+              });
+            }
+          }
+        }
+      }
+      pool.sort((a, b) => b.ovr - a.ovr || b.pot - a.pot);
+      topActivePlayersByPos[targetPos] = pool.slice(0, 8);
     }
-    const topClub = facts.topClubsByTrophies[0];
-    let reply = `🏆 **Most Successful Club Dynasties:**\n\n`;
-    reply += `The most dominant club in universe history is **${topClub.name}** (${topClub.league}) with **${topClub.totalTrophies} major trophies** (${topClub.leagueTitles} League Titles, ${topClub.championsCupTitles} Champions Cups)!\n\n`;
-    reply += `**Top Trophy Cabinets:**\n`;
-    for (const c of facts.topClubsByTrophies.slice(0, 5)) {
-      reply += `- **${c.name}** (${c.league}): **${c.totalTrophies} trophies** (${c.leagueTitles} Leagues, ${c.championsCupTitles} Champions Cups, ${c.cwcTitles} CWC)\n`;
-    }
-    return reply;
   }
 
-  // 5. Wonderkids / Youngest players
-  if (p.includes('wonderkid') || p.includes('youngest') || p.includes('prospect')) {
-    let reply = `🌟 **Top Young Talents & Wonderkids (Season ${facts.currentYear}):**\n\n`;
-    for (const y of facts.youngestActivePlayers) {
-      reply += `- **${y.name}** (${y.position}, ${y.club}) — Age **${y.age}** · Current OVR: **${y.overall}** · Potential: **${y.potential}**\n`;
-    }
-    return reply;
-  }
-
-  // Default broad universe overview
-  return `Welcome to the GCFF Studio AI Football Desk! 
-
-Here is a quick snapshot of your universe in Season **${facts.currentYear}** (${facts.totalSeasonsSimulated} seasons simulated since ${facts.startYear}):
-- **Oldest Ever Player:** ${facts.oldestEverPlayers[0]?.name || 'N/A'} (Age ${facts.oldestEverPlayers[0]?.age || 'N/A'})
-- **Top All-Time Scorer:** ${facts.topGoalscorers[0]?.name || 'N/A'} (${facts.topGoalscorers[0]?.goals || 0} goals)
-- **Ballon d'Or King:** ${facts.ballonDorLeaders[0]?.name || 'N/A'} (${facts.ballonDorLeaders[0]?.wins || 0}× winner)
-- **Most Trophies:** ${facts.topClubsByTrophies[0]?.name || 'N/A'} (${facts.topClubsByTrophies[0]?.totalTrophies || 0} major honors)
-
-You can ask me anything about specific players, historical records, club rivalries, tactical trends, or era comparisons!`;
+  return {
+    matchedPlayers,
+    matchedClubs,
+    matchedSeasons,
+    topActivePlayersByPos,
+  };
 }
+

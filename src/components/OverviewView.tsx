@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Copy, Check, Download, FileText, MessageSquare, Play, RefreshCw, Sparkles } from 'lucide-react';
 import { AiChatSection } from './AiChatSection';
 import type {
+  AiChatMessage,
   AppSection,
   ChampionsKnockoutMatch,
   InspectorTarget,
@@ -23,6 +24,11 @@ interface OverviewViewProps {
   seasonTalkLoading: boolean;
   seasonTalkError: string | null;
   onGenerateSeasonTalk: () => void;
+  chatMessages: AiChatMessage[];
+  chatLoading: boolean;
+  chatLoadingStatus?: string | null;
+  onSendChat: (prompt: string, isRetry?: boolean) => void;
+  onClearChat: () => void;
   onInspect: (target: InspectorTarget) => void;
   onNavigate: (section: AppSection) => void;
   onOpenSimModal: () => void;
@@ -37,6 +43,11 @@ export function OverviewView({
   seasonTalkLoading,
   seasonTalkError,
   onGenerateSeasonTalk,
+  chatMessages,
+  chatLoading,
+  chatLoadingStatus,
+  onSendChat,
+  onClearChat,
   onInspect,
   onNavigate,
   onOpenSimModal,
@@ -562,7 +573,16 @@ export function OverviewView({
         </div>
 
         {aiTab === 'chat' ? (
-          <AiChatSection state={state} digest={digest} onInspect={onInspect} />
+          <AiChatSection
+            state={state}
+            digest={digest}
+            messages={chatMessages}
+            loading={chatLoading}
+            loadingStatus={chatLoadingStatus}
+            onSendMessage={onSendChat}
+            onClearChat={onClearChat}
+            onInspect={onInspect}
+          />
         ) : (
           <div className="rounded-lg border border-amber-400/25 bg-[#121824] p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">

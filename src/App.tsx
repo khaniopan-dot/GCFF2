@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AwardsView } from './components/AwardsView';
 import { CompetitionsView } from './components/CompetitionsView';
 import { DatabaseView, type DbMode } from './components/DatabaseView';
@@ -21,12 +21,21 @@ import {
   getActiveSaveId,
   getDatabase,
   listSaves,
+  loadAiChatMessages,
   loadSeasonBundle,
+  saveAiChatMessages,
   saveSeasonBundle,
   setActiveSaveId,
 } from './storage/db';
 import { scanSeasonFilesForTalk } from './utils/seasonScanner';
+import { buildQueryEntityDossiers, buildUniverseFacts } from './utils/universeContext';
+import {
+  describeToolCallForUi,
+  executeUniverseToolCall,
+  type UniverseToolCall,
+} from './utils/universeTools';
 import type {
+  AiChatMessage,
   AppSection,
   CustomDatabase,
   InspectorTarget,
@@ -36,6 +45,89 @@ import type {
   SeasonTalkData,
   StateFile,
 } from './types/gcff';
+
+function createWelcomeChatMessage(year: number, seasonsCount: number): AiChatMessage {
+  return {
+    id: 'welcome',
+    role: 'model',
+    isSystem: true,
+    text: `Hello! I'm your AI Football Desk Host & Universe Oracle. I now have direct tool access to your entire universe (Season ${year}, ${seasonsCount} seasons simulated)—every matchday & box score, every player's attributes & 5-year OVR forecast, club squads, transfers, H2H rivalries, and historical archives.\n\nAsk me anything—no detail is off limits!`,
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  };
+}
+
+async function waitForApiHealthy(maxWaitMs = 9000): Promise<void> {
+  const deadline = Date.now() + maxWaitMs;
+  let delay = 900;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch('/api/health', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(3000),
+      });
+      const text = await res.text();
+      if (res.ok && text.trim().startsWith('{')) {
+        return;
+      }
+    } catch {
+      // keep polling until deadline
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(2500, delay + 600);
+  }
+}
+
+async function fetchApiJson<T>(url: string, init: RequestInit): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
+  let retried503 = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        cache: 'no-store',
+        signal: init.signal ?? AbortSignal.timeout(35000),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'TimeoutError') {
+        throw new Error('AI request timed out waiting for a response. Please click Retry.');
+      }
+      if (attempt < 2) {
+        await waitForApiHealthy(5000);
+        continue;
+      }
+      throw err;
+    }
+
+    const rawText = await response.text();
+    const trimmed = rawText.trim();
+    const looksLikeHtml = /^<(?:!doctype|html|head|body)\b/i.test(trimmed);
+
+    if (!looksLikeHtml) {
+      try {
+        const parsed = JSON.parse(rawText) as T & { error?: string };
+        if (response.status === 503 && !retried503) {
+          retried503 = true;
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        return { ok: response.ok, status: response.status, data: parsed };
+      } catch {
+        throw new Error(`Unexpected non-JSON response from AI server (HTTP ${response.status}).`);
+      }
+    }
+
+    // Proxy/container returned an HTML splash or restart page — wait for /api/health JSON and retry
+    if (attempt < 3) {
+      await waitForApiHealthy(4000 + attempt * 1500);
+      continue;
+    }
+
+    throw new Error(
+      `AI server returned an HTML page instead of JSON (HTTP ${response.status}). Try refreshing the page or clicking Retry.`
+    );
+  }
+  throw new Error('Failed to reach AI server.');
+}
 
 export default function App() {
   const [initializing, setInitializing] = useState(true);
@@ -78,6 +170,12 @@ export default function App() {
   const [seasonTalkLoading, setSeasonTalkLoading] = useState(false);
   const [seasonTalkError, setSeasonTalkError] = useState<string | null>(null);
   const [talkAttemptCount, setTalkAttemptCount] = useState(0);
+
+  const [chatSessions, setChatSessions] = useState<Record<string, AiChatMessage[]>>({});
+  const [chatLoadingBySave, setChatLoadingBySave] = useState<Record<string, boolean>>({});
+  const [chatStatusBySave, setChatStatusBySave] = useState<Record<string, string | null>>({});
+  const chatSessionsRef = useRef(chatSessions);
+  chatSessionsRef.current = chatSessions;
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -367,11 +465,233 @@ export default function App() {
 
   const handleDeleteSave = async (saveId: string) => {
     await deleteSave(saveId);
+    setChatSessions((prev) => {
+      const next = { ...prev };
+      delete next[saveId];
+      return next;
+    });
     await refreshFromDb(null);
     setInspector(null);
     setSeasonTalkError(null);
     notify('Universe deleted');
   };
+
+  // Load persisted AI chat session from localStorage whenever activeSave changes
+  useEffect(() => {
+    if (!activeSave || !bundle) return;
+    const saveId = activeSave.id;
+    setChatSessions((prev) => {
+      if (prev[saveId]) return prev;
+      const stored = loadAiChatMessages(saveId);
+      const initial =
+        stored || [createWelcomeChatMessage(bundle.state.meta?.year || 2026, bundle.state.history?.length || 0)];
+      return { ...prev, [saveId]: initial };
+    });
+  }, [activeSave, bundle]);
+
+  const activeChatMessages = useMemo(() => {
+    if (!activeSave || !bundle) return [];
+    return (
+      chatSessions[activeSave.id] || [
+        createWelcomeChatMessage(bundle.state.meta?.year || 2026, bundle.state.history?.length || 0),
+      ]
+    );
+  }, [activeSave, bundle, chatSessions]);
+
+  const activeChatLoading = activeSave ? Boolean(chatLoadingBySave[activeSave.id]) : false;
+  const activeChatStatus = activeSave ? chatStatusBySave[activeSave.id] || null : null;
+
+  const updateChatSession = useCallback((saveId: string, updater: (prev: AiChatMessage[]) => AiChatMessage[]) => {
+    setChatSessions((prev) => {
+      const current = prev[saveId] || [];
+      const next = updater(current);
+      saveAiChatMessages(saveId, next);
+      return { ...prev, [saveId]: next };
+    });
+  }, []);
+
+  const handleSendAiChat = useCallback(
+    async (prompt: string, isRetry = false) => {
+      if (!activeSave || !bundle) return;
+      const targetSaveId = activeSave.id;
+      if (chatLoadingBySave[targetSaveId]) return;
+
+      const textToSend = prompt.trim();
+      if (!textToSend) return;
+
+      const existing =
+        chatSessionsRef.current[targetSaveId] ||
+        loadAiChatMessages(targetSaveId) || [
+          createWelcomeChatMessage(bundle.state.meta?.year || 2026, bundle.state.history?.length || 0),
+        ];
+
+      const historyMessages = existing.filter((m) => !m.isSystem && !m.isError);
+
+      if (!isRetry) {
+        const userMsg: AiChatMessage = {
+          id: `user_${Date.now()}`,
+          role: 'user',
+          text: textToSend,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        updateChatSession(targetSaveId, () => [...existing.filter((m) => !m.isError), userMsg]);
+      } else {
+        updateChatSession(targetSaveId, () => existing.filter((m) => !m.isError));
+      }
+
+      setChatLoadingBySave((prev) => ({ ...prev, [targetSaveId]: true }));
+      setChatStatusBySave((prev) => ({ ...prev, [targetSaveId]: 'Analyzing question & universe archive...' }));
+
+      try {
+        const historyForApi = (
+          isRetry && historyMessages.length > 0 && historyMessages[historyMessages.length - 1].role === 'user'
+            ? historyMessages.slice(0, -1)
+            : historyMessages
+        ).map((m) => ({ role: m.role, text: m.text }));
+
+        const recentTexts = historyForApi.slice(-4).map((m) => m.text);
+        const universeFacts = {
+          ...buildUniverseFacts(bundle.state, bundle.digest),
+          availableSavedYears: activeSave.years,
+          leaguesList: Object.entries(bundle.state.players || {}).map(([code, lg]) => ({
+            code,
+            name: lg.name,
+            clubsCount: Object.keys(lg.clubs || {}).length,
+          })),
+          customCupsList: Object.entries(bundle.state.cups || {}).map(([id, c]) => ({
+            id,
+            name: c.name,
+            shortName: c.shortName,
+            frequency: c.frequency,
+          })),
+          hasCurrentMatchesDb: Boolean(bundle.matchesDb),
+        };
+        const entityDossiers = buildQueryEntityDossiers(bundle.state, bundle.digest, textToSend, recentTexts);
+
+        const toolCtx = {
+          saveId: targetSaveId,
+          availableYears: activeSave.years,
+          state: bundle.state,
+          matchesDb: bundle.matchesDb,
+          digest: bundle.digest,
+        };
+
+        interface ChatApiResponse {
+          status?: 'tool_calls' | 'final';
+          reply?: string;
+          functionCalls?: UniverseToolCall[];
+          conversationContents?: Array<Record<string, unknown>>;
+        }
+
+        let response = await fetchApiJson<ChatApiResponse>('/api/universe-chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: textToSend,
+            history: historyForApi,
+            context: universeFacts,
+            entityDossiers,
+          }),
+        });
+
+        const MAX_TOOL_ROUNDS = 5;
+        let round = 0;
+
+        while (
+          response.ok &&
+          response.data.status === 'tool_calls' &&
+          Array.isArray(response.data.functionCalls) &&
+          response.data.functionCalls.length > 0 &&
+          Array.isArray(response.data.conversationContents) &&
+          round < MAX_TOOL_ROUNDS
+        ) {
+          round++;
+          const calls = response.data.functionCalls;
+          setChatStatusBySave((prev) => ({
+            ...prev,
+            [targetSaveId]: describeToolCallForUi(calls[0]),
+          }));
+
+          const toolResults = await Promise.all(
+            calls.map(async (fc) => ({
+              id: fc.id,
+              name: fc.name,
+              output: await executeUniverseToolCall(toolCtx, fc),
+            }))
+          );
+
+          const toolResponseContent = {
+            role: 'user',
+            parts: toolResults.map((r) => ({
+              functionResponse: {
+                ...(r.id ? { id: r.id } : {}),
+                name: r.name,
+                response: { output: r.output },
+              },
+            })),
+          };
+
+          const nextContents = [...response.data.conversationContents, toolResponseContent];
+
+          setChatStatusBySave((prev) => ({
+            ...prev,
+            [targetSaveId]:
+              round >= MAX_TOOL_ROUNDS ? 'Synthesizing final answer...' : 'Cross-checking findings...',
+          }));
+
+          response = await fetchApiJson<ChatApiResponse>('/api/universe-chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversationContents: nextContents,
+              context: universeFacts,
+              entityDossiers,
+              forceFinalAnswer: round >= MAX_TOOL_ROUNDS,
+            }),
+          });
+        }
+
+        if (!response.ok || !response.data.reply) {
+          throw new Error(response.data.error || `AI request failed (${response.status}).`);
+        }
+
+        const botMsg: AiChatMessage = {
+          id: `bot_${Date.now()}`,
+          role: 'model',
+          text: response.data.reply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+
+        updateChatSession(targetSaveId, (curr) => [...curr, botMsg]);
+      } catch (err) {
+        const errorMsg: AiChatMessage = {
+          id: `err_${Date.now()}`,
+          role: 'model',
+          isError: true,
+          retryPrompt: textToSend,
+          text: err instanceof Error ? err.message : 'Failed to communicate with AI Desk.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        updateChatSession(targetSaveId, (curr) => [...curr, errorMsg]);
+      } finally {
+        setChatLoadingBySave((prev) => ({ ...prev, [targetSaveId]: false }));
+        setChatStatusBySave((prev) => ({ ...prev, [targetSaveId]: null }));
+      }
+    },
+    [activeSave, bundle, chatLoadingBySave, updateChatSession]
+  );
+
+  const handleClearAiChat = useCallback(() => {
+    if (!activeSave) return;
+    const resetMsg: AiChatMessage = {
+      id: `reset_${Date.now()}`,
+      role: 'model',
+      isSystem: true,
+      text: `Conversation cleared. Ask me any question about your universe—players, clubs, tactics, transfers, or historical records!`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    updateChatSession(activeSave.id, () => [resetMsg]);
+  }, [activeSave, updateChatSession]);
 
   const handleGenerateSeasonTalk = async () => {
     if (!activeSave || !bundle || seasonTalkLoading) return;
@@ -386,7 +706,7 @@ export default function App() {
       const nextAttempt = talkAttemptCount + 1;
       setTalkAttemptCount(nextAttempt);
 
-      const response = await fetch('/api/season-talk', {
+      const { ok, status, data } = await fetchApiJson<SeasonTalkData>('/api/season-talk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -395,9 +715,8 @@ export default function App() {
           dossier,
         }),
       });
-      const data = (await response.json()) as SeasonTalkData & { error?: string };
-      if (!response.ok) {
-        throw new Error(data.error || `Season Talk request failed (${response.status}).`);
+      if (!ok) {
+        throw new Error(data.error || `Season Talk request failed (${status}).`);
       }
 
       const updatedBundle: SeasonBundle = {
@@ -510,6 +829,11 @@ export default function App() {
               seasonTalkLoading={seasonTalkLoading}
               seasonTalkError={seasonTalkError}
               onGenerateSeasonTalk={handleGenerateSeasonTalk}
+              chatMessages={activeChatMessages}
+              chatLoading={activeChatLoading}
+              chatLoadingStatus={activeChatStatus}
+              onSendChat={handleSendAiChat}
+              onClearChat={handleClearAiChat}
               onInspect={(t) => setInspector(t)}
               onNavigate={(sec) => setSection(sec)}
               onOpenSimModal={() => setSimModalOpen(true)}
@@ -614,6 +938,11 @@ export default function App() {
           onClose={() => setAskAiOpen(false)}
           state={bundle.state}
           digest={bundle.digest}
+          messages={activeChatMessages}
+          loading={activeChatLoading}
+          loadingStatus={activeChatStatus}
+          onSendMessage={handleSendAiChat}
+          onClearChat={handleClearAiChat}
           onInspect={(t) => setInspector(t)}
         />
       )}

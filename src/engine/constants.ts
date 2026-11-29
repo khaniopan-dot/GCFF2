@@ -19,11 +19,12 @@ export const DEF_SHIELD_COEF = 1.0;
 export const ATT_SLOT_COEF = 0.7;
 export const MID_SLOT_COEF = 0.5;
 
-export const NEWGEN_POT_BASE = 66.0;
-export const NEWGEN_POT_REP = 2.4;
-export const NEWGEN_POT_ACADEMY = 6.0;
-export const NEWGEN_POT_SIGMA = 5.0;
-export const NEWGEN_WONDERKID_CHANCE = 0.02;
+export const NEWGEN_POT_BASE = 65.5;
+export const NEWGEN_POT_REP = 2.25;
+export const NEWGEN_POT_ACADEMY = 5.2;
+export const NEWGEN_POT_SIGMA = 4.5;
+export const NEWGEN_WONDERKID_CHANCE = 0.012;
+export const MAX_GENERATIONAL_PLAYERS = 4;
 
 export const LEAGUE_HOME_NAT: Record<string, string> = {
   RPL: 'ENG',
@@ -512,18 +513,21 @@ export const POTENTIAL_GAP_BY_ROLE: Record<string, [number, number]> = {
 };
 
 export const POSITION_WEIGHT: Record<string, number> = {
-  ST: 1.05,
-  CAM: 1.03,
-  LW: 1.02,
-  RW: 1.02,
-  CM: 1.02,
-  GK: 1.02,
-  LM: 1.02,
-  RM: 1.02,
-  CDM: 1.0,
-  CB: 1.0,
-  LB: 1.0,
-  RB: 1.0,
+  ST: 1.0,
+  CF: 1.0,
+  LW: 1.0,
+  RW: 1.0,
+  CAM: 0.95,
+  LM: 0.88,
+  RM: 0.88,
+  CM: 0.82,
+  CDM: 0.82,
+  LB: 0.72,
+  RB: 0.72,
+  LWB: 0.72,
+  RWB: 0.72,
+  CB: 0.68,
+  GK: 0.6,
 };
 
 export const CUP_PRESTIGE: Record<string, number> = {
@@ -537,11 +541,11 @@ export const CUP_PRESTIGE: Record<string, number> = {
 };
 
 export const CHAMPIONS_CUP_PRESTIGE: Record<string, number> = {
-  WINNER: 12.0,
-  'RUNNER-UP': 8.0,
-  SEMIFINAL: 5.5,
-  GROUP_WINNER: 3.5,
-  GROUP: 1.0,
+  WINNER: 8.0,
+  'RUNNER-UP': 5.0,
+  SEMIFINAL: 3.2,
+  GROUP_WINNER: 1.6,
+  GROUP: 0.4,
 };
 
 export const LEAGUE_POSITION_PRESTIGE: Record<number, number> = {

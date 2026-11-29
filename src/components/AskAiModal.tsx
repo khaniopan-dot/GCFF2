@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
+import type { AiChatMessage, InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
 import { AiChatSection } from './AiChatSection';
 
 interface AskAiModalProps {
@@ -7,6 +7,11 @@ interface AskAiModalProps {
   onClose: () => void;
   state: StateFile;
   digest: YearbookDigest;
+  messages: AiChatMessage[];
+  loading: boolean;
+  loadingStatus?: string | null;
+  onSendMessage: (prompt: string, isRetry?: boolean) => void;
+  onClearChat: () => void;
   onInspect: (target: InspectorTarget) => void;
 }
 
@@ -15,6 +20,11 @@ export function AskAiModal({
   onClose,
   state,
   digest,
+  messages,
+  loading,
+  loadingStatus,
+  onSendMessage,
+  onClearChat,
   onInspect,
 }: AskAiModalProps) {
   if (!isOpen) return null;
@@ -51,6 +61,11 @@ export function AskAiModal({
           <AiChatSection
             state={state}
             digest={digest}
+            messages={messages}
+            loading={loading}
+            loadingStatus={loadingStatus}
+            onSendMessage={onSendMessage}
+            onClearChat={onClearChat}
             onInspect={(t) => {
               onClose();
               onInspect(t);
