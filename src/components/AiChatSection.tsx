@@ -10,6 +10,7 @@ interface AiChatSectionProps {
   digest: YearbookDigest;
   messages: AiChatMessage[];
   loading: boolean;
+  loadingStatus?: string | null;
   onSendMessage: (prompt: string, isRetry?: boolean) => void;
   onClearChat: () => void;
   onInspect?: (target: InspectorTarget) => void;
@@ -30,6 +31,7 @@ export function AiChatSection({
   digest,
   messages,
   loading,
+  loadingStatus,
   onSendMessage,
   onClearChat,
   compact = false,
@@ -123,7 +125,7 @@ export function AiChatSection({
             <h3 className="font-display text-sm font-bold text-slate-100 flex items-center gap-2">
               AI Football Historian &amp; Universe Oracle
               <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-mono text-amber-300 border border-amber-400/30">
-                gemini-4-hydrogen
+                gemini-3.1-flash-lite
               </span>
             </h3>
             <p className="text-xs text-slate-400">
@@ -229,7 +231,7 @@ export function AiChatSection({
             </div>
             <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 text-xs text-slate-400 flex items-center gap-2">
               <span className="inline-block h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-              <span>Consulting universe historical archive...</span>
+              <span>{loadingStatus || 'Consulting universe archive...'}</span>
             </div>
           </div>
         )}

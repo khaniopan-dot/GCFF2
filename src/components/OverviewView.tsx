@@ -26,6 +26,7 @@ interface OverviewViewProps {
   onGenerateSeasonTalk: () => void;
   chatMessages: AiChatMessage[];
   chatLoading: boolean;
+  chatLoadingStatus?: string | null;
   onSendChat: (prompt: string, isRetry?: boolean) => void;
   onClearChat: () => void;
   onInspect: (target: InspectorTarget) => void;
@@ -44,6 +45,7 @@ export function OverviewView({
   onGenerateSeasonTalk,
   chatMessages,
   chatLoading,
+  chatLoadingStatus,
   onSendChat,
   onClearChat,
   onInspect,
@@ -576,6 +578,7 @@ export function OverviewView({
             digest={digest}
             messages={chatMessages}
             loading={chatLoading}
+            loadingStatus={chatLoadingStatus}
             onSendMessage={onSendChat}
             onClearChat={onClearChat}
             onInspect={onInspect}

@@ -4,7 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  FunctionCallingConfigMode,
+  GoogleGenAI,
+  ThinkingLevel,
+  Type,
+  type Content,
+  type FunctionDeclaration,
+} from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -287,12 +294,12 @@ async function generateSeasonTalk(ai: GoogleGenAI, payload: SeasonTalkPayload): 
     .join('\n');
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-3.1-flash-lite',
     contents: userPrompt,
     config: {
       systemInstruction: SEASON_TALK_SYSTEM_INSTRUCTION,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      abortSignal: AbortSignal.timeout(22000),
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      abortSignal: AbortSignal.timeout(20000),
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -398,7 +405,15 @@ function normalizeChatHistory(
 
 async function startServer() {
   const app = express();
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json({ limit: '6mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
 
   app.post('/api/season-talk', async (req: Request, res: Response) => {
     const apiKeys = getConfiguredGeminiApiKeys();
@@ -434,6 +449,228 @@ async function startServer() {
     }
   });
 
+  const UNIVERSE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
+    {
+      name: 'search_universe',
+      description:
+        'Search and filter across ALL active & retired players, clubs, managers, leagues, and custom cups in the universe. Use when finding players by position, age, OVR, potential, nationality, trait, club, league, or partial name.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          entityType: {
+            type: Type.STRING,
+            description: 'One of: "players", "clubs", "managers", "leagues", "all". Default "players".',
+          },
+          query: {
+            type: Type.STRING,
+            description: 'Optional substring matching player name, club name, or manager name (accent-insensitive).',
+          },
+          position: {
+            type: Type.STRING,
+            description: 'Optional position ("GK","CB","LB","RB","CDM","CM","CAM","LM","RM","LW","RW","ST") or group ("DEF","MID","FWD").',
+          },
+          league: {
+            type: Type.STRING,
+            description: 'Optional league code (e.g. "RPL", "EPL", etc.).',
+          },
+          club: {
+            type: Type.STRING,
+            description: 'Optional club name filter.',
+          },
+          nationality: {
+            type: Type.STRING,
+            description: 'Optional nationality filter.',
+          },
+          minOvr: { type: Type.NUMBER, description: 'Minimum overall rating.' },
+          maxOvr: { type: Type.NUMBER, description: 'Maximum overall rating.' },
+          minPot: { type: Type.NUMBER, description: 'Minimum potential rating.' },
+          minAge: { type: Type.NUMBER, description: 'Minimum age.' },
+          maxAge: { type: Type.NUMBER, description: 'Maximum age.' },
+          role: { type: Type.STRING, description: 'Squad role filter (e.g. "Generational", "Star", "Important").' },
+          trait: { type: Type.STRING, description: 'Player trait substring filter.' },
+          includeRetired: {
+            type: Type.BOOLEAN,
+            description: 'Whether to include retired players. Defaults true when query is provided.',
+          },
+          sortBy: {
+            type: Type.STRING,
+            description: 'Sort order: "overall", "potential", "peak_overall", "goals", "assists", "apps", "avg_rating", "market_value", "age_asc", "age_desc", "ballon_dor_wins", "reputation", "trophies", "morale".',
+          },
+          limit: { type: Type.NUMBER, description: 'Max items to return (default 20, max 40).' },
+        },
+      },
+    },
+    {
+      name: 'get_player_profile',
+      description:
+        'Fetch the COMPLETE profile of any active or retired player: bio, all 20 attributes, traits, 5-year OVR rise/fall forecast, tactical fit, positional rankings (Now & All-Time), season competition splits, goal types, career totals, full transfer ledger, season-by-season career history, and match-by-match season log.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          playerName: {
+            type: Type.STRING,
+            description: 'Full or partial player name (accent-insensitive).',
+          },
+          year: {
+            type: Type.NUMBER,
+            description: 'Optional archived season year to inspect a historical snapshot and match log. Defaults to current season.',
+          },
+          includeMatchLog: {
+            type: Type.BOOLEAN,
+            description: 'Whether to include the player match-by-match appearances, ratings, goals, assists for that season. Default true.',
+          },
+        },
+        required: ['playerName'],
+      },
+    },
+    {
+      name: 'get_club_profile',
+      description:
+        'Fetch the COMPLETE dossier of any club (for current or historical year): full squad roster with OVR/POT/trend/stats, manager & tactical bonuses, formations, style, stadium, academy, trophies, global power rank, league finish history, season transfers, and all season match results.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          clubName: {
+            type: Type.STRING,
+            description: 'Full or partial club name.',
+          },
+          year: {
+            type: Type.NUMBER,
+            description: 'Optional archived season year. Defaults to current season.',
+          },
+          includeSeasonResults: {
+            type: Type.BOOLEAN,
+            description: 'Whether to include all matches played by the club in that season. Default true.',
+          },
+        },
+        required: ['clubName'],
+      },
+    },
+    {
+      name: 'get_matchday_matches',
+      description:
+        'Fetch EVERY match from a specific matchweek or tournament stage in any simulated season: scores, xG, possession, shots, shots on target, corners, big chances, MOTM, goal/assist/card/sub events with minutes, and player match ratings.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          year: {
+            type: Type.NUMBER,
+            description: 'Season year to inspect. Defaults to current season.',
+          },
+          competition: {
+            type: Type.STRING,
+            description: 'One of: "league", "champions_cup", "cup" (Club World Cup), "custom_cup", "all". Default "league".',
+          },
+          leagueCode: {
+            type: Type.STRING,
+            description: 'League code (e.g. "RPL", "EPL") or custom cup name/shortName/id, or "ALL".',
+          },
+          matchweek: {
+            type: Type.NUMBER,
+            description: '1-indexed matchweek number (e.g. 1, 14, 30) for leagues or CWC group weeks.',
+          },
+          stage: {
+            type: Type.STRING,
+            description: 'Stage filter for cups, e.g. "Group A", "Semis", "Final", "QF", "R16", "R32".',
+          },
+          clubFilter: {
+            type: Type.STRING,
+            description: 'Optional club name substring to filter matches (e.g., get all league matches for a specific club).',
+          },
+          includeEventsAndRatings: {
+            type: Type.BOOLEAN,
+            description: 'Include full timeline events (goals/assists/cards/subs) and player match ratings. Defaults true when <=16 matches.',
+          },
+        },
+      },
+    },
+    {
+      name: 'search_matches',
+      description:
+        'Search matches across current or historical seasons by club, opponent, player involvement (goal/assist/rating/MOTM), competition, or statistical extremes (biggest margin, highest scoring, biggest xG upset).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          club: { type: Type.STRING, description: 'Filter matches involving this club.' },
+          opponent: { type: Type.STRING, description: 'Filter matches also involving this second club.' },
+          player: { type: Type.STRING, description: 'Filter matches where this player appeared, scored, assisted, or won MOTM.' },
+          competition: { type: Type.STRING, description: 'Optional: "league", "champions_cup", "cup", or custom cup name.' },
+          year: { type: Type.NUMBER, description: 'Specific season year to scan. Omit or set allYears=true to scan history.' },
+          allYears: { type: Type.BOOLEAN, description: 'Set true to search across all saved historical seasons (up to 20 most recent).' },
+          sortBy: {
+            type: Type.STRING,
+            description: '"most_recent", "biggest_margin", "highest_scoring", "biggest_xg_upset", "most_shots".',
+          },
+          limit: { type: Type.NUMBER, description: 'Max matches to return (default 15, max 30).' },
+        },
+      },
+    },
+    {
+      name: 'get_head_to_head',
+      description:
+        'Compute the full all-time Head-to-Head record across ALL simulated seasons between two clubs OR two players (both as opponents and teammates).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          mode: {
+            type: Type.STRING,
+            description: '"club" or "player".',
+          },
+          entityA: { type: Type.STRING, description: 'First club or player name.' },
+          entityB: { type: Type.STRING, description: 'Second club or player name.' },
+        },
+        required: ['mode', 'entityA', 'entityB'],
+      },
+    },
+    {
+      name: 'get_season_standings_and_awards',
+      description:
+        'Fetch complete standings tables, Champions Cup / Club World Cup / Custom Cup knockout brackets & winners, Ballon d\'Or rankings (up to top 100), league awards, transfers, injuries, retirements, and headlines for ANY simulated season year.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          year: { type: Type.NUMBER, description: 'Season year. Defaults to current season.' },
+          leagueCode: { type: Type.STRING, description: 'Optional specific league code filter for standings.' },
+          ballonDorLimit: { type: Type.NUMBER, description: 'Number of Ballon d\'Or candidates to return (5..100, default 25).' },
+          includeTransfers: { type: Type.BOOLEAN, description: 'Include season transfers list. Default true.' },
+          includeInjuriesAndRetirements: { type: Type.BOOLEAN, description: 'Include notable injuries and retirements. Default true.' },
+        },
+      },
+    },
+    {
+      name: 'get_records_and_rankings',
+      description:
+        'Fetch all-time single-season/match records, full career leaderboards (goals, assists, apps, motm, clean_sheets, xg, ballon_dor, champions_cup_wins, peak_ovr), global club power rankings, positional rankings (Now or All-Time), or complete historical winners for a league/cup/award.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          category: {
+            type: Type.STRING,
+            description: 'One of: "records", "career_leaderboard", "club_power_rankings", "positional_rankings", "competition_history".',
+          },
+          stat: {
+            type: Type.STRING,
+            description: 'For career_leaderboard: "goals", "assists", "apps", "motm", "clean_sheets", "xg", "ballon_dor", "champions_cup_wins", "peak_ovr".',
+          },
+          position: {
+            type: Type.STRING,
+            description: 'For positional_rankings: "ALL", "GK", "CB", "LB", "RB", "CDM", "CM", "CAM", "LM", "RM", "LW", "RW", "ST".',
+          },
+          mode: {
+            type: Type.STRING,
+            description: 'For positional_rankings: "now" (current active) or "oat" (all-time active + retired).',
+          },
+          competition: {
+            type: Type.STRING,
+            description: 'For competition_history: "champions_cup", "cwc", "ballon_dor", league code (e.g. "EPL"), or custom cup ID.',
+          },
+          limit: { type: Type.NUMBER, description: 'Number of rows to return (5..50, default 25).' },
+        },
+        required: ['category'],
+      },
+    },
+  ];
+
   app.post('/api/universe-chat', async (req: Request, res: Response) => {
     const apiKeys = getConfiguredGeminiApiKeys();
     if (apiKeys.length === 0) {
@@ -448,56 +685,97 @@ async function startServer() {
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       context?: Record<string, unknown>;
       entityDossiers?: Record<string, unknown>;
+      conversationContents?: Content[];
+      forceFinalAnswer?: boolean;
     } | undefined;
 
-    if (!body || typeof body.message !== 'string' || !body.message.trim()) {
-      res.status(400).json({ error: 'Message is required.' });
+    const isContinuation = Array.isArray(body?.conversationContents) && body.conversationContents.length > 0;
+    if (!body || (!isContinuation && (typeof body.message !== 'string' || !body.message.trim()))) {
+      res.status(400).json({ error: 'Message or conversationContents is required.' });
       return;
     }
 
-    const userMessage = body.message.trim();
     const facts = body.context || {};
     const dossiers = body.entityDossiers || {};
+    const forceFinalAnswer = Boolean(body.forceFinalAnswer);
 
     const systemInstruction = `You are the candid, sharp-minded AI Football Historian, Tactician, and Universe Oracle for GCFF Studio.
-The user is having a free, open-ended conversation with you about their simulated football universe.
+The user is having an open-ended conversation with you about their simulated football universe.
 
-VERIFIED UNIVERSE ARCHIVE:
+VERIFIED TOP-LEVEL UNIVERSE SNAPSHOT (high-level overview only — use function tools for deep dives!):
 ${JSON.stringify(facts)}
 
-TARGETED PLAYER, CLUB & SEASON DOSSIERS (matched to the conversation):
+PRE-MATCHED ENTITY DOSSIERS (if any):
 ${JSON.stringify(dossiers)}
 
-How to converse:
-1. Respond like a genuine, intelligent football pundit and analyst—natural, thoughtful, conversational, and adaptable to whatever the user asks (open-ended tactical debates, hypothetical head-to-heads, scouting opinions, Ballon d'Or arguments, deep stat breakdowns, storytelling, follow-up questions, or casual football banter).
-2. Avoid canned or repetitive template openers. Answer the exact question asked, directly and engagingly.
-3. Ground every factual claim (player names, clubs, managers, formations, stats, scores, trophies, records, years) strictly in the VERIFIED UNIVERSE ARCHIVE and TARGETED DOSSIERS provided above. Never invent players, clubs, scores, or stats that aren't in the data.
-4. If the user asks about a specific player, club, or match detail that is not present in the provided archive/dossiers, say so transparently and offer what related data IS available in the archive.
-5. Use clean markdown (**bold** for emphasis and player/club names, bullet points for comparisons) when helpful, and keep normal replies crisp and readable (expand only when the user asks for a deep dive).`;
+CRITICAL ANTI-HALLUCINATION & DEEP-DIVE TOOL RULES:
+1. You have live read-only query tools giving you access to EVERYTHING in the universe across ALL simulated seasons (active & retired players, all 20 attributes, 5-yr OVR rise/fall forecasts, club squads & tactics, every matchday & match box-score/events/ratings, Ballon d'Or Top 100, H2H across all years, and all-time leaderboards).
+2. The VERIFIED TOP-LEVEL SNAPSHOT above intentionally omits granular matchday details, match events/ratings, full player attributes/season logs, full club squads, Ballon d'Or 16-100, and historical season details.
+3. ALWAYS call the appropriate tool(s) BEFORE stating specific facts whenever the user asks about:
+   - Any specific matchday / matchweek, cup tie, match scoreline, xG, goalscorers, cards, or player match ratings -> call \`get_matchday_matches\` or \`search_matches\`.
+   - Any player's attributes, OVR trajectory/forecast, season-by-season history, transfer history, season match log, or any player not already fully detailed above -> call \`get_player_profile\` (or \`search_universe\` first to find matching names).
+   - Any club's full squad, manager details, tactical bonus, league finish history, or match schedule -> call \`get_club_profile\`.
+   - Any club-vs-club or player-vs-player comparison/rivalry -> call \`get_head_to_head\`.
+   - Any historical season's standings, cup brackets, or Ballon d'Or ranks beyond top 15 -> call \`get_season_standings_and_awards\`.
+   - Any leaderboard beyond top 15, positional ranking, club power ranking, or full past winners list -> call \`get_records_and_rankings\`.
+4. You may call multiple tools in parallel in one turn to gather all needed facts quickly.
+5. NEVER invent, guess, extrapolate, or fill in missing match scores, goalscorers, minutes, player attributes, transfers, or stats. Every single factual number, name, and result you cite MUST come from either the VERIFIED SNAPSHOT / DOSSIERS or a tool output you just received.
+6. If a tool returns an error or says a season's detailed matchesDb was not saved, state that clearly and honestly instead of guessing.
+7. Conversational style: Respond like a knowledgeable, engaging football pundit & analyst—crisp markdown (**bold** for player/club names, clean bullet points or mini tables for matchdays/comparisons). Adapt response depth to the user's question.`;
 
-    const normalizedHistory = normalizeChatHistory(body.history);
+    const contents: Content[] = isContinuation
+      ? (body.conversationContents as Content[])
+      : [
+          ...normalizeChatHistory(body.history),
+          { role: 'user' as const, parts: [{ text: body.message!.trim() }] },
+        ];
 
     try {
-      const replyText = await runWithGeminiFailover(apiKeys, async (ai) => {
-        const chat = ai.chats.create({
-          model: 'gemini-4-hydrogen',
-          history: normalizedHistory,
+      const outcome = await runWithGeminiFailover(apiKeys, async (ai) => {
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(22000),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            abortSignal: AbortSignal.timeout(20000),
+            tools: [{ functionDeclarations: UNIVERSE_FUNCTION_DECLARATIONS }],
+            toolConfig: {
+              functionCallingConfig: {
+                mode: forceFinalAnswer
+                  ? FunctionCallingConfigMode.NONE
+                  : FunctionCallingConfigMode.AUTO,
+              },
+            },
           },
         });
 
-        const response = await chat.sendMessage({ message: userMessage });
+        const functionCalls = response.functionCalls;
+        if (!forceFinalAnswer && functionCalls && functionCalls.length > 0) {
+          const modelContent = response.candidates?.[0]?.content || {
+            role: 'model' as const,
+            parts: functionCalls.map((fc) => ({ functionCall: fc })),
+          };
+          return {
+            status: 'tool_calls' as const,
+            functionCalls,
+            modelContent,
+            conversationContents: [...contents, modelContent],
+          };
+        }
+
         const text = (response.text ?? '').trim();
         if (!text) {
           throw new Error('Gemini returned an empty response.');
         }
-        return text;
+        return {
+          status: 'final' as const,
+          reply: text,
+          source: 'gemini' as const,
+        };
       });
 
-      res.json({ reply: replyText, source: 'gemini' });
+      res.json(outcome);
     } catch (err) {
       const { status, message } = extractErrorDetails(err);
       const finalMessage =

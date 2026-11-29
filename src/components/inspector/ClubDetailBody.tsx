@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
+import { STYLE_MODS } from '../../engine/constants';
 import { formatMarketValue, playerAvgRating, posSuffix } from '../../engine/generator';
+import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
 import type {
   ChampionsKnockoutMatch,
@@ -88,6 +90,8 @@ export function ClubDetailBody({
     return idx >= 0 ? { rank: idx + 1, total: all.length } : null;
   }, [state, digest, name]);
 
+  const currentYear = state.meta?.year || 2026;
+
   const squadMetrics = useMemo(() => {
     const byOvr = [...roster].sort((a, b) => b.overall - a.overall);
     const top11 = byOvr.slice(0, 11);
@@ -105,8 +109,69 @@ export function ClubDetailBody({
       .sort((a, b) => playerAvgRating(b) - playerAvgRating(a))[0];
     const mostValuable = [...roster].sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0];
 
-    return { avgOvr, top11Ovr, avgAge, totalValue, expiring, injuredNow, topScorer, topAssister, topRated, mostValuable };
-  }, [roster]);
+    const unitGroups: Record<Exclude<PosGroup, 'ALL'>, { topCount: number; ovrs: number[] }> = {
+      GK: { topCount: 1, ovrs: [] },
+      DEF: { topCount: 4, ovrs: [] },
+      MID: { topCount: 3, ovrs: [] },
+      FWD: { topCount: 3, ovrs: [] },
+    };
+    let risingCount = 0;
+    let steadyCount = 0;
+    let decliningCount = 0;
+    let u21Count = 0;
+    let primeCount = 0;
+    let vetCount = 0;
+    let topProspects = 0;
+    const forecastMap = new Map<string, ReturnType<typeof computePlayerOvrForecast>>();
+
+    for (const p of roster) {
+      const bucket = posBucket(p.position);
+      unitGroups[bucket].ovrs.push(p.overall);
+
+      const fc = computePlayerOvrForecast(p, currentYear);
+      forecastMap.set(p.id || p.name, fc);
+      if (fc.status === 'Rising') risingCount++;
+      else if (fc.status === 'Declining' || fc.status === 'Steep Decline') decliningCount++;
+      else steadyCount++;
+
+      if (p.age <= 21) u21Count++;
+      else if (p.age <= 28) primeCount++;
+      else vetCount++;
+
+      if (p.age <= 21 && (p.potential ?? p.overall) >= 82) topProspects++;
+    }
+
+    const units = (['GK', 'DEF', 'MID', 'FWD'] as const).map((k) => {
+      const sorted = [...unitGroups[k].ovrs].sort((a, b) => b - a);
+      const starters = sorted.slice(0, unitGroups[k].topCount);
+      const starterAvg = starters.length
+        ? starters.reduce((s, v) => s + v, 0) / starters.length
+        : 0;
+      return { unit: k, avg: starterAvg, count: sorted.length, best: sorted[0] || 0 };
+    });
+
+    return {
+      avgOvr,
+      top11Ovr,
+      avgAge,
+      totalValue,
+      expiring,
+      injuredNow,
+      topScorer,
+      topAssister,
+      topRated,
+      mostValuable,
+      units,
+      risingCount,
+      steadyCount,
+      decliningCount,
+      u21Count,
+      primeCount,
+      vetCount,
+      topProspects,
+      forecastMap,
+    };
+  }, [roster, currentYear]);
 
   const standingRow = useMemo(
     () => digest?.standings?.[league]?.table?.find((r) => r.club === name) || null,
@@ -288,8 +353,170 @@ export function ClubDetailBody({
 
     arrivals.sort((a, b) => b.season - a.season || b.val - a.val);
     departures.sort((a, b) => b.season - a.season || b.val - a.val);
-    return { arrivals, departures };
+    const totalInValue = arrivals.reduce((s, x) => s + (x.val || 0), 0);
+    const totalOutValue = departures.reduce((s, x) => s + (x.val || 0), 0);
+    return { arrivals, departures, totalInValue, totalOutValue };
   }, [state, name]);
+
+  const seasonAnalytics = useMemo(() => {
+    if (clubMatches.length === 0) return null;
+    let gf = 0;
+    let ga = 0;
+    let xgf = 0;
+    let xga = 0;
+    let xgGames = 0;
+    let possSum = 0;
+    let possGames = 0;
+    let shotsSum = 0;
+    let cs = 0;
+    const home = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
+    const away = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
+
+    for (const cm of clubMatches) {
+      const m = cm.match;
+      gf += cm.scoreFor;
+      ga += cm.scoreAgainst;
+      if (cm.scoreAgainst === 0) cs++;
+      if (m.xg && (m.xg[0] > 0 || m.xg[1] > 0)) {
+        xgf += cm.isHome ? m.xg[0] : m.xg[1];
+        xga += cm.isHome ? m.xg[1] : m.xg[0];
+        xgGames++;
+      }
+      if (m.pos && (m.pos[0] > 0 || m.pos[1] > 0)) {
+        possSum += cm.isHome ? m.pos[0] : m.pos[1];
+        possGames++;
+      }
+      if (m.shots && (m.shots[0] > 0 || m.shots[1] > 0)) {
+        shotsSum += cm.isHome ? m.shots[0] : m.shots[1];
+      }
+      const bucket = cm.isHome ? home : away;
+      bucket.p++;
+      bucket.gf += cm.scoreFor;
+      bucket.ga += cm.scoreAgainst;
+      if (cm.outcome === 'W') bucket.w++;
+      else if (cm.outcome === 'D') bucket.d++;
+      else bucket.l++;
+    }
+    const n = clubMatches.length;
+    return {
+      played: n,
+      gfPerGame: (gf / n).toFixed(2),
+      gaPerGame: (ga / n).toFixed(2),
+      xgfPerGame: xgGames > 0 ? (xgf / xgGames).toFixed(2) : '—',
+      xgaPerGame: xgGames > 0 ? (xga / xgGames).toFixed(2) : '—',
+      xgDelta: xgGames > 0 ? gf - xgf : null,
+      avgPoss: possGames > 0 ? (possSum / possGames).toFixed(1) : '—',
+      shotsPerGame: possGames > 0 ? (shotsSum / possGames).toFixed(1) : '—',
+      cleanSheets: cs,
+      home,
+      away,
+    };
+  }, [clubMatches]);
+
+  const cupRunLabels = useMemo(() => {
+    const runs: Array<{ comp: string; stage: string }> = [];
+    const cc = matchesDb?.champions_cup;
+    if (cc) {
+      if (cc.champion === name) runs.push({ comp: 'Champions Cup', stage: 'Champion' });
+      else if (cc.runner_up === name) runs.push({ comp: 'Champions Cup', stage: 'Runner-Up' });
+      else if (cc.semis?.some((m) => m.home === name || m.away === name)) {
+        runs.push({ comp: 'Champions Cup', stage: 'Semifinalist' });
+      } else if (Object.values(cc.groups || {}).some((rows) => rows.some((r) => r.club === name))) {
+        runs.push({ comp: 'Champions Cup', stage: 'Group Stage' });
+      }
+    }
+    const cwc = matchesDb?.cup;
+    if (cwc) {
+      if (cwc.champion === name) runs.push({ comp: 'Club World Cup', stage: 'Champion' });
+      else {
+        const koRounds = ['FINAL', 'SF', 'QF', 'R16', 'R32'];
+        let foundStage: string | null = null;
+        for (const r of koRounds) {
+          if ((cwc.knockout?.[r] || []).some((m) => m.home === name || m.away === name)) {
+            foundStage = r === 'FINAL' ? 'Runner-Up' : r;
+            break;
+          }
+        }
+        if (!foundStage && Object.values(cwc.groups || {}).some((rows) => rows.some((r) => r.club === name))) {
+          foundStage = 'Group Stage';
+        }
+        if (foundStage) runs.push({ comp: 'Club World Cup', stage: foundStage });
+      }
+    }
+    for (const cd of Object.values(matchesDb?.custom_cups || {})) {
+      if (cd.champion === name) runs.push({ comp: cd.shortName || cd.name, stage: 'Champion' });
+      else if (cd.runner_up === name) runs.push({ comp: cd.shortName || cd.name, stage: 'Runner-Up' });
+    }
+    return runs;
+  }, [matchesDb, name]);
+
+  const clubSilverwareAndSummary = useMemo(() => {
+    const leagueYears: number[] = [];
+    const chCupYears: number[] = [];
+    const cwcYears: number[] = [];
+    for (const h of state.history || []) {
+      if (h.league_champions?.[league] === name) leagueYears.push(h.year);
+      if (h.champions_cup_champion === name) chCupYears.push(h.year);
+      if (h.cup_champion === name) cwcYears.push(h.year);
+    }
+    const positions = sortedHist.map(([, pos]) => pos);
+    const bestPos = positions.length ? Math.min(...positions) : null;
+    const worstPos = positions.length ? Math.max(...positions) : null;
+    const avgPos = positions.length ? positions.reduce((s, p) => s + p, 0) / positions.length : null;
+    const top4 = positions.filter((p) => p <= 4).length;
+
+    return { leagueYears, chCupYears, cwcYears, bestPos, worstPos, avgPos, top4 };
+  }, [state.history, league, name, sortedHist]);
+
+  const clubLegends = useMemo(() => {
+    const legends: Array<{
+      name: string;
+      pos: string;
+      peakOvr: number;
+      peakYear?: number;
+      status: 'active' | 'retired';
+      bdorWins: number;
+      currentClub?: string;
+    }> = [];
+
+    for (const lgObj of Object.values(state.players || {})) {
+      for (const [cname, c] of Object.entries(lgObj.clubs || {})) {
+        for (const p of c.players || []) {
+          const playedHere = p.peak_club === name || cname === name;
+          if (!playedHere) continue;
+          const peakOvr = p.peak_overall ?? p.overall;
+          if (peakOvr >= 86 || (p.career_stats?.ballon_dor_wins || 0) > 0) {
+            legends.push({
+              name: p.name,
+              pos: p.position,
+              peakOvr,
+              peakYear: p.peak_overall_year,
+              status: 'active',
+              bdorWins: p.career_stats?.ballon_dor_wins || 0,
+              currentClub: cname,
+            });
+          }
+        }
+      }
+    }
+    for (const rp of state.retired_players || []) {
+      const peakAtClub = rp.peak_club === name || rp.club_at_retirement === name;
+      if (!peakAtClub) continue;
+      const peakOvr = rp.peak_overall ?? rp.overall_at_retirement;
+      if (peakOvr >= 84 || (rp.career_stats?.ballon_dor_wins || 0) > 0) {
+        legends.push({
+          name: rp.name,
+          pos: rp.position,
+          peakOvr,
+          peakYear: rp.peak_overall_year,
+          status: 'retired',
+          bdorWins: rp.career_stats?.ballon_dor_wins || 0,
+        });
+      }
+    }
+    legends.sort((a, b) => b.bdorWins - a.bdorWins || b.peakOvr - a.peakOvr);
+    return legends.slice(0, 6);
+  }, [state.players, state.retired_players, name]);
 
   return (
     <div className="space-y-5">
@@ -440,7 +667,18 @@ export function ClubDetailBody({
               <div className="mt-1.5 font-mono text-slate-300 tabular-nums">
                 In Poss: {club.in_possession_formation} · Out Poss: {club.out_of_possession_formation}
               </div>
-              <div className="mt-2 text-slate-400 font-mono tabular-nums">
+              {(() => {
+                const mod = STYLE_MODS[club.playing_style];
+                return mod ? (
+                  <div className="mt-1 font-mono text-slate-400 tabular-nums">
+                    Style Bias: ATT {mod.att >= 0 ? '+' : ''}
+                    {mod.att.toFixed(1)} · MID {mod.mid >= 0 ? '+' : ''}
+                    {mod.mid.toFixed(1)} · DEF {mod.def >= 0 ? '+' : ''}
+                    {mod.def.toFixed(1)}
+                  </div>
+                ) : null;
+              })()}
+              <div className="mt-1.5 text-slate-400 font-mono tabular-nums">
                 Squad Value: {formatMarketValue(squadMetrics.totalValue)} · Avg OVR {squadMetrics.avgOvr.toFixed(1)}
               </div>
             </div>
@@ -454,11 +692,16 @@ export function ClubDetailBody({
                 Preferred: {club.manager?.preferred_style}
               </div>
               <div className="mt-1 font-mono text-slate-400 tabular-nums">
-                ATT {club.manager?.tactic_bonus?.att >= 0 ? '+' : ''}
+                Manager Boost: ATT {club.manager?.tactic_bonus?.att >= 0 ? '+' : ''}
                 {club.manager?.tactic_bonus?.att} · MID {club.manager?.tactic_bonus?.mid >= 0 ? '+' : ''}
                 {club.manager?.tactic_bonus?.mid} · DEF {club.manager?.tactic_bonus?.def >= 0 ? '+' : ''}
                 {club.manager?.tactic_bonus?.def}
               </div>
+              {cupRunLabels.length > 0 && (
+                <div className="mt-1.5 font-mono text-[11px] text-amber-300">
+                  {cupRunLabels.map((cr) => `${cr.comp}: ${cr.stage}`).join(' · ')}
+                </div>
+              )}
             </div>
           </div>
 
@@ -510,6 +753,121 @@ export function ClubDetailBody({
               ))}
             </div>
           </section>
+
+          {/* Squad Unit Strengths & Future Outlook */}
+          <section className="border-t border-white/10 pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Positional Unit Strength &amp; Squad Development
+              </h3>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                U21: {squadMetrics.u21Count} · Prime: {squadMetrics.primeCount} · 29+: {squadMetrics.vetCount} · Top U21 Prospects: {squadMetrics.topProspects}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {squadMetrics.units.map((u) => (
+                <div key={u.unit} className="rounded border border-white/10 bg-[#121824] p-3">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{u.unit} Unit</span>
+                    <span className="font-mono tabular-nums">{u.count} pl</span>
+                  </div>
+                  <div className="mt-1 font-mono text-base font-bold text-amber-400 tabular-nums">
+                    {u.avg.toFixed(1)}
+                    <span className="ml-1.5 text-[11px] font-normal text-slate-400">top {u.best}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-xs font-mono tabular-nums">
+              <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+                <span className="font-sans text-slate-400">Rising</span>
+                <span className="font-bold text-emerald-400">{squadMetrics.risingCount}</span>
+              </div>
+              <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+                <span className="font-sans text-slate-400">Steady / Peak</span>
+                <span className="font-bold text-amber-300">{squadMetrics.steadyCount}</span>
+              </div>
+              <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+                <span className="font-sans text-slate-400">Declining</span>
+                <span className="font-bold text-red-400">{squadMetrics.decliningCount}</span>
+              </div>
+            </div>
+          </section>
+
+          {/* Season Performance & Home/Away Split */}
+          {seasonAnalytics && (
+            <section className="border-t border-white/10 pt-4 space-y-3">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Season Match Analytics ({seasonAnalytics.played} Matches)
+              </h3>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+                {[
+                  ['Goals For / Against', `${seasonAnalytics.gfPerGame} / ${seasonAnalytics.gaPerGame}`],
+                  ['xG For / Against', `${seasonAnalytics.xgfPerGame} / ${seasonAnalytics.xgaPerGame}`],
+                  [
+                    'G - xG Delta',
+                    seasonAnalytics.xgDelta !== null
+                      ? `${seasonAnalytics.xgDelta >= 0 ? '+' : ''}${seasonAnalytics.xgDelta.toFixed(1)}`
+                      : '—',
+                  ],
+                  ['Possession · Clean Sheets', `${seasonAnalytics.avgPoss}% · ${seasonAnalytics.cleanSheets} CS`],
+                ].map(([lbl, val]) => (
+                  <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">{lbl}</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs font-mono tabular-nums">
+                {[
+                  { label: 'Home Record', data: seasonAnalytics.home },
+                  { label: 'Away Record', data: seasonAnalytics.away },
+                ].map((side) => (
+                  <div
+                    key={side.label}
+                    className="rounded border border-white/10 bg-[#121824] px-3.5 py-2.5 flex items-center justify-between"
+                  >
+                    <span className="font-sans text-slate-400">{side.label}</span>
+                    <span className="text-slate-100">
+                      {side.data.w}W-{side.data.d}D-{side.data.l}L · {side.data.gf}:{side.data.ga}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Club Icons & Peak Alumni */}
+          {clubLegends.length > 0 && (
+            <section className="border-t border-white/10 pt-4 space-y-2.5">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Club Icons &amp; Peak Era Alumni
+              </h3>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                {clubLegends.map((leg) => (
+                  <button
+                    key={`${leg.name}-${leg.status}`}
+                    type="button"
+                    onClick={() => onInspect({ kind: 'player', name: leg.name, retired: leg.status === 'retired' })}
+                    className="rounded border border-white/10 bg-[#121824] px-3 py-2 text-left hover:border-amber-400/40 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-100 truncate">
+                        {leg.name} <span className="font-mono text-[11px] text-slate-400">({leg.pos})</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {leg.status === 'retired' ? 'Retired Legend' : leg.currentClub || name}
+                        {leg.bdorWins > 0 ? ` · ${leg.bdorWins}x BdO` : ''}
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                      {leg.peakOvr} Peak
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -614,6 +972,7 @@ export function ClubDetailBody({
                       <th className="px-2 py-2 text-right">Age</th>
                       <th className="px-2 py-2 text-right">OVR</th>
                       <th className="px-2 py-2 text-right">POT</th>
+                      <th className="px-2 py-2 text-right">Trend</th>
                       <th className="px-2 py-2 text-right">G</th>
                       <th className="px-2 py-2 text-right">A</th>
                       <th className="px-2 py-2 text-right">Avg</th>
@@ -623,6 +982,13 @@ export function ClubDetailBody({
                   <tbody className="divide-y divide-white/5">
                     {filteredRoster.map((p) => {
                       const avg = playerAvgRating(p);
+                      const fc = squadMetrics.forecastMap.get(p.id || p.name);
+                      const trendColor =
+                        fc?.status === 'Rising'
+                          ? 'text-emerald-400'
+                          : fc?.status === 'Declining' || fc?.status === 'Steep Decline'
+                          ? 'text-red-400'
+                          : 'text-slate-400';
                       return (
                         <tr
                           key={p.id}
@@ -642,6 +1008,9 @@ export function ClubDetailBody({
                           </td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-400">
                             {p.potential}
+                          </td>
+                          <td className={`px-2 py-2 text-right font-mono text-[11px] font-semibold tabular-nums ${trendColor}`}>
+                            {fc ? fc.shortLabel : '—'}
                           </td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums">
                             {p.season_stats?.goals || 0}
@@ -779,6 +1148,56 @@ export function ClubDetailBody({
       {/* SUB-PAGE 4: HISTORY & TRANSFERS */}
       {tab === 'history' && (
         <div className="space-y-5">
+          {/* Historical Summary & Silverware Timeline */}
+          <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 text-xs">
+            {[
+              [
+                'Best / Worst Finish',
+                clubSilverwareAndSummary.bestPos
+                  ? `${clubSilverwareAndSummary.bestPos}${posSuffix(clubSilverwareAndSummary.bestPos)} / ${clubSilverwareAndSummary.worstPos}${posSuffix(clubSilverwareAndSummary.worstPos!)}`
+                  : '—',
+              ],
+              [
+                'Avg League Pos',
+                clubSilverwareAndSummary.avgPos ? clubSilverwareAndSummary.avgPos.toFixed(1) : '—',
+              ],
+              ['Top-4 Finishes', String(clubSilverwareAndSummary.top4)],
+              ['Inflow Value', formatMarketValue(clubTransfers.totalInValue)],
+              ['Outflow Value', formatMarketValue(clubTransfers.totalOutValue)],
+            ].map(([lbl, val]) => (
+              <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-2.5">
+                <div className="text-[11px] text-slate-400">{lbl}</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
+              </div>
+            ))}
+          </section>
+
+          {(clubSilverwareAndSummary.leagueYears.length > 0 ||
+            clubSilverwareAndSummary.chCupYears.length > 0 ||
+            clubSilverwareAndSummary.cwcYears.length > 0) && (
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-3.5 text-xs space-y-1.5">
+              <div className="font-display text-sm font-semibold text-slate-100">Championship Timeline</div>
+              {clubSilverwareAndSummary.leagueYears.length > 0 && (
+                <div className="font-mono text-slate-300 tabular-nums">
+                  <span className="font-sans text-amber-400 font-medium">League Titles:</span>{' '}
+                  {clubSilverwareAndSummary.leagueYears.join(', ')}
+                </div>
+              )}
+              {clubSilverwareAndSummary.chCupYears.length > 0 && (
+                <div className="font-mono text-slate-300 tabular-nums">
+                  <span className="font-sans text-emerald-400 font-medium">Champions Cup:</span>{' '}
+                  {clubSilverwareAndSummary.chCupYears.join(', ')}
+                </div>
+              )}
+              {clubSilverwareAndSummary.cwcYears.length > 0 && (
+                <div className="font-mono text-slate-300 tabular-nums">
+                  <span className="font-sans text-sky-400 font-medium">Club World Cup:</span>{' '}
+                  {clubSilverwareAndSummary.cwcYears.join(', ')}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* League Finish Trajectory */}
           <section className="rounded-lg border border-white/10 bg-[#121824] p-4">
             <h3 className="font-display text-sm font-semibold text-slate-100">

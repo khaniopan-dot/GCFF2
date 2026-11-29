@@ -186,8 +186,8 @@ export function computeBallonDorFromState(
     let championsBonus = 0.0;
     if (championsRun) {
       const chApps = s.champions?.apps || 0;
-      if (chApps >= 1) {
-        championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 5.0);
+      if (chApps >= 2) {
+        championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 6.0);
       }
     }
     let cupBonus = 0.0;

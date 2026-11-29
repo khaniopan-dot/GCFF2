@@ -19,11 +19,12 @@ export const DEF_SHIELD_COEF = 1.0;
 export const ATT_SLOT_COEF = 0.7;
 export const MID_SLOT_COEF = 0.5;
 
-export const NEWGEN_POT_BASE = 66.0;
-export const NEWGEN_POT_REP = 2.4;
-export const NEWGEN_POT_ACADEMY = 6.0;
-export const NEWGEN_POT_SIGMA = 5.0;
-export const NEWGEN_WONDERKID_CHANCE = 0.02;
+export const NEWGEN_POT_BASE = 65.5;
+export const NEWGEN_POT_REP = 2.25;
+export const NEWGEN_POT_ACADEMY = 5.2;
+export const NEWGEN_POT_SIGMA = 4.5;
+export const NEWGEN_WONDERKID_CHANCE = 0.012;
+export const MAX_GENERATIONAL_PLAYERS = 4;
 
 export const LEAGUE_HOME_NAT: Record<string, string> = {
   RPL: 'ENG',
@@ -540,11 +541,11 @@ export const CUP_PRESTIGE: Record<string, number> = {
 };
 
 export const CHAMPIONS_CUP_PRESTIGE: Record<string, number> = {
-  WINNER: 12.0,
-  'RUNNER-UP': 8.0,
-  SEMIFINAL: 5.5,
-  GROUP_WINNER: 3.5,
-  GROUP: 1.0,
+  WINNER: 8.0,
+  'RUNNER-UP': 5.0,
+  SEMIFINAL: 3.2,
+  GROUP_WINNER: 1.6,
+  GROUP: 0.4,
 };
 
 export const LEAGUE_POSITION_PRESTIGE: Record<number, number> = {

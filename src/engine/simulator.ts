@@ -20,6 +20,7 @@ import {
   MID_SLOT_COEF,
   MIN_DEPTH,
   NAME_GROUPS,
+  MAX_GENERATIONAL_PLAYERS,
   NEWGEN_POT_ACADEMY,
   NEWGEN_POT_BASE,
   NEWGEN_POT_REP,
@@ -183,7 +184,7 @@ function progressPlayer(p: Player, rng: RNG, season: number, clubName: string) {
 
   const ovrD = base + rng.randint(-2, 2);
   p.overall = clamp(cur + ovrD, 55, 99);
-  if (p.overall > initialPot + 1) p.overall = initialPot + 1;
+  if (p.overall > initialPot) p.overall = initialPot;
 
   if (p.overall >= (p.peak_overall ?? 0)) {
     p.peak_overall = p.overall;
@@ -276,22 +277,30 @@ function generateNewgen(
   season: number,
   rng: RNG,
   leagueCode: string,
-  clubName: string
+  clubName: string,
+  allowGenerational: boolean
 ): Player {
   const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
   const age = rng.randint(16, 19);
 
-  // Gen-5 calibrated Gaussian potential (prevents 90+ OVR inflation)
+  // Calibrated Gaussian potential with global Generational cap
   const meanPot = NEWGEN_POT_BASE + clubRep * NEWGEN_POT_REP + clubAcademy * NEWGEN_POT_ACADEMY;
   let rawPotential = rng.gauss(meanPot, NEWGEN_POT_SIGMA);
   if (rng.random() < NEWGEN_WONDERKID_CHANCE) {
-    rawPotential += rng.randint(6, 12);
+    rawPotential += rng.randint(5, 9);
   }
-  const potential = clamp(rawPotential, 55, 97);
-  const initial = Math.max(45, potential - rng.randint(8, 18));
+  let potential = clamp(rawPotential, 55, allowGenerational ? 96 : 90);
+  if (!allowGenerational && potential >= 92) {
+    potential = 90;
+  }
+  const isGenerational = potential >= 92 && allowGenerational;
+  const initial = Math.max(
+    45,
+    potential - (isGenerational ? rng.randint(8, 13) : rng.randint(10, 18))
+  );
 
   let role: string;
-  if (potential >= 92) role = 'Generational';
+  if (isGenerational) role = 'Generational';
   else if (potential >= 88) role = 'Star';
   else if (potential >= 84) role = 'Important';
   else if (potential >= 79) role = 'Starting';
@@ -494,6 +503,13 @@ function runTransferWindow(
 
   const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
     if (movedKeys.has(playerKey(p))) return false;
+    const transfers = p.career_stats?.transfers || [];
+    if (transfers.length > 0) {
+      const lastSeason = transfers[transfers.length - 1].season;
+      const isStarOrGen = p.squad_role === 'Generational' || p.squad_role === 'Star';
+      const minCooldown = isStarOrGen && (p.contract_years_remaining ?? 2) > 1 ? 3 : 2;
+      if (season - lastSeason < minCooldown) return false;
+    }
     if (seller.players.length <= minKeep) return false;
     if ((sellsCount[sName] || 0) >= maxSellsPerClub) return false;
     const depth = seller.players.filter((sp) => sp.position === p.position).length;
@@ -528,6 +544,7 @@ function runTransferWindow(
     for (const [buyerLg, buyerName, buyer] of buyers) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if ((buysCount[buyerName] || 0) >= maxBuysPerClub) continue;
+      if (pass > 0 && (buyer.morale ?? 75) >= 75 && rng.random() < 0.35) continue;
       const squad = buyer.players;
       if (squad.length >= MAX_SQUAD_BUY || !squad.length) continue;
 
@@ -553,15 +570,20 @@ function runTransferWindow(
           if (isOneClubLoyal(p, seller)) continue;
           const isSellerStarter = sellerStarters.has(playerKey(p));
           if (repGap < 0.05 && isSellerStarter) continue;
-          if (p.overall < Math.max(70, Math.round(currentNeedOvr + 1))) continue;
+          if (p.overall < Math.max(71, Math.round(currentNeedOvr + 2))) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
           if (contractLeft > 3 && repGap < 0.5 && isSellerStarter) continue;
+
+          const prevTransfers = p.career_stats?.transfers || [];
+          const settledPenalty =
+            prevTransfers.length > 0 && season - prevTransfers[prevTransfers.length - 1].season === 2 ? -2.0 : 0;
 
           const score =
             (p.overall - currentNeedOvr) * 2.0 +
             (4 - contractLeft) * 1.4 +
             (isSellerStarter ? 0 : 2.2) +
             repGap * 1.5 +
+            settledPenalty +
             rng.uniform(-1.5, 1.5);
           if (!bestTarget || score > bestTarget.score) {
             bestTarget = { sLg, sName, seller, p, score };
@@ -583,7 +605,7 @@ function runTransferWindow(
   }
 
   // 2) Peer / Prime Churn: comparable-tier clubs sign prime players wanting a fresh challenge
-  const peerLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 18) : isSummer ? 55 : 18;
+  const peerLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 12) : isSummer ? 40 : 12;
   let peerMoves = 0;
   const peerBuyers = [...allClubs];
   rng.shuffle(peerBuyers);
@@ -620,7 +642,7 @@ function runTransferWindow(
   }
 
   // 3) Young Prospect Mobility: U23 rotation players seek first-team football at smaller/mid-tier clubs
-  const youthLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 12) : isSummer ? 40 : 12;
+  const youthLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 10) : isSummer ? 30 : 10;
   let youthMoves = 0;
   const youthPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
   for (const [sLg, sName, seller] of allClubs) {
@@ -659,7 +681,7 @@ function runTransferWindow(
   const donors = allClubs.filter(([, , c]) => c.players.length >= 20);
   rng.shuffle(donors);
   for (const [sLg, sName, seller] of donors) {
-    const outgoingPasses = isSummer ? 2 : 1;
+    const outgoingPasses = isSummer && seller.players.length >= 22 ? 2 : 1;
     for (let op = 0; op < outgoingPasses; op++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if (seller.players.length <= minKeep) break;
@@ -2007,43 +2029,58 @@ export function simulateSeason(
     }
   }
 
+  let activeGenerationalCount = 0;
+  const newgenClubOrder: Array<{ lgCode: string; cname: string; club: Club }> = [];
   for (const [lgCode, lg] of Object.entries(db)) {
     for (const [cname, club] of Object.entries(lg.clubs)) {
-      const rep = club.reputation ?? 3.5;
-      const academy = club.academy_rating ?? 0.6;
-      const clubId = club.id || 'LEGACY';
-      const current = club.players;
-      const targetSize = Math.max(20, club.squad_size || 20);
-      const posCount: Record<string, number> = {};
-      for (const p of current) posCount[p.position] = (posCount[p.position] || 0) + 1;
-
-      const squadPosCounts: Record<string, number> = {};
-      for (const pos of SQUAD_POSITIONS) squadPosCounts[pos] = (squadPosCounts[pos] || 0) + 1;
-
-      let needed = SQUAD_POSITIONS.filter((pos) => (posCount[pos] || 0) < squadPosCounts[pos]);
-      if (!needed.length) needed = ['CM', 'ST', 'CB'];
-      const forced: string[] = Array.from({ length: Math.max(0, 2 - (posCount.GK || 0)) }, () => 'GK');
-
-      while (current.length < targetSize || forced.length > 0) {
-        totalNewgens++;
-        const prefs = forced.length ? [forced.pop()!] : needed;
-        const ng = generateNewgen(
-          rep,
-          academy,
-          usedNames,
-          prefs,
-          clubId,
-          totalNewgens,
-          season,
-          rng,
-          lgCode,
-          cname
-        );
-        current.push(ng);
-        const idx = needed.indexOf(ng.position);
-        if (idx !== -1) needed.splice(idx, 1);
-        if (!needed.length) needed = ['CM', 'ST', 'CB', 'GK'];
+      for (const p of club.players) {
+        if (p.squad_role === 'Generational') activeGenerationalCount++;
       }
+      newgenClubOrder.push({ lgCode, cname, club });
+    }
+  }
+  rng.shuffle(newgenClubOrder);
+
+  for (const { lgCode, cname, club } of newgenClubOrder) {
+    const rep = club.reputation ?? 3.5;
+    const academy = club.academy_rating ?? 0.6;
+    const clubId = club.id || 'LEGACY';
+    const current = club.players;
+    const targetSize = Math.max(20, club.squad_size || 20);
+    const posCount: Record<string, number> = {};
+    for (const p of current) posCount[p.position] = (posCount[p.position] || 0) + 1;
+
+    const squadPosCounts: Record<string, number> = {};
+    for (const pos of SQUAD_POSITIONS) squadPosCounts[pos] = (squadPosCounts[pos] || 0) + 1;
+
+    let needed = SQUAD_POSITIONS.filter((pos) => (posCount[pos] || 0) < squadPosCounts[pos]);
+    if (!needed.length) needed = ['CM', 'ST', 'CB'];
+    const forced: string[] = Array.from({ length: Math.max(0, 2 - (posCount.GK || 0)) }, () => 'GK');
+
+    while (current.length < targetSize || forced.length > 0) {
+      totalNewgens++;
+      const prefs = forced.length ? [forced.pop()!] : needed;
+      const allowGenerational = activeGenerationalCount < MAX_GENERATIONAL_PLAYERS;
+      const ng = generateNewgen(
+        rep,
+        academy,
+        usedNames,
+        prefs,
+        clubId,
+        totalNewgens,
+        season,
+        rng,
+        lgCode,
+        cname,
+        allowGenerational
+      );
+      if (ng.squad_role === 'Generational') {
+        activeGenerationalCount++;
+      }
+      current.push(ng);
+      const idx = needed.indexOf(ng.position);
+      if (idx !== -1) needed.splice(idx, 1);
+      if (!needed.length) needed = ['CM', 'ST', 'CB', 'GK'];
     }
   }
 
@@ -2079,7 +2116,7 @@ export function simulateSeason(
   for (let mwIdx = 0; mwIdx < maxMatchweeks; mwIdx++) {
     const mwNum = mwIdx + 1;
     if (!winterWindowRan && mwNum === winterWindowWeek + 1) {
-      runTransferWindow(db, season, rng, 'Winter', 55);
+      runTransferWindow(db, season, rng, 'Winter', 38);
       winterWindowRan = true;
     }
 

@@ -43,8 +43,12 @@ type PlayerSortKey =
   | 'market_value'
   | 'season_goals'
   | 'season_assists'
+  | 'season_cs'
+  | 'season_saves'
+  | 'season_motm'
   | 'season_rating'
   | 'career_goals'
+  | 'career_cs'
   | 'career_apps'
   | 'bdor';
 type ClubSortKey =
@@ -90,11 +94,15 @@ interface FlatPlayerRow {
   seasonApps: number;
   seasonGoals: number;
   seasonAssists: number;
+  seasonCleanSheets: number;
+  seasonSaves: number;
+  seasonMotm: number;
   seasonXg: number;
   seasonRating: number;
   careerApps: number;
   careerGoals: number;
   careerAssists: number;
+  careerCleanSheets: number;
   bdorWins: number;
   traits: string[];
   rawActive?: Player;
@@ -298,11 +306,15 @@ export function DatabaseView({
             seasonApps: p.season_stats?.apps || 0,
             seasonGoals: p.season_stats?.goals || 0,
             seasonAssists: p.season_stats?.assists || 0,
+            seasonCleanSheets: p.season_stats?.clean_sheets || 0,
+            seasonSaves: p.season_stats?.saves || 0,
+            seasonMotm: p.season_stats?.motm || 0,
             seasonXg: Math.round((p.season_stats?.xg || 0) * 10) / 10,
             seasonRating: playerAvgRating(p),
             careerApps: career.apps || 0,
             careerGoals: career.goals || 0,
             careerAssists: career.assists || 0,
+            careerCleanSheets: career.clean_sheets || 0,
             bdorWins: career.ballon_dor_wins || 0,
             traits: p.traits || [],
             rawActive: p,
@@ -330,11 +342,15 @@ export function DatabaseView({
         seasonApps: 0,
         seasonGoals: 0,
         seasonAssists: 0,
+        seasonCleanSheets: 0,
+        seasonSaves: 0,
+        seasonMotm: 0,
         seasonXg: 0,
         seasonRating: 0,
         careerApps: rp.career_stats?.apps || 0,
         careerGoals: rp.career_stats?.goals || 0,
         careerAssists: rp.career_stats?.assists || 0,
+        careerCleanSheets: rp.career_stats?.clean_sheets || 0,
         bdorWins: rp.career_stats?.ballon_dor_wins || 0,
         traits: [],
         rawRetired: rp,
@@ -383,10 +399,18 @@ export function DatabaseView({
           return p.seasonGoals;
         case 'season_assists':
           return p.seasonAssists;
+        case 'season_cs':
+          return p.seasonCleanSheets;
+        case 'season_saves':
+          return p.seasonSaves;
+        case 'season_motm':
+          return p.seasonMotm;
         case 'season_rating':
           return p.seasonRating;
         case 'career_goals':
           return p.careerGoals;
+        case 'career_cs':
+          return p.careerCleanSheets;
         case 'career_apps':
           return p.careerApps;
         case 'bdor':
@@ -1402,10 +1426,31 @@ export function DatabaseView({
                   <SortHeader label="Peak" k="peak_overall" />
                   <SortHeader label="POT" k="potential" />
                   <SortHeader label="Value" k="market_value" />
-                  <SortHeader label="G (Ssn)" k="season_goals" />
-                  <SortHeader label="A (Ssn)" k="season_assists" />
-                  <SortHeader label="Avg" k="season_rating" />
-                  <SortHeader label="Career G" k="career_goals" />
+                  {posFilter === 'GK' ? (
+                    <>
+                      <SortHeader label="CS (Ssn)" k="season_cs" />
+                      <SortHeader label="Saves (Ssn)" k="season_saves" />
+                      <SortHeader label="Avg" k="season_rating" />
+                      <SortHeader label="Career CS" k="career_cs" />
+                    </>
+                  ) : ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(posFilter) ? (
+                    <>
+                      <SortHeader label="CS (Ssn)" k="season_cs" />
+                      <SortHeader
+                        label={posFilter === 'CB' ? 'MOTM (Ssn)' : 'A (Ssn)'}
+                        k={posFilter === 'CB' ? 'season_motm' : 'season_assists'}
+                      />
+                      <SortHeader label="Avg" k="season_rating" />
+                      <SortHeader label="Career CS" k="career_cs" />
+                    </>
+                  ) : (
+                    <>
+                      <SortHeader label="G (Ssn)" k="season_goals" />
+                      <SortHeader label="A (Ssn)" k="season_assists" />
+                      <SortHeader label="Avg" k="season_rating" />
+                      <SortHeader label="Career G" k="career_goals" />
+                    </>
+                  )}
                   <SortHeader label="Career Apps" k="career_apps" />
                   <SortHeader label="BdO" k="bdor" />
                 </tr>
@@ -1490,18 +1535,52 @@ export function DatabaseView({
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {p.status === 'retired' ? '—' : formatMarketValue(p.marketValue)}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
-                        {p.seasonGoals}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
-                        {p.seasonAssists}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
-                        {p.seasonRating > 0 ? p.seasonRating.toFixed(2) : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
-                        {p.careerGoals}
-                      </td>
+                      {posFilter === 'GK' ? (
+                        <>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                            {p.seasonCleanSheets}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {p.seasonSaves}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                            {p.seasonRating > 0 ? p.seasonRating.toFixed(2) : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                            {p.careerCleanSheets}
+                          </td>
+                        </>
+                      ) : ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(posFilter) ? (
+                        <>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                            {p.seasonCleanSheets}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {posFilter === 'CB' ? p.seasonMotm : p.seasonAssists}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                            {p.seasonRating > 0 ? p.seasonRating.toFixed(2) : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                            {p.careerCleanSheets}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                            {p.seasonGoals}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {p.seasonAssists}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                            {p.seasonRating > 0 ? p.seasonRating.toFixed(2) : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                            {p.careerGoals}
+                          </td>
+                        </>
+                      )}
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
                         {p.careerApps}
                       </td>
@@ -1938,7 +2017,26 @@ export function DatabaseView({
       )}
 
       {/* POSITIONAL RANKINGS (NOW & ALL-TIME) */}
-      {mode === 'positional_ranks' && (
+      {mode === 'positional_ranks' && (() => {
+        const isGkRank = posRankPos === 'GK';
+        const isCbRank = posRankPos === 'CB';
+        const isDefMidRank = ['LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(posRankPos);
+        const isPlaymakerRank = ['CM', 'CAM', 'LM', 'RM'].includes(posRankPos);
+        const isAllRank = posRankPos === 'ALL';
+
+        const colHeaders = isGkRank
+          ? ['CS', 'Saves', posRankMode === 'now' ? 'Sv%' : 'CS%']
+          : isCbRank
+          ? ['CS', 'CS%', 'MOTM']
+          : isDefMidRank
+          ? ['CS', 'A', posRankMode === 'now' ? 'KP' : 'MOTM']
+          : isPlaymakerRank
+          ? ['A', posRankMode === 'now' ? 'KP' : 'MOTM', 'G']
+          : isAllRank
+          ? ['Primary', 'Secondary', 'MOTM']
+          : ['G', 'A', 'MOTM'];
+
+        return (
         <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
           <div className="border-b border-white/10 px-5 py-3.5">
             <h2 className="font-display text-base font-semibold text-slate-100">
@@ -1946,9 +2044,17 @@ export function DatabaseView({
               {posRankMode === 'now' ? `Right Now (${state.meta.year})` : 'All-Time Greatest (Active + Retired)'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              {posRankMode === 'now'
-                ? 'Active players ranked by current OVR, match rating, and current-season contributions.'
-                : 'Active and retired players ranked by Peak OVR, cumulative career output, Champions Cup titles, and Ballon d’Or wins.'}
+              {isGkRank
+                ? posRankMode === 'now'
+                  ? 'Goalkeepers ranked by current OVR, match rating, clean sheets, saves, and save percentage.'
+                  : 'Goalkeepers ranked all-time by Peak OVR, clean sheets, saves, longevity, and major honors.'
+                : isCbRank
+                ? posRankMode === 'now'
+                  ? 'Center backs ranked by current OVR, match rating, clean sheets, and defensive MOTM performances.'
+                  : 'Center backs ranked all-time by Peak OVR, career clean sheets, MOTM honors, and major trophies.'
+                : posRankMode === 'now'
+                ? 'Active players ranked by current OVR, match rating, and role-specific current-season contributions.'
+                : 'Active and retired players ranked by Peak OVR, role-adjusted career output, Champions Cup titles, and Ballon d’Or wins.'}
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -1966,8 +2072,11 @@ export function DatabaseView({
                   <th className="px-3 py-2.5 text-right font-medium">
                     {posRankMode === 'now' ? 'Ssn Apps' : 'Career Apps'}
                   </th>
-                  <th className="px-3 py-2.5 text-right font-medium">G</th>
-                  <th className="px-3 py-2.5 text-right font-medium">A</th>
+                  {colHeaders.map((h) => (
+                    <th key={h} className="px-3 py-2.5 text-right font-medium">
+                      {h}
+                    </th>
+                  ))}
                   <th className="px-3 py-2.5 text-right font-medium">Avg</th>
                   <th className="px-3 py-2.5 text-right font-medium">BdO / ChCup</th>
                   <th className="px-4 py-2.5 text-right font-medium text-amber-400">Score</th>
@@ -1976,12 +2085,60 @@ export function DatabaseView({
               <tbody className="divide-y divide-white/5">
                 {pagedPositionalRankings.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-xs text-slate-400">
+                    <td colSpan={13} className="px-4 py-10 text-center text-xs text-slate-400">
                       No ranked players match the current position or filter.
                     </td>
                   </tr>
                 ) : (
-                  pagedPositionalRankings.map((r) => (
+                  pagedPositionalRankings.map((r) => {
+                    const csPct = r.apps > 0 ? `${Math.round((r.cleanSheets / r.apps) * 100)}%` : '—';
+                    const svPct =
+                      r.saves + r.goalsConceded > 0
+                        ? `${((r.saves / (r.saves + r.goalsConceded)) * 100).toFixed(1)}%`
+                        : '—';
+
+                    let c1: string | number = r.goals;
+                    let c2: string | number = r.assists;
+                    let c3: string | number = r.motm;
+                    let c1Color = 'text-slate-200';
+
+                    if (isGkRank) {
+                      c1 = r.cleanSheets;
+                      c2 = r.saves;
+                      c3 = posRankMode === 'now' ? svPct : csPct;
+                      c1Color = 'text-sky-300';
+                    } else if (isCbRank) {
+                      c1 = r.cleanSheets;
+                      c2 = csPct;
+                      c3 = r.motm;
+                      c1Color = 'text-sky-300';
+                    } else if (isDefMidRank) {
+                      c1 = r.cleanSheets;
+                      c2 = r.assists;
+                      c3 = posRankMode === 'now' ? r.keyPasses : r.motm;
+                      c1Color = 'text-sky-300';
+                    } else if (isPlaymakerRank) {
+                      c1 = r.assists;
+                      c2 = posRankMode === 'now' ? r.keyPasses : r.motm;
+                      c3 = r.goals;
+                      c1Color = 'text-sky-300';
+                    } else if (isAllRank) {
+                      if (r.position === 'GK') {
+                        c1 = `${r.cleanSheets} CS`;
+                        c2 = `${r.saves} Sv`;
+                        c1Color = 'text-sky-300';
+                      } else if (['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(r.position)) {
+                        c1 = `${r.cleanSheets} CS`;
+                        c2 = r.position === 'CB' ? `${r.goals}G/${r.assists}A` : `${r.assists} A`;
+                        c1Color = 'text-sky-300';
+                      } else {
+                        c1 = `${r.goals} G`;
+                        c2 = `${r.assists} A`;
+                      }
+                      c3 = r.motm;
+                    }
+
+                    return (
                     <tr
                       key={`${r.status}_${r.id}_${r.name}`}
                       onClick={() =>
@@ -2026,11 +2183,14 @@ export function DatabaseView({
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {r.apps}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
-                        {r.goals}
+                      <td className={`px-3 py-2.5 text-right font-mono tabular-nums ${c1Color}`}>
+                        {c1}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
-                        {r.assists}
+                        {c2}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c3}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
                         {r.avgRating > 0 ? r.avgRating.toFixed(2) : '—'}
@@ -2042,7 +2202,8 @@ export function DatabaseView({
                         {r.score.toFixed(1)}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -2055,7 +2216,8 @@ export function DatabaseView({
             onPageChange={setPage}
           />
         </div>
-      )}
+        );
+      })()}
 
       {/* HEAD-TO-HEAD EXPLORER */}
       {mode === 'h2h' && (

@@ -9,6 +9,7 @@ interface AskAiModalProps {
   digest: YearbookDigest;
   messages: AiChatMessage[];
   loading: boolean;
+  loadingStatus?: string | null;
   onSendMessage: (prompt: string, isRetry?: boolean) => void;
   onClearChat: () => void;
   onInspect: (target: InspectorTarget) => void;
@@ -21,6 +22,7 @@ export function AskAiModal({
   digest,
   messages,
   loading,
+  loadingStatus,
   onSendMessage,
   onClearChat,
   onInspect,
@@ -61,6 +63,7 @@ export function AskAiModal({
             digest={digest}
             messages={messages}
             loading={loading}
+            loadingStatus={loadingStatus}
             onSendMessage={onSendMessage}
             onClearChat={onClearChat}
             onInspect={(t) => {

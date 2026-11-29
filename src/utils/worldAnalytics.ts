@@ -49,6 +49,9 @@ export interface PositionalRankRow {
   assists: number;
   motm: number;
   cleanSheets: number;
+  saves: number;
+  goalsConceded: number;
+  keyPasses: number;
   bdorWins: number;
   chCupWins: number;
   score: number;
@@ -322,12 +325,35 @@ export function computePositionalRankings(
         if (mode === 'now') {
           const avgR = playerAvgRating(p);
           const s = p.season_stats;
-          const contribBonus = Math.min(
-            6,
-            (s?.goals || 0) * 0.15 +
-              (s?.assists || 0) * 0.12 +
-              (s?.clean_sheets || 0) * 0.2
-          );
+          const apps = s?.apps || 0;
+          const g = s?.goals || 0;
+          const a = s?.assists || 0;
+          const cs = s?.clean_sheets || 0;
+          const sv = s?.saves || 0;
+          const gc = s?.goals_conceded || 0;
+          const kp = s?.key_passes || 0;
+          const motm = s?.motm || 0;
+
+          let contribBonus = 0;
+          if (p.position === 'GK') {
+            const svPerApp = apps > 0 ? sv / apps : 0;
+            const savePctBonus = sv + gc > 0 ? Math.max(-0.5, ((sv / (sv + gc)) - 0.72) * 8) : 0;
+            contribBonus = Math.max(
+              -0.5,
+              Math.min(6.5, cs * 0.28 + Math.min(2.2, svPerApp * 0.45) + savePctBonus + motm * 0.25)
+            );
+          } else if (p.position === 'CB') {
+            contribBonus = Math.min(6.5, cs * 0.28 + motm * 0.35 + g * 0.14 + a * 0.1 + kp * 0.03);
+          } else if (['LB', 'RB', 'LWB', 'RWB'].includes(p.position)) {
+            contribBonus = Math.min(6.5, cs * 0.22 + a * 0.20 + kp * 0.04 + motm * 0.25 + g * 0.14);
+          } else if (p.position === 'CDM') {
+            contribBonus = Math.min(6.5, cs * 0.20 + kp * 0.05 + a * 0.18 + motm * 0.28 + g * 0.14);
+          } else if (['CM', 'CAM', 'LM', 'RM'].includes(p.position)) {
+            contribBonus = Math.min(6.5, a * 0.20 + kp * 0.05 + g * 0.16 + motm * 0.22);
+          } else {
+            contribBonus = Math.min(6.5, g * 0.18 + a * 0.12 + motm * 0.18);
+          }
+
           const score =
             Math.round(
               (p.overall * 1.0 +
@@ -349,11 +375,14 @@ export function computePositionalRankings(
             peakYear: p.peak_overall_year,
             peakClub: p.peak_club,
             avgRating: avgR,
-            apps: s?.apps || 0,
-            goals: s?.goals || 0,
-            assists: s?.assists || 0,
-            motm: s?.motm || 0,
-            cleanSheets: s?.clean_sheets || 0,
+            apps,
+            goals: g,
+            assists: a,
+            motm,
+            cleanSheets: cs,
+            saves: sv,
+            goalsConceded: gc,
+            keyPasses: kp,
             bdorWins: p.career_stats?.ballon_dor_wins || 0,
             chCupWins: p.career_stats?.champions_cup_wins || 0,
             score,
@@ -361,15 +390,38 @@ export function computePositionalRankings(
         } else {
           const c = careerWithSeason(p);
           const peakOvr = p.peak_overall ?? p.overall;
-          const isDefOrGk = p.position === 'GK' || ['CB', 'LB', 'RB'].includes(p.position);
-          const statScore = Math.min(
-            20,
-            (c.goals || 0) * 0.04 +
+          const isGk = p.position === 'GK';
+          const isDef = ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position);
+          const isMid = ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position);
+          let rawStatScore = 0;
+          if (isGk) {
+            rawStatScore =
+              (c.clean_sheets || 0) * 0.055 +
+              (c.saves || 0) * 0.005 +
+              (c.apps || 0) * 0.015 +
+              (c.motm || 0) * 0.15;
+          } else if (isDef) {
+            rawStatScore =
+              (c.clean_sheets || 0) * 0.05 +
+              (c.apps || 0) * 0.014 +
+              (c.motm || 0) * 0.15 +
+              (c.assists || 0) * 0.032 +
+              (c.goals || 0) * 0.035;
+          } else if (isMid) {
+            rawStatScore =
+              (c.assists || 0) * 0.042 +
+              (c.goals || 0) * 0.035 +
+              (c.apps || 0) * 0.013 +
+              (c.motm || 0) * 0.14 +
+              (p.position === 'CDM' ? (c.clean_sheets || 0) * 0.035 : 0);
+          } else {
+            rawStatScore =
+              (c.goals || 0) * 0.04 +
               (c.assists || 0) * 0.032 +
               (c.apps || 0) * 0.012 +
-              (c.motm || 0) * 0.12 +
-              (isDefOrGk ? (c.clean_sheets || 0) * 0.04 : 0)
-          );
+              (c.motm || 0) * 0.12;
+          }
+          const statScore = Math.min(20, rawStatScore);
           const score =
             Math.round(
               (peakOvr * 1.1 +
@@ -397,6 +449,9 @@ export function computePositionalRankings(
             assists: c.assists || 0,
             motm: c.motm || 0,
             cleanSheets: c.clean_sheets || 0,
+            saves: c.saves || 0,
+            goalsConceded: 0,
+            keyPasses: p.season_stats?.key_passes || 0,
             bdorWins: c.ballon_dor_wins || 0,
             chCupWins: c.champions_cup_wins || 0,
             score,
@@ -411,15 +466,38 @@ export function computePositionalRankings(
       if (position !== 'ALL' && rp.position !== position) continue;
       const c = rp.career_stats;
       const peakOvr = rp.peak_overall ?? rp.overall_at_retirement;
-      const isDefOrGk = rp.position === 'GK' || ['CB', 'LB', 'RB'].includes(rp.position);
-      const statScore = Math.min(
-        20,
-        (c.goals || 0) * 0.04 +
+      const isGk = rp.position === 'GK';
+      const isDef = ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(rp.position);
+      const isMid = ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(rp.position);
+      let rawStatScore = 0;
+      if (isGk) {
+        rawStatScore =
+          (c.clean_sheets || 0) * 0.055 +
+          (c.saves || 0) * 0.005 +
+          (c.apps || 0) * 0.015 +
+          (c.motm || 0) * 0.15;
+      } else if (isDef) {
+        rawStatScore =
+          (c.clean_sheets || 0) * 0.05 +
+          (c.apps || 0) * 0.014 +
+          (c.motm || 0) * 0.15 +
+          (c.assists || 0) * 0.032 +
+          (c.goals || 0) * 0.035;
+      } else if (isMid) {
+        rawStatScore =
+          (c.assists || 0) * 0.042 +
+          (c.goals || 0) * 0.035 +
+          (c.apps || 0) * 0.013 +
+          (c.motm || 0) * 0.14 +
+          (rp.position === 'CDM' ? (c.clean_sheets || 0) * 0.035 : 0);
+      } else {
+        rawStatScore =
+          (c.goals || 0) * 0.04 +
           (c.assists || 0) * 0.032 +
           (c.apps || 0) * 0.012 +
-          (c.motm || 0) * 0.12 +
-          (isDefOrGk ? (c.clean_sheets || 0) * 0.04 : 0)
-      );
+          (c.motm || 0) * 0.12;
+      }
+      const statScore = Math.min(20, rawStatScore);
       const score =
         Math.round(
           (peakOvr * 1.1 +
@@ -456,6 +534,9 @@ export function computePositionalRankings(
         assists: c.assists || 0,
         motm: c.motm || 0,
         cleanSheets: c.clean_sheets || 0,
+        saves: c.saves || 0,
+        goalsConceded: 0,
+        keyPasses: 0,
         bdorWins: c.ballon_dor_wins || 0,
         chCupWins: c.champions_cup_wins || 0,
         score,
