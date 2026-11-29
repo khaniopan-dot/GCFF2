@@ -773,25 +773,53 @@ export function getAlloverLeaguePastWinners(state: StateFile) {
 
 export function computeWorldNationRankings(state: StateFile) {
   const nations = Object.values(state.nations || {});
+  const cycle = state.international_cycle?.active ? state.international_cycle : null;
+  const enlGroupByNation: Record<string, string> = {};
+  const awlGroupByNation: Record<string, string> = {};
+  if (cycle) {
+    for (const [grp, bucket] of Object.entries(cycle.nationsLeague.leagueA || {})) {
+      for (const team of bucket.teams || []) enlGroupByNation[team] = `A · ${grp}`;
+    }
+    for (const [grp, bucket] of Object.entries(cycle.nationsLeague.leagueB || {})) {
+      for (const team of bucket.teams || []) enlGroupByNation[team] = `B · ${grp}`;
+    }
+    for (const [grp, bucket] of Object.entries(cycle.alloverLeague.groups || {})) {
+      for (const team of bucket.teams || []) awlGroupByNation[team] = grp;
+    }
+  }
+
   return nations
     .sort((a, b) => a.world_rank - b.world_rank || b.ranking_points - a.ranking_points)
-    .map((n) => ({
-      rank: n.world_rank,
-      name: n.name,
-      code: n.code,
-      confederation: n.confederation,
-      domesticLeague: n.domesticLeague || null,
-      points: n.ranking_points,
-      division: n.nations_league_division || null,
-      style: n.playing_style,
-      manager: n.manager?.name || 'National Coach',
-      morale: n.morale ?? 75,
-      worldCupTitles: n.trophies?.world_cup_titles || 0,
-      worldCupFinals: n.trophies?.world_cup_finals || 0,
-      nationsLeagueTitles: n.trophies?.nations_league_titles || 0,
-      alloverLeagueTitles: n.trophies?.allover_league_titles || 0,
-      colors: n.colors,
-    }));
+    .map((n) => {
+      const isEurope = n.confederation === 'Europe';
+      const division = isEurope ? n.nations_league_division || null : null;
+      const awlGroup = !isEurope ? awlGroupByNation[n.name] || null : null;
+      const regionalLeague = isEurope
+        ? `ENL League ${division || 'B'}`
+        : awlGroup
+        ? `Allover League · Grp ${awlGroup}`
+        : 'Allover World League';
+      return {
+        rank: n.world_rank,
+        name: n.name,
+        code: n.code,
+        confederation: n.confederation,
+        domesticLeague: n.domesticLeague || null,
+        points: n.ranking_points,
+        division,
+        awlGroup,
+        enlGroup: isEurope ? enlGroupByNation[n.name] || null : null,
+        regionalLeague,
+        style: n.playing_style,
+        manager: n.manager?.name || 'National Coach',
+        morale: n.morale ?? 75,
+        worldCupTitles: n.trophies?.world_cup_titles || 0,
+        worldCupFinals: n.trophies?.world_cup_finals || 0,
+        nationsLeagueTitles: n.trophies?.nations_league_titles || 0,
+        alloverLeagueTitles: n.trophies?.allover_league_titles || 0,
+        colors: n.colors,
+      };
+    });
 }
 
 export function getAwardPastWinners(state: StateFile) {

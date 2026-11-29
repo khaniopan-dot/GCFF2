@@ -2310,6 +2310,7 @@ export function ActivePlayerDetailBody({
           internationalRetiredYear={player.internationalRetiredYear}
           careerIntl={player.internationalStats}
           seasonIntl={player.seasonInternationalStats}
+          attributes={player.attributes}
           forecast={forecast}
           state={state}
           matchesDb={matchesDb}
@@ -2330,6 +2331,7 @@ function PlayerInternationalTab({
   internationalRetiredYear,
   careerIntl,
   seasonIntl,
+  attributes,
   forecast,
   state,
   matchesDb,
@@ -2344,6 +2346,7 @@ function PlayerInternationalTab({
   internationalRetiredYear?: number;
   careerIntl?: CareerInternationalStats;
   seasonIntl?: SeasonInternationalStats;
+  attributes?: Record<string, number>;
   forecast?: PlayerOvrForecast;
   state: StateFile;
   matchesDb?: MatchesDatabase | null;
@@ -2353,19 +2356,66 @@ function PlayerInternationalTab({
   const inCurrentSquad = Boolean(
     nationObj?.current_squad_ids?.some((id) => id === playerId || id === playerName)
   );
+  const role = getRoleBucket(position);
   const caps = careerIntl?.caps || 0;
   const starts = careerIntl?.starts || 0;
+  const subApps = Math.max(0, caps - starts);
   const goals = careerIntl?.goals || 0;
   const assists = careerIntl?.assists || 0;
   const cs = careerIntl?.clean_sheets || 0;
   const saves = careerIntl?.saves || 0;
+  const goalsConceded = careerIntl?.goals_conceded || 0;
+  const keyPasses = careerIntl?.key_passes || 0;
+  const shots = careerIntl?.shots || 0;
+  const xg = careerIntl?.xg || 0;
   const motm = careerIntl?.motm || 0;
+  const minutes = careerIntl?.minutes || 0;
+  const yellowCards = careerIntl?.yellow_cards || 0;
+  const redCards = careerIntl?.red_cards || 0;
   const wcApps = careerIntl?.world_cup_apps || 0;
   const wcGoals = careerIntl?.world_cup_goals || 0;
   const avgRating =
     careerIntl && (careerIntl.rating_count || 0) > 0
       ? (careerIntl.rating_sum / careerIntl.rating_count).toFixed(2)
       : '—';
+
+  const intlPer90 = useMemo(() => {
+    const mins = minutes;
+    const g90 = mins > 0 ? ((goals / mins) * 90).toFixed(2) : '—';
+    const a90 = mins > 0 ? ((assists / mins) * 90).toFixed(2) : '—';
+    const kp90 = mins > 0 ? ((keyPasses / mins) * 90).toFixed(2) : '—';
+    const ga90 = mins > 0 ? (((goals + assists) / mins) * 90).toFixed(2) : '—';
+    const xg90 = mins > 0 ? ((xg / mins) * 90).toFixed(2) : '—';
+    const shots90 = mins > 0 ? ((shots / mins) * 90).toFixed(2) : '—';
+    const saves90 = mins > 0 ? ((saves / mins) * 90).toFixed(2) : '—';
+    const gaPer90 = mins > 0 ? ((goalsConceded / mins) * 90).toFixed(2) : '—';
+    const cards90 = mins > 0 ? (((yellowCards + redCards * 2) / mins) * 90).toFixed(2) : '—';
+    const savePct =
+      saves + goalsConceded > 0
+        ? ((saves / (saves + goalsConceded)) * 100).toFixed(1)
+        : null;
+    const csPct = caps > 0 ? ((cs / caps) * 100).toFixed(1) : '0.0';
+    const finishingDelta = goals - xg;
+    const minsPerApp = caps > 0 && mins > 0 ? Math.round(mins / caps) : 0;
+    const minPerGoal = goals > 0 && mins > 0 ? Math.round(mins / goals) : 0;
+    return {
+      mins,
+      g90,
+      a90,
+      kp90,
+      ga90,
+      xg90,
+      shots90,
+      saves90,
+      gaPer90,
+      cards90,
+      savePct,
+      csPct,
+      finishingDelta,
+      minsPerApp,
+      minPerGoal,
+    };
+  }, [minutes, goals, assists, keyPasses, xg, shots, saves, goalsConceded, yellowCards, redCards, caps, cs]);
 
   const callUps = useMemo(
     () => [...(careerIntl?.call_up_history || [])].sort((a, b) => b.year - a.year),
@@ -2389,6 +2439,8 @@ function PlayerInternationalTab({
     : inCurrentSquad
     ? `Active Senior Squad · ${nationName}`
     : `Capped International · ${nationName}`;
+
+  const debutYear = callUps.length ? callUps[callUps.length - 1].year : '—';
 
   return (
     <div className="space-y-5">
@@ -2429,49 +2481,237 @@ function PlayerInternationalTab({
         )}
       </div>
 
-      {/* Career International Stats */}
+      {/* Career International Stats (Role-Highlighted like Overview) */}
       <section>
-        <h3 className="font-display text-sm font-semibold text-slate-100 mb-2.5">
-          Senior International Totals
-        </h3>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h3 className="font-display text-sm font-semibold text-slate-100">
+            Senior International Totals
+          </h3>
+          <span className="font-mono text-[11px] text-slate-400">
+            {position} · {role === 'GK' ? 'Goalkeeper' : role === 'CB' ? 'Centre-Back' : role === 'FB' ? 'Full-Back' : role === 'CDM' ? 'Defensive Mid' : role === 'MID' ? 'Midfielder' : 'Attacker'} Profile
+          </span>
+        </div>
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-          {[
-            ['Caps', String(caps)],
-            ['Starts', String(starts)],
-            ['Goals', String(goals)],
-            ['Assists', String(assists)],
-            [position === 'GK' ? 'Clean Sheets' : 'MOTM', String(position === 'GK' ? cs : motm)],
-            ['Avg Rating', avgRating],
-          ].map(([lbl, val]) => (
+          {(role === 'GK'
+            ? [
+                ['Caps', String(caps)],
+                ['Clean Sheets', String(cs)],
+                ['Saves', String(saves)],
+                ['Save %', intlPer90.savePct ? `${intlPer90.savePct}%` : '—'],
+                ['Goals Conceded', String(goalsConceded)],
+                ['Avg Rating', avgRating],
+              ]
+            : role === 'CB'
+            ? [
+                ['Caps', String(caps)],
+                ['Clean Sheets', String(cs)],
+                ['CS %', `${intlPer90.csPct}%`],
+                ['MOTM', String(motm)],
+                ['Goals / Ast', `${goals}G / ${assists}A`],
+                ['Avg Rating', avgRating],
+              ]
+            : role === 'FB'
+            ? [
+                ['Caps', String(caps)],
+                ['Clean Sheets', String(cs)],
+                ['Assists', String(assists)],
+                ['Key Passes', String(keyPasses)],
+                ['MOTM', String(motm)],
+                ['Avg Rating', avgRating],
+              ]
+            : role === 'CDM'
+            ? [
+                ['Caps', String(caps)],
+                ['Clean Sheets', String(cs)],
+                ['Key Passes', String(keyPasses)],
+                ['Assists', String(assists)],
+                ['MOTM', String(motm)],
+                ['Avg Rating', avgRating],
+              ]
+            : role === 'MID'
+            ? [
+                ['Caps', String(caps)],
+                ['Assists', String(assists)],
+                ['Key Passes', String(keyPasses)],
+                ['Goals', String(goals)],
+                ['MOTM', String(motm)],
+                ['Avg Rating', avgRating],
+              ]
+            : [
+                ['Caps', String(caps)],
+                ['Goals', String(goals)],
+                ['Assists', String(assists)],
+                ['xG', xg.toFixed(1)],
+                ['MOTM', String(motm)],
+                ['Avg Rating', avgRating],
+              ]
+          ).map(([lbl, val]) => (
             <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
               <div className="text-[11px] text-slate-400">{lbl}</div>
               <div className="mt-1 font-mono text-sm font-bold text-slate-100 tabular-nums">{val}</div>
             </div>
           ))}
         </div>
+
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400 font-mono tabular-nums">
+          <span>Starts/Sub: {starts} / {subApps}</span>
+          <span>Minutes: {minutes.toLocaleString()}</span>
+          {role === 'GK' ? (
+            <>
+              <span>MOTM: {motm}</span>
+              <span>GA / 90: {intlPer90.gaPer90}</span>
+              <span>Clean Sheet %: {intlPer90.csPct}%</span>
+            </>
+          ) : role === 'CB' ? (
+            <>
+              <span>Key Passes: {keyPasses}</span>
+              {attributes && (
+                <span>
+                  Tackling {attributes.Tackling ?? '—'} · Heading {attributes.Heading ?? '—'}
+                </span>
+              )}
+            </>
+          ) : role === 'FB' || role === 'CDM' ? (
+            <>
+              <span>Goals: {goals}</span>
+              <span>Clean Sheet %: {intlPer90.csPct}%</span>
+              {attributes && <span>Tackling: {attributes.Tackling ?? '—'}</span>}
+            </>
+          ) : role === 'MID' ? (
+            <>
+              <span>xG: {xg.toFixed(1)}</span>
+              <span>Shots: {shots}</span>
+            </>
+          ) : (
+            <>
+              <span>Shots: {shots}</span>
+              <span>Key Passes: {keyPasses}</span>
+            </>
+          )}
+          <span>Cards: {yellowCards}Y / {redCards}R</span>
+        </div>
+
         <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
           <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
             <span className="text-slate-400">World Cup Apps</span>
             <span className="font-mono font-bold text-amber-400 tabular-nums">{wcApps}</span>
           </div>
+          {role === 'GK' ? (
+            <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+              <span className="text-slate-400">Saves / 90</span>
+              <span className="font-mono font-bold text-sky-300 tabular-nums">{intlPer90.saves90}</span>
+            </div>
+          ) : role === 'CB' || role === 'FB' || role === 'CDM' ? (
+            <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+              <span className="text-slate-400">Clean Sheets</span>
+              <span className="font-mono font-bold text-emerald-300 tabular-nums">{cs}</span>
+            </div>
+          ) : (
+            <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
+              <span className="text-slate-400">World Cup Goals</span>
+              <span className="font-mono font-bold text-amber-300 tabular-nums">{wcGoals}</span>
+            </div>
+          )}
           <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
-            <span className="text-slate-400">World Cup Goals</span>
-            <span className="font-mono font-bold text-amber-300 tabular-nums">{wcGoals}</span>
-          </div>
-          <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
-            <span className="text-slate-400">{position === 'GK' ? 'Saves' : 'Key Passes'}</span>
+            <span className="text-slate-400">
+              {role === 'GK' ? 'GA / 90' : role === 'FWD' ? 'Goals / 90' : 'Key Passes'}
+            </span>
             <span className="font-mono font-bold text-slate-200 tabular-nums">
-              {position === 'GK' ? saves : careerIntl?.key_passes || 0}
+              {role === 'GK' ? intlPer90.gaPer90 : role === 'FWD' ? intlPer90.g90 : keyPasses}
             </span>
           </div>
           <div className="rounded border border-white/10 bg-[#121824] px-3 py-2 flex items-center justify-between">
             <span className="text-slate-400">Debut Year</span>
-            <span className="font-mono font-bold text-sky-400 tabular-nums">
-              {callUps.length ? callUps[callUps.length - 1].year : '—'}
-            </span>
+            <span className="font-mono font-bold text-sky-400 tabular-nums">{debutYear}</span>
           </div>
         </div>
       </section>
+
+      {/* International Per-90 & Role Analytics */}
+      {caps > 0 && (
+        <section className="border-t border-white/10 pt-4">
+          <h3 className="font-display text-sm font-semibold text-slate-100">
+            {role === 'GK'
+              ? 'International Goalkeeping Analytics'
+              : role === 'CB' || role === 'FB'
+              ? 'International Defensive & Per-90 Analytics'
+              : 'International Per-90 & Efficiency Analytics'}
+          </h3>
+          <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {(role === 'GK'
+              ? [
+                  ['Save %', intlPer90.savePct ? `${intlPer90.savePct}%` : '—'],
+                  ['GA / 90', intlPer90.gaPer90],
+                  ['Clean Sheet %', `${intlPer90.csPct}%`],
+                  ['Saves / 90', intlPer90.saves90],
+                  ['Clean Sheets', String(cs)],
+                  ['Saves', String(saves)],
+                  ['MOTM', String(motm)],
+                  ['Mins / Cap', intlPer90.minsPerApp ? `${intlPer90.minsPerApp}'` : '—'],
+                ]
+              : role === 'CB' || role === 'FB'
+              ? [
+                  ['Clean Sheet %', `${intlPer90.csPct}%`],
+                  ['Clean Sheets', String(cs)],
+                  ['Key Passes / 90', intlPer90.kp90],
+                  ['Assists / 90', intlPer90.a90],
+                  ['G+A / 90', intlPer90.ga90],
+                  ['MOTM', String(motm)],
+                  ['Cards / 90', intlPer90.cards90],
+                  ['Mins / Cap', intlPer90.minsPerApp ? `${intlPer90.minsPerApp}'` : '—'],
+                ]
+              : role === 'CDM' || role === 'MID'
+              ? [
+                  ['Assists / 90', intlPer90.a90],
+                  ['Key Passes / 90', intlPer90.kp90],
+                  ['Goals / 90', intlPer90.g90],
+                  ['G+A / 90', intlPer90.ga90],
+                  ['xG / 90', intlPer90.xg90],
+                  [
+                    'G - xG Delta',
+                    minutes > 0
+                      ? `${intlPer90.finishingDelta >= 0 ? '+' : ''}${intlPer90.finishingDelta.toFixed(2)}`
+                      : '—',
+                  ],
+                  role === 'CDM' ? ['Clean Sheet %', `${intlPer90.csPct}%`] : ['Shots / 90', intlPer90.shots90],
+                  ['Mins / Cap', intlPer90.minsPerApp ? `${intlPer90.minsPerApp}'` : '—'],
+                ]
+              : [
+                  ['Goals / 90', intlPer90.g90],
+                  ['Assists / 90', intlPer90.a90],
+                  ['xG / 90', intlPer90.xg90],
+                  [
+                    'G - xG Delta',
+                    minutes > 0
+                      ? `${intlPer90.finishingDelta >= 0 ? '+' : ''}${intlPer90.finishingDelta.toFixed(2)}`
+                      : '—',
+                  ],
+                  ['G+A / 90', intlPer90.ga90],
+                  ['Shots / 90', intlPer90.shots90],
+                  ['Key Passes / 90', intlPer90.kp90],
+                  ['Mins / Goal', intlPer90.minPerGoal ? `${intlPer90.minPerGoal}'` : '—'],
+                ]
+            ).map(([lbl, val]) => (
+              <div key={lbl} className="rounded border border-white/10 bg-[#121824] p-3">
+                <div className="text-[11px] text-slate-400">{lbl}</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-bold tabular-nums ${
+                    lbl === 'G - xG Delta' && minutes > 0
+                      ? intlPer90.finishingDelta > 0
+                        ? 'text-emerald-400'
+                        : intlPer90.finishingDelta < 0
+                        ? 'text-red-400'
+                        : 'text-slate-100'
+                      : 'text-slate-100'
+                  }`}
+                >
+                  {val}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* International Trophy Cabinet */}
       <section className="border-t border-white/10 pt-4">
@@ -2509,18 +2749,28 @@ function PlayerInternationalTab({
                 ['European Nations League', seasonIntl.nations_league],
                 ['Allover World League', seasonIntl.allover_league],
               ] as const
-            ).map(([compName, block]) => (
-              <div key={compName} className="rounded border border-white/10 bg-[#121824] p-3 text-xs">
-                <div className="font-medium text-slate-200">{compName}</div>
-                <div className="mt-1 font-mono text-slate-400 tabular-nums">
-                  {block.apps} apps · {block.goals}G · {block.assists}A · Avg{' '}
-                  {((block.rating_count ?? 0) > 0
-                    ? (block.rating_sum ?? 0) / (block.rating_count ?? 1)
-                    : 0
-                  ).toFixed(2)}
+            ).map(([compName, block]) => {
+              const avgR =
+                (block.rating_count ?? 0) > 0
+                  ? ((block.rating_sum ?? 0) / (block.rating_count ?? 1)).toFixed(2)
+                  : '—';
+              const summaryLine =
+                role === 'GK'
+                  ? `${block.apps} apps · ${block.clean_sheets ?? 0}CS · ${block.saves ?? 0}Sv · ${block.goals_conceded ?? 0}GA · Avg ${avgR}`
+                  : role === 'CB' || role === 'FB' || role === 'CDM'
+                  ? `${block.apps} apps · ${block.clean_sheets ?? 0}CS · ${block.assists}A · ${block.key_passes ?? 0}KP · Avg ${avgR}`
+                  : role === 'MID'
+                  ? `${block.apps} apps · ${block.assists}A · ${block.key_passes ?? 0}KP · ${block.goals}G · Avg ${avgR}`
+                  : `${block.apps} apps · ${block.goals}G · ${block.assists}A · ${(block.xg ?? 0).toFixed(1)}xG · Avg ${avgR}`;
+              return (
+                <div key={compName} className="rounded border border-white/10 bg-[#121824] p-3 text-xs">
+                  <div className="font-medium text-slate-200">{compName}</div>
+                  <div className="mt-1 font-mono text-slate-400 tabular-nums">
+                    {summaryLine}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

@@ -1,4 +1,4 @@
-import { FORMATIONS, POSITION_COMPAT } from '../../engine/constants';
+import { POSITION_COMPAT, resolveFormationSlots } from '../../engine/constants';
 import { playerAvgRating } from '../../engine/generator';
 import type { InspectorTarget, MatchEventTuple, Player } from '../../types/gcff';
 
@@ -31,7 +31,7 @@ interface TacticalPitchProps {
 
 // 2D pitch coordinates: x = 0..100 (left to right), y = 0..100 (top = attacking goal, bottom = own GK)
 function getSlotCoordinates(formation: string): Array<{ pos: string; x: number; y: number }> {
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
 
   // Group slots into tactical bands (rows) for clean horizontal distribution
   const rowOrder: Record<string, number> = {
@@ -117,7 +117,7 @@ function getSlotCoordinates(formation: string): Array<{ pos: string; x: number; 
 }
 
 export function assignPlayersToFormationSlots(players: Player[], formation: string): Array<{ slotPos: string; player: Player | null }> {
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
   const remaining = [...players];
   const assigned: Array<{ slotPos: string; player: Player | null }> = slots.map((s) => ({ slotPos: s, player: null }));
 
@@ -151,7 +151,7 @@ export function assignPlayersToFormationSlots(players: Player[], formation: stri
 }
 
 export function selectBestXiForClub(roster: Player[], formation: string): { starters: Player[]; bench: Player[] } {
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
   const remaining = [...roster].sort((a, b) => b.overall - a.overall);
   const starters: Player[] = [];
 
@@ -244,7 +244,7 @@ export function buildMatchPitchState(
 
   // Also include players who appear in side events even if they later transferred/retired
   for (const ev of events) {
-    if (ev[2] !== side) continue;
+    if (ev[2] !== side || ev[1] === 'T') continue;
     const pNames = ev[1] === 'S' ? [ev[3], ev[4]] : ev[1] === 'G' && ev[4] ? [ev[3], ev[4]] : [ev[3]];
     for (const nm of pNames) {
       if (!sidePlayersByName.has(nm) && allKnownPlayers.has(nm)) {

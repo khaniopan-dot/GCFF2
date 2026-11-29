@@ -1,4 +1,4 @@
-import { FORMATIONS, POSITION_COMPAT } from './constants';
+import { FORMATIONS, POSITION_COMPAT, resolveFormationSlots } from './constants';
 import { getNationalTeamClubProxy } from './international';
 import { RNG } from './rng';
 import type { Club, GoalType, MatchEventTuple, MatchResult, Player, StateFile } from '../types/gcff';
@@ -41,9 +41,10 @@ export interface HighlightTimelineEvent {
   timeSec: number;
   minute: number;
   side: 'H' | 'A';
-  kind: 'G' | 'SAVE' | 'MISS' | 'Y' | 'R' | 'S' | 'I' | 'PEN_GOAL' | 'PEN_MISS';
+  kind: 'G' | 'SAVE' | 'MISS' | 'Y' | 'R' | 'S' | 'I' | 'T' | 'PEN_GOAL' | 'PEN_MISS';
   primaryPlayer: string;
   secondaryPlayer?: string | null;
+  formation?: string;
   detailText: string;
   commentary: string;
   xgValue: number;
@@ -70,6 +71,7 @@ export type KeyframeMode =
   | 'miss'
   | 'card'
   | 'sub'
+  | 'tactic'
   | 'injury'
   | 'halftime'
   | 'fulltime'
@@ -196,6 +198,8 @@ export interface HighlightFrameState {
   dots: PitchDotState[];
   homeFormationSlots: LiveFormationSlot[];
   awayFormationSlots: LiveFormationSlot[];
+  homeFormation: string;
+  awayFormation: string;
   homeGoals: number;
   awayGoals: number;
   homeShots: number;
@@ -208,7 +212,7 @@ export interface HighlightFrameState {
   awayPossPct: number;
   liveCommentary: string;
   banner: {
-    kind: 'G' | 'SAVE' | 'R' | 'Y' | 'S' | 'I' | 'PEN_GOAL' | 'PEN_MISS' | 'HT' | 'FT';
+    kind: 'G' | 'SAVE' | 'R' | 'Y' | 'S' | 'I' | 'T' | 'PEN_GOAL' | 'PEN_MISS' | 'HT' | 'FT';
     side: 'H' | 'A';
     title: string;
     subtitle: string;
@@ -279,7 +283,7 @@ function getFormationLayoutCoords(
   formation: string,
   side: 'H' | 'A'
 ): Array<{ pos: string; hx: number; hy: number; vx: number; vy: number }> {
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
   const bandOf: Record<string, number> = {
     GK: 0,
     LB: 1,
@@ -423,7 +427,7 @@ function assignRosterToSlots(
   side: 'H' | 'A',
   ratingsMap: Record<string, number>
 ): HighlightSlotPlayer[] {
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
   const coords = getFormationLayoutCoords(formation, side);
   const remaining = [...players];
   const assigned: Array<Player | null> = new Array(slots.length).fill(null);
@@ -475,7 +479,7 @@ function assignRosterToSlots(
 
 function pickBestEleven(club: Club | null, formation: string): Player[] {
   if (!club?.players?.length) return [];
-  const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const slots = resolveFormationSlots(formation);
   const remaining = [...club.players].sort((a, b) => b.overall - a.overall);
   const starters: Player[] = [];
   for (const slot of slots) {
@@ -869,9 +873,10 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
     timeSec: number;
     minute: number;
     side: 'H' | 'A';
-    kind: 'G' | 'SAVE' | 'MISS' | 'Y' | 'R' | 'S' | 'I' | 'THROW' | 'CORNER' | 'HT';
+    kind: 'G' | 'SAVE' | 'MISS' | 'Y' | 'R' | 'S' | 'I' | 'T' | 'THROW' | 'CORNER' | 'HT';
     p1: string;
     p2?: string | null;
+    formation?: string;
     goalType?: GoalType;
     xgWeight: number;
   }
@@ -915,6 +920,17 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
         kind: 'I',
         p1: ev[3],
         p2: String(ev[4]),
+        xgWeight: 0,
+      });
+    } else if (ev[1] === 'T') {
+      beats.push({
+        timeSec: ev[0] <= 1 ? 65 : clampPlayTime(Math.max(60, Math.min(5330, ev[0] * 60)), ev[0]),
+        minute: ev[0],
+        side: ev[2],
+        kind: 'T',
+        p1: ev[3],
+        p2: ev[4],
+        formation: ev[5],
         xgWeight: 0,
       });
     }
@@ -1475,6 +1491,35 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
         mode: 'corner',
         commentary: `${shortName(beat.p1)} whips an in-swinging corner into the penalty area!`,
       });
+    } else if (beat.kind === 'T') {
+      pushPossessionDrift(cursorSec, Math.max(cursorSec + 10, beat.timeSec - 16));
+      const comm = `Tactical adjustment from the ${clubName} bench: ${beat.p1}${beat.p2 ? ` (${beat.p2})` : ''}.`;
+      const evTime = Math.max(cursorSec + 8, beat.timeSec);
+      const midPlayer = pickWeightedPasser(beat.side, evTime).name;
+      pushKey({
+        timeSec: evTime,
+        x: clamp(rng.uniform(38, 62), 34, 66),
+        y: clamp(rng.uniform(22, 42), 18, 46),
+        side: beat.side,
+        carrierName: midPlayer,
+        mode: 'tactic',
+        commentary: comm,
+      });
+      events.push({
+        id: `ev_${idx}`,
+        timeSec: evTime,
+        minute: beat.minute,
+        side: beat.side,
+        kind: 'T',
+        primaryPlayer: beat.p1,
+        secondaryPlayer: beat.p2,
+        formation: beat.formation,
+        detailText: beat.p2 ? `${beat.p1} · ${beat.p2}` : beat.p1,
+        commentary: comm,
+        xgValue: 0,
+        homeScoreAfter: hScore,
+        awayScoreAfter: aScore,
+      });
     } else {
       // Y, R, S, I
       pushPossessionDrift(cursorSec, Math.max(cursorSec + 10, beat.timeSec - 24));
@@ -1708,10 +1753,15 @@ export function evaluateHighlightFrame(
   const yellowPlayers = new Set<string>();
   const redPlayers = new Set<string>();
   const redTimes = new Map<string, number>();
+  let liveHomeFormation = script.homeFormation;
+  let liveAwayFormation = script.awayFormation;
 
   for (const ev of script.events) {
     if (ev.timeSec > clampedT) break;
-    if (ev.kind === 'G') {
+    if (ev.kind === 'T' && ev.formation) {
+      if (ev.side === 'H') liveHomeFormation = ev.formation;
+      else liveAwayFormation = ev.formation;
+    } else if (ev.kind === 'G') {
       goalsByPlayer.set(ev.primaryPlayer, (goalsByPlayer.get(ev.primaryPlayer) || 0) + 1);
       if (ev.secondaryPlayer) {
         assistsByPlayer.set(ev.secondaryPlayer, (assistsByPlayer.get(ev.secondaryPlayer) || 0) + 1);
@@ -1814,7 +1864,7 @@ export function evaluateHighlightFrame(
     for (let i = script.events.length - 1; i >= 0; i--) {
       const ev = script.events[i];
       if (ev.timeSec <= clampedT && clampedT - ev.timeSec <= 50) {
-        if (['G', 'SAVE', 'R', 'Y', 'S', 'I', 'PEN_GOAL', 'PEN_MISS'].includes(ev.kind)) {
+        if (['G', 'SAVE', 'R', 'Y', 'S', 'I', 'T', 'PEN_GOAL', 'PEN_MISS'].includes(ev.kind)) {
           liveCommentary = ev.commentary;
         }
         if (
@@ -1822,6 +1872,7 @@ export function evaluateHighlightFrame(
           ev.kind === 'R' ||
           ev.kind === 'Y' ||
           ev.kind === 'S' ||
+          ev.kind === 'T' ||
           ev.kind === 'PEN_GOAL' ||
           ev.kind === 'PEN_MISS'
         ) {
@@ -1834,6 +1885,8 @@ export function evaluateHighlightFrame(
               ? `YELLOW CARD · ${ev.minute}'`
               : ev.kind === 'S'
               ? `SUBSTITUTION · ${ev.minute}'`
+              : ev.kind === 'T'
+              ? `TACTICAL SHIFT · ${ev.minute}'`
               : ev.kind === 'PEN_GOAL'
               ? `PENALTY SCORED`
               : `PENALTY SAVED`;
@@ -1970,6 +2023,8 @@ export function evaluateHighlightFrame(
         dots,
         homeFormationSlots,
         awayFormationSlots,
+        homeFormation: liveHomeFormation,
+        awayFormation: liveAwayFormation,
         homeGoals,
         awayGoals,
         homeShots,
@@ -2145,6 +2200,8 @@ export function evaluateHighlightFrame(
       dots,
       homeFormationSlots,
       awayFormationSlots,
+      homeFormation: liveHomeFormation,
+      awayFormation: liveAwayFormation,
       homeGoals,
       awayGoals,
       homeShots,
@@ -2751,6 +2808,8 @@ export function evaluateHighlightFrame(
     dots,
     homeFormationSlots,
     awayFormationSlots,
+    homeFormation: liveHomeFormation,
+    awayFormation: liveAwayFormation,
     homeGoals,
     awayGoals,
     homeShots,

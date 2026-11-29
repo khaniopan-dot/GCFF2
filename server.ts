@@ -453,17 +453,17 @@ async function startServer() {
     {
       name: 'search_universe',
       description:
-        'Search and filter across ALL active & retired players, clubs, managers, leagues, and custom cups in the universe. Use when finding players by position, age, OVR, potential, nationality, trait, club, league, or partial name.',
+        'Search and filter across ALL active & retired players (including national reserve players), clubs, managers, national teams, leagues, and custom cups in the universe. Use when finding players by position, age, OVR, potential, nationality, trait, club, league, stats, or partial name.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           entityType: {
             type: Type.STRING,
-            description: 'One of: "players", "clubs", "managers", "leagues", "all". Default "players".',
+            description: 'One of: "players", "clubs", "managers", "nations", "leagues", "custom_cups", "all". Default "players".',
           },
           query: {
             type: Type.STRING,
-            description: 'Optional substring matching player name, club name, or manager name (accent-insensitive).',
+            description: 'Optional substring matching player name, club name, nation name/code, or manager name (accent-insensitive).',
           },
           position: {
             type: Type.STRING,
@@ -471,7 +471,7 @@ async function startServer() {
           },
           league: {
             type: Type.STRING,
-            description: 'Optional league code (e.g. "RPL", "EPL", etc.).',
+            description: 'Optional league code (e.g. "RPL", "EPL", etc.) or confederation for nations.',
           },
           club: {
             type: Type.STRING,
@@ -494,7 +494,7 @@ async function startServer() {
           },
           sortBy: {
             type: Type.STRING,
-            description: 'Sort order: "overall", "potential", "peak_overall", "goals", "assists", "apps", "avg_rating", "market_value", "age_asc", "age_desc", "ballon_dor_wins", "reputation", "trophies", "morale".',
+            description: 'Sort order: "overall", "potential", "peak_overall", "goals", "assists", "apps", "clean_sheets", "saves", "xg", "avg_rating", "market_value", "age_asc", "age_desc", "ballon_dor_wins", "intl_caps", "intl_goals", "reputation", "trophies", "morale".',
           },
           limit: { type: Type.NUMBER, description: 'Max items to return (default 20, max 40).' },
         },
@@ -503,13 +503,17 @@ async function startServer() {
     {
       name: 'get_player_profile',
       description:
-        'Fetch the COMPLETE profile of any active or retired player: bio, all 20 attributes, traits, 5-year OVR rise/fall forecast, tactical fit, positional rankings (Now & All-Time), season competition splits, goal types, career totals, full transfer ledger, season-by-season career history, and match-by-match season log.',
+        'Fetch the COMPLETE exact profile of any active, reserve, or retired player: bio, all 20 attributes, traits, 5-year OVR rise/fall forecast, tactical fit, positional rankings (Now & All-Time), season competition splits (league/cup/champions/international), goal types, career totals, international career stats & call-ups, full transfer ledger, season-by-season career history, and match-by-match season log.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           playerName: {
             type: Type.STRING,
             description: 'Full or partial player name (accent-insensitive).',
+          },
+          club: {
+            type: Type.STRING,
+            description: 'Optional club name to disambiguate players who share a name.',
           },
           year: {
             type: Type.NUMBER,
@@ -526,13 +530,13 @@ async function startServer() {
     {
       name: 'get_club_profile',
       description:
-        'Fetch the COMPLETE dossier of any club (for current or historical year): full squad roster with OVR/POT/trend/stats, manager & tactical bonuses, formations, style, stadium, academy, trophies, global power rank, league finish history, season transfers, and all season match results.',
+        'Fetch the COMPLETE dossier of any club OR national team (for current or historical year): full squad roster with OVR/POT/trend/stats, manager & tactical bonuses, formations, style, stadium, academy, trophies, FIFA/global power rank, regional international league, league finish history, season transfers, and all season match results.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           clubName: {
             type: Type.STRING,
-            description: 'Full or partial club name.',
+            description: 'Full or partial club name OR national team name/code (e.g. "France", "BRA").',
           },
           year: {
             type: Type.NUMBER,
@@ -540,7 +544,7 @@ async function startServer() {
           },
           includeSeasonResults: {
             type: Type.BOOLEAN,
-            description: 'Whether to include all matches played by the club in that season. Default true.',
+            description: 'Whether to include all matches played by the club or national team in that season. Default true.',
           },
         },
         required: ['clubName'],
@@ -549,7 +553,7 @@ async function startServer() {
     {
       name: 'get_matchday_matches',
       description:
-        'Fetch EVERY match from a specific matchweek or tournament stage in any simulated season: scores, xG, possession, shots, shots on target, corners, big chances, MOTM, goal/assist/card/sub events with minutes, and player match ratings.',
+        'Fetch EVERY match from a specific matchweek, group stage, or knockout round in ANY club or international competition for any simulated season: scores, xG, possession, shots, shots on target, corners, big chances, MOTM, goal/assist/card/sub events with minutes, player match ratings, and upcoming cycle fixtures.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -559,7 +563,7 @@ async function startServer() {
           },
           competition: {
             type: Type.STRING,
-            description: 'One of: "league", "champions_cup", "cup" (Club World Cup), "custom_cup", "all". Default "league".',
+            description: 'One of: "league", "champions_cup", "cup" (Club World Cup), "custom_cup", "world_cup", "nations_league", "allover_league", "international", "all". Default "league".',
           },
           leagueCode: {
             type: Type.STRING,
@@ -567,19 +571,19 @@ async function startServer() {
           },
           matchweek: {
             type: Type.NUMBER,
-            description: '1-indexed matchweek number (e.g. 1, 14, 30) for leagues or CWC group weeks.',
+            description: '1-indexed matchweek/matchday number (e.g. 1, 14, 30) for leagues or World Cup/CWC group weeks.',
           },
           stage: {
             type: Type.STRING,
-            description: 'Stage filter for cups, e.g. "Group A", "Semis", "Final", "QF", "R16", "R32".',
+            description: 'Stage filter for cups/international, e.g. "Group A", "League A A1", "Semis", "Final", "QF", "R16", "R32".',
           },
           clubFilter: {
             type: Type.STRING,
-            description: 'Optional club name substring to filter matches (e.g., get all league matches for a specific club).',
+            description: 'Optional club or nation name substring to filter matches.',
           },
           includeEventsAndRatings: {
             type: Type.BOOLEAN,
-            description: 'Include full timeline events (goals/assists/cards/subs) and player match ratings. Defaults true when <=16 matches.',
+            description: 'Include full timeline events (goals/assists/cards/subs) and player match ratings. Defaults true when <=20 matches.',
           },
         },
       },
@@ -587,16 +591,16 @@ async function startServer() {
     {
       name: 'search_matches',
       description:
-        'Search matches across current or historical seasons by club, opponent, player involvement (goal/assist/rating/MOTM), competition, or statistical extremes (biggest margin, highest scoring, biggest xG upset).',
+        'Search matches across current or historical seasons across ALL club & international competitions by club/nation, opponent, player involvement (goal/assist/rating/MOTM), competition, or statistical extremes (biggest margin, highest scoring, biggest xG upset).',
       parameters: {
         type: Type.OBJECT,
         properties: {
-          club: { type: Type.STRING, description: 'Filter matches involving this club.' },
-          opponent: { type: Type.STRING, description: 'Filter matches also involving this second club.' },
+          club: { type: Type.STRING, description: 'Filter matches involving this club or nation.' },
+          opponent: { type: Type.STRING, description: 'Filter matches also involving this second club or nation.' },
           player: { type: Type.STRING, description: 'Filter matches where this player appeared, scored, assisted, or won MOTM.' },
-          competition: { type: Type.STRING, description: 'Optional: "league", "champions_cup", "cup", or custom cup name.' },
+          competition: { type: Type.STRING, description: 'Optional: "league", "champions_cup", "cup", "world_cup", "nations_league", "allover_league", "international", or custom cup name.' },
           year: { type: Type.NUMBER, description: 'Specific season year to scan. Omit or set allYears=true to scan history.' },
-          allYears: { type: Type.BOOLEAN, description: 'Set true to search across all saved historical seasons (up to 20 most recent).' },
+          allYears: { type: Type.BOOLEAN, description: 'Set true to search across all saved historical seasons.' },
           sortBy: {
             type: Type.STRING,
             description: '"most_recent", "biggest_margin", "highest_scoring", "biggest_xg_upset", "most_shots".',
@@ -608,16 +612,16 @@ async function startServer() {
     {
       name: 'get_head_to_head',
       description:
-        'Compute the full all-time Head-to-Head record across ALL simulated seasons between two clubs OR two players (both as opponents and teammates).',
+        'Compute the full all-time Head-to-Head record across ALL simulated seasons between two clubs, two national teams, OR two players (both as opponents and teammates).',
       parameters: {
         type: Type.OBJECT,
         properties: {
           mode: {
             type: Type.STRING,
-            description: '"club" or "player".',
+            description: '"club", "nation", or "player".',
           },
-          entityA: { type: Type.STRING, description: 'First club or player name.' },
-          entityB: { type: Type.STRING, description: 'Second club or player name.' },
+          entityA: { type: Type.STRING, description: 'First club, nation, or player name.' },
+          entityB: { type: Type.STRING, description: 'Second club, nation, or player name.' },
         },
         required: ['mode', 'entityA', 'entityB'],
       },
@@ -625,7 +629,7 @@ async function startServer() {
     {
       name: 'get_season_standings_and_awards',
       description:
-        'Fetch complete standings tables, Champions Cup / Club World Cup / Custom Cup knockout brackets & winners, Ballon d\'Or rankings (up to top 100), league awards, transfers, injuries, retirements, and headlines for ANY simulated season year.',
+        'Fetch complete league tables, Champions Cup / Club World Cup / Custom Cups / World Cup / European Nations League / Allover World League group tables, upcoming multi-year fixtures, knockout brackets & winners, FIFA rankings, Ballon d\'Or rankings (up to top 100), all league & tournament awards, transfers, injuries, retirements, and headlines for ANY simulated season year.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -640,17 +644,17 @@ async function startServer() {
     {
       name: 'get_records_and_rankings',
       description:
-        'Fetch all-time single-season/match records, full career leaderboards (goals, assists, apps, motm, clean_sheets, xg, ballon_dor, champions_cup_wins, peak_ovr), global club power rankings, positional rankings (Now or All-Time), or complete historical winners for a league/cup/award.',
+        'Fetch all-time single-season/match records, full career & international leaderboards, FIFA world rankings, global club power rankings, positional rankings (Now or All-Time), or complete historical winners for ANY league, cup, custom cup, international tournament, or award.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           category: {
             type: Type.STRING,
-            description: 'One of: "records", "career_leaderboard", "club_power_rankings", "positional_rankings", "competition_history".',
+            description: 'One of: "records", "career_leaderboard", "fifa_rankings", "club_power_rankings", "positional_rankings", "competition_history".',
           },
           stat: {
             type: Type.STRING,
-            description: 'For career_leaderboard: "goals", "assists", "apps", "motm", "clean_sheets", "xg", "ballon_dor", "champions_cup_wins", "peak_ovr".',
+            description: 'For career_leaderboard: "goals", "assists", "apps", "motm", "clean_sheets", "saves", "xg", "ballon_dor", "champions_cup_wins", "peak_ovr", "intl_caps", "intl_goals", "intl_assists", "world_cup_wins".',
           },
           position: {
             type: Type.STRING,
@@ -662,7 +666,7 @@ async function startServer() {
           },
           competition: {
             type: Type.STRING,
-            description: 'For competition_history: "champions_cup", "cwc", "ballon_dor", league code (e.g. "EPL"), or custom cup ID.',
+            description: 'For competition_history: "champions_cup", "cwc", "world_cup", "nations_league", "allover_league", "ballon_dor", league code (e.g. "EPL"), or custom cup name/shortName/id.',
           },
           limit: { type: Type.NUMBER, description: 'Number of rows to return (5..50, default 25).' },
         },
@@ -709,19 +713,19 @@ PRE-MATCHED ENTITY DOSSIERS (if any):
 ${JSON.stringify(dossiers)}
 
 CRITICAL ANTI-HALLUCINATION & DEEP-DIVE TOOL RULES:
-1. You have live read-only query tools giving you access to EVERYTHING in the universe across ALL simulated seasons (active & retired players, all 20 attributes, 5-yr OVR rise/fall forecasts, club squads & tactics, every matchday & match box-score/events/ratings, Ballon d'Or Top 100, H2H across all years, and all-time leaderboards).
-2. The VERIFIED TOP-LEVEL SNAPSHOT above intentionally omits granular matchday details, match events/ratings, full player attributes/season logs, full club squads, Ballon d'Or 16-100, and historical season details.
+1. You have live read-only query tools giving you COMPLETE access to EVERYTHING in the universe across ALL simulated seasons: all active, national reserve, and retired players; all 20 attributes; 5-yr OVR rise/fall forecasts; club squads & tactics; all 32 national teams & FIFA rankings; every matchday & match box-score/events/ratings across Leagues, Champions Cup, Club World Cup, Custom Cups, World Cup, European Nations League (ENL), and Allover World League (AWL); Ballon d'Or Top 100; H2H across all years; and all-time records/winners.
+2. The VERIFIED TOP-LEVEL SNAPSHOT above intentionally omits granular matchday details, match events/ratings, full player attributes/season logs, full club & national squads, Ballon d'Or 16-100, and historical season details.
 3. ALWAYS call the appropriate tool(s) BEFORE stating specific facts whenever the user asks about:
-   - Any specific matchday / matchweek, cup tie, match scoreline, xG, goalscorers, cards, or player match ratings -> call \`get_matchday_matches\` or \`search_matches\`.
-   - Any player's attributes, OVR trajectory/forecast, season-by-season history, transfer history, season match log, or any player not already fully detailed above -> call \`get_player_profile\` (or \`search_universe\` first to find matching names).
-   - Any club's full squad, manager details, tactical bonus, league finish history, or match schedule -> call \`get_club_profile\`.
-   - Any club-vs-club or player-vs-player comparison/rivalry -> call \`get_head_to_head\`.
-   - Any historical season's standings, cup brackets, or Ballon d'Or ranks beyond top 15 -> call \`get_season_standings_and_awards\`.
-   - Any leaderboard beyond top 15, positional ranking, club power ranking, or full past winners list -> call \`get_records_and_rankings\`.
+   - Any specific matchday / matchweek, cup tie, World Cup / ENL / Allover League game, upcoming multi-year international fixtures, match scoreline, xG, goalscorers, cards, or player match ratings -> call \`get_matchday_matches\` or \`search_matches\`.
+   - Any player's exact profile, attributes, goal types, international stats/call-ups, OVR trajectory/forecast, season-by-season history, transfer history, or season match log -> call \`get_player_profile\` (or \`search_universe\` first to find matching names).
+   - Any club or national team's full squad, manager details, tactical bonus, regional international league (ENL vs Allover World League), league finish history, or match schedule -> call \`get_club_profile\`.
+   - Any club-vs-club, nation-vs-nation, or player-vs-player comparison/rivalry -> call \`get_head_to_head\`.
+   - Any season's exact standings, custom cup brackets/winners, World Cup / ENL / Allover League tables, or Ballon d'Or ranks beyond top 15 -> call \`get_season_standings_and_awards\`.
+   - Any leaderboard, FIFA world rankings, positional ranking, club power ranking, or exact past winners list -> call \`get_records_and_rankings\`.
 4. You may call multiple tools in parallel in one turn to gather all needed facts quickly.
-5. NEVER invent, guess, extrapolate, or fill in missing match scores, goalscorers, minutes, player attributes, transfers, or stats. Every single factual number, name, and result you cite MUST come from either the VERIFIED SNAPSHOT / DOSSIERS or a tool output you just received.
+5. NEVER invent, guess, extrapolate, or fill in missing match scores, goalscorers, minutes, player attributes, transfers, winners, or stats. Every single factual number, name, and result you cite MUST come from either the VERIFIED SNAPSHOT / DOSSIERS or a tool output you just received.
 6. If a tool returns an error or says a season's detailed matchesDb was not saved, state that clearly and honestly instead of guessing.
-7. Conversational style: Respond like a knowledgeable, engaging football pundit & analyst—crisp markdown (**bold** for player/club names, clean bullet points or mini tables for matchdays/comparisons). Adapt response depth to the user's question.`;
+7. Conversational style: Respond like a knowledgeable, engaging football pundit & analyst—crisp markdown (**bold** for player/club/nation names, clean bullet points or mini tables for matchdays/comparisons). Adapt response depth to the user's question.`;
 
     const contents: Content[] = isContinuation
       ? (body.conversationContents as Content[])

@@ -170,6 +170,7 @@ interface FlatNationRow {
   confederation: string;
   domesticLeague: string | null;
   enlDivision?: 'A' | 'B';
+  regionalLeague: string;
   worldRank: number;
   rankingPoints: number;
   morale: number;
@@ -650,12 +651,16 @@ export function DatabaseView({
       const wcTitles = n.trophies?.world_cup_titles || 0;
       const enlTitles = n.trophies?.nations_league_titles || 0;
       const awlTitles = n.trophies?.allover_league_titles || 0;
+      const isEurope = n.confederation === 'Europe';
       return {
         name: n.name,
         code: n.code,
         confederation: n.confederation,
         domesticLeague: n.domesticLeague || spec.domesticLeague || null,
-        enlDivision: n.nations_league_division,
+        enlDivision: isEurope ? n.nations_league_division : undefined,
+        regionalLeague: isEurope
+          ? `ENL ${n.nations_league_division || 'B'}`
+          : 'Allover League',
         worldRank: n.world_rank || 16,
         rankingPoints: n.ranking_points || spec.initialPoints,
         morale: n.morale ?? 76,
@@ -2163,9 +2168,16 @@ export function DatabaseView({
                       </td>
                       <td className="px-3 py-2.5 text-slate-300">
                         <span>{n.confederation}</span>
-                        {n.enlDivision && (
+                        {n.confederation === 'Europe' ? (
                           <span className="ml-1.5 rounded border border-sky-400/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                            ENL {n.enlDivision}
+                            ENL {n.enlDivision || 'B'}
+                          </span>
+                        ) : (
+                          <span
+                            title="Allover World League"
+                            className="ml-1.5 rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300"
+                          >
+                            AWL
                           </span>
                         )}
                       </td>

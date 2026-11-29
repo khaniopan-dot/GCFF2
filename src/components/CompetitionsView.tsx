@@ -92,6 +92,45 @@ function trimmedGroupMatchFallback(m: { h: string; a: string; sc: string }): Mat
   };
 }
 
+function getGroupUpcomingFixtures(
+  bucket: {
+    standings: Array<{ club: string }>;
+    matches: Array<{ h: string; a: string }>;
+    upcomingFixtures?: Array<[string, string]>;
+  },
+  cycleBucket: { fixtures: Array<[string, string]>; playedCount: number } | undefined,
+  cycleMatches: boolean,
+  doubleLeg: boolean
+): Array<[string, string]> {
+  if (bucket.upcomingFixtures && bucket.upcomingFixtures.length > 0) {
+    return bucket.upcomingFixtures;
+  }
+  if (cycleMatches && cycleBucket && cycleBucket.fixtures.length > cycleBucket.playedCount) {
+    return cycleBucket.fixtures.slice(cycleBucket.playedCount);
+  }
+  const teams = bucket.standings.map((r) => r.club);
+  if (teams.length < 2) return [];
+  const playedKeys = new Set<string>();
+  for (const m of bucket.matches) {
+    playedKeys.add(doubleLeg ? `${m.h}|${m.a}` : [m.h, m.a].sort().join('|'));
+  }
+  const remaining: Array<[string, string]> = [];
+  for (let i = 0; i < teams.length; i++) {
+    for (let j = i + 1; j < teams.length; j++) {
+      const a = teams[i];
+      const b = teams[j];
+      if (doubleLeg) {
+        if (!playedKeys.has(`${a}|${b}`)) remaining.push([a, b]);
+        if (!playedKeys.has(`${b}|${a}`)) remaining.push([b, a]);
+      } else {
+        const key = [a, b].sort().join('|');
+        if (!playedKeys.has(key)) remaining.push([a, b]);
+      }
+    }
+  }
+  return remaining;
+}
+
 export function CompetitionsView({
   state,
   matchesDb,
@@ -2231,8 +2270,44 @@ export function CompetitionsView({
                 </section>
               )}
 
+              {enlData.phase === 'YEAR_1_GROUPS' ? (
+                <div className="rounded-lg border border-sky-400/20 bg-sky-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-sky-300">2-Year Tournament · Halfway Stage:</span>{' '}
+                    Year 1 Windows 1–3 complete. Remaining group fixtures play in{' '}
+                    <span className="font-mono text-slate-100">Season {digest.year + 1}</span>{' '}
+                    (Windows 1–2), followed by the Final Four &amp; Promotion/Relegation.
+                  </div>
+                  <span className="font-mono text-[11px] text-sky-300">
+                    League A: 6/12 played · League B: 3/6 played
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-4 py-2.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <span className="font-semibold text-emerald-300">Cycle Complete:</span> All Year 1 &amp; Year 2 fixtures, Final Four, and Promotion/Relegation settled.
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    Next cycle begins Season {digest.year + 1}–{digest.year + 2}
+                  </span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                {Object.entries(enlData.leagueA).map(([grp, bucket]) => (
+                {Object.entries(enlData.leagueA).map(([grp, bucket]) => {
+                  const activeCycle = state.international_cycle;
+                  const cycleMatch = Boolean(activeCycle?.active && activeCycle.cycleId === enlData.cycleId);
+                  const upcoming =
+                    enlData.phase === 'YEAR_1_GROUPS'
+                      ? getGroupUpcomingFixtures(
+                          bucket,
+                          activeCycle?.nationsLeague?.leagueA?.[grp],
+                          cycleMatch,
+                          true
+                        )
+                      : [];
+                  const playedCount = bucket.matches.length;
+                  return (
                   <section
                     key={`A-${grp}`}
                     className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3"
@@ -2284,33 +2359,90 @@ export function CompetitionsView({
                       </tbody>
                     </table>
                     {bucket.matches.length > 0 && (
-                      <div className="max-h-40 overflow-y-auto space-y-1 border-t border-white/10 pt-2">
-                        {bucket.matches.map((m, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() =>
-                              onInspect({
-                                kind: 'match',
-                                match: m,
-                                title: `ENL League A ${grp}`,
-                                subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
-                              })
-                            }
-                            className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
-                          >
-                            <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
-                            <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
-                              {m.sc}
-                            </span>
-                            <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
-                          </button>
-                        ))}
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Played Matches ({bucket.matches.length})
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {bucket.matches.map((m, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'match',
+                                  match: m,
+                                  title: `ENL League A ${grp}`,
+                                  subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
+                                })
+                              }
+                              className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
+                            >
+                              <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
+                              <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
+                                {m.sc}
+                              </span>
+                              <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {upcoming.length > 0 && (
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
+                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {upcoming.map(([hTeam, aTeam], idx) => {
+                            const winLabel = playedCount + idx < 9 ? 'Win 1' : 'Win 2';
+                            return (
+                              <div
+                                key={`${hTeam}-${aTeam}-${idx}`}
+                                className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
+                              >
+                                <span className="font-mono text-[10px] text-sky-400/80 w-10 shrink-0">
+                                  {winLabel}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: hTeam })}
+                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(hTeam)} {hTeam}
+                                </button>
+                                <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: aTeam })}
+                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(aTeam)} {aTeam}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </section>
-                ))}
-                {Object.entries(enlData.leagueB).map(([grp, bucket]) => (
+                  );
+                })}
+                {Object.entries(enlData.leagueB).map(([grp, bucket]) => {
+                  const activeCycle = state.international_cycle;
+                  const cycleMatch = Boolean(activeCycle?.active && activeCycle.cycleId === enlData.cycleId);
+                  const upcoming =
+                    enlData.phase === 'YEAR_1_GROUPS'
+                      ? getGroupUpcomingFixtures(
+                          bucket,
+                          activeCycle?.nationsLeague?.leagueB?.[grp],
+                          cycleMatch,
+                          true
+                        )
+                      : [];
+                  const playedCount = bucket.matches.length;
+                  return (
                   <section
                     key={`B-${grp}`}
                     className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3"
@@ -2358,32 +2490,76 @@ export function CompetitionsView({
                       </tbody>
                     </table>
                     {bucket.matches.length > 0 && (
-                      <div className="max-h-40 overflow-y-auto space-y-1 border-t border-white/10 pt-2">
-                        {bucket.matches.map((m, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() =>
-                              onInspect({
-                                kind: 'match',
-                                match: m,
-                                title: `ENL League B ${grp}`,
-                                subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
-                              })
-                            }
-                            className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
-                          >
-                            <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
-                            <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
-                              {m.sc}
-                            </span>
-                            <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
-                          </button>
-                        ))}
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Played Matches ({bucket.matches.length})
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {bucket.matches.map((m, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'match',
+                                  match: m,
+                                  title: `ENL League B ${grp}`,
+                                  subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
+                                })
+                              }
+                              className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
+                            >
+                              <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
+                              <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
+                                {m.sc}
+                              </span>
+                              <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {upcoming.length > 0 && (
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
+                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {upcoming.map(([hTeam, aTeam], idx) => {
+                            const winLabel = playedCount + idx < 5 ? 'Win 1' : 'Win 2';
+                            return (
+                              <div
+                                key={`${hTeam}-${aTeam}-${idx}`}
+                                className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
+                              >
+                                <span className="font-mono text-[10px] text-sky-400/80 w-10 shrink-0">
+                                  {winLabel}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: hTeam })}
+                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(hTeam)} {hTeam}
+                                </button>
+                                <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: aTeam })}
+                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(aTeam)} {aTeam}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </section>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -2526,8 +2702,44 @@ export function CompetitionsView({
                 </section>
               )}
 
+              {alloverData.phase === 'YEAR_1_GROUPS' ? (
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-emerald-300">2-Year Tournament · Halfway Stage:</span>{' '}
+                    9 of 15 group fixtures complete per group. Final 6 group matches play in{' '}
+                    <span className="font-mono text-slate-100">Season {digest.year + 1}</span>{' '}
+                    (Windows 1–2), followed by the 8-team QF → SF → Final Knockout Bracket.
+                  </div>
+                  <span className="font-mono text-[11px] text-emerald-300">
+                    9/15 played · 6 upcoming per group
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-4 py-2.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <span className="font-semibold text-emerald-300">Cycle Complete:</span> All 15 group matches per group and the QF–Final knockout bracket have concluded.
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    Next cycle begins Season {digest.year + 1}–{digest.year + 2}
+                  </span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-                {Object.entries(alloverData.groups).map(([grp, bucket]) => (
+                {Object.entries(alloverData.groups).map(([grp, bucket]) => {
+                  const activeCycle = state.international_cycle;
+                  const cycleMatch = Boolean(activeCycle?.active && activeCycle.cycleId === alloverData.cycleId);
+                  const upcoming =
+                    alloverData.phase === 'YEAR_1_GROUPS'
+                      ? getGroupUpcomingFixtures(
+                          bucket,
+                          activeCycle?.alloverLeague?.groups?.[grp],
+                          cycleMatch,
+                          false
+                        )
+                      : [];
+                  const playedCount = bucket.matches.length;
+                  return (
                   <section
                     key={grp}
                     className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3"
@@ -2576,32 +2788,76 @@ export function CompetitionsView({
                       </tbody>
                     </table>
                     {bucket.matches.length > 0 && (
-                      <div className="max-h-40 overflow-y-auto space-y-1 border-t border-white/10 pt-2">
-                        {bucket.matches.map((m, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() =>
-                              onInspect({
-                                kind: 'match',
-                                match: m,
-                                title: `Allover World League · Group ${grp}`,
-                                subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
-                              })
-                            }
-                            className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
-                          >
-                            <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
-                            <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
-                              {m.sc}
-                            </span>
-                            <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
-                          </button>
-                        ))}
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Played Matches ({bucket.matches.length})
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {bucket.matches.map((m, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'match',
+                                  match: m,
+                                  title: `Allover World League · Group ${grp}`,
+                                  subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
+                                })
+                              }
+                              className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
+                            >
+                              <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
+                              <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
+                                {m.sc}
+                              </span>
+                              <span className="flex-1 text-left truncate text-slate-300">{m.a}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {upcoming.length > 0 && (
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
+                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {upcoming.map(([hTeam, aTeam], idx) => {
+                            const winLabel = playedCount + idx < 12 ? 'Win 1' : 'Win 2';
+                            return (
+                              <div
+                                key={`${hTeam}-${aTeam}-${idx}`}
+                                className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
+                              >
+                                <span className="font-mono text-[10px] text-emerald-400/80 w-10 shrink-0">
+                                  {winLabel}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: hTeam })}
+                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(hTeam)} {hTeam}
+                                </button>
+                                <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'nation', name: aTeam })}
+                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                >
+                                  {getNationFlag(aTeam)} {aTeam}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </section>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -2671,7 +2927,7 @@ export function CompetitionsView({
                     <th className="py-2.5 px-3">Nation</th>
                     <th className="py-2.5 px-3">Confederation</th>
                     <th className="py-2.5 px-3">Domestic League</th>
-                    <th className="py-2.5 px-3">ENL Div</th>
+                    <th className="py-2.5 px-3">Regional League</th>
                     <th className="py-2.5 px-3">Manager &amp; Style</th>
                     <th className="py-2.5 px-3 text-right">Titles</th>
                     <th className="py-2.5 px-3 text-right">Elo Pts</th>
@@ -2712,8 +2968,30 @@ export function CompetitionsView({
                             <span className="text-slate-500">—</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-sky-400">
-                          {n.division ? `League ${n.division}` : '—'}
+                        <td className="py-2.5 px-3 font-mono">
+                          {n.confederation === 'Europe' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompTab('nations_league');
+                              }}
+                              className="text-sky-400 hover:underline"
+                            >
+                              ENL League {n.division || 'B'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompTab('allover_league');
+                              }}
+                              className="text-emerald-400 hover:underline"
+                            >
+                              {n.awlGroup ? `Allover · Grp ${n.awlGroup}` : 'Allover League'}
+                            </button>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-slate-400">
                           {n.manager} · <span className="text-slate-300">{n.style}</span>

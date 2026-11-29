@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
 import type { Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
-import { ALL_32_NATION_NAMES, STYLE_FORMS, normalizeNationality } from '../../engine/constants';
+import { ALL_32_NATION_NAMES, STYLE_FORMS, deriveManagerTacticalDNA, normalizeNationality } from '../../engine/constants';
 import {
   blankCareerInternationalStats,
   blankCareerStats,
@@ -72,6 +72,7 @@ export function LiveEditorModal({
   const [editClubRep, setEditClubRep] = useState(80);
   const [editAcademyRating, setEditAcademyRating] = useState(75);
   const [editStyle, setEditStyle] = useState('Balanced');
+  const [editAdaptability, setEditAdaptability] = useState(12);
 
   if (!open) return null;
 
@@ -118,6 +119,7 @@ export function LiveEditorModal({
     setEditClubRep(c.reputation || 80);
     setEditAcademyRating(c.academy_rating || 75);
     setEditStyle(c.playing_style || 'Balanced');
+    setEditAdaptability(c.manager?.adaptability ?? 12);
   };
 
   const buildAttributes = (pace: number, acc: number, stam: number, drib: number, pass: number, fin: number, tack: number, gk: number): PlayerAttributes => ({
@@ -297,6 +299,14 @@ export function LiveEditorModal({
           c.reputation = Number(editClubRep);
           c.academy_rating = Number(editAcademyRating);
           c.playing_style = editStyle;
+          if (c.manager) {
+            c.manager.adaptability = Math.max(1, Math.min(20, Math.round(editAdaptability)));
+            c.manager.tactical_dna = deriveManagerTacticalDNA(
+              editStyle,
+              c.in_possession_formation || '4-3-3',
+              c.manager.preferred_style
+            );
+          }
           updated = true;
         }
       }
@@ -794,6 +804,21 @@ export function LiveEditorModal({
                         value={editAcademyRating}
                         onChange={(e) => setEditAcademyRating(Number(e.target.value))}
                         className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Manager Adaptability (1–20)</label>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums">{editAdaptability}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={20}
+                        step={1}
+                        value={editAdaptability}
+                        onChange={(e) => setEditAdaptability(Number(e.target.value))}
+                        className="mt-2 w-full accent-amber-400 cursor-pointer"
                       />
                     </div>
                   </div>

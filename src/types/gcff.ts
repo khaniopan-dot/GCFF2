@@ -302,11 +302,26 @@ export interface NationTrophies {
   allover_league_finals: number;
 }
 
+export type TacticalMentalityTendency =
+  | 'Attacking'
+  | 'Possession'
+  | 'Balanced'
+  | 'Pragmatic'
+  | 'Defensive';
+
+export interface TacticalDNA {
+  primary_style: string;
+  preferred_formation: string;
+  mentality_tendency: TacticalMentalityTendency;
+}
+
 export interface ClubManager {
   name: string;
   age: number;
   preferred_style: string;
   tactic_bonus: { att: number; mid: number; def: number };
+  tactical_dna?: TacticalDNA;
+  adaptability?: number; // 1..20
 }
 
 export interface Club {
@@ -517,7 +532,8 @@ export type MatchEventTuple =
   | [number, 'G', 'H' | 'A', string, string | null, GoalType?]
   | [number, 'Y' | 'R', 'H' | 'A', string, null]
   | [number, 'S', 'H' | 'A', string, string]
-  | [number, 'I', 'H' | 'A', string, number];
+  | [number, 'I', 'H' | 'A', string, number]
+  | [number, 'T', 'H' | 'A', string, string | null, string?];
 
 export interface MatchResult {
   h: string;
@@ -617,8 +633,8 @@ export interface WorldCupData {
 export interface NationsLeagueSeasonData {
   cycleId: string;
   phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
-  leagueA: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
-  leagueB: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
+  leagueA: Record<string, { standings: StandingRow[]; matches: MatchResult[]; upcomingFixtures?: Array<[string, string]> }>;
+  leagueB: Record<string, { standings: StandingRow[]; matches: MatchResult[]; upcomingFixtures?: Array<[string, string]> }>;
   finalFour?: {
     semis: ChampionsKnockoutMatch[];
     third_place?: ChampionsKnockoutMatch;
@@ -634,7 +650,7 @@ export interface NationsLeagueSeasonData {
 export interface AlloverLeagueSeasonData {
   cycleId: string;
   phase: 'YEAR_1_GROUPS' | 'YEAR_2_FINALS';
-  groups: Record<string, { standings: StandingRow[]; matches: MatchResult[] }>;
+  groups: Record<string, { standings: StandingRow[]; matches: MatchResult[]; upcomingFixtures?: Array<[string, string]> }>;
   knockout?: {
     QF: ChampionsKnockoutMatch[];
     SF: ChampionsKnockoutMatch[];
@@ -1056,6 +1072,8 @@ export interface CustomClubTemplate {
     age: number;
     preferred_style: string;
     tactic_bonus: { att: number; mid: number; def: number };
+    tactical_dna?: TacticalDNA;
+    adaptability?: number;
   };
   academy_rating: number;
   colors: { primary: string; secondary: string };

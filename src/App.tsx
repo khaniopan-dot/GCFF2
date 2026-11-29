@@ -594,7 +594,7 @@ export default function App() {
           }),
         });
 
-        const MAX_TOOL_ROUNDS = 5;
+        const MAX_TOOL_ROUNDS = 7;
         let round = 0;
 
         while (

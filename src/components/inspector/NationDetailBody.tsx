@@ -252,13 +252,15 @@ export function NationDetailBody({
                 <span className="font-mono text-amber-300 tabular-nums">
                   FIFA #{nation.world_rank} ({Math.round(nation.ranking_points)} pts)
                 </span>
-                {nation.nations_league_division && (
-                  <>
-                    <span>·</span>
-                    <span className="font-mono text-sky-300">
-                      ENL League {nation.nations_league_division}
-                    </span>
-                  </>
+                <span>·</span>
+                {nation.confederation === 'Europe' ? (
+                  <span className="font-mono text-sky-300">
+                    ENL League {nation.nations_league_division || 'B'}
+                  </span>
+                ) : (
+                  <span className="font-mono text-emerald-300">
+                    Allover World League
+                  </span>
                 )}
                 <span>·</span>
                 <span>{nation.playing_style}</span>
@@ -394,6 +396,22 @@ export function NationDetailBody({
                     {nation.out_of_possession_formation}
                   </div>
                 </div>
+                {nation.manager?.tactical_dna && (
+                  <div>
+                    <div className="text-slate-500">Tactical DNA</div>
+                    <div className="mt-0.5 font-mono text-[11px] text-emerald-300">
+                      {nation.manager.tactical_dna.mentality_tendency} · {nation.manager.tactical_dna.preferred_formation}
+                    </div>
+                  </div>
+                )}
+                {nation.manager?.adaptability !== undefined && (
+                  <div>
+                    <div className="text-slate-500">Adaptability</div>
+                    <div className="mt-0.5 font-mono text-amber-300 tabular-nums">
+                      {nation.manager.adaptability} / 20
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
