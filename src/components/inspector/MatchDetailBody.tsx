@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react';
 import { ArrowLeftRight, Play } from 'lucide-react';
 import { getNationalTeamClubProxy } from '../../engine/international';
 import {
-  getNationFlag,
   isNationalTeamName,
   resolveNationalTeamState,
 } from '../../utils/nationHelpers';
 import type { Club, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
+import { NationFlag } from '../common/NationFlag';
 import { MatchHighlightsModal } from './MatchHighlightsModal';
 import {
   buildMatchPitchState,
@@ -302,9 +302,9 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
             }
             className="flex flex-1 items-center justify-end gap-2.5 text-right group"
           >
-            <span className="font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
-              {homeIsNation ? `${getNationFlag(match.h)} ` : ''}
-              {match.h}
+            <span className="inline-flex items-center gap-2 font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
+              {homeIsNation && <NationFlag nation={match.h} size="md" />}
+              <span>{match.h}</span>
             </span>
             {homeClub?.colors && (
               <span
@@ -339,9 +339,9 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                 }}
               />
             )}
-            <span className="font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
-              {awayIsNation ? `${getNationFlag(match.a)} ` : ''}
-              {match.a}
+            <span className="inline-flex items-center gap-2 font-display text-lg font-bold text-slate-100 group-hover:text-amber-400">
+              {awayIsNation && <NationFlag nation={match.a} size="md" />}
+              <span>{match.a}</span>
             </span>
           </button>
         </div>
@@ -473,7 +473,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                     formationPhase === 'in' ? 'bg-white/15 text-slate-100 font-semibold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  In Poss
+                  In Poss ({showAfterSubs && dynamicFinalFormation ? dynamicFinalFormation : sideClub?.in_possession_formation || '4-3-3'})
                 </button>
                 <button
                   type="button"
@@ -482,7 +482,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                     formationPhase === 'out' ? 'bg-white/15 text-slate-100 font-semibold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Out Poss
+                  Out Poss ({sideClub?.out_of_possession_formation || '4-4-2'})
                 </button>
               </div>
             </div>
@@ -681,6 +681,9 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                   : []),
                 ...(match.fouls
                   ? [{ label: 'Fouls Committed', h: match.fouls[0], a: match.fouls[1], fmt: (v: number) => String(v) }]
+                  : []),
+                ...(match.offsides
+                  ? [{ label: 'Offsides', h: match.offsides[0], a: match.offsides[1], fmt: (v: number) => String(v) }]
                   : []),
                 {
                   label: 'xG per Shot',

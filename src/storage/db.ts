@@ -60,12 +60,15 @@ export function loadAiChatMessages(saveId: string): AiChatMessage[] | null {
 }
 
 export function saveAiChatMessages(saveId: string, messages: AiChatMessage[]): void {
-  try {
-    // Keep up to the most recent 100 messages so localStorage stays compact
-    const trimmed = messages.slice(-100);
-    localStorage.setItem(`${AI_CHAT_KEY_PREFIX}${saveId}`, JSON.stringify(trimmed));
-  } catch {
-    // ignore storage quota errors
+  const limits = [250, 150, 80, 30];
+  for (const cap of limits) {
+    try {
+      const trimmed = messages.slice(-cap);
+      localStorage.setItem(`${AI_CHAT_KEY_PREFIX}${saveId}`, JSON.stringify(trimmed));
+      return;
+    } catch {
+      // try smaller slice on QuotaExceededError
+    }
   }
 }
 
@@ -448,9 +451,9 @@ export async function listDatabases(): Promise<CustomDatabase[]> {
     const store = tx.objectStore(DATABASES_STORE);
     const req = store.getAll();
     req.onsuccess = () => {
-      const list = (req.result as CustomDatabase[]).sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
+      const list = (req.result as CustomDatabase[])
+        .filter((d) => !d.isDefault && d.id !== 'db_gcff_default')
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
       resolve(list);
     };
     req.onerror = () => reject(req.error);

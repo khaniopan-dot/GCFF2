@@ -1,14 +1,25 @@
 import { useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
 import type { Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
-import { ALL_32_NATION_NAMES, STYLE_FORMS, deriveManagerTacticalDNA, normalizeNationality } from '../../engine/constants';
+import {
+  ALL_32_NATION_NAMES,
+  FORMATIONS,
+  STYLE_FORMS,
+  deriveManagerTacticalDNA,
+  getLeagueWealthTier,
+  normalizeNationality,
+} from '../../engine/constants';
 import {
   blankCareerInternationalStats,
   blankCareerStats,
   blankSeasonInternationalStats,
   blankSeasonStats,
+  calculateReleaseClause,
+  calculateSquadWageBill,
+  calculateWeeklyWage,
+  createInitialClubFinances,
 } from '../../engine/generator';
-import { getNationFlag } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 
 interface LiveEditorModalProps {
   open: boolean;
@@ -47,6 +58,9 @@ export function LiveEditorModal({
   const [editTack, setEditTack] = useState(75);
   const [editGk, setEditGk] = useState(30);
   const [editVal, setEditVal] = useState(10000000);
+  const [editContract, setEditContract] = useState(3);
+  const [editWage, setEditWage] = useState(50);
+  const [editClause, setEditClause] = useState(0);
 
   // Transfer Player State
   const [transferTargetClub, setTransferTargetClub] = useState('');
@@ -69,10 +83,15 @@ export function LiveEditorModal({
 
   // Edit Club State
   const [selectedClubName, setSelectedClubName] = useState('');
-  const [editClubRep, setEditClubRep] = useState(80);
-  const [editAcademyRating, setEditAcademyRating] = useState(75);
+  const [editClubRep, setEditClubRep] = useState(3.5);
+  const [editAcademyRating, setEditAcademyRating] = useState(0.7);
   const [editStyle, setEditStyle] = useState('Balanced');
+  const [editInFormation, setEditInFormation] = useState('4-3-3');
+  const [editOutFormation, setEditOutFormation] = useState('4-4-2');
   const [editAdaptability, setEditAdaptability] = useState(12);
+  const [editBalance, setEditBalance] = useState(120);
+  const [editTransferBudget, setEditTransferBudget] = useState(60);
+  const [editWageBudget, setEditWageBudget] = useState(1400);
 
   if (!open) return null;
 
@@ -111,15 +130,32 @@ export function LiveEditorModal({
     setEditTack(p.attributes?.Tackling ?? 75);
     setEditGk(p.attributes?.Goalkeeping ?? 30);
     setEditVal(p.market_value || 10000000);
+    setEditContract(p.contract_years_remaining ?? 3);
+    setEditWage(p.weekly_wage ?? calculateWeeklyWage(p.overall || 75, p.squad_role || 'Starting', p.age || 24));
+    setEditClause(p.release_clause ?? 0);
     setTransferTargetClub(clubName);
   };
 
-  const handleSelectClubForEdit = (cname: string, c: Club) => {
+  const handleSelectClubForEdit = (cname: string, c: Club, lgCode?: string) => {
     setSelectedClubName(cname);
-    setEditClubRep(c.reputation || 80);
-    setEditAcademyRating(c.academy_rating || 75);
+    setEditClubRep(c.reputation || 3.5);
+    setEditAcademyRating(c.academy_rating ?? 0.7);
     setEditStyle(c.playing_style || 'Balanced');
+    setEditInFormation(c.in_possession_formation || '4-3-3');
+    setEditOutFormation(c.out_of_possession_formation || '4-4-2');
     setEditAdaptability(c.manager?.adaptability ?? 12);
+    const fin =
+      c.finances ||
+      createInitialClubFinances(
+        c.reputation || 3.5,
+        c.stadium?.capacity || 40000,
+        c.academy_rating ?? 0.7,
+        c.players || [],
+        lgCode
+      );
+    setEditBalance(Math.round(fin.balance * 10) / 10);
+    setEditTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
+    setEditWageBudget(Math.round(fin.wage_budget));
   };
 
   const buildAttributes = (pace: number, acc: number, stam: number, drib: number, pass: number, fin: number, tack: number, gk: number): PlayerAttributes => ({
@@ -170,8 +206,14 @@ export function LiveEditorModal({
                 ? c.players[idx].internationalRetiredYear || state.meta.year
                 : undefined,
               market_value: Number(editVal),
+              contract_years_remaining: Math.max(1, Math.min(7, Number(editContract) || 3)),
+              weekly_wage: Math.max(1, Number(editWage) || 10),
+              release_clause: Number(editClause) > 0 ? Number(editClause) : null,
               attributes: buildAttributes(editPace, editAcc, editStam, editDrib, editPass, editFin, editTack, editGk),
             };
+            if (c.finances) {
+              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+            }
             updated = true;
           }
         }
@@ -205,6 +247,9 @@ export function LiveEditorModal({
           const idx = c.players.findIndex((p) => p.name === origPlayerName);
           if (idx !== -1) {
             movedPlayer = c.players.splice(idx, 1)[0];
+            if (c.finances) {
+              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+            }
           }
         }
       }
@@ -221,6 +266,9 @@ export function LiveEditorModal({
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === transferTargetClub) {
           c.players.push(movedPlayer);
+          if (c.finances) {
+            c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+          }
           added = true;
         }
       }
@@ -243,6 +291,7 @@ export function LiveEditorModal({
       return;
     }
 
+    const marketVal = Number(newOvr) >= 84 ? 60000000 : Number(newOvr) >= 78 ? 25000000 : 8000000;
     const newPlayer: Player = {
       id: `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newName.trim(),
@@ -255,7 +304,9 @@ export function LiveEditorModal({
       height_cm: 182,
       preferred_foot: 'Right',
       contract_years_remaining: 4,
-      market_value: Number(newOvr) >= 84 ? 60000000 : Number(newOvr) >= 78 ? 25000000 : 8000000,
+      weekly_wage: calculateWeeklyWage(Number(newOvr), 'Squad', Number(newAge)),
+      release_clause: calculateReleaseClause(marketVal, 'Squad', Number(newOvr), 1),
+      market_value: marketVal,
       attributes: buildAttributes(newPace, newAcc, newStam, newDrib, newPass, newFin, newTack, newGk),
       traits: [],
       career_stats: blankCareerStats(),
@@ -268,11 +319,21 @@ export function LiveEditorModal({
     const newState: StateFile = JSON.parse(JSON.stringify(state));
     let added = false;
 
-    for (const lgInfo of Object.values(newState.players || {})) {
+    for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === newClubName) {
           if (!c.players) c.players = [];
+          newPlayer.weekly_wage = calculateWeeklyWage(
+            newPlayer.overall,
+            newPlayer.squad_role,
+            newPlayer.age,
+            c.reputation || 3.5,
+            getLeagueWealthTier(lgCode)
+          );
           c.players.push(newPlayer);
+          if (c.finances) {
+            c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+          }
           added = true;
         }
       }
@@ -293,20 +354,38 @@ export function LiveEditorModal({
     const newState: StateFile = JSON.parse(JSON.stringify(state));
     let updated = false;
 
-    for (const lgInfo of Object.values(newState.players || {})) {
+    for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === selectedClubName) {
-          c.reputation = Number(editClubRep);
-          c.academy_rating = Number(editAcademyRating);
+          c.reputation = Math.max(1.0, Math.min(5.0, Number(editClubRep) || 3.5));
+          c.academy_rating = Math.max(0.2, Math.min(1.0, Number(editAcademyRating) || 0.7));
           c.playing_style = editStyle;
+          c.in_possession_formation = editInFormation;
+          c.out_of_possession_formation = editOutFormation;
           if (c.manager) {
             c.manager.adaptability = Math.max(1, Math.min(20, Math.round(editAdaptability)));
             c.manager.tactical_dna = deriveManagerTacticalDNA(
               editStyle,
-              c.in_possession_formation || '4-3-3',
+              editInFormation || '4-3-3',
               c.manager.preferred_style
             );
           }
+          const baseFin =
+            c.finances ||
+            createInitialClubFinances(
+              c.reputation,
+              c.stadium?.capacity || 40000,
+              c.academy_rating,
+              c.players || [],
+              lgCode
+            );
+          c.finances = {
+            ...baseFin,
+            balance: Number(editBalance) || 0,
+            transfer_budget: Math.max(0, Number(editTransferBudget) || 0),
+            wage_budget: Math.max(100, Number(editWageBudget) || 500),
+            weekly_wage_bill: calculateSquadWageBill(c.players || []),
+          };
           updated = true;
         }
       }
@@ -392,13 +471,13 @@ export function LiveEditorModal({
 
             <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
               {activeTab === 'editClub' ? (
-                allClubs.map(({ clubName, club }) => {
+                allClubs.map(({ leagueCode, clubName, club }) => {
                   const isSelected = selectedClubName === clubName;
                   return (
                     <button
                       key={clubName}
                       type="button"
-                      onClick={() => handleSelectClubForEdit(clubName, club)}
+                      onClick={() => handleSelectClubForEdit(clubName, club, leagueCode)}
                       className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                         isSelected
                           ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 font-semibold'
@@ -406,7 +485,7 @@ export function LiveEditorModal({
                       }`}
                     >
                       <span className="truncate">{clubName}</span>
-                      <span className="font-mono text-[10px] text-slate-500">Rep {club.reputation}</span>
+                      <span className="font-mono text-[10px] text-slate-500">★ {(club.reputation || 3.5).toFixed(1)}</span>
                     </button>
                   );
                 })
@@ -507,7 +586,10 @@ export function LiveEditorModal({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-400 mb-1">Nationality</label>
+                      <label className="flex items-center gap-1.5 text-slate-400 mb-1">
+                        <span>Nationality</span>
+                        <NationFlag nation={editNat} size="xs" />
+                      </label>
                       <select
                         value={editNat}
                         onChange={(e) => setEditNat(e.target.value)}
@@ -515,7 +597,7 @@ export function LiveEditorModal({
                       >
                         {ALL_32_NATION_NAMES.map((nat) => (
                           <option key={nat} value={nat}>
-                            {getNationFlag(nat)} {nat}
+                            {nat}
                           </option>
                         ))}
                       </select>
@@ -527,6 +609,39 @@ export function LiveEditorModal({
                         step={1000000}
                         value={editVal}
                         onChange={(e) => setEditVal(Number(e.target.value))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Contract (Years Left)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={7}
+                        value={editContract}
+                        onChange={(e) => setEditContract(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Weekly Wage ($K/wk)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        step={5}
+                        value={editWage}
+                        onChange={(e) => setEditWage(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Release Clause ($M, 0=None)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={editClause}
+                        onChange={(e) => setEditClause(Math.max(0, Number(e.target.value) || 0))}
                         className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                       />
                     </div>
@@ -697,7 +812,10 @@ export function LiveEditorModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Nationality</label>
+                    <label className="flex items-center gap-1.5 text-slate-400 mb-1">
+                      <span>Nationality</span>
+                      <NationFlag nation={newNat} size="xs" />
+                    </label>
                     <select
                       value={newNat}
                       onChange={(e) => setNewNat(e.target.value)}
@@ -705,7 +823,7 @@ export function LiveEditorModal({
                     >
                       {ALL_32_NATION_NAMES.map((nat) => (
                         <option key={nat} value={nat}>
-                          {getNationFlag(nat)} {nat}
+                          {nat}
                         </option>
                       ))}
                     </select>
@@ -773,14 +891,18 @@ export function LiveEditorModal({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
-                      <label className="block text-slate-400 mb-1">Club Reputation (1–100)</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Club Reputation (1.0–5.0)</label>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums">★ {editClubRep.toFixed(1)}</span>
+                      </div>
                       <input
-                        type="number"
-                        min={10}
-                        max={100}
+                        type="range"
+                        min={1.0}
+                        max={5.0}
+                        step={0.1}
                         value={editClubRep}
                         onChange={(e) => setEditClubRep(Number(e.target.value))}
-                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        className="mt-2 w-full accent-amber-400 cursor-pointer"
                       />
                     </div>
                     <div>
@@ -790,20 +912,48 @@ export function LiveEditorModal({
                         onChange={(e) => setEditStyle(e.target.value)}
                         className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                       >
-                        {Object.keys(STYLE_FORMS).map((st) => (
+                        {Object.keys({ ...STYLE_FORMS, ...(state.custom_tactical_styles || {}) }).map((st) => (
                           <option key={st} value={st}>{st}</option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-400 mb-1">Academy Rating (1–100)</label>
+                      <label className="block text-slate-400 mb-1">In-Possession Formation</label>
+                      <select
+                        value={editInFormation}
+                        onChange={(e) => setEditInFormation(e.target.value)}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      >
+                        {Object.keys({ ...FORMATIONS, ...(state.custom_formations || {}) }).map((fm) => (
+                          <option key={fm} value={fm}>{fm}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Out-of-Possession Formation</label>
+                      <select
+                        value={editOutFormation}
+                        onChange={(e) => setEditOutFormation(e.target.value)}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                      >
+                        {Object.keys({ ...FORMATIONS, ...(state.custom_formations || {}) }).map((fm) => (
+                          <option key={fm} value={fm}>{fm}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Academy Rating (0.20–1.00)</label>
+                        <span className="font-mono font-bold text-emerald-400 tabular-nums">{editAcademyRating.toFixed(2)}</span>
+                      </div>
                       <input
-                        type="number"
-                        min={10}
-                        max={100}
+                        type="range"
+                        min={0.2}
+                        max={1.0}
+                        step={0.05}
                         value={editAcademyRating}
                         onChange={(e) => setEditAcademyRating(Number(e.target.value))}
-                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        className="mt-2 w-full accent-emerald-400 cursor-pointer"
                       />
                     </div>
                     <div>
@@ -820,6 +970,46 @@ export function LiveEditorModal({
                         onChange={(e) => setEditAdaptability(Number(e.target.value))}
                         className="mt-2 w-full accent-amber-400 cursor-pointer"
                       />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-white/10">
+                    <span className="text-xs font-semibold text-slate-300 block mb-2.5">
+                      Live Club Finances
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <label className="block text-slate-400 mb-1">Cash Balance ($M)</label>
+                        <input
+                          type="number"
+                          step={1}
+                          value={editBalance}
+                          onChange={(e) => setEditBalance(Number(e.target.value))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Transfer Budget ($M)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={editTransferBudget}
+                          onChange={(e) => setEditTransferBudget(Number(e.target.value))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Wage Budget ($K/wk)</label>
+                        <input
+                          type="number"
+                          min={100}
+                          step={25}
+                          value={editWageBudget}
+                          onChange={(e) => setEditWageBudget(Number(e.target.value))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

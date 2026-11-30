@@ -1,4 +1,4 @@
-import { FORMATIONS, POSITION_COMPAT, resolveFormationSlots } from './constants';
+import { POSITION_COMPAT, resolveFormationSlots } from './constants';
 import { getNationalTeamClubProxy } from './international';
 import { RNG } from './rng';
 import type { Club, GoalType, MatchEventTuple, MatchResult, Player, StateFile } from '../types/gcff';
@@ -22,6 +22,8 @@ export interface HighlightSlotPlayer {
   matchRating: number;
   baseX: number; // 0..100 horizontal (Home attacks right -> 100, Away attacks left -> 0)
   baseY: number; // 0..64
+  outBaseX?: number; // Out-of-possession defensive anchor X
+  outBaseY?: number; // Out-of-possession defensive anchor Y
   formX: number; // 0..100 vertical formation card X (left to right)
   formY: number; // 0..100 vertical formation card Y (top=attack, bottom=GK)
   justSubbedIn?: boolean;
@@ -116,6 +118,8 @@ export interface MatchHighlightScript {
   awayColors: { primary: string; secondary: string };
   homeFormation: string;
   awayFormation: string;
+  homeOutFormation: string;
+  awayOutFormation: string;
   homeStarters: HighlightSlotPlayer[];
   awayStarters: HighlightSlotPlayer[];
   subs: HighlightSubAction[];
@@ -369,8 +373,8 @@ function getFormationLayoutCoords(
         }
       }
       if (band === 1 && (item.pos === 'LB' || item.pos === 'RB') && count >= 4) {
-        hx = 21;
-        vy = 67;
+        hx = count >= 5 ? 23 : 21;
+        vy = count >= 5 ? 64 : 67;
       }
 
       out[item.idx] = {
@@ -384,6 +388,84 @@ function getFormationLayoutCoords(
   }
 
   return out;
+}
+
+function attachOutOfPossessionCoords(
+  starters: HighlightSlotPlayer[],
+  outFormation: string,
+  side: 'H' | 'A'
+): void {
+  const outSlots = resolveFormationSlots(outFormation);
+  const outCoords = getFormationLayoutCoords(outFormation, side);
+  const used = new Set<number>();
+
+  const findMatchIdx = (p: HighlightSlotPlayer): number => {
+    if (p.slotPos === 'GK') {
+      const gkIdx = outSlots.findIndex((s, j) => !used.has(j) && s === 'GK');
+      if (gkIdx !== -1) return gkIdx;
+    }
+    const exactSlot = outSlots.findIndex((s, j) => !used.has(j) && s === p.slotPos);
+    if (exactSlot !== -1) return exactSlot;
+    const exactPos = outSlots.findIndex((s, j) => !used.has(j) && s === p.position);
+    if (exactPos !== -1) return exactPos;
+    const compat = outSlots.findIndex((s, j) => {
+      if (used.has(j)) return false;
+      if (s === 'GK' || p.slotPos === 'GK') return false;
+      const list = POSITION_COMPAT[s] || [s];
+      return list.includes(p.slotPos) || list.includes(p.position);
+    });
+    if (compat !== -1) return compat;
+    return outSlots.findIndex((_s, j) => !used.has(j));
+  };
+
+  for (const p of starters) {
+    const idx = findMatchIdx(p);
+    if (idx !== -1 && outCoords[idx]) {
+      used.add(idx);
+      p.outBaseX = outCoords[idx].hx;
+      p.outBaseY = outCoords[idx].hy;
+    } else {
+      p.outBaseX = p.baseX;
+      p.outBaseY = p.baseY;
+    }
+  }
+}
+
+function remapSlotsToFormation(
+  slots: HighlightSlotPlayer[],
+  targetFormation: string,
+  side: 'H' | 'A'
+): HighlightSlotPlayer[] {
+  const targetSlots = resolveFormationSlots(targetFormation);
+  const coords = getFormationLayoutCoords(targetFormation, side);
+  const used = new Set<number>();
+  return slots.map((p) => {
+    let idx = -1;
+    if (p.slotPos === 'GK') {
+      idx = targetSlots.findIndex((s, j) => !used.has(j) && s === 'GK');
+    }
+    if (idx === -1) idx = targetSlots.findIndex((s, j) => !used.has(j) && s === p.slotPos);
+    if (idx === -1) {
+      idx = targetSlots.findIndex((s, j) => {
+        if (used.has(j) || s === 'GK' || p.slotPos === 'GK') return false;
+        const list = POSITION_COMPAT[s] || [s];
+        return list.includes(p.slotPos) || list.includes(p.position);
+      });
+    }
+    if (idx === -1) idx = targetSlots.findIndex((_s, j) => !used.has(j));
+    if (idx !== -1 && coords[idx]) {
+      used.add(idx);
+      return {
+        ...p,
+        slotPos: targetSlots[idx],
+        baseX: coords[idx].hx,
+        baseY: coords[idx].hy,
+        formX: coords[idx].vx,
+        formY: coords[idx].vy,
+      };
+    }
+    return p;
+  });
 }
 
 function extractSlotAttributes(
@@ -748,6 +830,8 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
 
   const homeFormation = homeClub?.in_possession_formation || '4-3-3';
   const awayFormation = awayClub?.in_possession_formation || '4-3-3';
+  const homeOutFormation = homeClub?.out_of_possession_formation || '4-4-2';
+  const awayOutFormation = awayClub?.out_of_possession_formation || '4-4-2';
   const homeColors = homeClub?.colors || { primary: '#f8fafc', secondary: '#0f172a' };
   const awayColors = awayClub?.colors || { primary: '#d97706', secondary: '#fef3c7' };
 
@@ -789,6 +873,8 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
 
   const homeStarters = getStartersForSide('H', homeClub, subInSetH, homeFormation);
   const awayStarters = getStartersForSide('A', awayClub, subInSetA, awayFormation);
+  attachOutOfPossessionCoords(homeStarters, homeOutFormation, 'H');
+  attachOutOfPossessionCoords(awayStarters, awayOutFormation, 'A');
 
   // Fallback goals if legacy summary match omitted events
   if (rawEvents.length === 0 && (match.hg > 0 || match.ag > 0)) {
@@ -836,6 +922,8 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
           ...extractSlotAttributes(inObj, outSlot.slotPos, ratingsMap),
           baseX: outSlot.baseX,
           baseY: outSlot.baseY,
+          outBaseX: outSlot.outBaseX ?? outSlot.baseX,
+          outBaseY: outSlot.outBaseY ?? outSlot.baseY,
           formX: outSlot.formX,
           formY: outSlot.formY,
         },
@@ -1666,6 +1754,8 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
     awayColors,
     homeFormation,
     awayFormation,
+    homeOutFormation,
+    awayOutFormation,
     homeStarters,
     awayStarters,
     subs,
@@ -1904,7 +1994,12 @@ export function evaluateHighlightFrame(
 
   // Build live side formation cards
   const buildLiveFormation = (starters: HighlightSlotPlayer[], side: 'H' | 'A'): LiveFormationSlot[] => {
-    const slots = starters.map((s) => ({ ...s, justSubbedIn: false }));
+    let slots: HighlightSlotPlayer[] = starters.map((s) => ({ ...s, justSubbedIn: false }));
+    const liveForm = side === 'H' ? liveHomeFormation : liveAwayFormation;
+    const baseForm = side === 'H' ? script.homeFormation : script.awayFormation;
+    if (liveForm !== baseForm) {
+      slots = remapSlotsToFormation(slots, liveForm, side);
+    }
     for (const sub of script.subs) {
       if (sub.side !== side || sub.timeSec > clampedT) continue;
       const idx = slots.findIndex((p) => p.name === sub.outName);
@@ -1913,6 +2008,8 @@ export function evaluateHighlightFrame(
           ...sub.inPlayer,
           baseX: slots[idx].baseX,
           baseY: slots[idx].baseY,
+          outBaseX: slots[idx].outBaseX ?? sub.inPlayer.outBaseX ?? slots[idx].baseX,
+          outBaseY: slots[idx].outBaseY ?? sub.inPlayer.outBaseY ?? slots[idx].baseY,
           formX: slots[idx].formX,
           formY: slots[idx].formY,
           justSubbedIn: clampedT - sub.timeSec <= 35,
@@ -1953,7 +2050,12 @@ export function evaluateHighlightFrame(
   const awayFormationSlots = buildLiveFormation(script.awayStarters, 'A');
 
   const resolvePitchRoster = (starters: HighlightSlotPlayer[], side: 'H' | 'A') => {
-    const active = starters.map((s) => ({ ...s, justSubbedIn: false }));
+    let active: HighlightSlotPlayer[] = starters.map((s) => ({ ...s, justSubbedIn: false }));
+    const liveForm = side === 'H' ? liveHomeFormation : liveAwayFormation;
+    const baseForm = side === 'H' ? script.homeFormation : script.awayFormation;
+    if (liveForm !== baseForm) {
+      active = remapSlotsToFormation(active, liveForm, side);
+    }
     for (const sub of script.subs) {
       if (sub.side !== side || sub.timeSec > clampedT) continue;
       const idx = active.findIndex((p) => p.name === sub.outName);
@@ -1962,6 +2064,8 @@ export function evaluateHighlightFrame(
           ...sub.inPlayer,
           baseX: active[idx].baseX,
           baseY: active[idx].baseY,
+          outBaseX: active[idx].outBaseX ?? sub.inPlayer.outBaseX ?? active[idx].baseX,
+          outBaseY: active[idx].outBaseY ?? sub.inPlayer.outBaseY ?? active[idx].baseY,
           justSubbedIn: clampedT - sub.timeSec <= 35,
         };
       }
@@ -2720,8 +2824,10 @@ export function evaluateHighlightFrame(
       return { x: gkX, y: gkY, actionTag: null };
     }
 
-    // 13. Outfield Tactical Shape + Attribute-Driven Pace Sprints & Pressing
+    // 13. Outfield Tactical Shape + Out-of-Possession Morph + Attribute-Driven Pace Sprints & Pressing
     const inPoss = possSide === side;
+    const anchorX = inPoss ? p.baseX : (p.outBaseX ?? p.baseX);
+    const anchorY = inPoss ? p.baseY : (p.outBaseY ?? p.baseY);
     const ballShiftX = (ballX - 50) * 0.44;
     const possShiftX = inPoss ? 7.5 * atkDir : -6.0 * atkDir;
     const ballShiftY = (ballY - 32) * 0.26;
@@ -2735,8 +2841,8 @@ export function evaluateHighlightFrame(
         : Math.sin(clampedT * 0.055 + idx * 1.7) * 2.1 * paceReach;
     const dynamicRunY = Math.cos(clampedT * 0.065 + idx * 2.3) * 2.2 * paceReach;
 
-    let x = p.baseX + ballShiftX * depthScale + possShiftX + dynamicRunX;
-    let y = p.baseY + ballShiftY + dynamicRunY;
+    let x = anchorX + ballShiftX * depthScale + possShiftX + dynamicRunX;
+    let y = anchorY + ballShiftY + dynamicRunY;
 
     // Defenders close down ball carrier based on Tackling + Pace!
     const dist = Math.hypot(x - ballX, y - ballY);

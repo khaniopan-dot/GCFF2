@@ -44,93 +44,6 @@ const FORMAT_LABELS: Record<CupFormatType, string> = {
   SUPER_CUP_SINGLE_MATCH: 'Super Cup (Single Final)',
 };
 
-const CUP_PRESETS: Array<{ label: string; make: () => CustomCupTemplate }> = [
-  {
-    label: 'World Knockout 64',
-    make: () => ({
-      id: `cup_world64_${Date.now()}`,
-      name: 'World Challenge Shield',
-      shortName: 'WCS',
-      description: '64-club global knockout cup seeded by club reputation.',
-      reputation: 4.4,
-      color: '#8B5CF6',
-      frequency: 'ANNUAL',
-      qualificationType: 'TOP_N_TOTAL_BY_REP',
-      targetTeamsCount: 64,
-      seeding: 'REPUTATION',
-      formatType: 'KNOCKOUT_ONLY',
-      knockoutLegs: 'SINGLE_LEG',
-      extraTimeRule: 'EXTRA_TIME_AND_PENS',
-      awayGoalsRule: false,
-      neutralFinal: true,
-      hasThirdPlacePlayoff: false,
-      maxSubs: 5,
-      extraSubInET: true,
-      foreignPlayerLimit: 0,
-      prizeMoneyWinnerMln: 55,
-      prizeMoneyRunnerUpMln: 25,
-    }),
-  },
-  {
-    label: 'Top-4 Super League Cup',
-    make: () => ({
-      id: `cup_superleague_${Date.now()}`,
-      name: 'Elite Super Cup',
-      shortName: 'ESC',
-      description: 'Top 4 clubs per league compete in 4 groups of 6 with two-legged knockout ties.',
-      reputation: 4.9,
-      color: '#3B82F6',
-      frequency: 'ANNUAL',
-      qualificationType: 'TOP_N_PER_LEAGUE',
-      topNPerLeague: 4,
-      targetTeamsCount: 24,
-      seeding: 'LEAGUE_POS',
-      formatType: 'GROUP_STAGE_THEN_KNOCKOUT',
-      groupCount: 4,
-      teamsPerGroup: 6,
-      groupLegs: 1,
-      advancingPerGroup: 2,
-      tiebreaker: 'GD',
-      knockoutLegs: 'TWO_LEGS',
-      extraTimeRule: 'EXTRA_TIME_AND_PENS',
-      awayGoalsRule: false,
-      neutralFinal: true,
-      hasThirdPlacePlayoff: false,
-      maxSubs: 5,
-      extraSubInET: true,
-      foreignPlayerLimit: 0,
-      prizeMoneyWinnerMln: 110,
-      prizeMoneyRunnerUpMln: 60,
-    }),
-  },
-  {
-    label: 'Champions Clash (Super Cup)',
-    make: () => ({
-      id: `cup_clash_${Date.now()}`,
-      name: 'Grand Champions Clash',
-      shortName: 'GCC',
-      description: 'Top 2 reputation champions clash in a one-off winner-takes-all showcase.',
-      reputation: 4.5,
-      color: '#10B981',
-      frequency: 'ANNUAL',
-      qualificationType: 'LEAGUE_CHAMPIONS_ONLY',
-      targetTeamsCount: 2,
-      seeding: 'REPUTATION',
-      formatType: 'SUPER_CUP_SINGLE_MATCH',
-      knockoutLegs: 'SINGLE_LEG',
-      extraTimeRule: 'EXTRA_TIME_AND_PENS',
-      awayGoalsRule: false,
-      neutralFinal: true,
-      hasThirdPlacePlayoff: false,
-      maxSubs: 5,
-      extraSubInET: true,
-      foreignPlayerLimit: 0,
-      prizeMoneyWinnerMln: 25,
-      prizeMoneyRunnerUpMln: 10,
-    }),
-  },
-];
-
 function createEmptyCup(): CustomCupTemplate {
   return {
     id: `cup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -309,18 +222,6 @@ export function SandboxCupsTab({
             />
           </div>
 
-          {CUP_PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              onClick={() => openCreate(p.make())}
-              className="hidden md:inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white"
-            >
-              <Plus className="h-3 w-3 text-amber-400" />
-              <span>{p.label}</span>
-            </button>
-          ))}
-
           <button
             type="button"
             onClick={() => openCreate()}
@@ -340,6 +241,14 @@ export function SandboxCupsTab({
           <p className="mt-1 text-xs text-slate-400">
             Create a custom knockout, group+knockout, round-robin, or super cup tournament for this database.
           </p>
+          <button
+            type="button"
+            onClick={() => openCreate()}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-4 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Create Custom Cup</span>
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, Play, Wand2 } from 'lucide-react';
 import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP, normalizeNationality } from '../../engine/constants';
 import type { CustomDatabase } from '../../types/gcff';
 import { validateCustomDatabase, autoFillClubRoster } from '../../engine/sandbox';
-import { getNationFlag } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 
 interface SandboxValidationTabProps {
   database: CustomDatabase;
@@ -215,8 +215,9 @@ export function SandboxValidationTab({
                         : 'border-white/10 bg-[#0B0F17] text-slate-400'
                     }`}
                   >
-                    <span className="truncate">
-                      {getNationFlag(nat)} {nat}
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <NationFlag nation={nat} size="xs" />
+                      <span className="truncate">{nat}</span>
                     </span>
                     <span
                       className={`ml-1 font-mono font-semibold tabular-nums ${

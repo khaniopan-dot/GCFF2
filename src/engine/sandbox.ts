@@ -14,11 +14,14 @@ import {
   STADIUM_NAMES,
   STYLE_FORMS,
   STYLE_MODS,
+  STYLE_PROFILES,
   computeDeterministicAdaptability,
   deriveManagerTacticalDNA,
+  getLeagueWealthTier,
   normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
+  resetCustomRegistries,
 } from './constants';
 import {
   blankCareerInternationalStats,
@@ -26,7 +29,10 @@ import {
   blankClubTrophies,
   blankSeasonInternationalStats,
   blankSeasonStats,
+  calculateReleaseClause,
+  calculateWeeklyWage,
   clamp,
+  createInitialClubFinances,
   createInitialNationsMap,
   marketValue,
   pickNameWithNationality,
@@ -233,218 +239,129 @@ const DEFAULT_FORMATION_COORDS: Record<string, CustomFormationSlot[]> = {
     { slotPos: 'ST', x: 36, y: 16 },
     { slotPos: 'ST', x: 64, y: 16 },
   ],
+  '5-2-3': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 12, y: 66 },
+    { slotPos: 'CB', x: 31, y: 73 },
+    { slotPos: 'CB', x: 50, y: 75 },
+    { slotPos: 'CB', x: 69, y: 73 },
+    { slotPos: 'RB', x: 88, y: 66 },
+    { slotPos: 'CM', x: 37, y: 48 },
+    { slotPos: 'CM', x: 63, y: 48 },
+    { slotPos: 'LW', x: 20, y: 21 },
+    { slotPos: 'ST', x: 50, y: 15 },
+    { slotPos: 'RW', x: 80, y: 21 },
+  ],
+  '4-4-2 Diamond': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 15, y: 70 },
+    { slotPos: 'CB', x: 38, y: 72 },
+    { slotPos: 'CB', x: 62, y: 72 },
+    { slotPos: 'RB', x: 85, y: 70 },
+    { slotPos: 'CDM', x: 50, y: 58 },
+    { slotPos: 'CM', x: 28, y: 45 },
+    { slotPos: 'CM', x: 72, y: 45 },
+    { slotPos: 'CAM', x: 50, y: 32 },
+    { slotPos: 'ST', x: 36, y: 16 },
+    { slotPos: 'ST', x: 64, y: 16 },
+  ],
+  '4-1-3-2': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 15, y: 70 },
+    { slotPos: 'CB', x: 38, y: 72 },
+    { slotPos: 'CB', x: 62, y: 72 },
+    { slotPos: 'RB', x: 85, y: 70 },
+    { slotPos: 'CDM', x: 50, y: 57 },
+    { slotPos: 'LM', x: 20, y: 40 },
+    { slotPos: 'CM', x: 50, y: 42 },
+    { slotPos: 'RM', x: 80, y: 40 },
+    { slotPos: 'ST', x: 36, y: 16 },
+    { slotPos: 'ST', x: 64, y: 16 },
+  ],
+  '5-2-2-1': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 12, y: 66 },
+    { slotPos: 'CB', x: 31, y: 73 },
+    { slotPos: 'CB', x: 50, y: 75 },
+    { slotPos: 'CB', x: 69, y: 73 },
+    { slotPos: 'RB', x: 88, y: 66 },
+    { slotPos: 'CM', x: 37, y: 50 },
+    { slotPos: 'CM', x: 63, y: 50 },
+    { slotPos: 'CAM', x: 30, y: 31 },
+    { slotPos: 'CAM', x: 70, y: 31 },
+    { slotPos: 'ST', x: 50, y: 15 },
+  ],
+  '4-3-2-1': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'LB', x: 15, y: 70 },
+    { slotPos: 'CB', x: 38, y: 72 },
+    { slotPos: 'CB', x: 62, y: 72 },
+    { slotPos: 'RB', x: 85, y: 70 },
+    { slotPos: 'CM', x: 28, y: 50 },
+    { slotPos: 'CM', x: 50, y: 52 },
+    { slotPos: 'CM', x: 72, y: 50 },
+    { slotPos: 'CAM', x: 33, y: 31 },
+    { slotPos: 'CAM', x: 67, y: 31 },
+    { slotPos: 'ST', x: 50, y: 15 },
+  ],
+  '3-4-1-2': [
+    { slotPos: 'GK', x: 50, y: 88 },
+    { slotPos: 'CB', x: 26, y: 72 },
+    { slotPos: 'CB', x: 50, y: 74 },
+    { slotPos: 'CB', x: 74, y: 72 },
+    { slotPos: 'LM', x: 14, y: 48 },
+    { slotPos: 'CM', x: 38, y: 50 },
+    { slotPos: 'CM', x: 62, y: 50 },
+    { slotPos: 'RM', x: 86, y: 48 },
+    { slotPos: 'CAM', x: 50, y: 32 },
+    { slotPos: 'ST', x: 36, y: 16 },
+    { slotPos: 'ST', x: 64, y: 16 },
+  ],
 };
 
-const DEFAULT_TACTICAL_STYLES: Record<string, CustomTacticalStyle> = {
-  'Tiki-Taka': {
-    id: 'style_tiki_taka',
-    name: 'Tiki-Taka',
-    description: 'Extreme possession control through short passes, fluid triangles, and high pressing.',
-    attackingWidth: 3,
-    tempo: 2,
-    passingDirectness: 1,
-    defensiveLine: 4,
-    pressingIntensity: 5,
-    creativeFreedom: 4,
-    timeWasting: 1,
-    playOutOfDefence: true,
-    workBallIntoBox: true,
-    shootOnSight: false,
-    hitEarlyCrosses: false,
-    counterPress: true,
-    counterAttack: false,
-    lowBlock: false,
-    preventShortGkDistribution: true,
-    offsideTrap: true,
-    runAtDefence: false,
-    overlapUnderlap: true,
-    modAtt: 0,
-    modMid: 3,
-    modDef: -1,
-  },
-  Gegenpress: {
-    id: 'style_gegenpress',
-    name: 'Gegenpress',
-    description: 'Relentless high-intensity pressing to win the ball immediately in the attacking third.',
-    attackingWidth: 4,
-    tempo: 5,
-    passingDirectness: 3,
-    defensiveLine: 5,
-    pressingIntensity: 5,
-    creativeFreedom: 3,
-    timeWasting: 1,
-    playOutOfDefence: true,
-    workBallIntoBox: false,
-    shootOnSight: true,
-    hitEarlyCrosses: false,
-    counterPress: true,
-    counterAttack: true,
-    lowBlock: false,
-    preventShortGkDistribution: true,
-    offsideTrap: true,
-    runAtDefence: true,
-    overlapUnderlap: true,
-    modAtt: 1,
-    modMid: 3,
-    modDef: -1,
-  },
-  'Counter-Attack': {
-    id: 'style_counter_attack',
-    name: 'Counter-Attack',
-    description: 'Compact defensive block absorbing pressure before launching lethal, direct vertical breaks.',
-    attackingWidth: 2,
-    tempo: 4,
-    passingDirectness: 4,
-    defensiveLine: 2,
-    pressingIntensity: 2,
-    creativeFreedom: 2,
-    timeWasting: 3,
-    playOutOfDefence: false,
-    workBallIntoBox: false,
-    shootOnSight: true,
-    hitEarlyCrosses: true,
-    counterPress: false,
-    counterAttack: true,
-    lowBlock: true,
-    preventShortGkDistribution: false,
-    offsideTrap: false,
-    runAtDefence: true,
-    overlapUnderlap: false,
-    modAtt: 1,
-    modMid: -2,
-    modDef: 2,
-  },
-  'Total Football': {
-    id: 'style_total_football',
-    name: 'Total Football',
-    description: 'Fluid universal positional interchange where any outfield player can take over any role.',
-    attackingWidth: 4,
-    tempo: 4,
-    passingDirectness: 2,
-    defensiveLine: 4,
-    pressingIntensity: 4,
-    creativeFreedom: 5,
-    timeWasting: 1,
-    playOutOfDefence: true,
-    workBallIntoBox: true,
-    shootOnSight: true,
-    hitEarlyCrosses: false,
-    counterPress: true,
-    counterAttack: true,
-    lowBlock: false,
-    preventShortGkDistribution: true,
-    offsideTrap: true,
-    runAtDefence: true,
-    overlapUnderlap: true,
-    modAtt: 1,
-    modMid: 2,
-    modDef: 1,
-  },
-  'Wing Play': {
-    id: 'style_wing_play',
-    name: 'Wing Play',
-    description: 'Stretches pitch to maximum width and overloads flanks for aerial crosses into the box.',
-    attackingWidth: 5,
-    tempo: 3,
-    passingDirectness: 3,
-    defensiveLine: 3,
-    pressingIntensity: 3,
-    creativeFreedom: 3,
-    timeWasting: 2,
-    playOutOfDefence: true,
-    workBallIntoBox: false,
-    shootOnSight: false,
-    hitEarlyCrosses: true,
-    counterPress: false,
-    counterAttack: true,
-    lowBlock: false,
-    preventShortGkDistribution: false,
-    offsideTrap: false,
-    runAtDefence: true,
-    overlapUnderlap: true,
-    modAtt: 2,
-    modMid: 0,
-    modDef: -1,
-  },
-  'Park the Bus': {
-    id: 'style_park_the_bus',
-    name: 'Park the Bus',
-    description: 'Ultra-defensive low block packing the penalty area and denying all space.',
-    attackingWidth: 1,
-    tempo: 1,
-    passingDirectness: 4,
-    defensiveLine: 1,
-    pressingIntensity: 1,
-    creativeFreedom: 1,
-    timeWasting: 5,
-    playOutOfDefence: false,
-    workBallIntoBox: false,
-    shootOnSight: false,
-    hitEarlyCrosses: false,
-    counterPress: false,
-    counterAttack: false,
-    lowBlock: true,
-    preventShortGkDistribution: false,
-    offsideTrap: false,
-    runAtDefence: false,
-    overlapUnderlap: false,
-    modAtt: -3,
-    modMid: -1,
-    modDef: 4,
-  },
-  Balanced: {
-    id: 'style_balanced',
-    name: 'Balanced',
-    description: 'Pragmatic flexible setup adapting to match situations without over-committing.',
-    attackingWidth: 3,
-    tempo: 3,
-    passingDirectness: 3,
-    defensiveLine: 3,
-    pressingIntensity: 3,
-    creativeFreedom: 3,
-    timeWasting: 2,
-    playOutOfDefence: true,
-    workBallIntoBox: false,
-    shootOnSight: false,
-    hitEarlyCrosses: false,
-    counterPress: false,
-    counterAttack: false,
-    lowBlock: false,
-    preventShortGkDistribution: false,
-    offsideTrap: false,
-    runAtDefence: false,
-    overlapUnderlap: false,
-    modAtt: 0,
-    modMid: 0,
-    modDef: 0,
-  },
-  'Direct Football': {
-    id: 'style_direct_football',
-    name: 'Direct Football',
-    description: 'Fast, forward-thinking passing seeking rapid transitions into the opposition defensive third.',
-    attackingWidth: 3,
-    tempo: 4,
-    passingDirectness: 4,
-    defensiveLine: 3,
-    pressingIntensity: 3,
-    creativeFreedom: 2,
-    timeWasting: 2,
-    playOutOfDefence: false,
-    workBallIntoBox: false,
-    shootOnSight: true,
-    hitEarlyCrosses: true,
-    counterPress: false,
-    counterAttack: true,
-    lowBlock: false,
-    preventShortGkDistribution: false,
-    offsideTrap: false,
-    runAtDefence: true,
-    overlapUnderlap: false,
-    modAtt: 2,
-    modMid: -2,
-    modDef: 0,
-  },
+const STYLE_DESCRIPTIONS: Record<string, string> = {
+  'Tiki-Taka': 'Extreme possession control through short passes, fluid triangles, and high pressing.',
+  'Total Football': 'Fluid universal positional interchange where any outfield player can take over any role.',
+  Possession: 'Patient ball retention, controlled build-up from the back, and high-percentage box entries.',
+  'Wing Play': 'Stretches pitch to maximum width and overloads flanks for aerial crosses into the box.',
+  'Long Ball': 'Direct aerial service bypassing midfield to target forwards and second-ball runners.',
+  'Direct Football': 'Fast, forward-thinking passing seeking rapid transitions into the opposition defensive third.',
+  Balanced: 'Pragmatic flexible setup adapting to match situations without over-committing.',
+  'Counter-Attack': 'Compact defensive block absorbing pressure before launching lethal, direct vertical breaks.',
+  'High Press': 'Aggressive high defensive line and coordinated pressing traps near the opponent penalty area.',
+  Gegenpress: 'Relentless high-intensity pressing to win the ball immediately in the attacking third.',
+  'Park the Bus': 'Ultra-defensive low block packing the penalty area and denying all space.',
+  Catenaccio: 'Disciplined Italian defensive lock with selective razor-sharp counterattacks.',
+  'Route One': 'Maximum-tempo vertical balls directly toward twin strikers from deep positions.',
+  'Vertical Tiki-Taka': 'Quick forward combinations through the half-spaces paired with intense counter-pressing.',
+  'Samba Football': 'Expressive attacking flair prioritizing dribbling, creativity, and bold final-third play.',
+  'Fluid Counter': 'Wide, inventive counter-attacking transitions with overlapping runners and rapid switches.',
+  'Mid-Block Press': 'Structured central pressing trap engaging opponents around the halfway line.',
+  'Positional Play': 'Strict spatial occupation of half-spaces and wide zones to disorganize defensive blocks.',
+  'Low-Block Counter': 'Deep compact shape soaking pressure before springing direct fast-break forwards.',
+  'Inverted Fullbacks': 'Fullbacks tuck inside to overload central midfield while wingers hold maximum width.',
 };
+
+const DEFAULT_TACTICAL_STYLES: Record<string, CustomTacticalStyle> = Object.fromEntries(
+  Object.entries(STYLE_PROFILES).map(([name, profile]) => {
+    const mod = STYLE_MODS[name] || { att: 0, mid: 0, def: 0 };
+    const forms = STYLE_FORMS[name] || { in: '4-3-3', out: '4-4-2' };
+    return [
+      name,
+      {
+        id: `style_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+        name,
+        description: STYLE_DESCRIPTIONS[name] || 'Custom tactical identity.',
+        ...profile,
+        preferredInFormation: forms.in,
+        preferredOutFormation: forms.out,
+        modAtt: Math.round(mod.att * 10) / 10,
+        modMid: Math.round(mod.mid * 10) / 10,
+        modDef: Math.round(mod.def * 10) / 10,
+      },
+    ];
+  })
+);
 
 export const DEFAULT_CUSTOM_CUPS: Record<string, CustomCupTemplate> = {
   champions_cup: {
@@ -642,7 +559,7 @@ export function getDefaultCustomDatabase(): CustomDatabase {
 }
 
 /**
- * Creates an empty sandbox custom database ready for the user to construct their own leagues and clubs.
+ * Creates a completely empty, preset-free sandbox custom database.
  */
 export function createBlankCustomDatabase(name: string): CustomDatabase {
   return {
@@ -653,15 +570,9 @@ export function createBlankCustomDatabase(name: string): CustomDatabase {
     updatedAt: new Date().toISOString(),
     isDefault: false,
     leagues: {},
-    cups: {
-      fa_trophy: { ...DEFAULT_CUSTOM_CUPS.fa_trophy },
-    },
-    formations: {
-      '4-3-3': { name: '4-3-3', slots: DEFAULT_FORMATION_COORDS['4-3-3'] },
-      '4-2-3-1': { name: '4-2-3-1', slots: DEFAULT_FORMATION_COORDS['4-2-3-1'] },
-      '4-4-2': { name: '4-4-2', slots: DEFAULT_FORMATION_COORDS['4-4-2'] },
-    },
-    tacticalStyles: { ...DEFAULT_TACTICAL_STYLES },
+    cups: {},
+    formations: {},
+    tacticalStyles: {},
     freeAgents: [],
   };
 }
@@ -674,7 +585,7 @@ export function cloneCustomDatabase(source: CustomDatabase, newName: string): Cu
   cloned.id = `db_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   cloned.name = newName.trim() || `${source.name} (Copy)`;
   cloned.isDefault = false;
-  cloned.cups = JSON.parse(JSON.stringify(source.cups || DEFAULT_CUSTOM_CUPS));
+  cloned.cups = JSON.parse(JSON.stringify(source.cups || {}));
   cloned.createdAt = new Date().toISOString();
   cloned.updatedAt = new Date().toISOString();
   return cloned;
@@ -766,6 +677,7 @@ export function autoFillClubRoster(
     const attrs = calculatePlayerAttributes(baseOvr, pos, role, rng.randint(1, 999999));
     const traits = pos === 'GK' ? [rng.choice(GK_TRAITS)] : [rng.choice(OUTFIELD_TRAITS)];
 
+    const mVal = marketValue(baseOvr, baseOvr + potBonus, age, role);
     club.players.push({
       id,
       name,
@@ -779,7 +691,9 @@ export function autoFillClubRoster(
       height_cm: rng.randint(172, 192),
       preferred_foot: rng.choice(['Right', 'Left', 'Both']),
       contract_years_remaining: rng.randint(1, 4),
-      market_value: marketValue(baseOvr, baseOvr + potBonus, age, role),
+      weekly_wage: calculateWeeklyWage(baseOvr, role, age, club.reputation || 3.5),
+      release_clause: calculateReleaseClause(mVal, role, baseOvr, i + baseOvr),
+      market_value: mVal,
       traits,
       attributes: attrs,
     });
@@ -795,6 +709,7 @@ export function generateWorldFromDatabase(
   seed?: number | null
 ): StateFile {
   const rng = new RNG(seed);
+  resetCustomRegistries();
 
   // Register custom formations & tactical styles and serialize onto StateFile for Web Worker parity
   const customFormationsMap: Record<string, string[]> = {};
@@ -805,8 +720,42 @@ export function generateWorldFromDatabase(
   }
   const customStylesMap: NonNullable<StateFile['custom_tactical_styles']> = {};
   for (const [sname, style] of Object.entries(customDb.tacticalStyles || {})) {
-    const modSpec = { att: style.modAtt, mid: style.modMid, def: style.modDef, in: '4-3-3', out: '4-4-2' };
-    registerCustomTacticalStyle(sname, { att: style.modAtt, mid: style.modMid, def: style.modDef }, { in: '4-3-3', out: '4-4-2' });
+    const baseForms = STYLE_FORMS[sname] || { in: '4-3-3', out: '4-4-2' };
+    const forms = {
+      in: style.preferredInFormation || baseForms.in,
+      out: style.preferredOutFormation || baseForms.out,
+    };
+    const modSpec = {
+      att: style.modAtt,
+      mid: style.modMid,
+      def: style.modDef,
+      in: forms.in,
+      out: forms.out,
+      attackingWidth: style.attackingWidth,
+      tempo: style.tempo,
+      passingDirectness: style.passingDirectness,
+      defensiveLine: style.defensiveLine,
+      pressingIntensity: style.pressingIntensity,
+      creativeFreedom: style.creativeFreedom,
+      timeWasting: style.timeWasting,
+      playOutOfDefence: style.playOutOfDefence,
+      workBallIntoBox: style.workBallIntoBox,
+      shootOnSight: style.shootOnSight,
+      hitEarlyCrosses: style.hitEarlyCrosses,
+      counterPress: style.counterPress,
+      counterAttack: style.counterAttack,
+      lowBlock: style.lowBlock,
+      preventShortGkDistribution: style.preventShortGkDistribution,
+      offsideTrap: style.offsideTrap,
+      runAtDefence: style.runAtDefence,
+      overlapUnderlap: style.overlapUnderlap,
+    };
+    registerCustomTacticalStyle(
+      sname,
+      { att: style.modAtt, mid: style.modMid, def: style.modDef },
+      forms,
+      style
+    );
     customStylesMap[sname] = modSpec;
   }
 
@@ -819,6 +768,7 @@ export function generateWorldFromDatabase(
     const homeNation = lgTemplate.country && lgTemplate.country !== 'International'
       ? lgTemplate.country
       : LEAGUE_NATION_MAP[lgCode];
+    const wealthTier = getLeagueWealthTier(lgCode);
 
     for (const [cname, cTemplate] of Object.entries(lgTemplate.clubs)) {
       const clubCopy: CustomClubTemplate = JSON.parse(JSON.stringify(cTemplate));
@@ -826,6 +776,7 @@ export function generateWorldFromDatabase(
         autoFillClubRoster(clubCopy, 20, rng.randint(1, 999999), homeNation);
       }
 
+      const clubRep = clubCopy.reputation || 3.5;
       const livePlayers: Player[] = clubCopy.players.map((p, idx) => {
         const ovr = p.overall || 75;
         const resolvedNat = normalizeNationality(
@@ -833,24 +784,32 @@ export function generateWorldFromDatabase(
           lgCode,
           p.name || `${clubCopy.id}_${idx}`
         );
+        const role = p.squad_role || 'Squad';
+        const age = p.age || 24;
+        const mVal = p.market_value || marketValue(ovr, p.potential || 79, age, role);
         return {
           id: p.id || `${clubCopy.id}_P${String(idx + 1).padStart(2, '0')}`,
           name: p.name,
           nationality: resolvedNat,
           position: p.position || 'CM',
-          squad_role: p.squad_role || 'Squad',
+          squad_role: role,
           overall: ovr,
           peak_overall: ovr,
           peak_overall_year: season,
           peak_club: cname,
           potential: p.potential || Math.min(99, ovr + 4),
-          age: p.age || 24,
+          age,
           height_cm: p.height_cm || 182,
           preferred_foot: p.preferred_foot || 'Right',
           attributes: p.attributes || calculatePlayerAttributes(ovr, p.position || 'CM'),
           traits: p.traits || [],
           contract_years_remaining: p.contract_years_remaining || 3,
-          market_value: p.market_value || marketValue(ovr, p.potential || 79, p.age || 24, p.squad_role || 'Squad'),
+          weekly_wage: p.weekly_wage ?? calculateWeeklyWage(ovr, role, age, clubRep, wealthTier),
+          release_clause:
+            p.release_clause !== undefined
+              ? p.release_clause
+              : calculateReleaseClause(mVal, role, ovr, idx + ovr),
+          market_value: mVal,
           career_stats: blankCareerStats(),
           season_stats: blankSeasonStats(),
           internationalRetired: false,
@@ -865,13 +824,15 @@ export function generateWorldFromDatabase(
         custom_cups_titles: { ...(clubCopy.trophies?.custom_cups_titles || {}) },
       };
 
+      const stadiumCap = clubCopy.stadium?.capacity || 40000;
+      const academyRating = clubCopy.academy_rating ?? 0.7;
       const liveClub: Club = {
         id: clubCopy.id || `${lgCode}_${cname.replace(/ /g, '')}`,
-        reputation: clubCopy.reputation || 3.5,
+        reputation: clubRep,
         playing_style: clubCopy.playing_style || 'Balanced',
         in_possession_formation: clubCopy.in_possession_formation || '4-3-3',
         out_of_possession_formation: clubCopy.out_of_possession_formation || '4-4-2',
-        stadium: clubCopy.stadium || { name: `${cname} Stadium`, capacity: 40000 },
+        stadium: clubCopy.stadium || { name: `${cname} Stadium`, capacity: stadiumCap },
         manager: {
           name: clubCopy.manager?.name || 'Head Coach',
           age: clubCopy.manager?.age || 50,
@@ -888,13 +849,16 @@ export function generateWorldFromDatabase(
             clubCopy.manager?.adaptability ??
             computeDeterministicAdaptability(
               clubCopy.manager?.name || cname,
-              clubCopy.reputation || 3.5,
+              clubRep,
               clubCopy.manager?.preferred_style
             ),
         },
-        academy_rating: clubCopy.academy_rating ?? 0.7,
+        academy_rating: academyRating,
         colors: clubCopy.colors || { primary: '#1E293B', secondary: '#F8FAFC' },
         trophies,
+        finances: clubCopy.finances
+          ? JSON.parse(JSON.stringify(clubCopy.finances))
+          : createInitialClubFinances(clubRep, stadiumCap, academyRating, livePlayers, lgCode),
         squad_size: livePlayers.length,
         morale: clubCopy.morale ?? 75.0,
         players: livePlayers,
@@ -916,8 +880,8 @@ export function generateWorldFromDatabase(
     retired_players: [],
     club_histories: clubHistories,
     cups: JSON.parse(JSON.stringify(customDb.cups || {})),
-    custom_formations: customFormationsMap,
-    custom_tactical_styles: customStylesMap,
+    custom_formations: Object.keys(customFormationsMap).length > 0 ? customFormationsMap : undefined,
+    custom_tactical_styles: Object.keys(customStylesMap).length > 0 ? customStylesMap : undefined,
     nations: createInitialNationsMap(season, rng),
     international_cycle: null,
   };

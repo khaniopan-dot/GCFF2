@@ -1,4 +1,5 @@
-import { Sparkles } from 'lucide-react';
+import { History, Sparkles } from 'lucide-react';
+import { CURRENT_GENERATION } from '../data/changelog';
 import type { AppSection } from '../types/gcff';
 
 interface TopBarProps {
@@ -10,6 +11,7 @@ interface TopBarProps {
   isSimulating: boolean;
   onOpenLiveEditor?: () => void;
   onOpenAskAi?: () => void;
+  onOpenUpdates?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: AppSection; label: string; alwaysEnabled?: boolean }> = [
@@ -18,7 +20,7 @@ const NAV_ITEMS: Array<{ id: AppSection; label: string; alwaysEnabled?: boolean 
   { id: 'competitions', label: 'Competitions' },
   { id: 'awards', label: 'Awards' },
   { id: 'records', label: 'Records' },
-  { id: 'sandbox', label: 'Sandbox Editor', alwaysEnabled: true },
+  { id: 'sandbox', label: 'Sandbox', alwaysEnabled: true },
 ];
 
 export function TopBar({
@@ -30,10 +32,11 @@ export function TopBar({
   isSimulating,
   onOpenLiveEditor,
   onOpenAskAi,
+  onOpenUpdates,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-6 py-3.5">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 sm:px-6 py-3">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
@@ -43,8 +46,11 @@ export function TopBar({
           GCFF Studio
         </button>
 
-        {/* Zone 2: Navigation links */}
-        <nav className="flex items-center gap-6 overflow-x-auto" aria-label="Primary navigation">
+        {/* Zone 2: Non-scrollable navigation links */}
+        <nav
+          className="order-3 w-full lg:order-2 lg:w-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 xl:gap-x-6 border-t border-white/5 pt-2 lg:border-t-0 lg:pt-0"
+          aria-label="Primary navigation"
+        >
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;
             const isClickable = item.alwaysEnabled || hasActiveWorld;
@@ -66,7 +72,7 @@ export function TopBar({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[15px] h-[2px] bg-amber-400"
+                    className="absolute inset-x-0 -bottom-0.5 h-[2px] bg-amber-400"
                   />
                 )}
               </button>
@@ -74,8 +80,20 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Ask AI + Live Editor + Primary CTA */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Updates + Ask AI + Live Editor + Primary CTA */}
+        <div className="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+          {onOpenUpdates && (
+            <button
+              type="button"
+              onClick={onOpenUpdates}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-300 border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] hover:text-white rounded-md transition-colors whitespace-nowrap shrink-0"
+              title={`Update Logs (${CURRENT_GENERATION})`}
+            >
+              <History className="h-3.5 w-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Updates</span>
+              <span className="font-mono text-[11px] text-amber-400">{CURRENT_GENERATION}</span>
+            </button>
+          )}
           {hasActiveWorld && onOpenAskAi && (
             <button
               type="button"
@@ -94,7 +112,7 @@ export function TopBar({
               disabled={isSimulating}
               onClick={onOpenLiveEditor}
               className="px-3 py-2 text-xs font-semibold text-slate-300 border border-white/15 bg-white/5 hover:bg-white/10 hover:text-white disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0"
-              title="Gen-6 In-Game Live Editor (Edit players, transfers, club reputation)"
+              title="In-Game Live Editor (Edit players, transfers, club finances & reputation)"
             >
               Live Editor
             </button>

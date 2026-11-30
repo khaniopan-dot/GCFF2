@@ -7,14 +7,17 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
-import { LEAGUE_NATION_MAP, deriveManagerTacticalDNA, normalizeNationality } from '../../engine/constants';
+import { LEAGUE_NATION_MAP, deriveManagerTacticalDNA, getLeagueWealthTier, normalizeNationality } from '../../engine/constants';
 import type {
   CustomClubTemplate,
   CustomDatabase,
   CustomPlayerTemplate,
+  Player,
 } from '../../types/gcff';
+import { createInitialClubFinances } from '../../engine/generator';
 import { autoFillClubRoster } from '../../engine/sandbox';
-import { getLeagueNationName, getNationFlag } from '../../utils/nationHelpers';
+import { getLeagueNationName } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 
 interface SandboxClubsTabProps {
   database: CustomDatabase;
@@ -55,6 +58,9 @@ export function SandboxClubsTab({
   const [formPrimaryColor, setFormPrimaryColor] = useState('#1E293B');
   const [formSecondaryColor, setFormSecondaryColor] = useState('#F59E0B');
   const [formAcademyRating, setFormAcademyRating] = useState(0.7);
+  const [formBalance, setFormBalance] = useState(120);
+  const [formTransferBudget, setFormTransferBudget] = useState(60);
+  const [formWageBudget, setFormWageBudget] = useState(1400);
   const [formAutoFill, setFormAutoFill] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -78,8 +84,10 @@ export function SandboxClubsTab({
     );
   });
 
-  const availableFormations = Object.keys(database.formations || { '4-3-3': true, '4-4-2': true, '4-2-3-1': true });
-  const availableStyles = Object.keys(database.tacticalStyles || { Balanced: true });
+  const dbFormationKeys = Object.keys(database.formations || {});
+  const availableFormations = dbFormationKeys.length > 0 ? dbFormationKeys : ['4-3-3', '4-4-2'];
+  const dbStyleKeys = Object.keys(database.tacticalStyles || {});
+  const availableStyles = dbStyleKeys.length > 0 ? dbStyleKeys : ['Balanced'];
 
   const handleOpenCreate = () => {
     setEditingTarget(null);
@@ -99,6 +107,10 @@ export function SandboxClubsTab({
     setFormPrimaryColor('#0F172A');
     setFormSecondaryColor('#F59E0B');
     setFormAcademyRating(0.7);
+    const estFin = createInitialClubFinances(3.5, 40000, 0.7, [], defLg);
+    setFormBalance(Math.round(estFin.balance * 10) / 10);
+    setFormTransferBudget(Math.round(estFin.transfer_budget * 10) / 10);
+    setFormWageBudget(Math.round(estFin.wage_budget));
     setFormAutoFill(true);
     setFormError(null);
     setModalOpen(true);
@@ -121,6 +133,18 @@ export function SandboxClubsTab({
     setFormPrimaryColor(club.colors?.primary || '#0F172A');
     setFormSecondaryColor(club.colors?.secondary || '#F59E0B');
     setFormAcademyRating(club.academy_rating ?? 0.7);
+    const fin =
+      club.finances ||
+      createInitialClubFinances(
+        club.reputation || 3.5,
+        club.stadium?.capacity || 40000,
+        club.academy_rating ?? 0.7,
+        (club.players || []) as unknown as Player[],
+        lgCode
+      );
+    setFormBalance(Math.round(fin.balance * 10) / 10);
+    setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
+    setFormWageBudget(Math.round(fin.wage_budget));
     setFormAutoFill(false);
     setFormError(null);
     setModalOpen(true);
@@ -143,6 +167,15 @@ export function SandboxClubsTab({
 
     if (editingTarget) {
       const origClub = database.leagues[editingTarget.lgCode]?.clubs[editingTarget.clubName];
+      const baseFin =
+        origClub?.finances ||
+        createInitialClubFinances(
+          formReputation,
+          formStadiumCapacity,
+          formAcademyRating,
+          (origClub?.players || []) as unknown as Player[],
+          formLeague
+        );
       const updated: CustomClubTemplate = {
         ...origClub,
         name: cleanName,
@@ -162,10 +195,24 @@ export function SandboxClubsTab({
         },
         academy_rating: formAcademyRating,
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
+        finances: {
+          ...baseFin,
+          balance: Number(formBalance) || 0,
+          transfer_budget: Math.max(0, Number(formTransferBudget) || 0),
+          wage_budget: Math.max(100, Number(formWageBudget) || 500),
+          league_wealth_tier: getLeagueWealthTier(formLeague),
+        },
         players: origClub?.players || [],
       };
       onUpdateClub(editingTarget.lgCode, editingTarget.clubName, updated);
     } else {
+      const initFin = createInitialClubFinances(
+        formReputation,
+        formStadiumCapacity,
+        formAcademyRating,
+        [],
+        formLeague
+      );
       const newClub: CustomClubTemplate = {
         id: clubId,
         name: cleanName,
@@ -185,6 +232,12 @@ export function SandboxClubsTab({
         },
         academy_rating: formAcademyRating,
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
+        finances: {
+          ...initFin,
+          balance: Number(formBalance) || 0,
+          transfer_budget: Math.max(0, Number(formTransferBudget) || 0),
+          wage_budget: Math.max(100, Number(formWageBudget) || 500),
+        },
         morale: 75.0,
         squad_size: 20,
         players: [],
@@ -259,9 +312,13 @@ export function SandboxClubsTab({
       </div>
 
       {/* Clubs Grid */}
-      {filtered.length === 0 ? (
+      {leagues.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/10 bg-[#101522] p-12 text-center text-slate-400 text-xs">
-          No clubs found. Click &quot;Create Club&quot; to build a new franchise.
+          No leagues exist in this Sandbox database yet. Create a league in the <span className="font-semibold text-slate-200">Leagues</span> tab first before adding clubs.
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/10 bg-[#101522] p-12 text-center text-slate-400 text-xs">
+          No clubs found. Click &quot;Create Club&quot; to build a new club.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -297,9 +354,13 @@ export function SandboxClubsTab({
                         <h3 className="font-semibold text-sm text-slate-100 truncate" title={club.name}>
                           {club.name}
                         </h3>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {getNationFlag(database.leagues[lgCode]?.country || getLeagueNationName(lgCode))}{' '}
-                          {lgCode} · {lgName}
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
+                          <NationFlag
+                            nation={database.leagues[lgCode]?.country || getLeagueNationName(lgCode)}
+                            leagueHint={lgCode}
+                            size="xs"
+                          />
+                          <span className="truncate">{lgCode} · {lgName}</span>
                         </div>
                       </div>
                     </div>
@@ -338,9 +399,18 @@ export function SandboxClubsTab({
                     </div>
 
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Tactics</span>
-                      <span className="truncate max-w-[140px] text-right font-medium text-slate-200">
-                        {club.playing_style} ({club.in_possession_formation})
+                      <span className="text-slate-400">Tactics (In / Out)</span>
+                      <span className="truncate max-w-[165px] text-right font-medium text-slate-200">
+                        {club.playing_style} · {club.in_possession_formation} / {club.out_of_possession_formation}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Budget / Balance</span>
+                      <span className="font-mono text-right text-emerald-400 tabular-nums">
+                        {club.finances
+                          ? `$${club.finances.transfer_budget.toFixed(0)}M / $${club.finances.balance.toFixed(0)}M`
+                          : `Tier ×${getLeagueWealthTier(lgCode).toFixed(2)}`}
                       </span>
                     </div>
 
@@ -418,13 +488,19 @@ export function SandboxClubsTab({
                   <h3 className="font-display text-base font-bold text-slate-100">
                     {squadDrawerClub.club.name} — Squad Roster
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    {getNationFlag(
-                      database.leagues[squadDrawerClub.lgCode]?.country ||
+                  <p className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <NationFlag
+                      nation={
+                        database.leagues[squadDrawerClub.lgCode]?.country ||
                         getLeagueNationName(squadDrawerClub.lgCode)
-                    )}{' '}
-                    {squadDrawerClub.lgCode} · {squadDrawerClub.club.players?.length || 0} Players · Playing{' '}
-                    {squadDrawerClub.club.in_possession_formation}
+                      }
+                      leagueHint={squadDrawerClub.lgCode}
+                      size="xs"
+                    />
+                    <span>
+                      {squadDrawerClub.lgCode} · {squadDrawerClub.club.players?.length || 0} Players ·{' '}
+                      {squadDrawerClub.club.in_possession_formation} / {squadDrawerClub.club.out_of_possession_formation}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -478,10 +554,13 @@ export function SandboxClubsTab({
                       </span>
                       <div>
                         <div className="font-semibold text-slate-100">{p.name}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {p.age}yo · {getNationFlag(p.nationality, squadDrawerClub.lgCode)}{' '}
-                          {normalizeNationality(p.nationality, squadDrawerClub.lgCode, p.id || p.name)} ·{' '}
-                          {p.squad_role}
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <span>{p.age}yo ·</span>
+                          <NationFlag nation={p.nationality} leagueHint={squadDrawerClub.lgCode} size="xs" />
+                          <span>
+                            {normalizeNationality(p.nationality, squadDrawerClub.lgCode, p.id || p.name)} ·{' '}
+                            {p.squad_role}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -609,7 +688,7 @@ export function SandboxClubsTab({
               {/* Manager & Tactics */}
               <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
                 <span className="font-semibold text-slate-200">Management &amp; Tactics</span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-400 text-[11px]">Manager Name</label>
                     <input
@@ -628,7 +707,7 @@ export function SandboxClubsTab({
                     >
                       {availableStyles.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {dbStyleKeys.length === 0 ? `${s} (Neutral Default)` : s}
                         </option>
                       ))}
                     </select>
@@ -642,7 +721,21 @@ export function SandboxClubsTab({
                     >
                       {availableFormations.map((f) => (
                         <option key={f} value={f}>
-                          {f}
+                          {dbFormationKeys.length === 0 ? `${f} (Neutral Default)` : f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Out-of-Possession Formation</label>
+                    <select
+                      value={formOutFormation}
+                      onChange={(e) => setFormOutFormation(e.target.value)}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    >
+                      {availableFormations.map((f) => (
+                        <option key={f} value={f}>
+                          {dbFormationKeys.length === 0 ? `${f} (Neutral Default)` : f}
                         </option>
                       ))}
                     </select>
@@ -664,6 +757,66 @@ export function SandboxClubsTab({
                     onChange={(e) => setFormManagerAdaptability(Number(e.target.value))}
                     className="mt-1.5 w-full accent-amber-400 cursor-pointer"
                   />
+                </div>
+              </div>
+
+              {/* Club Finances */}
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-200">Club Finances</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fin = createInitialClubFinances(
+                        formReputation,
+                        formStadiumCapacity,
+                        formAcademyRating,
+                        [],
+                        formLeague
+                      );
+                      setFormBalance(Math.round(fin.balance * 10) / 10);
+                      setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
+                      setFormWageBudget(Math.round(fin.wage_budget));
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>Auto-scale from Rep &amp; League</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Cash Balance ($M)</label>
+                    <input
+                      type="number"
+                      step={1}
+                      value={formBalance}
+                      onChange={(e) => setFormBalance(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Transfer Budget ($M)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formTransferBudget}
+                      onChange={(e) => setFormTransferBudget(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Wage Budget ($K/wk)</label>
+                    <input
+                      type="number"
+                      min={100}
+                      step={25}
+                      value={formWageBudget}
+                      onChange={(e) => setFormWageBudget(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 

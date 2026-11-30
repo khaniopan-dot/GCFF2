@@ -215,10 +215,56 @@ export function simulateCustomCup(
     rng.shuffle(qualified);
   }
 
+  const creditPrize = (clubName: string, amountMln: number) => {
+    const club = clubLookup[clubName];
+    if (!club?.finances || amountMln <= 0) return;
+    const rounded = Math.round(amountMln * 100) / 100;
+    club.finances.balance = Math.round((club.finances.balance + rounded) * 100) / 100;
+    club.finances.season_revenue.prize_money =
+      Math.round((club.finances.season_revenue.prize_money + rounded) * 100) / 100;
+  };
+
+  const creditCupGateReceipt = (homeName: string, awayName: string, neutralVenue: boolean) => {
+    const hClub = clubLookup[homeName];
+    const aClub = clubLookup[awayName];
+    if (!hClub) return;
+    const cupPrestige = 0.72 + (cup.reputation || 3.5) * 0.14;
+    const avgRep = ((hClub.reputation || 3.5) + (aClub?.reputation || 3.5)) / 2;
+    if (neutralVenue) {
+      // Split neutral venue gate between both clubs
+      const gateEach = Math.round((0.35 + avgRep * 0.12) * cupPrestige * 100) / 100;
+      for (const c of [hClub, aClub]) {
+        if (!c?.finances) continue;
+        c.finances.balance = Math.round((c.finances.balance + gateEach) * 100) / 100;
+        c.finances.season_revenue.matchday_tickets =
+          Math.round((c.finances.season_revenue.matchday_tickets + gateEach) * 100) / 100;
+      }
+      return;
+    }
+    if (!hClub.finances) return;
+    const cap = hClub.stadium?.capacity || 35000;
+    const wealth = hClub.finances.league_wealth_tier || 1.05;
+    const fill = Math.min(0.99, 0.72 + ((hClub.morale ?? 75) - 60) * 0.004 + avgRep * 0.03);
+    const ticketPrice = wealth * (38 + avgRep * 9) * cupPrestige;
+    const gateMln = Math.round(((cap * fill * ticketPrice) / 1_000_000) * 100) / 100;
+    hClub.finances.balance = Math.round((hClub.finances.balance + gateMln) * 100) / 100;
+    hClub.finances.season_revenue.matchday_tickets =
+      Math.round((hClub.finances.season_revenue.matchday_tickets + gateMln) * 100) / 100;
+  };
+
+  // Participation bonus for all qualified clubs
+  const winnerPrize = Math.max(2, cup.prizeMoneyWinnerMln || 30);
+  const runnerUpPrize = Math.max(1, cup.prizeMoneyRunnerUpMln || winnerPrize * 0.5);
+  const participationBonus = Math.round(Math.min(4.5, runnerUpPrize * 0.08) * 100) / 100;
+  for (const cname of qualified) {
+    creditPrize(cname, participationBonus);
+  }
+
   // Per-cup scorer / player rating tracker
   const playerGoals: Record<string, { name: string; club: string; goals: number; assists: number }> = {};
   const playerRatings: Record<string, { name: string; club: string; sum: number; count: number }> = {};
-  const recordMatchStats = (m: MatchResult) => {
+  const recordMatchStats = (m: MatchResult, isNeutral = false) => {
+    creditCupGateReceipt(m.h, m.a, isNeutral);
     for (const ev of m.ev || []) {
       if (ev[1] === 'G') {
         const team = ev[2] === 'H' ? m.h : m.a;
@@ -326,6 +372,7 @@ export function simulateCustomCup(
     recoverInjuriesFn(clubLookup, [home, away]);
     const hTeam = isFinalMatch && cup.neutralFinal ? home : home;
     const aTeam = isFinalMatch && cup.neutralFinal ? away : away;
+    const neutral = isFinalMatch ? Boolean(cup.neutralFinal) : false;
     const m = simulateMatchFn(
       hTeam,
       aTeam,
@@ -335,9 +382,9 @@ export function simulateCustomCup(
       true,
       'cup',
       roundLabel,
-      { ...baseOpts, neutralVenue: isFinalMatch ? cup.neutralFinal : false }
+      { ...baseOpts, neutralVenue: neutral }
     );
-    recordMatchStats(m);
+    recordMatchStats(m, neutral);
     const w = m.winner || (m.hg >= m.ag ? hTeam : aTeam);
     const l = w === hTeam ? aTeam : hTeam;
     return { matchForDisplay: toKoMatch(m, m.sc, w), winner: w, loser: l };
@@ -514,28 +561,43 @@ export function simulateCustomCup(
         }
         roundsOut[roundName] = roundMatches;
         if (isSemis) sfLosers = roundLosers;
+        if (!isFinal) {
+          const roundBonus =
+            roundName === 'Semi-Finals'
+              ? runnerUpPrize * 0.45
+              : roundName === 'Quarter-Finals'
+              ? runnerUpPrize * 0.28
+              : runnerUpPrize * 0.14;
+          for (const loser of roundLosers) {
+            creditPrize(loser, roundBonus);
+          }
+        }
         active = nextRound;
       }
 
       if (cup.hasThirdPlacePlayoff && sfLosers.length === 2) {
         const thirdTie = playTie(sfLosers[0], sfLosers[1], `${cup.shortName} 3rd Place`, true);
         roundsOut['3rd Place Play-off'] = [thirdTie.matchForDisplay];
+        creditPrize(thirdTie.winner, runnerUpPrize * 0.15);
       }
     }
   }
 
-  // Award trophy & morale/prestige boost
+  // Award trophy, prize money & morale/prestige boost
+  creditPrize(champion, winnerPrize);
+  creditPrize(runnerUp, runnerUpPrize);
+
   const champClub = clubLookup[champion];
   if (champClub) {
     champClub.trophies.custom_cups_titles = champClub.trophies.custom_cups_titles || {};
     champClub.trophies.custom_cups_titles[cup.id] =
       (champClub.trophies.custom_cups_titles[cup.id] || 0) + 1;
-    const prizeMorale = Math.min(4.0, (cup.prizeMoneyWinnerMln || 20) * 0.04);
+    const prizeMorale = Math.min(4.0, winnerPrize * 0.04);
     champClub.morale = Math.round(clampFloat((champClub.morale ?? 75) + prizeMorale, 45, 100) * 10) / 10;
   }
   const ruClub = clubLookup[runnerUp];
   if (ruClub) {
-    const ruMorale = Math.min(2.0, (cup.prizeMoneyRunnerUpMln || 10) * 0.03);
+    const ruMorale = Math.min(2.0, runnerUpPrize * 0.03);
     ruClub.morale = Math.round(clampFloat((ruClub.morale ?? 75) + ruMorale, 45, 100) * 10) / 10;
   }
 

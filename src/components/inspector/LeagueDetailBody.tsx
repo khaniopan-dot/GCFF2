@@ -1,10 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Award, Flag, Globe, Shield, Trophy, Users } from 'lucide-react';
-import { normalizeNationality } from '../../engine/constants';
+import { Award, Flag, Globe, Landmark, Shield, Trophy, Users } from 'lucide-react';
+import {
+  getLeagueWealthTier,
+  LEAGUE_POS_BASE_PRIZE_MLN,
+  normalizeNationality,
+} from '../../engine/constants';
 import { formatMarketValue } from '../../engine/generator';
 import type { InspectorTarget, StateFile, YearbookDigest } from '../../types/gcff';
-import { getLeagueNationName, getNationFlag } from '../../utils/nationHelpers';
+import { getLeagueNationName } from '../../utils/nationHelpers';
 import { getLeaguePastWinners } from '../../utils/worldAnalytics';
+import { NationFlag } from '../common/NationFlag';
 
 interface LeagueDetailBodyProps {
   leagueCode: string;
@@ -147,7 +152,7 @@ export function LeagueDetailBody({
                   onClick={() => onInspect({ kind: 'nation', name: assignedNation })}
                   className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
                 >
-                  <span>{getNationFlag(assignedNation)}</span>
+                  <NationFlag nation={assignedNation} size="sm" />
                   <span>Home Nation: {assignedNation}</span>
                   {state.nations?.[assignedNation]?.world_rank && (
                     <span className="font-mono text-slate-400">
@@ -390,6 +395,73 @@ export function LeagueDetailBody({
               </div>
             )}
           </div>
+
+          {/* League Wealth Tier & Prize / TV Distribution */}
+          {(() => {
+            const wealthTier = getLeagueWealthTier(leagueCode);
+            const slots = Math.max(summary.clubCount, LEAGUE_POS_BASE_PRIZE_MLN.length);
+            const rows = Array.from({ length: Math.min(16, slots) }, (_, i) => {
+              const pos = i + 1;
+              const basePrize = LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5;
+              const prizeMln = Math.round(basePrize * wealthTier * 10) / 10;
+              const tvMln =
+                Math.round(
+                  (18 + Math.max(0, summary.clubCount - pos) * 1.6 + Math.max(0, summary.avgRep - 3.0) * 6.5) *
+                    wealthTier *
+                    10
+                ) / 10;
+              const commMln =
+                Math.round(
+                  (4.5 + Math.max(0, summary.avgRep - 2.5) * 11.5 + (pos <= 4 ? 3.5 : 0)) *
+                    wealthTier *
+                    10
+                ) / 10;
+              return { pos, prizeMln, tvMln, commMln, total: Math.round((prizeMln + tvMln + commMln) * 10) / 10 };
+            });
+
+            return (
+              <div className="rounded-lg border border-white/10 bg-[#121824] overflow-hidden">
+                <div className="border-b border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-slate-100">
+                    <Landmark className="h-4 w-4 text-emerald-400" />
+                    League Wealth Tier &amp; Payout Distribution
+                  </div>
+                  <span className="font-mono text-xs text-amber-400 tabular-nums">
+                    Wealth Multiplier: {wealthTier.toFixed(2)}x
+                  </span>
+                </div>
+                <div className="overflow-x-auto max-h-64 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2 px-3">Pos</th>
+                        <th className="py-2 px-3 text-right">Prize Money</th>
+                        <th className="py-2 px-3 text-right">Est. TV Share</th>
+                        <th className="py-2 px-3 text-right">Est. Commercial</th>
+                        <th className="py-2 px-3 text-right">Total Pool</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                      {rows.map((r) => (
+                        <tr key={r.pos} className="hover:bg-white/[0.03]">
+                          <td className="py-1.5 px-3 text-slate-300">
+                            #{r.pos}
+                            {r.pos === 1 ? ' (Champ)' : r.pos <= 4 ? ' (Top 4)' : ''}
+                          </td>
+                          <td className="py-1.5 px-3 text-right text-amber-400">${r.prizeMln.toFixed(1)}M</td>
+                          <td className="py-1.5 px-3 text-right text-sky-400">${r.tvMln.toFixed(1)}M</td>
+                          <td className="py-1.5 px-3 text-right text-slate-300">${r.commMln.toFixed(1)}M</td>
+                          <td className="py-1.5 px-3 text-right font-bold text-emerald-400">
+                            ${r.total.toFixed(1)}M
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -491,7 +563,7 @@ export function LeagueDetailBody({
                             onClick={() => onInspect({ kind: 'nation', name: c.nationality })}
                             className="inline-flex items-center gap-1.5 text-slate-200 hover:text-amber-400"
                           >
-                            <span>{getNationFlag(c.nationality)}</span>
+                            <NationFlag nation={c.nationality} size="xs" />
                             <span>{c.nationality}</span>
                           </button>
                         </td>

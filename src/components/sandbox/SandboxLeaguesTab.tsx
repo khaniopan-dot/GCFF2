@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Edit2, Plus, Search, Trash2 } from 'lucide-react';
-import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP } from '../../engine/constants';
+import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP, getLeagueWealthTier } from '../../engine/constants';
 import type { CustomDatabase, CustomLeagueTemplate } from '../../types/gcff';
-import { getNationFlag } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 
 interface SandboxLeaguesTabProps {
   database: CustomDatabase;
@@ -142,9 +142,24 @@ export function SandboxLeaguesTab({
       </div>
 
       {/* Grid of League Cards */}
-      {filtered.length === 0 ? (
+      {leaguesList.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/15 bg-[#101522] p-12 text-center">
+          <div className="text-sm font-semibold text-slate-200">No leagues created yet</div>
+          <p className="mt-1 text-xs text-slate-400">
+            This blank Sandbox database starts with zero presets. Create your first league to begin adding clubs and players.
+          </p>
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-4 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Create League</span>
+          </button>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/10 bg-[#101522] p-12 text-center text-slate-400 text-xs">
-          No leagues found matching &quot;{search}&quot;. Click &quot;Create League&quot; to add one.
+          No leagues found matching &quot;{search}&quot;.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -168,9 +183,9 @@ export function SandboxLeaguesTab({
                           {lg.name}
                         </h3>
                         <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                          <span>
-                            {getNationFlag(lg.country || LEAGUE_NATION_MAP[lg.code])}{' '}
-                            {lg.country || LEAGUE_NATION_MAP[lg.code] || 'International'}
+                          <span className="inline-flex items-center gap-1.5">
+                            <NationFlag nation={lg.country || LEAGUE_NATION_MAP[lg.code]} size="xs" />
+                            <span>{lg.country || LEAGUE_NATION_MAP[lg.code] || 'International'}</span>
                           </span>
                           <span>·</span>
                           <span>Tier {lg.tier || 1}</span>
@@ -203,7 +218,7 @@ export function SandboxLeaguesTab({
                   </div>
 
                   {/* Stat Strip */}
-                  <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-[#0B0F17] p-2 text-center text-xs">
+                  <div className="mt-4 grid grid-cols-4 gap-2 rounded-lg bg-[#0B0F17] p-2 text-center text-xs">
                     <div>
                       <div className="font-mono text-sm font-bold text-amber-400 tabular-nums">
                         {clubList.length}
@@ -220,7 +235,13 @@ export function SandboxLeaguesTab({
                       <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
                         ★ {(lg.reputation || 4.0).toFixed(1)}
                       </div>
-                      <div className="text-[10px] text-slate-400">Reputation</div>
+                      <div className="text-[10px] text-slate-400">Rep</div>
+                    </div>
+                    <div>
+                      <div className="font-mono text-sm font-bold text-sky-400 tabular-nums">
+                        ×{getLeagueWealthTier(lg.code).toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-slate-400">Wealth</div>
                     </div>
                   </div>
                 </div>

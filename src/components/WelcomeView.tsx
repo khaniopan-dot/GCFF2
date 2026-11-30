@@ -44,8 +44,7 @@ export function WelcomeView({
         const dbs = await listDatabases();
         setCustomDatabases(dbs);
         if (dbs.length > 0) {
-          const nonDef = dbs.find((d) => !d.isDefault);
-          setSelectedCustomDbId(nonDef ? nonDef.id : dbs[0].id);
+          setSelectedCustomDbId(dbs[0].id);
         }
       } catch (err) {
         console.error('Failed to list custom databases:', err);
@@ -234,13 +233,13 @@ export function WelcomeView({
                         >
                           {customDatabases.map((db) => (
                             <option key={db.id} value={db.id}>
-                              {db.name} {db.isDefault ? '(Default)' : ''}
+                              {db.name}
                             </option>
                           ))}
                         </select>
                         {selectedDbObj && (
                           <div className="text-[11px] text-slate-400">
-                            Contains {customStats.leagues} leagues · {customStats.clubs} clubs · {customStats.players} custom players · {customStats.cups} custom cups
+                            {customStats.leagues} leagues · {customStats.clubs} clubs · {customStats.players} custom players · {customStats.cups} custom cups (only loaded when selected here or launched from Sandbox)
                           </div>
                         )}
                       </>
@@ -287,7 +286,7 @@ export function WelcomeView({
             </span>
             <button
               type="button"
-              disabled={isWorking}
+              disabled={isWorking || (dbMode === 'custom' && !selectedCustomDbId)}
               onClick={() => {
                 const targetDbId = dbMode === 'custom' ? selectedCustomDbId : null;
                 onCreateWorld(

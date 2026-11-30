@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp } from 'lucide-react';
 import { AwardsView } from './components/AwardsView';
 import { CompetitionsView } from './components/CompetitionsView';
 import { DatabaseView, type DbMode } from './components/DatabaseView';
@@ -8,6 +9,7 @@ import { OverviewView } from './components/OverviewView';
 import { RecordsView } from './components/RecordsView';
 import { SimModal } from './components/SimModal';
 import { TopBar } from './components/TopBar';
+import { UpdatesModal } from './components/UpdatesModal';
 import { WelcomeView } from './components/WelcomeView';
 import { WorkspaceBar } from './components/WorkspaceBar';
 import { SandboxEditorView } from './components/sandbox/SandboxEditorView';
@@ -150,6 +152,8 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [liveEditorOpen, setLiveEditorOpen] = useState(false);
   const [askAiOpen, setAskAiOpen] = useState(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
 
   const handleSaveLiveEditorState = async (newState: StateFile) => {
     if (!activeSave || !bundle) return;
@@ -221,6 +225,20 @@ export default function App() {
       }
     })();
   }, [refreshFromDb]);
+
+  // Always open Overview (and other sections/saves) cleanly at the top of the page
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [section, activeSave?.id, showNewWorld]);
+
+  // Show floating Back-to-Top button after scrolling down
+  useEffect(() => {
+    const onScroll = () => {
+      setShowBackToTop(window.scrollY > 420);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const handleSelectSave = async (saveId: string) => {
     setErrorMsg(null);
@@ -741,6 +759,9 @@ export default function App() {
       <TopBar
         activeSection={section}
         onNavigate={(sec) => {
+          if (sec === section && !showNewWorld) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
           setSection(sec);
           setShowNewWorld(false);
           if (sec !== 'database') {
@@ -752,6 +773,7 @@ export default function App() {
         isSimulating={isWorking}
         onOpenLiveEditor={() => setLiveEditorOpen(true)}
         onOpenAskAi={() => setAskAiOpen(true)}
+        onOpenUpdates={() => setUpdatesOpen(true)}
         onPrimaryAction={() => {
           if (hasActiveWorld) {
             setSimModalOpen(true);
@@ -947,8 +969,25 @@ export default function App() {
         />
       )}
 
+      <UpdatesModal
+        open={updatesOpen}
+        onClose={() => setUpdatesOpen(false)}
+      />
+
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#121824]/95 px-3 py-2 text-xs font-semibold text-slate-200 shadow-xl backdrop-blur hover:border-amber-400/50 hover:text-amber-300 transition-colors"
+          aria-label="Back to top"
+        >
+          <ArrowUp className="h-3.5 w-3.5 text-amber-400" />
+          <span>Top</span>
+        </button>
+      )}
+
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-md border border-emerald-400/30 bg-[#121824] px-4 py-2.5 text-xs font-medium text-emerald-300 shadow-2xl">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-md border border-emerald-400/30 bg-[#121824] px-4 py-2.5 text-xs font-medium text-emerald-300 shadow-2xl">
           {toastMsg}
         </div>
       )}

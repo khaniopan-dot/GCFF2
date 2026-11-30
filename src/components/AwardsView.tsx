@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { computeBallonDorFromState } from '../engine/ballonDor';
 import { formatMarketValue, posSuffix } from '../engine/generator';
-import { getNationFlag } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import {
   getAlloverLeaguePastWinners,
   getAwardPastWinners,
@@ -629,7 +629,14 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   </button>
                   <div className="mt-1 text-xs text-slate-400 tabular-nums">
                     {digest.richestMove.from} → {digest.richestMove.to} ·{' '}
-                    {formatMarketValue(digest.richestMove.market_value_at_transfer)}
+                    <span className="font-mono font-semibold text-amber-300">
+                      {digest.richestMove.is_free_agent || digest.richestMove.fee_paid === 0
+                        ? 'Free (Bosman)'
+                        : digest.richestMove.fee_paid != null
+                        ? `$${digest.richestMove.fee_paid.toFixed(1)}M fee`
+                        : formatMarketValue(digest.richestMove.market_value_at_transfer)}
+                    </span>
+                    {digest.richestMove.wage_agreed ? ` · $${digest.richestMove.wage_agreed}K/wk` : ''}
                   </div>
                 </>
               ) : (
@@ -689,7 +696,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       <th className="py-2">Window</th>
                       <th className="py-2">Move</th>
                       <th className="py-2 text-right">OVR</th>
-                      <th className="py-2 text-right">Value</th>
+                      <th className="py-2 text-right">Fee / Terms</th>
                       <th className="py-2 text-right">Prev Season</th>
                       <th className="py-2 text-right">Career at Move</th>
                     </tr>
@@ -724,8 +731,24 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                         <td className="py-2.5 text-right font-mono tabular-nums font-semibold">
                           {t.overall_at_transfer}
                         </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
-                          {formatMarketValue(t.market_value_at_transfer)}
+                        <td className="py-2.5 text-right font-mono tabular-nums">
+                          <div
+                            className={
+                              t.is_free_agent || t.fee_paid === 0
+                                ? 'font-semibold text-emerald-400'
+                                : 'font-semibold text-amber-300'
+                            }
+                          >
+                            {t.is_free_agent || t.fee_paid === 0
+                              ? 'Free (Bosman)'
+                              : t.fee_paid != null
+                              ? `$${t.fee_paid.toFixed(1)}M`
+                              : formatMarketValue(t.market_value_at_transfer)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.wage_agreed ? `$${t.wage_agreed}K/wk · ` : ''}
+                            Val {formatMarketValue(t.market_value_at_transfer)}
+                          </div>
                         </td>
                         <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
                           {t.prev_goals}G {t.prev_assists}A
@@ -736,6 +759,76 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Rejected Bids & Failed Moves */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  Rejected Bids &amp; Failed Moves ({(digest.rejectedTransfers || []).length})
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Transfer approaches blocked by club valuations, untouchable statuses, FFP budgets, or player demands
+                </p>
+              </div>
+            </div>
+
+            {!digest.rejectedTransfers || digest.rejectedTransfers.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">
+                No failed transfer negotiations logged in Season {digest.year}.
+              </p>
+            ) : (
+              <div className="mt-3 max-h-[420px] overflow-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-[#121824]">
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="py-2">Player</th>
+                      <th className="py-2">Window</th>
+                      <th className="py-2">Attempted Move</th>
+                      <th className="py-2 text-right">Offered vs. Valuation</th>
+                      <th className="py-2 pl-4">Collapse Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {digest.rejectedTransfers
+                      .filter((r) => {
+                        const q = transferSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          r.player_name.toLowerCase().includes(q) ||
+                          r.from.toLowerCase().includes(q) ||
+                          r.to.toLowerCase().includes(q) ||
+                          r.reason.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((r, idx) => (
+                        <tr
+                          key={`${r.player_name}_${r.to}_${idx}`}
+                          onClick={() => onInspect({ kind: 'player', name: r.player_name, club: r.from })}
+                          className="cursor-pointer hover:bg-white/[0.04]"
+                        >
+                          <td className="py-2.5">
+                            <div className="font-semibold text-slate-100">{r.player_name}</div>
+                            <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                              {r.player_pos} · {r.player_ovr} OVR
+                            </div>
+                          </td>
+                          <td className="py-2.5 text-slate-400">{r.window}</td>
+                          <td className="py-2.5 text-slate-200">
+                            {r.from} → <span className="text-sky-300">{r.to}</span>
+                          </td>
+                          <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            ${r.offered_fee.toFixed(1)}M{' '}
+                            <span className="text-slate-500">vs ${r.valuation.toFixed(1)}M</span>
+                          </td>
+                          <td className="py-2.5 pl-4 text-rose-300">{r.reason}</td>
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
               </div>
@@ -1301,10 +1394,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       onClick={() =>
                         onInspect({ kind: 'nation', name: digest.worldCupSummary!.champion })
                       }
-                      className="font-semibold text-amber-300 hover:underline"
+                      className="inline-flex items-center gap-1.5 font-semibold text-amber-300 hover:underline"
                     >
-                      {getNationFlag(digest.worldCupSummary.champion)}{' '}
-                      {digest.worldCupSummary.champion}
+                      <NationFlag nation={digest.worldCupSummary.champion} size="xs" />
+                      <span>{digest.worldCupSummary.champion}</span>
                     </button>
                   </div>
                   {[
@@ -1370,10 +1463,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       onClick={() =>
                         onInspect({ kind: 'nation', name: digest.nationsLeagueSummary!.champion! })
                       }
-                      className="font-semibold text-sky-300 hover:underline"
+                      className="inline-flex items-center gap-1.5 font-semibold text-sky-300 hover:underline"
                     >
-                      {getNationFlag(digest.nationsLeagueSummary.champion)}{' '}
-                      {digest.nationsLeagueSummary.champion}
+                      <NationFlag nation={digest.nationsLeagueSummary.champion} size="xs" />
+                      <span>{digest.nationsLeagueSummary.champion}</span>
                     </button>
                   </div>
                   {[
@@ -1437,10 +1530,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       onClick={() =>
                         onInspect({ kind: 'nation', name: digest.alloverLeagueSummary!.champion! })
                       }
-                      className="font-semibold text-emerald-300 hover:underline"
+                      className="inline-flex items-center gap-1.5 font-semibold text-emerald-300 hover:underline"
                     >
-                      {getNationFlag(digest.alloverLeagueSummary.champion)}{' '}
-                      {digest.alloverLeagueSummary.champion}
+                      <NationFlag nation={digest.alloverLeagueSummary.champion} size="xs" />
+                      <span>{digest.alloverLeagueSummary.champion}</span>
                     </button>
                   </div>
                   {[
@@ -1504,9 +1597,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                         <button
                           type="button"
                           onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                          className="font-semibold text-slate-100 hover:text-amber-400"
+                          className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-amber-400"
                         >
-                          {getNationFlag(w.champion)} {w.champion}
+                          <NationFlag nation={w.champion} size="xs" />
+                          <span>{w.champion}</span>
                         </button>
                         <span className="text-slate-400">
                           {w.awards?.golden_ball?.name || '—'}
@@ -1537,9 +1631,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                           <button
                             type="button"
                             onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                            className="font-semibold text-slate-100 hover:text-amber-400"
+                            className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-amber-400"
                           >
-                            {getNationFlag(w.champion)} {w.champion}
+                            <NationFlag nation={w.champion} size="xs" />
+                            <span>{w.champion}</span>
                           </button>
                           <span className="text-slate-400">{w.awards?.mvp?.name || '—'}</span>
                         </div>

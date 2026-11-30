@@ -1,0 +1,223 @@
+================================================================================
+GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-7)
+Purpose: Ground-truth technical handoff for any future AI engineer working on this codebase.
+================================================================================
+
+1. CURRENT GENERATION & RELEASE LINEAGE
+--------------------------------------------------------------------------------
+Current Generation : Gen-7 (defined in src/data/changelog.ts -> CURRENT_GENERATION)
+Runtime Stack      : React 19 + TypeScript 7 + Vite 8 + Tailwind CSS v4 + Express 4 (server.ts)
+AI Integration     : @google/genai (^2.32.0) server-side via /api/season-talk and /api/universe-chat
+Port & Build       : Dev & prod server run on port 3000 (`npm run dev` -> `tsx server.ts`;
+                     `npm run build` -> `vite build`; `npm run lint` -> `tsc --noEmit`).
+
+Generation History:
+- Gen-1 – Gen-3 : Core 96-club (6 leagues x 16 clubs) simulation, Champions Cup, quadrennial
+                  96-club Club World Cup, Web Worker runner, IndexedDB save persistence.
+- Gen-4         : 32-nation international ecosystem (World Cup, European Nations League,
+                  Allover World League, FIFA Rankings) + minute-by-minute match timelines.
+- Gen-5         : Career peak tracking, player season-by-season history snapshots,
+                  500-coach Ballon d'Or Top-100 ballots, Club/Player/Nation H2H explorer.
+- Gen-6         : Sandbox Pre-Game Editor, Custom Cups, Tactical Pitch, Live Mid-Save Editor,
+                  Gemini tool-calling Universe Oracle & Season Talk narrative scanner.
+- Gen-7 (NOW)   :
+  1) Full Club Economy (TV broadcast, matchday tickets, commercial sponsors, prize payouts,
+     weekly wage bills, stadium maintenance, youth academy, staff upkeep, multi-season P&L
+     ledgers, dynamic transfer & wage budgets, FFP consecutive-deficit safeguards).
+  2) Realistic Transfers, Contracts & Bosmans (budget & wage-cap enforcement, squad renewals,
+     Bosman pre-contract/free transfers for expiring deals, release clauses, rejected deal
+     diagnostics logged in StateFile.rejected_transfers).
+  3) 100% Functional Tactical Engine (all 7 sliders + all 11 boolean team instructions +
+     In-Possession & Out-of-Possession formation shifts + 5 new styles: Fluid Counter,
+     Mid-Block Press, Positional Play, Low-Block Counter, Inverted Fullbacks).
+  4) Cross-Platform SVG Country Flags (<NationFlag /> across all 32 nations, leagues, clubs,
+     players, awards, and sandbox editors — replacing OS flag emojis).
+  5) Isolated Preset-Free Sandbox (starts with zero presets; never leaks into normal worlds
+     unless explicitly created/selected by the user; resetCustomRegistries() enforced).
+  6) Studio UX & Navigation Comforts (non-scrollable desktop/mobile TopBar, UpdatesModal,
+     Overview opening at top of page with Quick Jump anchors & Back-to-Top button,
+     bounded AiChatSection with 250-message persistence, Question Jump Index, Prev/Next
+     question steppers, and long-reply Collapse/Expand).
+
+
+2. COMPLETE FILE MAP
+--------------------------------------------------------------------------------
+Entry & Server:
+- server.ts                               : Express server + Vite middleware (dev) / dist (prod),
+                                            routes: GET /api/health, POST /api/season-talk,
+                                            POST /api/universe-chat, SPA fallback.
+- index.html / metadata.json              : HTML shell and app metadata.
+- GCFF_GENERATION_SNAPSHOT.txt            : This technical snapshot file.
+
+Core Data & Types:
+- src/types/gcff.ts                       : Master TypeScript interfaces (Player, Club,
+                                            ClubFinances, TacticalProfile, StateFile,
+                                            MatchesDatabase, CustomDatabase, CustomCupTemplate,
+                                            TransferRecord, RejectedTransferLog, YearbookDigest).
+- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-7') & GENERATION_CHANGELOG.
+- src/storage/db.ts                       : IndexedDB ('gcff_studio_db') stores for saves,
+                                            season bundles, custom_databases (filtering out
+                                            any legacy default preset), plus localStorage
+                                            helpers (activeSaveId, AI chat up to 250 messages).
+
+Simulation Engine (src/engine/):
+- src/engine/constants.ts                 : 6 base leagues (RPL, EPL, EFL, GNL, FNL, SFD),
+                                            LEAGUE_NATION_MAP, LEAGUE_WEALTH_TIER, FORMATIONS
+                                            (14+ formations), STYLE_FORMS / STYLE_MODS /
+                                            STYLE_PROFILES (20 built-in styles), 32 nations,
+                                            registerCustomFormation/Style, resetCustomRegistries().
+- src/engine/rng.ts                       : Seeded deterministic PRNG (Mulberry32 / crypto seed).
+- src/engine/generator.ts                 : World generator (generateWorld), player & club
+                                            generators, marketValue, calculateWeeklyWage,
+                                            calculateReleaseClause, createInitialClubFinances,
+                                            computeDynamicBudgets, migrateState (calls
+                                            resetCustomRegistries() before registering only
+                                            the active save's custom_* registries).
+- src/engine/simulator.ts                 : Full season engine (transfers, contract renewals,
+                                            Bosman free agents, league 30 matchweeks,
+                                            Champions Cup, quadrennial Club World Cup,
+                                            weekly/seasonal club finances, tactical modifiers,
+                                            progression, retirements, newgens).
+- src/engine/cupSimulator.ts              : Custom Cup tournament engine (knockout, group+KO,
+                                            round-robin, super cup) + cup prize money payouts.
+- src/engine/international.ts             : 32-nation World Cup, European Nations League,
+                                            Allover World League, FIFA rankings, call-ups.
+- src/engine/highlights.ts                : Detailed match event simulation (shots, xG, goal
+                                            types, fouls/cards, corners, offsides, stamina,
+                                            substitutions, MOTM, player match ratings).
+- src/engine/ballonDor.ts                 : 500-coach ranked-choice Ballon d'Or Top-100 engine.
+- src/engine/digest.ts                    : YearbookDigest aggregator & yearbook_YYYY.txt renderer.
+- src/engine/sandbox.ts                   : Preset-free CustomDatabase builder:
+                                            createBlankCustomDatabase(), cloneCustomDatabase(),
+                                            validateCustomDatabase(), autoFillClubRoster(),
+                                            generateWorldFromDatabase() (resets registries
+                                            first, sets custom_formations/styles only if non-empty).
+- src/engine/simWorker.ts / workerClient.ts: Web Worker orchestration with progress callbacks.
+
+Frontend Views & Components (src/components/):
+- src/App.tsx                             : Root coordinator, save/year state, worker calls,
+                                            AI chat orchestration, UpdatesModal, scroll-to-top
+                                            on section/save changes, floating Top button.
+- src/components/TopBar.tsx               : Non-scrollable 3-zone header (Brand | Overview,
+                                            Database, Competitions, Awards, Records, Sandbox |
+                                            Updates Gen-7, Ask AI, Live Editor, Primary CTA).
+- src/components/UpdatesModal.tsx         : Generation changelog modal ("What Gen-7 Brings").
+- src/components/WelcomeView.tsx          : New World creator (Official Default vs isolated
+                                            Custom Sandbox DB) & Colab JSON importer.
+- src/components/WorkspaceBar.tsx         : Save switcher, year switcher, exports, quick actions.
+- src/components/OverviewView.tsx         : Executive Yearbook, Quick Jump bar, KPI cards,
+                                            League Champions, Honors, Intl Spotlight, AI Desk
+                                            (Chat + Season Talk), Headlines, Raw Yearbook.
+- src/components/AiChatSection.tsx        : Bounded-height internal scrolling chat (never
+                                            scrolls outer page on mount), Question Jump Index,
+                                            Prev/Next question steppers, Top/Latest buttons,
+                                            Collapse/Expand toggle for long bot replies.
+- src/components/AskAiModal.tsx           : Modal wrapper hosting AiChatSection (compact mode).
+- src/components/DatabaseView.tsx         : Searchable Players, Clubs (with Balance/Wage Bill/
+                                            Transfer Spend), Managers, Nations, and H2H tab.
+- src/components/CompetitionsView.tsx     : League tables/fixtures, Champions Cup, Club World
+                                            Cup, Custom Cups, International brackets & rankings.
+- src/components/AwardsView.tsx           : Ballon d'Or Top 100, Golden Boot, Best XI,
+                                            Transfers (with Fee Paid) & Rejected Transfers feed.
+- src/components/RecordsView.tsx          : All-time universe records across clubs/players/nations.
+- src/components/H2HExplorer.tsx          : Club, Player, and Nation head-to-head comparison.
+- src/components/SimModal.tsx / ImportModal.tsx: Season runner & JSON import modals.
+- src/components/InspectorDrawer.tsx      : Slide-over inspector hosting detail bodies:
+  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Finances & Wage Bill P&L ledger,
+                                            multi-season financial history, Squad Contracts.
+  * inspector/PlayerDetailBody.tsx        : Attributes, Radar/Stats, Weekly Wage, Release Clause,
+                                            Contract Expiry, 5-year OVR forecast, Transfer fees.
+  * inspector/LeagueDetailBody.tsx        : Table, League Wealth Tier, TV/Prize distribution.
+  * inspector/MatchDetailBody.tsx & MatchHighlightsModal.tsx: Timeline, xG, stats, lineups.
+  * inspector/NationDetailBody.tsx        : 32-nation squad, FIFA rank history, trophies.
+  * inspector/TacticalPitch.tsx           : Dual In/Out-of-Possession visual formation pitch.
+  * inspector/TacticalProfilePanel.tsx    : Full 7-slider + 11-instruction display/editor.
+- src/components/common/NationFlag.tsx    : Cross-platform crisp SVG flags for all 32 nations.
+- src/components/sandbox/                 : Pre-Game Sandbox Editor (isolated, zero presets):
+  * SandboxEditorView.tsx                 : Empty Workspace state + inline Create/Clone modals.
+  * SandboxOverviewHeader.tsx             : DB switcher, Save/Clone/New/Export/Import/Delete/Launch.
+  * SandboxLeaguesTab.tsx                 : Custom leagues, country flags, wealth tier, rep.
+  * SandboxClubsTab.tsx                   : Clubs, budgets, finances, auto-fill, squad drawer.
+  * SandboxPlayersTab.tsx                 : Player attributes, traits, contract & wage editor.
+  * SandboxCupsTab.tsx                    : Custom cup rules & bracket builder (zero presets).
+  * SandboxFormationsTab.tsx              : 11-slot interactive pitch formation designer.
+  * SandboxTacticsTab.tsx                 : 7 tactical sliders + 11 instructions + att/mid/def mods.
+  * SandboxValidationTab.tsx              : Pre-launch health check & 32-nation eligibility audit.
+  * LiveEditorModal.tsx                   : Mid-save live editor for players, clubs, finances.
+
+Utilities (src/utils/):
+- nationHelpers.ts, worldAnalytics.ts, playerForecast.ts, seasonScanner.ts,
+  universeContext.ts, universeTools.ts, exportFiles.ts.
+
+
+3. KEY DATA STRUCTURES & INVARIANTS
+--------------------------------------------------------------------------------
+1) StateFile (src/types/gcff.ts):
+   - meta: { year, generated, is_custom_universe? }
+   - players: Record<leagueCode, LeagueEntry> -> clubs: Record<clubName, Club>
+   - cups?: Record<cupId, CustomCupTemplate>
+   - custom_formations?: Record<name, CustomFormationSlot[]>  (only set when non-empty)
+   - custom_tactical_styles?: Record<name, CustomTacticalStyleModifier>
+   - rejected_transfers?: RejectedTransferLog[]
+   - records, history, retired_players, club_histories, nations, international_cycle.
+
+2) ClubFinances:
+   - Monetary units convention (CRITICAL):
+     * balance, transfer_budget, prize money, transfer fees, season_revenue.*, season_expenses.*
+       are in MILLIONS USD ($M).
+     * player.weekly_wage, club.finances.weekly_wage_bill, club.finances.wage_budget are in
+       THOUSANDS USD PER WEEK ($K/wk). Annual wage cost in $M = (weekly_wage_bill * 52) / 1000.
+   - Anti-bankruptcy & FFP rules:
+     * computeDynamicBudgets() scales transfer_budget and wage_budget with balance, projected
+       revenue, reputation, league_wealth_tier, and consecutive_deficit_years.
+     * Clubs never hard-freeze in season 3; transfer_budget maintains a structural floor while
+       consecutive deficits tighten spending power.
+
+3) TacticalProfile (7 Sliders + 11 Boolean Instructions):
+   - Sliders (1–5): attackingWidth, tempo, passingDirectness, defensiveLine,
+     pressingIntensity, creativeFreedom, timeWasting.
+   - Instructions (boolean): playOutOfDefence, workBallIntoBox, shootOnSight, hitEarlyCrosses,
+     counterPress, counterAttack, lowBlock, preventShortGkDistribution, offsideTrap,
+     runAtDefence, overlapUnderlap.
+   - Every slider & instruction is wired into simulator.ts, international.ts, and highlights.ts.
+
+4. SANDBOX ISOLATION CONTRACT (CRITICAL — DO NOT VIOLATE)
+--------------------------------------------------------------------------------
+- Module-level registries in constants.ts (`FORMATIONS`, `STYLE_FORMS`, `STYLE_MODS`,
+  `STYLE_PROFILES`) are mutable runtime maps.
+- RULE 1: `resetCustomRegistries()` MUST be called at the start of:
+  * `generateWorld()` (src/engine/generator.ts)
+  * `migrateState()` (src/engine/generator.ts — BEFORE validating club formations, then
+    re-registering ONLY `rawState.custom_formations` and `rawState.custom_tactical_styles`)
+  * `generateWorldFromDatabase()` (src/engine/sandbox.ts)
+- RULE 2: `listDatabases()` (src/storage/db.ts) filters out any legacy `isDefault` /
+  `db_gcff_default` records. Sandbox UI never auto-creates a database and offers zero
+  hardcoded presets across Leagues, Clubs, Cups, Formations, and Tactics.
+- RULE 3: Normal world generation (`dbMode === 'default'`) never reads IndexedDB
+  `custom_databases` or any sandbox state.
+
+
+5. SERVER API & AI ORACLE TOOLS (server.ts & src/utils/universeTools.ts)
+--------------------------------------------------------------------------------
+- GET  /api/health         : JSON health probe used by client retry logic.
+- POST /api/season-talk    : Generates SeasonTalkData narratives from scanSeasonFilesForTalk().
+- POST /api/universe-chat  : Multi-round Gemini function-calling endpoint (up to 7 tool rounds).
+  Client executes tools locally against IndexedDB saves + active StateFile/MatchesDatabase
+  via executeUniverseToolCall() in src/utils/universeTools.ts.
+- Note on AI chat persistence: saved per saveId in localStorage (`gcff_ai_chat_<saveId>`) with
+  progressive trimming ([250, 150, 80, 30]) on QuotaExceededError.
+
+
+6. ANTI-REGRESSION CHECKLIST FOR FUTURE ENGINEERS
+--------------------------------------------------------------------------------
+[ ] Never re-enable horizontal scrolling (`overflow-x-auto`) on `<nav>` in TopBar.tsx.
+[ ] Never call `scrollIntoView()` on AiChatSection mount — keep auto-scroll scoped inside
+    `scrollContainerRef` and only on user message send / bot reply arrival.
+[ ] Never auto-seed `getDefaultCustomDatabase()` or presets into Sandbox on mount or DB creation.
+[ ] Always keep `<NationFlag />` SVG flags instead of OS Unicode emoji flags (`getNationFlag`).
+[ ] Keep all financial unit conversions consistent ($M vs $K/wk) in generator.ts,
+    simulator.ts, cupSimulator.ts, and ClubDetailBody.tsx.
+[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-7.
+[ ] Before completing any change, co-execute `compile_applet` and `lint_applet` (`tsc --noEmit`
+    + `vite build`).
+================================================================================
