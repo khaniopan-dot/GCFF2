@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { posSuffix } from '../engine/generator';
-import { getNationFlag } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import {
   computeAllTimeInternationalLeaders,
   computeWorldNationRankings,
@@ -294,9 +294,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                                 e.stopPropagation();
                                 onInspect({ kind: 'nation', name: r.nation });
                               }}
-                              className="hover:text-amber-400 hover:underline"
+                              className="inline-flex items-center gap-1.5 hover:text-amber-400 hover:underline"
                             >
-                              {getNationFlag(r.nation)} {r.nation}
+                              <NationFlag nation={r.nation} size="xs" />
+                              <span>{r.nation}</span>
                             </button>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-slate-200 tabular-nums">
@@ -341,9 +342,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                       onClick={() => onInspect({ kind: 'nation', name: n.name })}
                       className="flex w-full items-center justify-between py-2 hover:bg-white/[0.03] px-1 rounded"
                     >
-                      <span className="truncate text-slate-200">
-                        <span className="font-mono text-amber-400 mr-2">#{n.rank}</span>
-                        {getNationFlag(n.name)} {n.name}
+                      <span className="inline-flex items-center gap-1.5 truncate text-slate-200">
+                        <span className="font-mono text-amber-400 mr-0.5">#{n.rank}</span>
+                        <NationFlag nation={n.name} size="xs" />
+                        <span className="truncate">{n.name}</span>
                       </span>
                       <span className="font-mono text-slate-400 tabular-nums">
                         {Math.round(n.points)} pts
@@ -367,9 +369,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                         <button
                           type="button"
                           onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                          className="font-semibold text-slate-100 hover:text-amber-400"
+                          className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-amber-400"
                         >
-                          {getNationFlag(w.champion)} {w.champion}
+                          <NationFlag nation={w.champion} size="xs" />
+                          <span>{w.champion}</span>
                         </button>
                         <span className="text-slate-500">
                           {w.runnerUp ? `vs ${w.runnerUp}` : ''}
@@ -708,9 +711,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => onInspect({ kind: 'nation', name: h.world_cup_champion! })}
-                                    className="font-semibold text-amber-300 hover:underline"
+                                    className="inline-flex items-center gap-1 font-semibold text-amber-300 hover:underline"
                                   >
-                                    {getNationFlag(h.world_cup_champion)} {h.world_cup_champion}
+                                    <NationFlag nation={h.world_cup_champion} size="xs" />
+                                    <span>{h.world_cup_champion}</span>
                                   </button>
                                 </span>
                               )}
@@ -720,9 +724,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => onInspect({ kind: 'nation', name: h.nations_league_champion! })}
-                                    className="text-sky-300 hover:underline"
+                                    className="inline-flex items-center gap-1 text-sky-300 hover:underline"
                                   >
-                                    {getNationFlag(h.nations_league_champion)} {h.nations_league_champion}
+                                    <NationFlag nation={h.nations_league_champion} size="xs" />
+                                    <span>{h.nations_league_champion}</span>
                                   </button>
                                 </span>
                               )}
@@ -732,9 +737,10 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => onInspect({ kind: 'nation', name: h.allover_league_champion! })}
-                                    className="text-emerald-300 hover:underline"
+                                    className="inline-flex items-center gap-1 text-emerald-300 hover:underline"
                                   >
-                                    {getNationFlag(h.allover_league_champion)} {h.allover_league_champion}
+                                    <NationFlag nation={h.allover_league_champion} size="xs" />
+                                    <span>{h.allover_league_champion}</span>
                                   </button>
                                 </span>
                               )}

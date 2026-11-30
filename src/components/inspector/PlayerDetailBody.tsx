@@ -10,9 +10,9 @@ import {
 } from '../../engine/generator';
 import {
   getNationCode,
-  getNationFlag,
   scanSeasonInternationalMatches,
 } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 import { getPlayerPositionalRanks } from '../../utils/worldAnalytics';
 import {
   computePlayerOvrForecast,
@@ -1200,19 +1200,45 @@ export function ActivePlayerDetailBody({
             <button
               type="button"
               onClick={() => onInspect({ kind: 'nation', name: normalizedNation })}
-              className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+              className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
             >
-              <span>{getNationFlag(normalizedNation)}</span>
+              <NationFlag nation={normalizedNation} size="xs" />
               <span>{normalizedNation}</span>
             </button>
             <span className="font-mono text-[11px] text-slate-500">
               ({player.internationalStats?.caps || 0} caps)
             </span>
           </div>
-          <div className="mt-1.5 text-xs text-slate-400 tabular-nums">
-            {player.age}yo · {player.height_cm}cm · {player.preferred_foot} foot · Contract{' '}
-            {player.contract_years_remaining}y · Value{' '}
-            <span className="font-mono text-slate-200">{formatMarketValue(player.market_value)}</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 tabular-nums">
+            <span>
+              {player.age}yo · {player.height_cm}cm · {player.preferred_foot} foot
+            </span>
+            <span>·</span>
+            <span>
+              Contract{' '}
+              <span className={`font-mono font-semibold ${player.contract_years_remaining <= 1 ? 'text-red-400' : 'text-slate-200'}`}>
+                {player.contract_years_remaining}y
+              </span>
+            </span>
+            {player.weekly_wage !== undefined && (
+              <>
+                <span>·</span>
+                <span>
+                  Wage <span className="font-mono text-emerald-400">${player.weekly_wage}K/wk</span>
+                </span>
+              </>
+            )}
+            <span>·</span>
+            <span>
+              Clause{' '}
+              <span className="font-mono text-slate-200">
+                {player.release_clause ? `$${player.release_clause.toFixed(1)}M` : 'None'}
+              </span>
+            </span>
+            <span>·</span>
+            <span>
+              Value <span className="font-mono text-slate-200">{formatMarketValue(player.market_value)}</span>
+            </span>
           </div>
           {player.traits.length > 0 && (
             <div className="mt-1.5 text-xs text-sky-400">
@@ -1960,6 +1986,48 @@ export function ActivePlayerDetailBody({
             )}
           </section>
 
+          {/* Contract & Financial Terms */}
+          <section className="border-t border-white/10 pt-4">
+            <h3 className="font-display text-sm font-semibold text-slate-100">
+              Contract &amp; Financial Terms
+            </h3>
+            <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              {[
+                { label: 'Market Value', val: formatMarketValue(player.market_value), cls: 'text-amber-400' },
+                {
+                  label: 'Weekly Wage',
+                  val: player.weekly_wage !== undefined ? `$${player.weekly_wage}K/wk` : '—',
+                  cls: 'text-emerald-400',
+                },
+                {
+                  label: 'Annual Cost',
+                  val:
+                    player.weekly_wage !== undefined
+                      ? `$${((player.weekly_wage * 52) / 1000).toFixed(2)}M/yr`
+                      : '—',
+                  cls: 'text-slate-100',
+                },
+                {
+                  label: 'Contract Expiry',
+                  val: `${player.contract_years_remaining} ${player.contract_years_remaining === 1 ? 'year' : 'years'}`,
+                  cls: player.contract_years_remaining <= 1 ? 'text-red-400' : 'text-slate-100',
+                },
+                {
+                  label: 'Release Clause',
+                  val: player.release_clause ? `$${player.release_clause.toFixed(1)}M` : 'None',
+                  cls: 'text-sky-400',
+                },
+              ].map((card) => (
+                <div key={card.label} className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-slate-400">{card.label}</div>
+                  <div className={`mt-0.5 font-mono text-xs font-bold tabular-nums ${card.cls}`}>
+                    {card.val}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* Career Transfer History */}
           <section className="border-t border-white/10 pt-4">
             <h3 className="font-display text-sm font-semibold text-slate-100">
@@ -1969,37 +2037,50 @@ export function ActivePlayerDetailBody({
               <p className="mt-2 text-xs text-slate-500">One-club player — no recorded transfers yet.</p>
             ) : (
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
-                {player.career_stats.transfers.map((t, i) => (
-                  <div key={i} className="py-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold text-slate-100">
-                        {t.season} ({t.window || 'Summer'}) ·{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
-                          className="text-sky-400 hover:underline"
+                {player.career_stats.transfers.map((t, i) => {
+                  const isFree = Boolean(t.is_free_agent || t.fee_paid === 0);
+                  const feeLabel = isFree
+                    ? 'Free Transfer (Bosman)'
+                    : t.fee_paid !== undefined
+                    ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
+                    : `Val ${formatMarketValue(t.market_value_at_transfer)}`;
+                  return (
+                    <div key={i} className="py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-100">
+                          {t.season} ({t.window || 'Summer'}) ·{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
+                            className="text-sky-400 hover:underline"
+                          >
+                            {t.from}
+                          </button>{' '}
+                          →{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
+                            className="text-amber-400 hover:underline"
+                          >
+                            {t.to}
+                          </button>
+                        </div>
+                        <span
+                          className={`font-mono tabular-nums ${
+                            isFree ? 'text-emerald-400 font-semibold' : 'text-amber-400'
+                          }`}
                         >
-                          {t.from}
-                        </button>{' '}
-                        →{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
-                          className="text-amber-400 hover:underline"
-                        >
-                          {t.to}
-                        </button>
+                          {feeLabel}
+                        </span>
                       </div>
-                      <span className="font-mono text-amber-400 tabular-nums">
-                        {formatMarketValue(t.market_value_at_transfer)}
-                      </span>
+                      <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                        Age {t.age_at_transfer} · OVR {t.overall_at_transfer}
+                        {t.wage_agreed !== undefined ? ` · Wage $${t.wage_agreed}K/wk` : ''} · Prev season:{' '}
+                        {t.prev_goals}G {t.prev_assists}A ({t.prev_rating?.toFixed?.(2) ?? '—'} rtg)
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                      Age {t.age_at_transfer} · OVR {t.overall_at_transfer} · Prev season: {t.prev_goals}G{' '}
-                      {t.prev_assists}A ({t.prev_rating?.toFixed?.(2) ?? '—'} rtg)
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -2447,7 +2528,7 @@ function PlayerInternationalTab({
       {/* Status Banner */}
       <div className="rounded-lg border border-white/10 bg-[#121824] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="text-2xl">{getNationFlag(nationName)}</span>
+          <NationFlag nation={nationName} size="lg" />
           <div>
             <div className="text-sm font-semibold text-slate-100">{statusHeadline}</div>
             <div className="mt-0.5 text-xs text-slate-400">
@@ -2803,9 +2884,12 @@ function PlayerInternationalTab({
                   <span className="text-slate-400 mr-2">
                     {row.compLabel} · {row.stage}
                   </span>
-                  <span className="font-medium text-slate-100">
-                    {getNationFlag(row.match.h)} {row.match.h} {row.match.sc} {getNationFlag(row.match.a)}{' '}
-                    {row.match.a}
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
+                    <NationFlag nation={row.match.h} size="xs" />
+                    <span>{row.match.h}</span>
+                    <span className="font-mono text-amber-300">{row.match.sc}</span>
+                    <NationFlag nation={row.match.a} size="xs" />
+                    <span>{row.match.a}</span>
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 font-mono shrink-0 ml-2 tabular-nums">
@@ -3019,9 +3103,9 @@ export function RetiredPlayerDetailBody({
             <button
               type="button"
               onClick={() => onInspect({ kind: 'nation', name: normalizedNation })}
-              className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+              className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
             >
-              <span>{getNationFlag(normalizedNation)}</span>
+              <NationFlag nation={normalizedNation} size="xs" />
               <span>{normalizedNation}</span>
             </button>
             <span className="font-mono text-[11px] text-slate-500">
@@ -3308,31 +3392,41 @@ export function RetiredPlayerDetailBody({
               <p className="mt-2 text-xs text-slate-500">One-club career — no recorded transfers.</p>
             ) : (
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
-                {c.transfers.map((t, i) => (
-                  <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                    <div className="text-slate-200">
-                      <span className="font-mono text-slate-400">{t.season}</span> ({t.window || 'Summer'}):{' '}
-                      <button
-                        type="button"
-                        onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
-                        className="text-sky-400 hover:underline font-medium"
-                      >
-                        {t.from}
-                      </button>{' '}
-                      →{' '}
-                      <button
-                        type="button"
-                        onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
-                        className="text-amber-400 hover:underline font-medium"
-                      >
-                        {t.to}
-                      </button>
+                {c.transfers.map((t, i) => {
+                  const isFree = Boolean(t.is_free_agent || t.fee_paid === 0);
+                  const feeLabel = isFree
+                    ? 'Free (Bosman)'
+                    : t.fee_paid !== undefined
+                    ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
+                    : formatMarketValue(t.market_value_at_transfer);
+                  return (
+                    <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <div className="text-slate-200">
+                        <span className="font-mono text-slate-400">{t.season}</span> ({t.window || 'Summer'}):{' '}
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
+                          className="text-sky-400 hover:underline font-medium"
+                        >
+                          {t.from}
+                        </button>{' '}
+                        →{' '}
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
+                          className="text-amber-400 hover:underline font-medium"
+                        >
+                          {t.to}
+                        </button>
+                      </div>
+                      <span className="font-mono text-slate-400 tabular-nums">
+                        {t.overall_at_transfer} OVR ·{' '}
+                        <span className={isFree ? 'text-emerald-400' : 'text-amber-400'}>{feeLabel}</span>
+                        {t.wage_agreed !== undefined ? ` · $${t.wage_agreed}K/wk` : ''}
+                      </span>
                     </div>
-                    <span className="font-mono text-slate-400 tabular-nums">
-                      {t.overall_at_transfer} OVR · {formatMarketValue(t.market_value_at_transfer)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

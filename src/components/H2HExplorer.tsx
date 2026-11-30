@@ -8,7 +8,8 @@ import type {
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
-import { getNationFlag, resolveNationalTeamState } from '../utils/nationHelpers';
+import { resolveNationalTeamState } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import {
   buildAllPlayersCatalog,
   computeGlobalClubRankings,
@@ -32,7 +33,7 @@ interface SearchableEntityInputProps<T> {
   getValue: (item: T) => string;
   getSearchFields: (item: T) => string[];
   renderRow: (item: T, isSelected: boolean) => ReactNode;
-  selectedSummary?: string;
+  selectedSummary?: ReactNode;
   placeholder: string;
 }
 
@@ -1358,8 +1359,18 @@ export function H2HExplorer({
                         },
                         {
                           label: 'Nationality',
-                          a: `${getNationFlag(playerAData.nationality)} ${playerAData.nationality}`,
-                          b: `${getNationFlag(playerBData.nationality)} ${playerBData.nationality}`,
+                          a: (
+                            <span className="inline-flex items-center gap-1.5">
+                              <NationFlag nation={playerAData.nationality} size="xs" />
+                              <span>{playerAData.nationality}</span>
+                            </span>
+                          ),
+                          b: (
+                            <span className="inline-flex items-center justify-end gap-1.5">
+                              <NationFlag nation={playerBData.nationality} size="xs" />
+                              <span>{playerBData.nationality}</span>
+                            </span>
+                          ),
                           win: null,
                         },
                         {
@@ -1390,7 +1401,7 @@ export function H2HExplorer({
                           b: `${playerBData.motm} · ${playerBData.chCupWins} · ${playerBData.bdorWins}`,
                           win: playerAData.bdorWins > playerBData.bdorWins ? 'A' : playerBData.bdorWins > playerAData.bdorWins ? 'B' : null,
                         },
-                      ].map((row) => (
+                      ].map((row: { label: string; a: ReactNode; b: ReactNode; win: string | null }) => (
                         <div key={row.label} className="grid grid-cols-3 items-center py-2 font-mono tabular-nums">
                           <span className={row.win === 'A' ? 'font-bold text-amber-400' : 'text-slate-300'}>
                             {row.a}
@@ -1496,16 +1507,24 @@ export function H2HExplorer({
                 getValue={(n) => n.name}
                 getSearchFields={getNationSearchFields}
                 selectedSummary={
-                  nationAData
-                    ? `${getNationFlag(nationAData.name)} #${nationAData.rank} · ${nationAData.confederation} · ${Math.round(nationAData.points)} pts`
-                    : undefined
+                  nationAData ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <NationFlag nation={nationAData.name} size="xs" />
+                      <span>
+                        #{nationAData.rank} · {nationAData.confederation} · {Math.round(nationAData.points)} pts
+                      </span>
+                    </span>
+                  ) : undefined
                 }
                 placeholder="Type any of 32 national teams..."
                 renderRow={(n, isSelected) => (
                   <>
                     <div className="min-w-0">
-                      <div className={`truncate font-semibold ${isSelected ? 'text-amber-400' : 'text-slate-100'}`}>
-                        {getNationFlag(n.name)} #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                      <div className={`flex items-center gap-1.5 truncate font-semibold ${isSelected ? 'text-amber-400' : 'text-slate-100'}`}>
+                        <NationFlag nation={n.name} size="xs" />
+                        <span className="truncate">
+                          #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                        </span>
                       </div>
                       <div className="truncate text-[11px] text-slate-400">
                         {n.confederation}{n.domesticLeague ? ` · ${n.domesticLeague}` : ''} · {n.manager}
@@ -1546,16 +1565,24 @@ export function H2HExplorer({
                 getValue={(n) => n.name}
                 getSearchFields={getNationSearchFields}
                 selectedSummary={
-                  nationBData
-                    ? `${getNationFlag(nationBData.name)} #${nationBData.rank} · ${nationBData.confederation} · ${Math.round(nationBData.points)} pts`
-                    : undefined
+                  nationBData ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <NationFlag nation={nationBData.name} size="xs" />
+                      <span>
+                        #{nationBData.rank} · {nationBData.confederation} · {Math.round(nationBData.points)} pts
+                      </span>
+                    </span>
+                  ) : undefined
                 }
                 placeholder="Type any of 32 national teams..."
                 renderRow={(n, isSelected) => (
                   <>
                     <div className="min-w-0">
-                      <div className={`truncate font-semibold ${isSelected ? 'text-sky-400' : 'text-slate-100'}`}>
-                        {getNationFlag(n.name)} #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                      <div className={`flex items-center gap-1.5 truncate font-semibold ${isSelected ? 'text-sky-400' : 'text-slate-100'}`}>
+                        <NationFlag nation={n.name} size="xs" />
+                        <span className="truncate">
+                          #{n.rank} {n.name} <span className="font-mono text-[10px] text-slate-400">({n.code})</span>
+                        </span>
                       </div>
                       <div className="truncate text-[11px] text-slate-400">
                         {n.confederation}{n.domesticLeague ? ` · ${n.domesticLeague}` : ''} · {n.manager}
@@ -1605,8 +1632,9 @@ export function H2HExplorer({
                           <div className="font-mono text-2xl font-bold text-amber-400 tabular-nums">
                             {nationH2H?.winsA ?? 0}
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-200">
-                            {getNationFlag(nationAData.name)} {nationAData.name}
+                          <div className="mt-0.5 flex items-center justify-center gap-1 truncate text-[11px] font-medium text-slate-200">
+                            <NationFlag nation={nationAData.name} size="xs" />
+                            <span className="truncate">{nationAData.name}</span>
                           </div>
                         </div>
                         <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
@@ -1619,8 +1647,9 @@ export function H2HExplorer({
                           <div className="font-mono text-2xl font-bold text-sky-400 tabular-nums">
                             {nationH2H?.winsB ?? 0}
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-200">
-                            {getNationFlag(nationBData.name)} {nationBData.name}
+                          <div className="mt-0.5 flex items-center justify-center gap-1 truncate text-[11px] font-medium text-slate-200">
+                            <NationFlag nation={nationBData.name} size="xs" />
+                            <span className="truncate">{nationBData.name}</span>
                           </div>
                         </div>
                       </div>
@@ -1658,17 +1687,19 @@ export function H2HExplorer({
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: nationAData.name })}
-                        className="font-display text-sm font-bold text-amber-400 hover:underline text-left"
+                        className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-amber-400 hover:underline text-left"
                       >
-                        {getNationFlag(nationAData.name)} {nationAData.name} ({nationAData.code})
+                        <NationFlag nation={nationAData.name} size="xs" />
+                        <span>{nationAData.name} ({nationAData.code})</span>
                       </button>
                       <span className="text-[11px] font-mono text-slate-500">NATIONAL TALE OF THE TAPE</span>
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: nationBData.name })}
-                        className="font-display text-sm font-bold text-sky-400 hover:underline text-right"
+                        className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-sky-400 hover:underline text-right"
                       >
-                        {getNationFlag(nationBData.name)} {nationBData.name} ({nationBData.code})
+                        <NationFlag nation={nationBData.name} size="xs" />
+                        <span>{nationBData.name} ({nationBData.code})</span>
                       </button>
                     </div>
 
@@ -1803,9 +1834,10 @@ export function H2HExplorer({
                                     e.stopPropagation();
                                     onInspect({ kind: 'nation', name: nm.match.h });
                                   }}
-                                  className="hover:text-amber-400 hover:underline"
+                                  className="inline-flex items-center gap-1.5 hover:text-amber-400 hover:underline"
                                 >
-                                  {getNationFlag(nm.match.h)} {nm.match.h}
+                                  <NationFlag nation={nm.match.h} size="xs" />
+                                  <span>{nm.match.h}</span>
                                 </button>
                               </td>
                               <td className="py-2 px-2 text-center">
@@ -1825,9 +1857,10 @@ export function H2HExplorer({
                                     e.stopPropagation();
                                     onInspect({ kind: 'nation', name: nm.match.a });
                                   }}
-                                  className="hover:text-amber-400 hover:underline"
+                                  className="inline-flex items-center gap-1.5 hover:text-amber-400 hover:underline"
                                 >
-                                  {getNationFlag(nm.match.a)} {nm.match.a}
+                                  <NationFlag nation={nm.match.a} size="xs" />
+                                  <span>{nm.match.a}</span>
                                 </button>
                               </td>
                               <td className="py-2 text-right font-mono text-slate-400 tabular-nums">

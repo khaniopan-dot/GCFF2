@@ -1,19 +1,31 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
-import { normalizeNationality, STYLE_MODS } from '../../engine/constants';
-import { formatMarketValue, playerAvgRating, posSuffix } from '../../engine/generator';
-import { getLeagueNationName, getNationCode, getNationFlag } from '../../utils/nationHelpers';
+import { AlertTriangle, ArrowLeftRight, Landmark, Wallet } from 'lucide-react';
+import { getLeagueWealthTier, normalizeNationality, STYLE_MODS } from '../../engine/constants';
+import {
+  calculateReleaseClause,
+  calculateSquadWageBill,
+  calculateWeeklyWage,
+  createInitialClubFinances,
+  formatMarketValue,
+  playerAvgRating,
+  posSuffix,
+} from '../../engine/generator';
+import { getLeagueNationName, getNationCode } from '../../utils/nationHelpers';
 import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
 import type {
   ChampionsKnockoutMatch,
   Club,
+  ClubFinances,
   InspectorTarget,
   MatchesDatabase,
   MatchResult,
   StateFile,
+  TransferRecord,
   YearbookDigest,
 } from '../../types/gcff';
+import { NationFlag } from '../common/NationFlag';
+import { TacticalProfilePanel } from './TacticalProfilePanel';
 import { selectBestXiForClub, TacticalPitch } from './TacticalPitch';
 
 interface ClubDetailBodyProps {
@@ -28,7 +40,7 @@ interface ClubDetailBodyProps {
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
-type ClubTab = 'overview' | 'squad' | 'results' | 'history';
+type ClubTab = 'overview' | 'squad' | 'finances' | 'results' | 'history';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg';
 type CompFilter = 'ALL' | 'League' | 'Champions Cup' | 'CWC' | 'Custom Cups';
@@ -180,6 +192,25 @@ export function ClubDetailBody({
   );
   const predictedPos = digest?.preSeasonPredictions?.[league]?.[name];
 
+  const resolvedFinances: ClubFinances = useMemo(() => {
+    const wealthTier = getLeagueWealthTier(league);
+    if (club.finances) {
+      const liveWageBill = calculateSquadWageBill(roster);
+      return {
+        ...club.finances,
+        weekly_wage_bill: club.finances.weekly_wage_bill > 0 ? club.finances.weekly_wage_bill : liveWageBill,
+        league_wealth_tier: club.finances.league_wealth_tier || wealthTier,
+      };
+    }
+    return createInitialClubFinances(
+      club.reputation,
+      club.stadium?.capacity || 35000,
+      club.academy_rating || 1.0,
+      roster,
+      league
+    );
+  }, [club.finances, club.reputation, club.stadium?.capacity, club.academy_rating, roster, league]);
+
   const activeFormation =
     formationPhase === 'in'
       ? club.in_possession_formation || '4-3-3'
@@ -314,11 +345,37 @@ export function ClubDetailBody({
   );
 
   const clubTransfers = useMemo(() => {
-    const arrivals: Array<{ player: string; season: number; window?: string; otherClub: string; ovr: number; val: number }> = [];
-    const departures: Array<{ player: string; season: number; window?: string; otherClub: string; ovr: number; val: number }> = [];
+    const arrivals: Array<{
+      player: string;
+      season: number;
+      window?: string;
+      otherClub: string;
+      ovr: number;
+      val: number;
+      feePaid?: number;
+      wageAgreed?: number;
+      isFree?: boolean;
+    }> = [];
+    const departures: Array<{
+      player: string;
+      season: number;
+      window?: string;
+      otherClub: string;
+      ovr: number;
+      val: number;
+      feePaid?: number;
+      wageAgreed?: number;
+      isFree?: boolean;
+    }> = [];
 
-    const scanTransfers = (pName: string, transfers: Array<{ season: number; window?: string; from: string; to: string; overall_at_transfer: number; market_value_at_transfer: number }>) => {
+    const scanTransfers = (pName: string, transfers: TransferRecord[]) => {
       for (const tr of transfers || []) {
+        const feeVal =
+          tr.is_free_agent || tr.fee_paid === 0
+            ? 0
+            : tr.fee_paid !== undefined
+            ? tr.fee_paid * 1_000_000
+            : tr.market_value_at_transfer;
         if (tr.to === name) {
           arrivals.push({
             player: pName,
@@ -326,7 +383,10 @@ export function ClubDetailBody({
             window: tr.window,
             otherClub: tr.from,
             ovr: tr.overall_at_transfer,
-            val: tr.market_value_at_transfer,
+            val: feeVal,
+            feePaid: tr.fee_paid,
+            wageAgreed: tr.wage_agreed,
+            isFree: tr.is_free_agent,
           });
         } else if (tr.from === name) {
           departures.push({
@@ -335,7 +395,10 @@ export function ClubDetailBody({
             window: tr.window,
             otherClub: tr.to,
             ovr: tr.overall_at_transfer,
-            val: tr.market_value_at_transfer,
+            val: feeVal,
+            feePaid: tr.fee_paid,
+            wageAgreed: tr.wage_agreed,
+            isFree: tr.is_free_agent,
           });
         }
       }
@@ -551,9 +614,9 @@ export function ClubDetailBody({
                     onClick={() =>
                       onInspect({ kind: 'nation', name: getLeagueNationName(league)! })
                     }
-                    className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                    className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline"
                   >
-                    <span>{getNationFlag(getLeagueNationName(league)!)}</span>
+                    <NationFlag nation={getLeagueNationName(league)!} size="xs" />
                     <span>{getLeagueNationName(league)}</span>
                   </button>
                 </>
@@ -611,6 +674,7 @@ export function ClubDetailBody({
           [
             ['overview', 'Overview'],
             ['squad', `Squad & Tactics (${roster.length})`],
+            ['finances', 'Finances & Wage Bill'],
             ['results', `Season Results (${clubMatches.length})`],
             ['history', 'History & Transfers'],
           ] as const
@@ -737,6 +801,13 @@ export function ClubDetailBody({
               )}
             </div>
           </div>
+
+          <TacticalProfilePanel
+            styleName={club.playing_style}
+            inFormation={club.in_possession_formation}
+            outFormation={club.out_of_possession_formation}
+            state={state}
+          />
 
           {/* Club Season Leaders */}
           <section>
@@ -1040,10 +1111,10 @@ export function ClubDetailBody({
                                     name: normalizeNationality(p.nationality, league, p.id || p.name),
                                   });
                                 }}
-                                className="hover:text-amber-400"
+                                className="inline-flex items-center gap-1 hover:text-amber-400"
                               >
-                                {getNationFlag(p.nationality, league)}{' '}
-                                {getNationCode(p.nationality)}
+                                <NationFlag nation={p.nationality} leagueHint={league} size="xs" />
+                                <span>{getNationCode(p.nationality)}</span>
                               </button>
                               <span>·</span>
                               <span>
@@ -1087,8 +1158,379 @@ export function ClubDetailBody({
               </div>
             </div>
           </div>
+
+          <TacticalProfilePanel
+            styleName={club.playing_style}
+            inFormation={club.in_possession_formation}
+            outFormation={club.out_of_possession_formation}
+            state={state}
+          />
         </div>
       )}
+
+      {/* SUB-PAGE 3: FINANCES & WAGE BILL */}
+      {tab === 'finances' && (() => {
+        const fin = resolvedFinances;
+        const rev = fin.season_revenue;
+        const exp = fin.season_expenses;
+        const totalRev =
+          rev.tv_broadcast +
+          rev.prize_money +
+          rev.matchday_tickets +
+          rev.commercial_sponsors +
+          rev.player_sales;
+        const totalExp =
+          exp.player_wages +
+          exp.transfer_fees +
+          exp.stadium_maintenance +
+          exp.academy_operations +
+          exp.staff_and_admin;
+        const wageUtilPct = fin.wage_budget > 0 ? Math.min(130, (fin.weekly_wage_bill / fin.wage_budget) * 100) : 0;
+        const wageRows = [...roster]
+          .map((p) => {
+            const w = p.weekly_wage ?? calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age || 24, club.reputation, fin.league_wealth_tier);
+            const clause = p.release_clause !== undefined ? p.release_clause : calculateReleaseClause(p.market_value, p.squad_role || 'Squad', p.overall);
+            return { player: p, weeklyWage: w, annualMln: (w * 52) / 1000, clause };
+          })
+          .sort((a, b) => b.weeklyWage - a.weeklyWage);
+
+        const revItems = [
+          { label: 'TV Broadcast', val: rev.tv_broadcast, color: 'bg-sky-400' },
+          { label: 'Prize Money', val: rev.prize_money, color: 'bg-amber-400' },
+          { label: 'Commercial & Sponsors', val: rev.commercial_sponsors, color: 'bg-emerald-400' },
+          { label: 'Matchday Tickets', val: rev.matchday_tickets, color: 'bg-indigo-400' },
+          { label: 'Player Sales', val: rev.player_sales, color: 'bg-teal-400' },
+        ];
+        const expItems = [
+          { label: 'Player Wages', val: exp.player_wages, color: 'bg-rose-400' },
+          { label: 'Transfer Fees', val: exp.transfer_fees, color: 'bg-amber-500' },
+          { label: 'Stadium Maintenance', val: exp.stadium_maintenance, color: 'bg-orange-400' },
+          { label: 'Academy Operations', val: exp.academy_operations, color: 'bg-sky-500' },
+          { label: 'Staff & Admin', val: exp.staff_and_admin, color: 'bg-slate-400' },
+        ];
+        const finHist = fin.financial_history || [];
+
+        return (
+          <div className="space-y-5">
+            {(fin.consecutive_deficit_years || 0) > 0 && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                <span>
+                  Financial Fair Play Notice: {fin.consecutive_deficit_years} consecutive deficit{' '}
+                  {fin.consecutive_deficit_years === 1 ? 'season' : 'seasons'} recorded — transfer and wage budgets are automatically throttled.
+                </span>
+              </div>
+            )}
+
+            {/* Top KPI Strip */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Club Cash Balance</span>
+                  <Landmark className="h-3.5 w-3.5 text-emerald-400" />
+                </div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    fin.balance >= 0 ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  ${fin.balance.toFixed(1)}M
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                  Wealth Tier: {fin.league_wealth_tier.toFixed(2)}x
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Transfer Budget</span>
+                  <Wallet className="h-3.5 w-3.5 text-amber-400" />
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-400 tabular-nums">
+                  ${fin.transfer_budget.toFixed(1)}M
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                  Available Fee Headroom
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Weekly Wage Bill</span>
+                  <span className="font-mono text-[11px] text-slate-300 tabular-nums">
+                    {Math.round(wageUtilPct)}% Cap
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-slate-100 tabular-nums">
+                  ${fin.weekly_wage_bill.toLocaleString()}K
+                  <span className="text-xs font-normal text-slate-400"> / ${fin.wage_budget.toLocaleString()}K</span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full transition-all ${
+                      wageUtilPct > 98
+                        ? 'bg-red-500'
+                        : wageUtilPct > 85
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.min(100, wageUtilPct)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
+                <div className="text-[11px] text-slate-400">Season Net Profit / Loss</div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    fin.net_profit_loss >= 0 ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {fin.net_profit_loss >= 0 ? '+' : '-'}${Math.abs(fin.net_profit_loss).toFixed(1)}M
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                  Annualized Wages: ${((fin.weekly_wage_bill * 52) / 1000).toFixed(1)}M
+                </div>
+              </div>
+            </div>
+
+            {/* Income Statement vs Expenses Breakdown */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h3 className="font-display text-sm font-semibold text-emerald-400">
+                    Season Income Statement
+                  </h3>
+                  <span className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                    ${totalRev.toFixed(1)}M
+                  </span>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  {revItems.map((it) => {
+                    const pct = totalRev > 0 ? Math.round((it.val / totalRev) * 100) : 0;
+                    return (
+                      <div key={it.label}>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-slate-300">{it.label}</span>
+                          <span className="font-mono text-slate-100 tabular-nums">
+                            ${it.val.toFixed(1)}M{' '}
+                            <span className="text-slate-500 text-[11px]">({pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div className={`h-full ${it.color}`} style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h3 className="font-display text-sm font-semibold text-rose-400">
+                    Season Expenses Breakdown
+                  </h3>
+                  <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
+                    ${totalExp.toFixed(1)}M
+                  </span>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  {expItems.map((it) => {
+                    const pct = totalExp > 0 ? Math.round((it.val / totalExp) * 100) : 0;
+                    return (
+                      <div key={it.label}>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-slate-300">{it.label}</span>
+                          <span className="font-mono text-slate-100 tabular-nums">
+                            ${it.val.toFixed(1)}M{' '}
+                            <span className="text-slate-500 text-[11px]">({pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div className={`h-full ${it.color}`} style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Multi-Season Financial History */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Multi-Season Financial History ({finHist.length})
+                </h3>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Balance · Revenue · Expenses · Net
+                </span>
+              </div>
+              {finHist.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Full annual financial snapshots are logged at the close of each simulated season.
+                </p>
+              ) : (
+                <>
+                  {finHist.length >= 2 && (() => {
+                    const maxVal = Math.max(
+                      10,
+                      ...finHist.flatMap((h) => [h.total_revenue, h.total_expenses, Math.abs(h.balance)])
+                    );
+                    const toPt = (idx: number, v: number) => {
+                      const x = 20 + (idx / Math.max(1, finHist.length - 1)) * 380;
+                      const y = 84 - (Math.max(0, v) / maxVal) * 70;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    };
+                    return (
+                      <div className="overflow-x-auto">
+                        <svg viewBox="0 0 420 96" className="h-24 w-full max-w-xl">
+                          <line x1="20" y1="84" x2="400" y2="84" stroke="rgba(255,255,255,0.1)" />
+                          <polyline
+                            fill="none"
+                            stroke="#34d399"
+                            strokeWidth="2"
+                            points={finHist.map((h, i) => toPt(i, h.total_revenue)).join(' ')}
+                          />
+                          <polyline
+                            fill="none"
+                            stroke="#fb7185"
+                            strokeWidth="2"
+                            points={finHist.map((h, i) => toPt(i, h.total_expenses)).join(' ')}
+                          />
+                          <polyline
+                            fill="none"
+                            stroke="#fbbf24"
+                            strokeWidth="1.75"
+                            strokeDasharray="3 2"
+                            points={finHist.map((h, i) => toPt(i, h.balance)).join(' ')}
+                          />
+                        </svg>
+                        <div className="flex flex-wrap gap-4 text-[10px] font-mono text-slate-400">
+                          <span className="text-emerald-400">● Revenue</span>
+                          <span className="text-rose-400">● Expenses</span>
+                          <span className="text-amber-400">┈ Balance</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                          <th className="py-2 px-2">Year</th>
+                          <th className="py-2 px-2 text-right">Balance</th>
+                          <th className="py-2 px-2 text-right">Revenue</th>
+                          <th className="py-2 px-2 text-right">Expenses</th>
+                          <th className="py-2 px-2 text-right">Net P/L</th>
+                          <th className="py-2 px-2 text-right">Spend</th>
+                          <th className="py-2 px-2 text-right">Sales</th>
+                          <th className="py-2 px-2 text-right">Wage Bill</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                        {[...finHist].reverse().map((fh) => (
+                          <tr key={fh.year} className="hover:bg-white/[0.03]">
+                            <td className="py-1.5 px-2 text-slate-300">{fh.year}</td>
+                            <td className="py-1.5 px-2 text-right text-amber-400">${fh.balance.toFixed(1)}M</td>
+                            <td className="py-1.5 px-2 text-right text-emerald-400">
+                              ${fh.total_revenue.toFixed(1)}M
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-rose-400">
+                              ${fh.total_expenses.toFixed(1)}M
+                            </td>
+                            <td
+                              className={`py-1.5 px-2 text-right font-semibold ${
+                                fh.net >= 0 ? 'text-emerald-400' : 'text-red-400'
+                              }`}
+                            >
+                              {fh.net >= 0 ? '+' : '-'}${Math.abs(fh.net).toFixed(1)}M
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-slate-300">
+                              ${fh.transfer_spend.toFixed(1)}M
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-sky-400">
+                              ${fh.transfer_income.toFixed(1)}M
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-slate-300">
+                              ${fh.wage_bill.toLocaleString()}K/wk
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Squad Contract & Wage Table */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] overflow-hidden">
+              <div className="border-b border-white/10 px-4 py-3 flex items-center justify-between">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Squad Contracts &amp; Wage Ledger ({wageRows.length})
+                </h3>
+                <span className="font-mono text-xs text-slate-400 tabular-nums">
+                  {squadMetrics.expiring} expiring ≤1y
+                </span>
+              </div>
+              <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-2 px-3">Player</th>
+                      <th className="py-2 px-2">Pos</th>
+                      <th className="py-2 px-2 text-right">OVR</th>
+                      <th className="py-2 px-2">Role</th>
+                      <th className="py-2 px-2 text-right">Weekly Wage</th>
+                      <th className="py-2 px-2 text-right">Annual Cost</th>
+                      <th className="py-2 px-2 text-right">Years Left</th>
+                      <th className="py-2 px-3 text-right">Release Clause</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {wageRows.map(({ player: p, weeklyWage, annualMln, clause }) => (
+                      <tr
+                        key={p.id || p.name}
+                        onClick={() => onInspect({ kind: 'player', name: p.name, club: name, league, id: p.id })}
+                        className="cursor-pointer hover:bg-white/[0.04]"
+                      >
+                        <td className="py-2 px-3 font-medium text-slate-100">{p.name}</td>
+                        <td className="py-2 px-2 font-mono text-slate-400">{p.position}</td>
+                        <td className="py-2 px-2 text-right font-mono font-bold text-amber-400 tabular-nums">
+                          {p.overall}
+                        </td>
+                        <td className="py-2 px-2 text-slate-300">{p.squad_role}</td>
+                        <td className="py-2 px-2 text-right font-mono text-emerald-400 tabular-nums">
+                          ${weeklyWage.toLocaleString()}K/wk
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-300 tabular-nums">
+                          ${annualMln.toFixed(2)}M
+                        </td>
+                        <td
+                          className={`py-2 px-2 text-right font-mono font-semibold tabular-nums ${
+                            p.contract_years_remaining <= 1
+                              ? 'text-red-400'
+                              : p.contract_years_remaining <= 2
+                              ? 'text-amber-300'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          {p.contract_years_remaining}y
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-300 tabular-nums">
+                          {clause ? `$${clause.toFixed(1)}M` : 'None'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SUB-PAGE 3: SEASON RESULTS */}
       {tab === 'results' && (
@@ -1356,8 +1798,18 @@ export function ClubDetailBody({
                           </div>
                         </div>
                         <div className="text-right font-mono tabular-nums shrink-0">
-                          <div className="text-amber-400 font-semibold">{formatMarketValue(tr.val)}</div>
-                          <div className="text-[11px] text-slate-400">{tr.ovr} OVR</div>
+                          <div
+                            className={`font-semibold ${
+                              tr.isFree || tr.feePaid === 0 ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {tr.isFree || tr.feePaid === 0
+                              ? 'Free (Bosman)'
+                              : formatMarketValue(tr.val)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {tr.ovr} OVR{tr.wageAgreed ? ` · $${tr.wageAgreed}K/wk` : ''}
+                          </div>
                         </div>
                       </div>
                     ))}

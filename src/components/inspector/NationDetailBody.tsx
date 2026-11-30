@@ -11,11 +11,12 @@ import type {
   YearbookDigest,
 } from '../../types/gcff';
 import {
-  getNationFlag,
   getNationSquadView,
   resolveNationalTeamState,
   scanSeasonInternationalMatches,
 } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
+import { TacticalProfilePanel } from './TacticalProfilePanel';
 import { selectBestXiForClub, TacticalPitch } from './TacticalPitch';
 
 interface NationDetailBodyProps {
@@ -234,12 +235,12 @@ export function NationDetailBody({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-white/20 text-2xl shadow-inner"
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-white/20 shadow-inner"
               style={{
                 background: `linear-gradient(135deg, ${nation.colors.primary}66 0%, ${nation.colors.secondary}66 100%)`,
               }}
             >
-              {getNationFlag(nation.name)}
+              <NationFlag nation={nation.name} size="lg" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -449,6 +450,14 @@ export function NationDetailBody({
             </div>
           </div>
 
+          <TacticalProfilePanel
+            styleName={nation.playing_style}
+            inFormation={nation.in_possession_formation}
+            outFormation={nation.out_of_possession_formation}
+            state={state}
+            compact={true}
+          />
+
           {/* Positional Line Ratings */}
           <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
             <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -573,24 +582,24 @@ export function NationDetailBody({
                   <button
                     type="button"
                     onClick={() => setPitchPhase('in')}
-                    className={`rounded px-2.5 py-1 text-[11px] font-medium ${
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
                       pitchPhase === 'in'
                         ? 'bg-amber-400 text-[#0B0F17] font-semibold'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    In Poss
+                    In Poss ({nation.in_possession_formation || '4-3-3'})
                   </button>
                   <button
                     type="button"
                     onClick={() => setPitchPhase('out')}
-                    className={`rounded px-2.5 py-1 text-[11px] font-medium ${
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
                       pitchPhase === 'out'
                         ? 'bg-amber-400 text-[#0B0F17] font-semibold'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    Out Poss
+                    Out Poss ({nation.out_of_possession_formation || '4-4-2'})
                   </button>
                 </div>
               </div>
@@ -614,6 +623,13 @@ export function NationDetailBody({
                     id: p.id,
                   });
                 }}
+              />
+              <TacticalProfilePanel
+                styleName={nation.playing_style}
+                inFormation={nation.in_possession_formation}
+                outFormation={nation.out_of_possession_formation}
+                state={state}
+                compact={true}
               />
             </div>
           )}
@@ -870,8 +886,12 @@ export function NationDetailBody({
                         <span className="text-slate-400 mr-2">
                           {row.compLabel} · {row.stage}
                         </span>
-                        <span className="font-medium text-slate-100">
-                          {getNationFlag(m.h)} {m.h} vs {getNationFlag(m.a)} {m.a}
+                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
+                          <NationFlag nation={m.h} size="xs" />
+                          <span>{m.h}</span>
+                          <span className="text-slate-500">vs</span>
+                          <NationFlag nation={m.a} size="xs" />
+                          <span>{m.a}</span>
                         </span>
                       </div>
                     </div>

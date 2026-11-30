@@ -105,7 +105,10 @@ function getSlotCoordinates(formation: string): Array<{ pos: string; x: number; 
       if (row === 4 && hasCamAndWing && item.pos === 'CAM') {
         y = 32;
       }
-      if (row === 1 && (item.pos === 'LB' || item.pos === 'RB') && count >= 4) {
+      if (row === 1 && (item.pos === 'LB' || item.pos === 'RB') && count >= 5) {
+        y = 65;
+        x = item.pos === 'LB' ? 12 : 88;
+      } else if (row === 1 && (item.pos === 'LB' || item.pos === 'RB') && count >= 4) {
         y = 69;
       }
 

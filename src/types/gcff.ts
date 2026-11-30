@@ -114,6 +114,9 @@ export interface TransferRecord {
   from_lg: string;
   to: string;
   to_lg: string;
+  fee_paid?: number; // $M
+  wage_agreed?: number; // $K per week
+  is_free_agent?: boolean;
   prev_goals: number;
   prev_assists: number;
   prev_rating: number;
@@ -253,6 +256,8 @@ export interface Player {
   attributes: PlayerAttributes;
   traits: string[];
   contract_years_remaining: number;
+  weekly_wage?: number; // $K per week
+  release_clause?: number | null; // $M (null if none)
   market_value: number;
   career_stats: CareerStats;
   season_stats: SeasonStats;
@@ -324,6 +329,46 @@ export interface ClubManager {
   adaptability?: number; // 1..20
 }
 
+export interface ClubSeasonRevenue {
+  tv_broadcast: number; // $M
+  prize_money: number; // $M
+  matchday_tickets: number; // $M
+  commercial_sponsors: number; // $M
+  player_sales: number; // $M
+}
+
+export interface ClubSeasonExpenses {
+  player_wages: number; // $M
+  transfer_fees: number; // $M
+  stadium_maintenance: number; // $M
+  academy_operations: number; // $M
+  staff_and_admin: number; // $M
+}
+
+export interface ClubFinancialSnapshot {
+  year: number;
+  balance: number; // $M
+  total_revenue: number; // $M
+  total_expenses: number; // $M
+  net: number; // $M
+  transfer_spend: number; // $M
+  transfer_income: number; // $M
+  wage_bill: number; // weekly $K
+}
+
+export interface ClubFinances {
+  balance: number; // Cash reserves ($M)
+  transfer_budget: number; // Available transfer spend ($M)
+  wage_budget: number; // Weekly wage cap ($K)
+  weekly_wage_bill: number; // Current weekly total ($K)
+  league_wealth_tier: number; // Multiplier (e.g. 1.0..1.5)
+  net_profit_loss: number; // Current season net ($M)
+  consecutive_deficit_years?: number;
+  season_revenue: ClubSeasonRevenue;
+  season_expenses: ClubSeasonExpenses;
+  financial_history: ClubFinancialSnapshot[];
+}
+
 export interface Club {
   id: string;
   reputation: number;
@@ -335,6 +380,7 @@ export interface Club {
   academy_rating: number;
   colors: { primary: string; secondary: string };
   trophies: ClubTrophies;
+  finances?: ClubFinances;
   squad_size?: number;
   morale?: number;
   players: Player[];
@@ -506,6 +552,29 @@ export interface InternationalCycleState {
   };
 }
 
+export interface TacticalProfile {
+  // 7 Sliders (1 to 5)
+  attackingWidth: number;
+  tempo: number;
+  passingDirectness: number;
+  defensiveLine: number;
+  pressingIntensity: number;
+  creativeFreedom: number;
+  timeWasting: number;
+  // 11 Specific Instructions
+  playOutOfDefence: boolean;
+  workBallIntoBox: boolean;
+  shootOnSight: boolean;
+  hitEarlyCrosses: boolean;
+  counterPress: boolean;
+  counterAttack: boolean;
+  lowBlock: boolean;
+  preventShortGkDistribution: boolean;
+  offsideTrap: boolean;
+  runAtDefence: boolean;
+  overlapUnderlap: boolean;
+}
+
 export interface StateFile {
   meta: {
     year: number;
@@ -522,7 +591,13 @@ export interface StateFile {
   custom_formations?: Record<string, string[]>;
   custom_tactical_styles?: Record<
     string,
-    { att?: number; mid?: number; def?: number; in?: string; out?: string }
+    {
+      att?: number;
+      mid?: number;
+      def?: number;
+      in?: string;
+      out?: string;
+    } & Partial<TacticalProfile>
   >;
   nations?: Record<string, NationalTeamState>;
   international_cycle?: InternationalCycleState | null;
@@ -547,6 +622,7 @@ export interface MatchResult {
   xg: [number, number];
   corners?: [number, number];
   fouls?: [number, number];
+  offsides?: [number, number];
   bigChances?: [number, number];
   goalTypes?: {
     H: Partial<Record<GoalType, number>>;
@@ -756,6 +832,19 @@ export interface SeasonTransferEntry extends TransferRecord {
   career_bdor_wins_now: number;
 }
 
+export interface RejectedTransferRecord {
+  season: number;
+  window: string;
+  player_name: string;
+  player_pos: string;
+  player_ovr: number;
+  from: string;
+  to: string;
+  offered_fee: number; // $M
+  valuation: number; // $M
+  reason: string;
+}
+
 export interface SignificantInjuryEntry {
   name: string;
   club: string;
@@ -901,6 +990,7 @@ export interface YearbookDigest {
     ballon_dor: CareerLeaderEntry[];
   };
   thisSeasonTransfers: SeasonTransferEntry[];
+  rejectedTransfers?: RejectedTransferRecord[];
   significantInjuries: SignificantInjuryEntry[];
   trajectoryClimbers: TrajectoryEntry[];
   trajectoryFallers: TrajectoryEntry[];
@@ -1023,6 +1113,9 @@ export interface CustomTacticalStyle {
   offsideTrap: boolean;
   runAtDefence: boolean;
   overlapUnderlap: boolean;
+  // Preferred Formations
+  preferredInFormation?: string;
+  preferredOutFormation?: string;
   // Simulation Modifiers
   modAtt: number;
   modMid: number;
@@ -1053,6 +1146,8 @@ export interface CustomPlayerTemplate {
   height_cm: number;
   preferred_foot: string;
   contract_years_remaining: number;
+  weekly_wage?: number;
+  release_clause?: number | null;
   market_value: number;
   traits: string[];
   attributes: PlayerAttributes;
@@ -1078,6 +1173,7 @@ export interface CustomClubTemplate {
   academy_rating: number;
   colors: { primary: string; secondary: string };
   trophies?: ClubTrophies;
+  finances?: ClubFinances;
   morale?: number;
   squad_size?: number;
   players: CustomPlayerTemplate[];

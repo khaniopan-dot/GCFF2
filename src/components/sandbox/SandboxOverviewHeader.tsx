@@ -85,14 +85,9 @@ export function SandboxOverviewHeader({
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-400">
                 Sandbox Pre-Game Editor
               </span>
-              {activeDb.isDefault && (
-                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-                  Default Template
-                </span>
-              )}
               {hasUnsavedChanges && (
-                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 border border-amber-400/30">
-                  Unsaved Edits
+                <span className="text-[11px] font-medium text-amber-300">
+                  · Unsaved edits
                 </span>
               )}
             </div>
@@ -104,7 +99,7 @@ export function SandboxOverviewHeader({
               >
                 {databases.map((db) => (
                   <option key={db.id} value={db.id}>
-                    {db.name} {db.isDefault ? '(Official Default)' : ''}
+                    {db.name}
                   </option>
                 ))}
               </select>
@@ -173,37 +168,35 @@ export function SandboxOverviewHeader({
             />
           </label>
 
-          {!activeDb.isDefault && (
-            confirmDelete ? (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeleteDb();
-                    setConfirmDelete(false);
-                  }}
-                  className="rounded bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
-                >
-                  Confirm Delete
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded border border-white/15 px-2 py-1.5 text-xs text-slate-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
+          {confirmDelete ? (
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center rounded-md border border-white/10 bg-[#141B2A] p-1.5 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
-                title="Delete this custom database"
+                onClick={() => {
+                  onDeleteDb();
+                  setConfirmDelete(false);
+                }}
+                className="rounded bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                Confirm Delete
               </button>
-            )
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded border border-white/15 px-2 py-1.5 text-xs text-slate-400 hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex items-center rounded-md border border-white/10 bg-[#141B2A] p-1.5 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
+              title="Delete this custom database"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           )}
 
           <div className="h-4 w-px bg-white/15 mx-1 hidden sm:block" />

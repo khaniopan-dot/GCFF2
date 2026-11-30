@@ -12,13 +12,13 @@ import type {
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
-import { posSuffix } from '../engine/generator';
+import { formatMarketValue, posSuffix } from '../engine/generator';
 import { exportYearbookTxt } from '../utils/exportFiles';
 import {
   getInternationalCycleStatus,
   getLeagueNationName,
-  getNationFlag,
 } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import { computeWorldNationRankings } from '../utils/worldAnalytics';
 
 interface OverviewViewProps {
@@ -176,6 +176,30 @@ export function OverviewView({
         </div>
       </div>
 
+      {/* Quick Section Jump Bar */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 pb-3 text-xs text-slate-400">
+        <span className="font-medium text-slate-500">Jump to:</span>
+        {[
+          { id: 'ov-kpis', label: 'Key Metrics' },
+          { id: 'ov-champions', label: 'League Champions & Honors' },
+          { id: 'ov-intl', label: 'International' },
+          { id: 'ov-ai', label: 'AI Desk & Chat' },
+          { id: 'ov-headlines', label: 'Headlines' },
+          { id: 'ov-yearbook', label: 'Plain-Text Yearbook' },
+        ].map((anchor) => (
+          <button
+            key={anchor.id}
+            type="button"
+            onClick={() => {
+              document.getElementById(anchor.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="font-medium text-slate-300 hover:text-amber-400 transition-colors whitespace-nowrap"
+          >
+            {anchor.label}
+          </button>
+        ))}
+      </div>
+
       {isBootstrapOnly && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-5 py-4">
           <div className="max-w-2xl">
@@ -199,7 +223,7 @@ export function OverviewView({
       )}
 
       {/* 4-Column KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div id="ov-kpis" className="scroll-mt-28 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
           <div className="text-xs text-slate-400">Active / Retired Pool</div>
           <div className="mt-2 font-mono text-2xl font-bold text-slate-100 tabular-nums">
@@ -211,12 +235,27 @@ export function OverviewView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-          <div className="text-xs text-slate-400">Youth Intake &amp; Transfers</div>
+          <div className="text-xs text-slate-400">Transfers &amp; Youth Intake</div>
           <div className="mt-2 font-mono text-2xl font-bold text-slate-100 tabular-nums">
-            {digest.thisSeasonTransfers.length} <span className="text-sm font-normal text-slate-400">moves</span>
+            {digest.thisSeasonTransfers.length}{' '}
+            <span className="text-sm font-normal text-slate-400">moves</span>
+            {(digest.rejectedTransfers?.length || 0) > 0 && (
+              <span className="ml-2 text-xs font-normal text-slate-400">
+                · {digest.rejectedTransfers!.length} collapsed
+              </span>
+            )}
           </div>
-          <div className="mt-1.5 text-xs text-slate-400 tabular-nums">
-            {digest.totalNewgens} newgens promoted · {digest.significantInjuries.length} major injuries
+          <div className="mt-1.5 text-xs text-slate-400 tabular-nums truncate">
+            {digest.richestMove
+              ? `Top: ${digest.richestMove.player_name} (${
+                  digest.richestMove.is_free_agent || digest.richestMove.fee_paid === 0
+                    ? 'Free'
+                    : digest.richestMove.fee_paid != null
+                    ? `$${digest.richestMove.fee_paid.toFixed(1)}M`
+                    : formatMarketValue(digest.richestMove.market_value_at_transfer)
+                }) · `
+              : ''}
+            {digest.totalNewgens} newgens · {digest.significantInjuries.length} injuries
           </div>
         </div>
 
@@ -318,7 +357,7 @@ export function OverviewView({
       </div>
 
       {/* Continental & Global Honors + League Champions */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div id="ov-champions" className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* League Champions (2 cols) */}
         <section className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-6">
           <div className="flex items-center justify-between gap-4">
@@ -363,9 +402,10 @@ export function OverviewView({
                         onClick={() =>
                           onInspect({ kind: 'nation', name: getLeagueNationName(lgCode)! })
                         }
-                        className="hover:text-amber-400"
+                        className="inline-flex items-center gap-1.5 hover:text-amber-400"
                       >
-                        {getNationFlag(getLeagueNationName(lgCode)!)} {getLeagueNationName(lgCode)}
+                        <NationFlag nation={getLeagueNationName(lgCode)!} size="xs" />
+                        <span>{getLeagueNationName(lgCode)}</span>
                       </button>
                     ) : (
                       <span>{data.name}</span>
@@ -563,7 +603,7 @@ export function OverviewView({
       </div>
 
       {/* International Football & National Teams Spotlight */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div id="ov-intl" className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400">
@@ -584,9 +624,10 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onInspect({ kind: 'nation', name: intlStatus.worldCupChampion! })}
-                className="mt-0.5 font-display text-lg font-bold text-amber-300 hover:underline"
+                className="mt-0.5 inline-flex items-center gap-2 font-display text-lg font-bold text-amber-300 hover:underline"
               >
-                {getNationFlag(intlStatus.worldCupChampion)} {intlStatus.worldCupChampion}
+                <NationFlag nation={intlStatus.worldCupChampion} size="md" />
+                <span>{intlStatus.worldCupChampion}</span>
               </button>
               {digest.worldCupSummary?.awards?.golden_ball && (
                 <div className="mt-1 text-xs text-slate-400">
@@ -619,9 +660,10 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onInspect({ kind: 'nation', name: intlStatus.enlChampion! })}
-                  className="font-semibold text-sky-300 hover:underline"
+                  className="inline-flex items-center gap-1.5 font-semibold text-sky-300 hover:underline"
                 >
-                  {getNationFlag(intlStatus.enlChampion)} {intlStatus.enlChampion}
+                  <NationFlag nation={intlStatus.enlChampion} size="xs" />
+                  <span>{intlStatus.enlChampion}</span>
                 </button>
               ) : (
                 <span className="text-slate-400">Group Cycle</span>
@@ -633,9 +675,10 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onInspect({ kind: 'nation', name: intlStatus.alloverChampion! })}
-                  className="font-semibold text-emerald-300 hover:underline"
+                  className="inline-flex items-center gap-1.5 font-semibold text-emerald-300 hover:underline"
                 >
-                  {getNationFlag(intlStatus.alloverChampion)} {intlStatus.alloverChampion}
+                  <NationFlag nation={intlStatus.alloverChampion} size="xs" />
+                  <span>{intlStatus.alloverChampion}</span>
                 </button>
               ) : (
                 <span className="text-slate-400">Group Cycle</span>
@@ -665,9 +708,10 @@ export function OverviewView({
                 onClick={() => onInspect({ kind: 'nation', name: n.name })}
                 className="flex w-full items-center justify-between py-1.5 hover:bg-white/[0.03] px-1 rounded"
               >
-                <span className="truncate text-slate-200">
-                  <span className="font-mono font-bold text-amber-400 mr-2">#{n.rank}</span>
-                  {getNationFlag(n.name)} {n.name}
+                <span className="flex items-center gap-1.5 truncate text-slate-200">
+                  <span className="font-mono font-bold text-amber-400">#{n.rank}</span>
+                  <NationFlag nation={n.name} size="xs" />
+                  <span className="truncate">{n.name}</span>
                 </span>
                 <span className="font-mono text-slate-400 tabular-nums">
                   {Math.round(n.points)} pts
@@ -699,8 +743,11 @@ export function OverviewView({
                   onClick={() => onInspect({ kind: 'player', name: ir.name, club: ir.club })}
                   className="flex w-full items-center justify-between py-1.5 hover:bg-white/[0.03] px-1 rounded"
                 >
-                  <span className="truncate text-slate-200 text-left">
-                    {getNationFlag(ir.nation)} {ir.name} ({ir.age}yo)
+                  <span className="flex items-center gap-1.5 truncate text-slate-200 text-left">
+                    <NationFlag nation={ir.nation} size="xs" />
+                    <span className="truncate">
+                      {ir.name} ({ir.age}yo)
+                    </span>
                   </span>
                   <span className="font-mono text-slate-400 tabular-nums shrink-0 ml-2">
                     {ir.caps} caps · {ir.goals}G
@@ -713,7 +760,7 @@ export function OverviewView({
       </div>
 
       {/* AI Football Desk: Season Talk + Free Chat / Universe Oracle */}
-      <section className="space-y-4">
+      <section id="ov-ai" className="scroll-mt-28 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="rounded-md border border-amber-400/30 bg-amber-400/10 p-1.5 text-amber-400">
@@ -865,7 +912,7 @@ export function OverviewView({
       </section>
 
       {/* Headlines of the Season */}
-      <section className="rounded-lg border border-white/10 bg-[#121824] p-6">
+      <section id="ov-headlines" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-100">
@@ -908,7 +955,7 @@ export function OverviewView({
       </section>
 
       {/* Raw Yearbook Preview */}
-      <section className="rounded-lg border border-white/10 bg-[#121824] p-6">
+      <section id="ov-yearbook" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <FileText className="h-4 w-4 text-slate-400" />

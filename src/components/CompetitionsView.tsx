@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { Upload } from 'lucide-react';
 import {
   getLeagueNationName,
-  getNationFlag,
   getInternationalCycleStatus,
 } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import {
   computeWorldNationRankings,
   getAlloverLeaguePastWinners,
@@ -311,9 +311,10 @@ export function CompetitionsView({
                         onClick={() =>
                           onInspect({ kind: 'nation', name: getLeagueNationName(activeLg)! })
                         }
-                        className="text-xs font-normal text-emerald-400 hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-normal text-emerald-400 hover:underline"
                       >
-                        {getNationFlag(getLeagueNationName(activeLg)!)} {getLeagueNationName(activeLg)}
+                        <NationFlag nation={getLeagueNationName(activeLg)!} leagueHint={activeLg} size="xs" />
+                        <span>{getLeagueNationName(activeLg)}</span>
                       </button>
                     )}
                   </h2>
@@ -1787,34 +1788,38 @@ export function CompetitionsView({
                     <button
                       type="button"
                       onClick={() => onInspect({ kind: 'nation', name: wcData.champion })}
-                      className="mt-1 font-display text-2xl font-bold text-slate-100 hover:text-amber-400"
+                      className="mt-1 inline-flex items-center gap-2 font-display text-2xl font-bold text-slate-100 hover:text-amber-400"
                     >
-                      {getNationFlag(wcData.champion)} {wcData.champion}
+                      <NationFlag nation={wcData.champion} size="md" />
+                      <span>{wcData.champion}</span>
                     </button>
-                    <div className="mt-1 text-xs text-slate-400 flex flex-wrap gap-2">
+                    <div className="mt-1 text-xs text-slate-400 flex flex-wrap items-center gap-2">
                       <span>Runner-Up:</span>
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: wcData.runner_up })}
-                        className="text-slate-200 hover:underline"
+                        className="inline-flex items-center gap-1 text-slate-200 hover:underline"
                       >
-                        {getNationFlag(wcData.runner_up)} {wcData.runner_up}
+                        <NationFlag nation={wcData.runner_up} size="xs" />
+                        <span>{wcData.runner_up}</span>
                       </button>
                       <span>· 3rd:</span>
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: wcData.third_place })}
-                        className="text-slate-200 hover:underline"
+                        className="inline-flex items-center gap-1 text-slate-200 hover:underline"
                       >
-                        {getNationFlag(wcData.third_place)} {wcData.third_place}
+                        <NationFlag nation={wcData.third_place} size="xs" />
+                        <span>{wcData.third_place}</span>
                       </button>
                       <span>· 4th:</span>
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: wcData.fourth_place })}
-                        className="text-slate-300 hover:underline"
+                        className="inline-flex items-center gap-1 text-slate-300 hover:underline"
                       >
-                        {getNationFlag(wcData.fourth_place)} {wcData.fourth_place}
+                        <NationFlag nation={wcData.fourth_place} size="xs" />
+                        <span>{wcData.fourth_place}</span>
                       </button>
                     </div>
                   </div>
@@ -1868,15 +1873,16 @@ export function CompetitionsView({
                             >
                               {aw.item.name}
                             </button>
-                            <div className="text-[11px] text-slate-400 font-mono">
+                            <div className="text-[11px] text-slate-400 font-mono flex items-center flex-wrap gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => onInspect({ kind: 'nation', name: aw.item!.nation })}
-                                className="hover:text-white mr-1.5"
+                                className="inline-flex items-center gap-1 hover:text-white"
                               >
-                                {getNationFlag(aw.item.nation)} {aw.item.nation}
+                                <NationFlag nation={aw.item.nation} size="xs" />
+                                <span>{aw.item.nation}</span>
                               </button>
-                              · {aw.meta}
+                              <span>· {aw.meta}</span>
                             </div>
                           </>
                         ) : (
@@ -1935,22 +1941,24 @@ export function CompetitionsView({
                       className="flex items-center justify-between rounded-md border border-white/10 bg-[#0B0F17]/75 px-3.5 py-2.5 text-xs hover:border-amber-400/40"
                     >
                       <span
-                        className={`flex-1 text-right truncate ${
+                        className={`flex-1 inline-flex items-center justify-end gap-1.5 truncate ${
                           km.winner === km.home ? 'font-bold text-amber-300' : 'text-slate-200'
                         }`}
                       >
-                        {getNationFlag(km.home)} {km.home}
+                        <NationFlag nation={km.home} size="xs" />
+                        <span className="truncate">{km.home}</span>
                       </span>
                       <span className="mx-3 rounded border border-white/10 bg-[#121824] px-2.5 py-1 font-mono font-bold text-amber-400 tabular-nums shrink-0">
                         {km.score}
                         {km.pens ? ` (${km.pens.H}-${km.pens.A}p)` : km.et ? ' ET' : ''}
                       </span>
                       <span
-                        className={`flex-1 text-left truncate ${
+                        className={`flex-1 inline-flex items-center gap-1.5 truncate ${
                           km.winner === km.away ? 'font-bold text-amber-300' : 'text-slate-200'
                         }`}
                       >
-                        {getNationFlag(km.away)} {km.away}
+                        <NationFlag nation={km.away} size="xs" />
+                        <span className="truncate">{km.away}</span>
                       </span>
                     </button>
                   ))}
@@ -2003,11 +2011,12 @@ export function CompetitionsView({
                               <button
                                 type="button"
                                 onClick={() => onInspect({ kind: 'nation', name: row.club })}
-                                className={`hover:underline font-medium ${
+                                className={`inline-flex items-center gap-1.5 hover:underline font-medium ${
                                   row.pos <= 2 ? 'text-emerald-300' : 'text-slate-200'
                                 }`}
                               >
-                                {getNationFlag(row.club)} {row.club}
+                                <NationFlag nation={row.club} size="xs" />
+                                <span>{row.club}</span>
                               </button>
                             </td>
                             <td className="py-2 px-1 text-right font-mono tabular-nums">{row.P}</td>
@@ -2044,14 +2053,16 @@ export function CompetitionsView({
                           <span className="font-mono text-[10px] text-slate-500 w-10 text-left">
                             MD{wIdx + 1}
                           </span>
-                          <span className="flex-1 text-right truncate text-slate-200">
-                            {getNationFlag(m.h)} {m.h}
+                          <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
+                            <NationFlag nation={m.h} size="xs" />
+                            <span className="truncate">{m.h}</span>
                           </span>
                           <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
                             {m.sc}
                           </span>
-                          <span className="flex-1 text-left truncate text-slate-200">
-                            {getNationFlag(m.a)} {m.a}
+                          <span className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-200">
+                            <NationFlag nation={m.a} size="xs" />
+                            <span className="truncate">{m.a}</span>
                           </span>
                         </button>
                       ))
@@ -2091,9 +2102,10 @@ export function CompetitionsView({
                           <button
                             type="button"
                             onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                            className="font-semibold text-amber-300 hover:underline"
+                            className="inline-flex items-center gap-1.5 font-semibold text-amber-300 hover:underline"
                           >
-                            {getNationFlag(w.champion)} {w.champion}
+                            <NationFlag nation={w.champion} size="xs" />
+                            <span>{w.champion}</span>
                           </button>
                         </td>
                         <td className="py-2 pr-3">
@@ -2101,9 +2113,10 @@ export function CompetitionsView({
                             <button
                               type="button"
                               onClick={() => onInspect({ kind: 'nation', name: w.runnerUp! })}
-                              className="text-slate-300 hover:underline"
+                              className="inline-flex items-center gap-1.5 text-slate-300 hover:underline"
                             >
-                              {getNationFlag(w.runnerUp)} {w.runnerUp}
+                              <NationFlag nation={w.runnerUp} size="xs" />
+                              <span>{w.runnerUp}</span>
                             </button>
                           ) : (
                             '—'
@@ -2169,9 +2182,11 @@ export function CompetitionsView({
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: enlData.champion! })}
-                        className="hover:text-amber-400"
+                        className="inline-flex items-center gap-2 hover:text-amber-400"
                       >
-                        Champion: {getNationFlag(enlData.champion)} {enlData.champion}
+                        <span>Champion:</span>
+                        <NationFlag nation={enlData.champion} size="sm" />
+                        <span>{enlData.champion}</span>
                       </button>
                     ) : (
                       '14 European Nations · League A (8) & League B (6)'
@@ -2255,14 +2270,16 @@ export function CompetitionsView({
                         <span className="font-mono text-[10px] text-slate-500 w-16 text-left">
                           {label}
                         </span>
-                        <span className="flex-1 text-right truncate text-slate-200">
-                          {getNationFlag(km.home)} {km.home}
+                        <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
+                          <NationFlag nation={km.home} size="xs" />
+                          <span className="truncate">{km.home}</span>
                         </span>
                         <span className="mx-3 font-mono font-bold text-amber-400 tabular-nums">
                           {km.score}
                         </span>
-                        <span className="flex-1 text-left truncate text-slate-200">
-                          {getNationFlag(km.away)} {km.away}
+                        <span className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-200">
+                          <NationFlag nation={km.away} size="xs" />
+                          <span className="truncate">{km.away}</span>
                         </span>
                       </button>
                     ))}
@@ -2336,7 +2353,7 @@ export function CompetitionsView({
                               <button
                                 type="button"
                                 onClick={() => onInspect({ kind: 'nation', name: row.club })}
-                                className={`hover:underline ${
+                                className={`inline-flex items-center gap-1.5 hover:underline ${
                                   row.pos <= 2
                                     ? 'text-emerald-300 font-semibold'
                                     : row.pos === 4
@@ -2344,7 +2361,8 @@ export function CompetitionsView({
                                     : 'text-slate-200'
                                 }`}
                               >
-                                {getNationFlag(row.club)} {row.club}
+                                <NationFlag nation={row.club} size="xs" />
+                                <span>{row.club}</span>
                               </button>
                             </td>
                             <td className="py-1.5 text-right font-mono tabular-nums">{row.P}</td>
@@ -2408,17 +2426,19 @@ export function CompetitionsView({
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: hTeam })}
-                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(hTeam)} {hTeam}
+                                  <NationFlag nation={hTeam} size="xs" />
+                                  <span className="truncate">{hTeam}</span>
                                 </button>
                                 <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: aTeam })}
-                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(aTeam)} {aTeam}
+                                  <NationFlag nation={aTeam} size="xs" />
+                                  <span className="truncate">{aTeam}</span>
                                 </button>
                               </div>
                             );
@@ -2471,11 +2491,12 @@ export function CompetitionsView({
                               <button
                                 type="button"
                                 onClick={() => onInspect({ kind: 'nation', name: row.club })}
-                                className={`hover:underline ${
+                                className={`inline-flex items-center gap-1.5 hover:underline ${
                                   row.pos === 1 ? 'text-emerald-300 font-semibold' : 'text-slate-200'
                                 }`}
                               >
-                                {getNationFlag(row.club)} {row.club}
+                                <NationFlag nation={row.club} size="xs" />
+                                <span>{row.club}</span>
                               </button>
                             </td>
                             <td className="py-1.5 text-right font-mono tabular-nums">{row.P}</td>
@@ -2539,17 +2560,19 @@ export function CompetitionsView({
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: hTeam })}
-                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(hTeam)} {hTeam}
+                                  <NationFlag nation={hTeam} size="xs" />
+                                  <span className="truncate">{hTeam}</span>
                                 </button>
                                 <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: aTeam })}
-                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(aTeam)} {aTeam}
+                                  <NationFlag nation={aTeam} size="xs" />
+                                  <span className="truncate">{aTeam}</span>
                                 </button>
                               </div>
                             );
@@ -2576,9 +2599,10 @@ export function CompetitionsView({
                     <button
                       type="button"
                       onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                      className="font-semibold text-slate-100 hover:text-amber-400"
+                      className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-amber-400"
                     >
-                      {getNationFlag(w.champion)} {w.champion}
+                      <NationFlag nation={w.champion} size="xs" />
+                      <span>{w.champion}</span>
                     </button>
                     <span className="text-slate-400 font-mono">
                       {w.awards?.mvp ? `MVP: ${w.awards.mvp.name}` : '—'}
@@ -2613,9 +2637,11 @@ export function CompetitionsView({
                       <button
                         type="button"
                         onClick={() => onInspect({ kind: 'nation', name: alloverData.champion! })}
-                        className="hover:text-amber-400"
+                        className="inline-flex items-center gap-2 hover:text-amber-400"
                       >
-                        Champion: {getNationFlag(alloverData.champion)} {alloverData.champion}
+                        <span>Champion:</span>
+                        <NationFlag nation={alloverData.champion} size="sm" />
+                        <span>{alloverData.champion}</span>
                       </button>
                     ) : (
                       '18 Non-European Nations · 3 Groups of 6 → Quarter-Finals'
@@ -2686,14 +2712,16 @@ export function CompetitionsView({
                           <span className="font-mono text-[10px] text-slate-500 w-12 text-left">
                             {rk}
                           </span>
-                          <span className="flex-1 text-right truncate text-slate-200">
-                            {getNationFlag(km.home)} {km.home}
+                          <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
+                            <NationFlag nation={km.home} size="xs" />
+                            <span className="truncate">{km.home}</span>
                           </span>
                           <span className="mx-3 font-mono font-bold text-amber-400 tabular-nums">
                             {km.score}
                           </span>
-                          <span className="flex-1 text-left truncate text-slate-200">
-                            {getNationFlag(km.away)} {km.away}
+                          <span className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-200">
+                            <NationFlag nation={km.away} size="xs" />
+                            <span className="truncate">{km.away}</span>
                           </span>
                         </button>
                       ))
@@ -2765,7 +2793,7 @@ export function CompetitionsView({
                               <button
                                 type="button"
                                 onClick={() => onInspect({ kind: 'nation', name: row.club })}
-                                className={`hover:underline ${
+                                className={`inline-flex items-center gap-1.5 hover:underline ${
                                   row.pos <= 2
                                     ? 'text-emerald-300 font-semibold'
                                     : row.pos === 3
@@ -2773,7 +2801,8 @@ export function CompetitionsView({
                                     : 'text-slate-200'
                                 }`}
                               >
-                                {getNationFlag(row.club)} {row.club}
+                                <NationFlag nation={row.club} size="xs" />
+                                <span>{row.club}</span>
                               </button>
                             </td>
                             <td className="py-1.5 text-right font-mono tabular-nums">{row.P}</td>
@@ -2837,17 +2866,19 @@ export function CompetitionsView({
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: hTeam })}
-                                  className="flex-1 text-right truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(hTeam)} {hTeam}
+                                  <NationFlag nation={hTeam} size="xs" />
+                                  <span className="truncate">{hTeam}</span>
                                 </button>
                                 <span className="mx-2 font-mono text-[10px] text-slate-500">vs</span>
                                 <button
                                   type="button"
                                   onClick={() => onInspect({ kind: 'nation', name: aTeam })}
-                                  className="flex-1 text-left truncate text-slate-300 hover:text-amber-300"
+                                  className="flex-1 inline-flex items-center gap-1.5 truncate text-slate-300 hover:text-amber-300"
                                 >
-                                  {getNationFlag(aTeam)} {aTeam}
+                                  <NationFlag nation={aTeam} size="xs" />
+                                  <span className="truncate">{aTeam}</span>
                                 </button>
                               </div>
                             );
@@ -2874,9 +2905,10 @@ export function CompetitionsView({
                     <button
                       type="button"
                       onClick={() => onInspect({ kind: 'nation', name: w.champion })}
-                      className="font-semibold text-slate-100 hover:text-amber-400"
+                      className="inline-flex items-center gap-1.5 font-semibold text-slate-100 hover:text-amber-400"
                     >
-                      {getNationFlag(w.champion)} {w.champion}
+                      <NationFlag nation={w.champion} size="xs" />
+                      <span>{w.champion}</span>
                     </button>
                     <span className="text-slate-400 font-mono">
                       {w.awards?.mvp ? `MVP: ${w.awards.mvp.name}` : '—'}
@@ -2948,8 +2980,11 @@ export function CompetitionsView({
                           #{n.rank}
                         </td>
                         <td className="py-2.5 px-3 font-semibold text-slate-100">
-                          {getNationFlag(n.name)} {n.name}{' '}
-                          <span className="font-mono text-[11px] text-slate-500">{n.code}</span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <NationFlag nation={n.name} size="xs" />
+                            <span>{n.name}</span>
+                            <span className="font-mono text-[11px] text-slate-500">{n.code}</span>
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 text-slate-300">{n.confederation}</td>
                         <td className="py-2.5 px-3">

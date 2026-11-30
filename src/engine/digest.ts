@@ -14,6 +14,7 @@ import type {
   LeagueAwardBlock,
   MatchesDatabase,
   Player,
+  RejectedTransferRecord,
   RepChangeEntry,
   SeasonTransferEntry,
   SignificantInjuryEntry,
@@ -39,6 +40,7 @@ export interface DigestExtraContext {
   seasonMilestones?: YearbookDigest['seasonMilestones'];
   notableMatches?: YearbookDigest['notableMatches'];
   newRecords?: YearbookDigest['newRecords'];
+  rejectedTransfers?: RejectedTransferRecord[];
   allHattricks?: Array<{
     player: string;
     club: string;
@@ -947,6 +949,7 @@ export function buildYearbookDigest(
     repChanges: extra.repChanges,
     leaderboards,
     thisSeasonTransfers,
+    rejectedTransfers: extra.rejectedTransfers || [],
     significantInjuries,
     trajectoryClimbers,
     trajectoryFallers,
@@ -1427,7 +1430,10 @@ export function renderYearbookText(
   w(`  Total transfers completed: ${digest.thisSeasonTransfers.length}`);
   w();
   const renderTransferRow = (t: SeasonTransferEntry) => {
-    w(`    ${t.player_name} (${t.player_pos}, ${t.age_at_transfer}yo, OVR ${t.overall_at_transfer}) [${t.window || 'Summer'}]`);
+    const feeLabel = t.is_free_agent ? 'FREE (Bosman)' : t.fee_paid !== undefined ? `$${t.fee_paid}M` : '';
+    const wageLabel = t.wage_agreed !== undefined ? `$${t.wage_agreed}K/wk` : '';
+    const finSummary = [feeLabel, wageLabel].filter(Boolean).join(' · ');
+    w(`    ${t.player_name} (${t.player_pos}, ${t.age_at_transfer}yo, OVR ${t.overall_at_transfer}) [${t.window || 'Summer'}]${finSummary ? ` — ${finSummary}` : ''}`);
     w(`      ${t.from} (${t.from_lg}) → ${t.to} (${t.to_lg})`);
     w(`      Prev season: ${t.prev_goals}G ${t.prev_assists}A${t.prev_rating > 0 ? ` · ${t.prev_rating} avg` : ''}`);
     w(`      Career: ${t.career_apps_at_transfer} apps · ${t.career_goals_at_transfer} goals${t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× Ballon d'Or winner` : ''}`);
@@ -1448,9 +1454,16 @@ export function renderYearbookText(
   if (digest.thisSeasonTransfers.length) {
     w('  💎 HEADLINE SIGNINGS:');
     [...digest.thisSeasonTransfers]
-      .sort((a, b) => b.overall_at_transfer - a.overall_at_transfer)
+      .sort((a, b) => (b.fee_paid ?? b.overall_at_transfer) - (a.fee_paid ?? a.overall_at_transfer))
       .slice(0, 5)
       .forEach(renderTransferRow);
+  }
+  if (digest.rejectedTransfers && digest.rejectedTransfers.length) {
+    w(`  🚫 COLLAPSED / REJECTED BIDS (${digest.rejectedTransfers.length}):`);
+    digest.rejectedTransfers.slice(0, 10).forEach((r) => {
+      w(`    ${r.player_name} (OVR ${r.player_ovr}): ${r.from} ✕ ${r.to} [$${r.offered_fee}M bid vs $${r.valuation}M val] — ${r.reason}`);
+    });
+    w();
   }
 
   bar();

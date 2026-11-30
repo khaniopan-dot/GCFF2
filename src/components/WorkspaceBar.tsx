@@ -9,7 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import { NATIONAL_TEAMS_32 } from '../engine/constants';
-import { getLeagueNationName, getNationFlag, resolveNationalTeamState } from '../utils/nationHelpers';
+import { getLeagueNationName, resolveNationalTeamState } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import type {
   InspectorTarget,
   MatchesDatabase,
@@ -45,6 +46,8 @@ interface QuickHit {
   label: string;
   sub: string;
   ovr?: number;
+  nation?: string;
+  leagueHint?: string;
   target: InspectorTarget;
 }
 
@@ -115,9 +118,10 @@ export function WorkspaceBar({
       ) {
         hits.push({
           kind: 'nation',
-          label: `${getNationFlag(nat.name)} ${nat.name} (${nat.code})`,
+          label: `${nat.name} (${nat.code})`,
           sub: `FIFA #${nat.world_rank} · ${nat.confederation} · ${nat.ranking_points.toFixed(0)} pts`,
           ovr: 105 - (nat.world_rank || 32),
+          nation: nat.name,
           target: { kind: 'nation', name: nat.name },
         });
       }
@@ -133,8 +137,10 @@ export function WorkspaceBar({
         hits.push({
           kind: 'league',
           label: `${lgCode} — ${lgInfo.name}`,
-          sub: `${mappedNation ? `${getNationFlag(mappedNation)} ${mappedNation} · ` : ''}${Object.keys(lgInfo.clubs || {}).length} clubs`,
+          sub: `${mappedNation ? `${mappedNation} · ` : ''}${Object.keys(lgInfo.clubs || {}).length} clubs`,
           ovr: 96,
+          nation: mappedNation || undefined,
+          leagueHint: lgCode,
           target: { kind: 'league', code: lgCode },
         });
       }
@@ -327,8 +333,11 @@ export function WorkspaceBar({
                         className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-white/[0.05] transition-colors"
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold text-slate-100">
-                            {hit.label}
+                          <div className="flex items-center gap-1.5 truncate text-xs font-semibold text-slate-100">
+                            {hit.nation && (
+                              <NationFlag nation={hit.nation} leagueHint={hit.leagueHint} size="xs" />
+                            )}
+                            <span className="truncate">{hit.label}</span>
                           </div>
                           <div className="truncate text-[11px] text-slate-400">{hit.sub}</div>
                         </div>

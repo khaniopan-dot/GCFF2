@@ -1,4 +1,4 @@
-import type { Confederation } from '../types/gcff';
+import type { Confederation, TacticalProfile } from '../types/gcff';
 
 export const SIM_VERSION = '2.0';
 export const MATCH_MINUTES = 90;
@@ -42,6 +42,25 @@ export const NATION_LEAGUE_MAP: Record<string, string> = Object.fromEntries(
 );
 
 export const LEAGUE_HOME_NAT: Record<string, string> = { ...LEAGUE_NATION_MAP };
+
+export const LEAGUE_WEALTH_TIERS: Record<string, number> = {
+  EFL: 1.5,
+  EPL: 1.3,
+  SFD: 1.18,
+  GNL: 1.12,
+  RPL: 1.06,
+  FNL: 1.0,
+};
+
+export function getLeagueWealthTier(lgCode?: string | null): number {
+  if (!lgCode) return 1.05;
+  return LEAGUE_WEALTH_TIERS[lgCode] ?? 1.05;
+}
+
+// Base ($M) domestic finishing position prize pool before league wealth multiplier (1st..16th)
+export const LEAGUE_POS_BASE_PRIZE_MLN: number[] = [
+  68, 56, 48, 42, 36, 31, 27, 24, 21, 18.5, 16.5, 14.5, 13, 11.5, 10, 8.5,
+];
 
 export interface NationSpec {
   name: string;
@@ -440,7 +459,7 @@ export const NATION_NAME_POOLS: Record<string, { first: string[]; last: string[]
   NATIONAL_TEAMS_32.map((n) => [n.name, { first: n.firstNames, last: n.lastNames }])
 );
 
-const LEGACY_NAT_CODE_MAP: Record<string, string> = {
+export const LEGACY_NAT_CODE_MAP: Record<string, string> = {
   ENG: 'England',
   ITA: 'Italy',
   GER: 'Germany',
@@ -696,6 +715,12 @@ export const FORMATIONS: Record<string, string[]> = {
   '4-1-4-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'LM', 'CM', 'CM', 'RM', 'ST'],
   '4-2-4': ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'LW', 'ST', 'ST', 'RW'],
   '3-5-2': ['GK', 'CB', 'CB', 'CB', 'LM', 'CDM', 'CM', 'CM', 'RM', 'ST', 'ST'],
+  '5-2-3': ['GK', 'LB', 'CB', 'CB', 'CB', 'RB', 'CM', 'CM', 'LW', 'ST', 'RW'],
+  '4-4-2 Diamond': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'CM', 'CM', 'CAM', 'ST', 'ST'],
+  '4-1-3-2': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'LM', 'CM', 'RM', 'ST', 'ST'],
+  '5-2-2-1': ['GK', 'LB', 'CB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CAM', 'CAM', 'ST'],
+  '4-3-2-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CM', 'CAM', 'CAM', 'ST'],
+  '3-4-1-2': ['GK', 'CB', 'CB', 'CB', 'LM', 'CM', 'CM', 'RM', 'CAM', 'ST', 'ST'],
 };
 
 export const TEN_MAN_FORMATIONS: Record<string, string[]> = {
@@ -727,21 +752,26 @@ export const POSITION_COMPAT: Record<string, string[]> = {
 };
 
 export const STYLE_FORMS: Record<string, { in: string; out: string }> = {
-  'Tiki-Taka': { in: '4-1-2-3', out: '4-4-1-1' },
-  'Total Football': { in: '3-4-3', out: '4-3-3' },
+  'Tiki-Taka': { in: '4-1-2-3', out: '4-5-1' },
+  'Total Football': { in: '3-4-3', out: '5-2-3' },
   Possession: { in: '4-3-3', out: '4-1-4-1' },
-  'Wing Play': { in: '4-3-3', out: '4-5-1' },
+  'Wing Play': { in: '4-2-3-1', out: '4-4-1-1' },
   'Long Ball': { in: '4-4-2', out: '4-5-1' },
   'Direct Football': { in: '4-2-2-2', out: '4-4-2' },
   Balanced: { in: '4-2-3-1', out: '4-4-2' },
   'Counter-Attack': { in: '4-3-3', out: '5-4-1' },
-  'High Press': { in: '4-2-3-1', out: '4-4-2' },
-  Gegenpress: { in: '4-3-3', out: '4-4-2' },
+  'High Press': { in: '4-2-3-1', out: '4-1-3-2' },
+  Gegenpress: { in: '4-3-3', out: '4-1-4-1' },
   'Park the Bus': { in: '4-5-1', out: '5-4-1' },
-  Catenaccio: { in: '4-4-2', out: '5-3-2' },
+  Catenaccio: { in: '3-5-2', out: '5-3-2' },
   'Route One': { in: '4-4-2', out: '4-4-1-1' },
-  'Vertical Tiki-Taka': { in: '4-2-1-3', out: '4-4-2' },
-  'Samba Football': { in: '4-2-2-2', out: '4-4-2' },
+  'Vertical Tiki-Taka': { in: '4-2-1-3', out: '4-4-2 Diamond' },
+  'Samba Football': { in: '4-2-2-2', out: '4-3-2-1' },
+  'Fluid Counter': { in: '3-4-1-2', out: '5-2-2-1' },
+  'Mid-Block Press': { in: '4-2-3-1', out: '4-4-1-1' },
+  'Positional Play': { in: '4-1-2-3', out: '4-1-4-1' },
+  'Low-Block Counter': { in: '4-4-2 Diamond', out: '5-4-1' },
+  'Inverted Fullbacks': { in: '4-3-3', out: '4-3-2-1' },
 };
 
 export const STYLE_DNA_TENDENCY: Record<
@@ -751,18 +781,23 @@ export const STYLE_DNA_TENDENCY: Record<
   'Tiki-Taka': 'Possession',
   Possession: 'Possession',
   'Vertical Tiki-Taka': 'Possession',
+  'Positional Play': 'Possession',
+  'Inverted Fullbacks': 'Possession',
   Gegenpress: 'Attacking',
   'High Press': 'Attacking',
   'Total Football': 'Attacking',
   'Wing Play': 'Attacking',
   'Samba Football': 'Attacking',
   Balanced: 'Balanced',
+  'Mid-Block Press': 'Balanced',
   'Counter-Attack': 'Pragmatic',
+  'Fluid Counter': 'Pragmatic',
   'Direct Football': 'Pragmatic',
   'Long Ball': 'Pragmatic',
   'Route One': 'Pragmatic',
   Catenaccio: 'Defensive',
   'Park the Bus': 'Defensive',
+  'Low-Block Counter': 'Defensive',
 };
 
 export function deriveManagerTacticalDNA(
@@ -832,29 +867,38 @@ export function getAggressiveDnaShift(
         : currentInForm === '4-2-3-1' || currentInForm === '4-5-1' || currentInForm === '4-1-4-1'
         ? '4-2-4'
         : '4-2-4';
-    // Preserve high pressing / short passing DNA
-    const nextStyle = ['Tiki-Taka', 'Gegenpress', 'High Press', 'Total Football', 'Samba Football', 'Vertical Tiki-Taka', 'Wing Play'].includes(primaryStyle)
+    const nextStyle = [
+      'Tiki-Taka',
+      'Gegenpress',
+      'High Press',
+      'Total Football',
+      'Samba Football',
+      'Vertical Tiki-Taka',
+      'Wing Play',
+      'Positional Play',
+      'Inverted Fullbacks',
+    ].includes(primaryStyle)
       ? primaryStyle
       : 'High Press';
     return {
       nextInForm,
-      nextOutForm: '4-3-3',
+      nextOutForm: '4-1-4-1',
       nextStyle,
       mentalityLabel: 'All-Out Attack',
     };
   }
   // Pragmatic/Defensive managers shift to direct/long-ball pressure — NEVER sudden Tiki-Taka
   const nextInForm =
-    currentInForm === '5-4-1' || currentInForm === '5-3-2' || currentInForm === '4-5-1'
+    currentInForm === '5-4-1' || currentInForm === '5-3-2' || currentInForm === '4-5-1' || currentInForm === '5-2-2-1'
       ? '4-4-2'
-      : currentInForm === '4-4-2' || currentInForm === '4-4-1-1'
+      : currentInForm === '4-4-2' || currentInForm === '4-4-1-1' || currentInForm === '4-4-2 Diamond'
       ? '4-2-4'
       : '4-2-4';
   const nextStyle =
     primaryStyle === 'Route One' || primaryStyle === 'Long Ball' ? primaryStyle : 'Direct Football';
   return {
     nextInForm,
-    nextOutForm: '4-4-2',
+    nextOutForm: '4-1-3-2',
     nextStyle,
     mentalityLabel: 'Direct Pressure',
   };
@@ -878,7 +922,7 @@ export function getProtectLeadDnaShift(
         : currentInForm === '4-2-2-2'
         ? '4-2-3-1'
         : currentInForm;
-    const nextStyle = ['Tiki-Taka', 'Possession', 'Vertical Tiki-Taka'].includes(primaryStyle)
+    const nextStyle = ['Tiki-Taka', 'Possession', 'Vertical Tiki-Taka', 'Positional Play', 'Inverted Fullbacks'].includes(primaryStyle)
       ? primaryStyle
       : 'Possession';
     return {
@@ -892,7 +936,7 @@ export function getProtectLeadDnaShift(
   const nextInForm =
     currentInForm === '4-3-3' || currentInForm === '4-2-3-1' || currentInForm === '4-2-2-2'
       ? '4-5-1'
-      : currentInForm === '3-5-2' || currentInForm === '4-4-2'
+      : currentInForm === '3-5-2' || currentInForm === '4-4-2' || currentInForm === '4-4-2 Diamond'
       ? '5-3-2'
       : '5-4-1';
   return {
@@ -923,15 +967,15 @@ export function getUnderdogPreMatchShift(
     return {
       nextInForm,
       nextOutForm: '4-5-1',
-      nextStyle: primaryStyle === 'Tiki-Taka' ? 'Vertical Tiki-Taka' : primaryStyle,
+      nextStyle: primaryStyle === 'Tiki-Taka' ? 'Vertical Tiki-Taka' : 'Mid-Block Press',
       mentalityLabel: 'Compact Press',
     };
   }
-  const nextInForm = currentInForm === '4-4-2' || currentInForm === '4-2-3-1' ? '5-3-2' : '5-4-1';
+  const nextInForm = currentInForm === '4-4-2' || currentInForm === '4-2-3-1' ? '5-3-2' : '5-2-2-1';
   return {
     nextInForm,
     nextOutForm: '5-4-1',
-    nextStyle: 'Counter-Attack',
+    nextStyle: 'Low-Block Counter',
     mentalityLabel: 'Compact Counter',
   };
 }
@@ -979,11 +1023,122 @@ const RAW_STYLE_MODS: Record<string, { att?: number; mid?: number; def?: number 
   'Route One': { att: 1, def: -1 },
   'Vertical Tiki-Taka': { mid: 2, att: 1 },
   'Samba Football': { att: 3, def: -2 },
+  'Fluid Counter': { att: 1.5, def: 1.5, mid: -1 },
+  'Mid-Block Press': { mid: 1.5, def: 1, att: -0.5 },
+  'Positional Play': { mid: 2.5, att: 0.5, def: -0.5 },
+  'Low-Block Counter': { def: 3, att: 0.5, mid: -2 },
+  'Inverted Fullbacks': { mid: 2.5, att: 1, def: -1 },
 };
 
 export const STYLE_MODS: Record<string, { att: number; mid: number; def: number }> = Object.fromEntries(
   Object.entries(RAW_STYLE_MODS).map(([k, v]) => [k, normaliseStyleMod(v)])
 );
+
+export const DEFAULT_TACTICAL_PROFILE: TacticalProfile = {
+  attackingWidth: 3,
+  tempo: 3,
+  passingDirectness: 3,
+  defensiveLine: 3,
+  pressingIntensity: 3,
+  creativeFreedom: 3,
+  timeWasting: 2,
+  playOutOfDefence: true,
+  workBallIntoBox: false,
+  shootOnSight: false,
+  hitEarlyCrosses: false,
+  counterPress: false,
+  counterAttack: false,
+  lowBlock: false,
+  preventShortGkDistribution: false,
+  offsideTrap: false,
+  runAtDefence: false,
+  overlapUnderlap: false,
+};
+
+export const STYLE_PROFILES: Record<string, TacticalProfile> = {
+  'Tiki-Taka': {
+    attackingWidth: 3, tempo: 2, passingDirectness: 1, defensiveLine: 4, pressingIntensity: 5, creativeFreedom: 4, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: false, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: false, overlapUnderlap: true,
+  },
+  'Total Football': {
+    attackingWidth: 4, tempo: 4, passingDirectness: 2, defensiveLine: 4, pressingIntensity: 4, creativeFreedom: 5, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: true, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: true, overlapUnderlap: true,
+  },
+  Possession: {
+    attackingWidth: 3, tempo: 2, passingDirectness: 1, defensiveLine: 4, pressingIntensity: 3, creativeFreedom: 3, timeWasting: 2,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: false, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: false, overlapUnderlap: true,
+  },
+  'Wing Play': {
+    attackingWidth: 5, tempo: 3, passingDirectness: 3, defensiveLine: 3, pressingIntensity: 3, creativeFreedom: 3, timeWasting: 2,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: true,
+  },
+  'Long Ball': {
+    attackingWidth: 4, tempo: 4, passingDirectness: 5, defensiveLine: 2, pressingIntensity: 2, creativeFreedom: 2, timeWasting: 3,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: false, overlapUnderlap: false,
+  },
+  'Direct Football': {
+    attackingWidth: 3, tempo: 4, passingDirectness: 4, defensiveLine: 3, pressingIntensity: 3, creativeFreedom: 2, timeWasting: 2,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: false,
+  },
+  Balanced: { ...DEFAULT_TACTICAL_PROFILE },
+  'Counter-Attack': {
+    attackingWidth: 2, tempo: 4, passingDirectness: 4, defensiveLine: 2, pressingIntensity: 2, creativeFreedom: 2, timeWasting: 3,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: true, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: false,
+  },
+  'High Press': {
+    attackingWidth: 4, tempo: 4, passingDirectness: 3, defensiveLine: 5, pressingIntensity: 5, creativeFreedom: 3, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: true, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: true, overlapUnderlap: true,
+  },
+  Gegenpress: {
+    attackingWidth: 4, tempo: 5, passingDirectness: 3, defensiveLine: 5, pressingIntensity: 5, creativeFreedom: 3, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: false, counterPress: true, counterAttack: true, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: true, overlapUnderlap: true,
+  },
+  'Park the Bus': {
+    attackingWidth: 1, tempo: 1, passingDirectness: 4, defensiveLine: 1, pressingIntensity: 1, creativeFreedom: 1, timeWasting: 5,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: false, counterPress: false, counterAttack: false, lowBlock: true, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: false, overlapUnderlap: false,
+  },
+  Catenaccio: {
+    attackingWidth: 2, tempo: 2, passingDirectness: 4, defensiveLine: 1, pressingIntensity: 2, creativeFreedom: 1, timeWasting: 4,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: false, counterPress: false, counterAttack: true, lowBlock: true, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: false, overlapUnderlap: false,
+  },
+  'Route One': {
+    attackingWidth: 3, tempo: 5, passingDirectness: 5, defensiveLine: 2, pressingIntensity: 2, creativeFreedom: 1, timeWasting: 3,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: false, overlapUnderlap: false,
+  },
+  'Vertical Tiki-Taka': {
+    attackingWidth: 3, tempo: 4, passingDirectness: 2, defensiveLine: 4, pressingIntensity: 4, creativeFreedom: 4, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: true, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: true, overlapUnderlap: false,
+  },
+  'Samba Football': {
+    attackingWidth: 4, tempo: 4, passingDirectness: 2, defensiveLine: 4, pressingIntensity: 3, creativeFreedom: 5, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: true, hitEarlyCrosses: false, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: true,
+  },
+  'Fluid Counter': {
+    attackingWidth: 4, tempo: 4, passingDirectness: 4, defensiveLine: 2, pressingIntensity: 3, creativeFreedom: 4, timeWasting: 2,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: false, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: true,
+  },
+  'Mid-Block Press': {
+    attackingWidth: 3, tempo: 3, passingDirectness: 3, defensiveLine: 3, pressingIntensity: 4, creativeFreedom: 2, timeWasting: 2,
+    playOutOfDefence: true, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: true, lowBlock: false, preventShortGkDistribution: true, offsideTrap: false, runAtDefence: false, overlapUnderlap: false,
+  },
+  'Positional Play': {
+    attackingWidth: 4, tempo: 2, passingDirectness: 1, defensiveLine: 4, pressingIntensity: 4, creativeFreedom: 3, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: false, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: false, overlapUnderlap: true,
+  },
+  'Low-Block Counter': {
+    attackingWidth: 2, tempo: 3, passingDirectness: 5, defensiveLine: 1, pressingIntensity: 1, creativeFreedom: 2, timeWasting: 4,
+    playOutOfDefence: false, workBallIntoBox: false, shootOnSight: false, hitEarlyCrosses: true, counterPress: false, counterAttack: true, lowBlock: true, preventShortGkDistribution: false, offsideTrap: false, runAtDefence: true, overlapUnderlap: false,
+  },
+  'Inverted Fullbacks': {
+    attackingWidth: 3, tempo: 3, passingDirectness: 2, defensiveLine: 4, pressingIntensity: 4, creativeFreedom: 4, timeWasting: 1,
+    playOutOfDefence: true, workBallIntoBox: true, shootOnSight: false, hitEarlyCrosses: false, counterPress: true, counterAttack: false, lowBlock: false, preventShortGkDistribution: true, offsideTrap: true, runAtDefence: true, overlapUnderlap: false,
+  },
+};
+
+export function getTacticalProfile(styleName?: string | null): TacticalProfile {
+  if (styleName && STYLE_PROFILES[styleName]) return STYLE_PROFILES[styleName];
+  return STYLE_PROFILES.Balanced;
+}
 
 export function registerCustomFormation(name: string, slots: string[]): void {
   FORMATIONS[name] = slots;
@@ -992,10 +1147,66 @@ export function registerCustomFormation(name: string, slots: string[]): void {
 export function registerCustomTacticalStyle(
   name: string,
   mod: { att?: number; mid?: number; def?: number },
-  forms?: { in: string; out: string }
+  forms?: { in: string; out: string },
+  profile?: Partial<TacticalProfile>
 ): void {
   STYLE_MODS[name] = normaliseStyleMod(mod);
   if (forms) STYLE_FORMS[name] = forms;
+  if (profile) {
+    const base = STYLE_PROFILES[name] || DEFAULT_TACTICAL_PROFILE;
+    STYLE_PROFILES[name] = {
+      ...base,
+      attackingWidth: profile.attackingWidth ?? base.attackingWidth,
+      tempo: profile.tempo ?? base.tempo,
+      passingDirectness: profile.passingDirectness ?? base.passingDirectness,
+      defensiveLine: profile.defensiveLine ?? base.defensiveLine,
+      pressingIntensity: profile.pressingIntensity ?? base.pressingIntensity,
+      creativeFreedom: profile.creativeFreedom ?? base.creativeFreedom,
+      timeWasting: profile.timeWasting ?? base.timeWasting,
+      playOutOfDefence: profile.playOutOfDefence ?? base.playOutOfDefence,
+      workBallIntoBox: profile.workBallIntoBox ?? base.workBallIntoBox,
+      shootOnSight: profile.shootOnSight ?? base.shootOnSight,
+      hitEarlyCrosses: profile.hitEarlyCrosses ?? base.hitEarlyCrosses,
+      counterPress: profile.counterPress ?? base.counterPress,
+      counterAttack: profile.counterAttack ?? base.counterAttack,
+      lowBlock: profile.lowBlock ?? base.lowBlock,
+      preventShortGkDistribution: profile.preventShortGkDistribution ?? base.preventShortGkDistribution,
+      offsideTrap: profile.offsideTrap ?? base.offsideTrap,
+      runAtDefence: profile.runAtDefence ?? base.runAtDefence,
+      overlapUnderlap: profile.overlapUnderlap ?? base.overlapUnderlap,
+    };
+  }
+}
+
+const BASE_FORMATIONS_SNAPSHOT: Record<string, string[]> = Object.fromEntries(
+  Object.entries(FORMATIONS).map(([k, v]) => [k, [...v]])
+);
+const BASE_STYLE_FORMS_SNAPSHOT: Record<string, { in: string; out: string }> = Object.fromEntries(
+  Object.entries(STYLE_FORMS).map(([k, v]) => [k, { ...v }])
+);
+const BASE_STYLE_MODS_SNAPSHOT: Record<string, { att: number; mid: number; def: number }> = Object.fromEntries(
+  Object.entries(STYLE_MODS).map(([k, v]) => [k, { ...v }])
+);
+const BASE_STYLE_PROFILES_SNAPSHOT: Record<string, TacticalProfile> = Object.fromEntries(
+  Object.entries(STYLE_PROFILES).map(([k, v]) => [k, { ...v }])
+);
+
+/**
+ * Restores global tactical and formation registries back to built-in engine defaults
+ * so Sandbox custom databases never bleed into standard worlds.
+ */
+export function resetCustomRegistries(): void {
+  for (const key of Object.keys(FORMATIONS)) delete FORMATIONS[key];
+  for (const [k, v] of Object.entries(BASE_FORMATIONS_SNAPSHOT)) FORMATIONS[k] = [...v];
+
+  for (const key of Object.keys(STYLE_FORMS)) delete STYLE_FORMS[key];
+  for (const [k, v] of Object.entries(BASE_STYLE_FORMS_SNAPSHOT)) STYLE_FORMS[k] = { ...v };
+
+  for (const key of Object.keys(STYLE_MODS)) delete STYLE_MODS[key];
+  for (const [k, v] of Object.entries(BASE_STYLE_MODS_SNAPSHOT)) STYLE_MODS[k] = { ...v };
+
+  for (const key of Object.keys(STYLE_PROFILES)) delete STYLE_PROFILES[key];
+  for (const [k, v] of Object.entries(BASE_STYLE_PROFILES_SNAPSHOT)) STYLE_PROFILES[k] = { ...v };
 }
 
 export const GEN_STYLE_MODS: Record<string, Record<string, number>> = {
@@ -1014,6 +1225,11 @@ export const GEN_STYLE_MODS: Record<string, Record<string, number>> = {
   'Route One': { Heading: 4, Jumping_Reach: 4, Finishing: 3, Technique: -3, Vision: -2 },
   'Vertical Tiki-Taka': { Passing: 4, Vision: 3, Finishing: 3, Pace: 2 },
   'Samba Football': { Dribbling: 5, Flair: 5, Technique: 4, Finishing: 2, Tackling: -3 },
+  'Fluid Counter': { Pace: 4, Acceleration: 4, Vision: 3, Passing: 2, Composure: 2 },
+  'Mid-Block Press': { Stamina: 4, Tackling: 3, Passing: 2, Composure: 2 },
+  'Positional Play': { Passing: 5, Vision: 5, Technique: 4, Composure: 3 },
+  'Low-Block Counter': { Tackling: 4, Composure: 3, Pace: 4, Heading: 2, Flair: -2 },
+  'Inverted Fullbacks': { Passing: 4, Technique: 3, Vision: 3, Stamina: 3, Crossing: -2 },
 };
 
 export const SQUAD_POSITIONS = [

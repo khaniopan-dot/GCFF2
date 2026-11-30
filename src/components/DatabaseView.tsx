@@ -7,13 +7,19 @@ import {
   STYLE_FORMS,
   normalizeNationality,
 } from '../engine/constants';
-import { careerWithSeason, formatMarketValue, playerAvgRating } from '../engine/generator';
+import {
+  calculateSquadWageBill,
+  careerWithSeason,
+  createInitialClubFinances,
+  formatMarketValue,
+  playerAvgRating,
+} from '../engine/generator';
 import {
   getLeagueNationName,
-  getNationFlag,
   isNationalTeamName,
   resolveNationalTeamState,
 } from '../utils/nationHelpers';
+import { NationFlag } from './common/NationFlag';
 import {
   computeGlobalClubRankings,
   computePositionalRankings,
@@ -78,6 +84,10 @@ type ClubSortKey =
   | 'avg_ovr'
   | 'top11_ovr'
   | 'squad_value'
+  | 'balance'
+  | 'wage_bill'
+  | 'net_pl'
+  | 'transfer_spend'
   | 'trophies'
   | 'academy'
   | 'capacity'
@@ -159,6 +169,10 @@ interface FlatClubRow {
   top11Ovr: number;
   squadValue: number;
   squadCount: number;
+  balance: number;
+  weeklyWageBill: number;
+  netProfitLoss: number;
+  transferSpend: number;
   trophiesTotal: number;
   leaguePos: number;
   colors: { primary: string; secondary: string };
@@ -531,6 +545,17 @@ export function DatabaseView({
           ? Math.round((sortedOvrs.reduce((s, p) => s + p.overall, 0) / sortedOvrs.length) * 10) / 10
           : 0;
         const squadValue = players.reduce((s, p) => s + (p.market_value || 0), 0);
+        const fin =
+          club.finances ??
+          createInitialClubFinances(
+            club.reputation,
+            club.stadium?.capacity || 35000,
+            club.academy_rating ?? 0.5,
+            players,
+            lgCode
+          );
+        const weeklyWageBill = fin.weekly_wage_bill ?? calculateSquadWageBill(players);
+        const transferSpend = fin.season_expenses?.transfer_fees ?? 0;
         const t = club.trophies;
         const customCupCount = Object.values(t?.custom_cups_titles || {}).reduce((a, b) => a + b, 0);
         const trophiesTotal =
@@ -555,6 +580,10 @@ export function DatabaseView({
           top11Ovr,
           squadValue,
           squadCount: players.length,
+          balance: fin.balance ?? 0,
+          weeklyWageBill,
+          netProfitLoss: fin.net_profit_loss ?? 0,
+          transferSpend,
           trophiesTotal,
           leaguePos: posLookup[`${lgCode}::${cname}`] ?? 99,
           colors: club.colors,
@@ -608,6 +637,14 @@ export function DatabaseView({
           return c.top11Ovr;
         case 'squad_value':
           return c.squadValue;
+        case 'balance':
+          return c.balance;
+        case 'wage_bill':
+          return c.weeklyWageBill;
+        case 'net_pl':
+          return c.netProfitLoss;
+        case 'transfer_spend':
+          return c.transferSpend;
         case 'trophies':
           return c.trophiesTotal;
         case 'academy':
@@ -1514,7 +1551,7 @@ export function DatabaseView({
                 <option value="ALL">All Nations</option>
                 {ALL_32_NATION_NAMES.map((nat) => (
                   <option key={nat} value={nat}>
-                    {getNationFlag(nat)} {nat}
+                    {nat}
                   </option>
                 ))}
               </select>
@@ -1849,7 +1886,7 @@ export function DatabaseView({
                             }}
                             className="inline-flex items-center gap-1 text-slate-400 hover:text-amber-400 hover:underline"
                           >
-                            <span>{getNationFlag(p.nationality)}</span>
+                            <NationFlag nation={p.nationality} size="xs" />
                             <span>{p.nationality}</span>
                           </button>
                           {p.traits.length > 0 && (
@@ -1997,6 +2034,10 @@ export function DatabaseView({
                   <ClubSortHeader label="Avg OVR" k="avg_ovr" />
                   <ClubSortHeader label="Top 11" k="top11_ovr" />
                   <ClubSortHeader label="Squad Value" k="squad_value" />
+                  <ClubSortHeader label="Balance" k="balance" />
+                  <ClubSortHeader label="Wages/wk" k="wage_bill" />
+                  <ClubSortHeader label="Net P/L" k="net_pl" />
+                  <ClubSortHeader label="Spend" k="transfer_spend" />
                   <ClubSortHeader label="Morale" k="morale" />
                   <ClubSortHeader label="Academy" k="academy" />
                   <ClubSortHeader label="Capacity" k="capacity" />
@@ -2006,7 +2047,7 @@ export function DatabaseView({
               <tbody className="divide-y divide-white/5">
                 {pagedClubs.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-xs text-slate-400">
+                    <td colSpan={16} className="px-4 py-10 text-center text-xs text-slate-400">
                       No clubs matched the current filters. Try clearing Style, Formation, or Min Morale.
                     </td>
                   </tr>
@@ -2049,10 +2090,10 @@ export function DatabaseView({
                                       name: getLeagueNationName(c.league)!,
                                     });
                                   }}
-                                  className="hover:text-amber-400"
+                                  className="inline-flex items-center hover:text-amber-400"
                                   title={getLeagueNationName(c.league)!}
                                 >
-                                  {getNationFlag(getLeagueNationName(c.league))}
+                                  <NationFlag nation={getLeagueNationName(c.league)!} size="xs" />
                                 </button>
                               )}
                               <span>· {c.squadCount} players · {c.stadium}</span>
@@ -2081,6 +2122,30 @@ export function DatabaseView({
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {formatMarketValue(c.squadValue)}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono tabular-nums ${
+                          c.balance >= 0 ? 'text-slate-100' : 'text-red-400'
+                        }`}
+                      >
+                        {c.balance >= 0
+                          ? `$${c.balance.toFixed(1)}M`
+                          : `-$${Math.abs(c.balance).toFixed(1)}M`}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        ${c.weeklyWageBill.toLocaleString()}K
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-mono tabular-nums ${
+                          c.netProfitLoss >= 0 ? 'text-emerald-400' : 'text-red-400'
+                        }`}
+                      >
+                        {c.netProfitLoss >= 0
+                          ? `+$${c.netProfitLoss.toFixed(1)}M`
+                          : `-$${Math.abs(c.netProfitLoss).toFixed(1)}M`}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-300">
+                        ${c.transferSpend.toFixed(1)}M
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {c.morale.toFixed(1)}
@@ -2157,8 +2222,9 @@ export function DatabaseView({
                             aria-hidden="true"
                           />
                           <div>
-                            <div className="font-semibold text-slate-100">
-                              {getNationFlag(n.name)} {n.name}
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                              <NationFlag nation={n.name} size="sm" />
+                              <span>{n.name}</span>
                             </div>
                             <div className="font-mono text-[11px] text-slate-500">
                               {n.code} · {n.formation}
@@ -2339,14 +2405,14 @@ export function DatabaseView({
                                         });
                                       }
                                     }}
-                                    className={`hover:text-amber-400 hover:underline ${
+                                    className={`inline-flex items-center gap-1.5 hover:text-amber-400 hover:underline ${
                                       m.hg > m.ag || m.winner === m.home
                                         ? 'font-semibold text-slate-100'
                                         : 'text-slate-300'
                                     }`}
                                   >
-                                    {homeIsNation ? `${getNationFlag(m.home)} ` : ''}
-                                    {m.home}
+                                    {homeIsNation && <NationFlag nation={m.home} size="xs" />}
+                                    <span>{m.home}</span>
                                   </button>
                                   {m.competition !== 'league' && m.homeLeague && (
                                     <button
@@ -2393,14 +2459,14 @@ export function DatabaseView({
                                         });
                                       }
                                     }}
-                                    className={`hover:text-amber-400 hover:underline ${
+                                    className={`inline-flex items-center gap-1.5 hover:text-amber-400 hover:underline ${
                                       m.ag > m.hg || m.winner === m.away
                                         ? 'font-semibold text-slate-100'
                                         : 'text-slate-300'
                                     }`}
                                   >
-                                    {awayIsNation ? `${getNationFlag(m.away)} ` : ''}
-                                    {m.away}
+                                    {awayIsNation && <NationFlag nation={m.away} size="xs" />}
+                                    <span>{m.away}</span>
                                   </button>
                                   {m.competition !== 'league' && m.awayLeague && (
                                     <button
@@ -2558,10 +2624,10 @@ export function DatabaseView({
                               e.stopPropagation();
                               onInspect({ kind: 'nation', name: getLeagueNationName(c.league)! });
                             }}
-                            className="ml-1 hover:opacity-80"
+                            className="ml-1 inline-flex items-center hover:opacity-80"
                             title={getLeagueNationName(c.league)!}
                           >
-                            {getNationFlag(getLeagueNationName(c.league))}
+                            <NationFlag nation={getLeagueNationName(c.league)!} size="xs" />
                           </button>
                         )}
                         {c.leaguePos <= 20 ? ` · #${c.leaguePos}` : ''}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Play, X } from 'lucide-react';
+import { CURRENT_GENERATION } from '../data/changelog';
 
 interface SimModalProps {
   open: boolean;
@@ -49,7 +50,7 @@ export function SimModal({
 
         <div className="mt-4 space-y-4 text-xs">
           <p className="text-slate-300 leading-relaxed">
-            Runs the full Generation-4 engine from <span className="font-mono text-amber-400">{latestYear}</span>{' '}
+            Runs the full {CURRENT_GENERATION} engine from <span className="font-mono text-amber-400">{latestYear}</span>{' '}
             through{' '}
             <span className="font-mono text-amber-400">
               {seasonsCount === 1 ? latestYear + 1 : `${latestYear + 1}–${targetEndYear}`}

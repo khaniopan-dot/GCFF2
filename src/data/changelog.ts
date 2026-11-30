@@ -1,0 +1,134 @@
+export interface GenerationHighlight {
+  area: string;
+  summary: string;
+}
+
+export interface GenerationRelease {
+  generation: string;
+  title: string;
+  releasedLabel: string;
+  isCurrent?: boolean;
+  summary: string;
+  highlights: GenerationHighlight[];
+}
+
+export const CURRENT_GENERATION = 'Gen-7';
+
+export const GENERATION_CHANGELOG: GenerationRelease[] = [
+  {
+    generation: 'Gen-7',
+    title: 'Full Club Economy, Functional Tactics Engine, SVG Flags & Studio Polish',
+    releasedLabel: 'Current Engine',
+    isCurrent: true,
+    summary:
+      'Transforms GCFF Studio from a rating-driven match simulator into a deeply interconnected football economy and tactical simulation engine, paired with isolated workspace workflows and streamlined navigation.',
+    highlights: [
+      {
+        area: 'Club Financial Economy',
+        summary:
+          'Tracks club cash balance, transfer budgets, weekly wage bills vs. wage budgets, TV broadcast deals, matchday ticket revenue (scaled by stadium capacity & league position), commercial sponsors, academy & stadium upkeep, and prize payouts across leagues, Champions Cup, and Club World Cup—with multi-season P&L ledgers and anti-bankruptcy safeguards.',
+      },
+      {
+        area: 'Realistic Transfers, Renewals & Bosmans',
+        summary:
+          'Enforces transfer & wage budgets on every deal, processes squad contract renewals, runs Bosman free transfers for expiring players, evaluates club untouchable/valuation logic, and logs collapsed deals with exact failure reasons in a Rejected Transfers feed.',
+      },
+      {
+        area: '100% Functional Tactical Sliders & Dual Formations',
+        summary:
+          'All 7 tactical sliders (Attacking Width, Tempo, Passing Directness, Defensive Line, Pressing Intensity, Creative Freedom, Time Wasting), all 11 team instructions, and In-Possession vs. Out-of-Possession formations directly govern possession, shot volume, xG quality, goal types, fouls/cards, and second-half fatigue—plus 5 new styles (Fluid Counter, Mid-Block Press, Positional Play, Low-Block Counter, Inverted Fullbacks).',
+      },
+      {
+        area: 'Cross-Platform SVG Country Flags',
+        summary:
+          'Replaces inconsistent OS flag emojis with a crisp vector <NationFlag /> component across all 32 nations, leagues, clubs, players, awards, and sandbox tools.',
+      },
+      {
+        area: 'Isolated Preset-Free Sandbox',
+        summary:
+          'Sandbox databases start completely blank with zero presets and remain 100% isolated from normal worlds unless explicitly launched or selected during world creation.',
+      },
+      {
+        area: 'Navigation, Overview & AI Chat Comforts',
+        summary:
+          'Non-scrollable top navbar, Overview opens cleanly at the top of the page with quick section anchors and Back-to-Top button, plus bounded AI chat scrolling with up to 250 persisted messages, Question Jump Index, and collapsible long answers.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-6',
+    title: 'Sandbox Pre-Game Editor, Custom Cups, Tactical Pitch & Gemini AI Oracle',
+    releasedLabel: 'Previous Milestone',
+    summary:
+      'Introduced user-authored worlds, custom cup rules, visual pitch formations, live mid-save editing, and tool-assisted AI analysis.',
+    highlights: [
+      {
+        area: 'Sandbox Pre-Game Editor & Custom Cups',
+        summary:
+          'Added full editors for leagues, clubs, players, custom 11-slot pitch coordinates, tactical philosophy sliders, and configurable cup competitions (group + knockout, super cups, round-robin).',
+      },
+      {
+        area: 'In-Game Live Editor & Tactical Pitch',
+        summary:
+          'Enabled mid-universe editing of players, clubs, managers, and transfers alongside visual formation pitch rendering.',
+      },
+      {
+        area: 'AI Universe Oracle & Season Talk',
+        summary:
+          'Added Gemini tool-calling queries across saved seasons, match box scores, player histories, H2H records, and automated Season Talk storyline digests.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-5',
+    title: 'Career Peaks, Multi-Season Player Snapshots, Top-100 Ballon d’Or & H2H',
+    releasedLabel: 'Archive Era',
+    summary:
+      'Expanded historical storytelling and archival depth for multi-decade universes.',
+    highlights: [
+      {
+        area: 'Career Peaks & Season Logs',
+        summary:
+          'Tracked each player’s peak OVR, peak year, peak club, and complete season-by-season stat snapshots across active and retired archives.',
+      },
+      {
+        area: '500-Coach Ballon d’Or Top 100 & H2H Explorer',
+        summary:
+          'Expanded the annual Ballon d’Or ballot from Top 10 to Top 100 rankings and added all-time Club, Nation, and Player Head-to-Head explorers.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-4',
+    title: '32-Nation International Ecosystem & Full Match Events',
+    releasedLabel: 'Archive Era',
+    summary:
+      'Added full international football cycles on top of the 96-club domestic & continental calendar.',
+    highlights: [
+      {
+        area: 'World Cup, Nations League & Allover World League',
+        summary:
+          'Implemented 32 national teams with FIFA World Rankings, quadrennial World Cups, European Nations League divisions, Allover World League, and international Golden Ball awards.',
+      },
+      {
+        area: 'Minute-by-Minute Match Timelines',
+        summary:
+          'Simulated shots, xG, big chances, corners, cards, substitutions, player match ratings, and MOTM awards across every competition.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-1 – Gen-3',
+    title: 'Core 96-Club Universe & TypeScript Web Worker Engine',
+    releasedLabel: 'Foundation',
+    summary:
+      'Ported the original Python football simulation engine into an interactive browser studio with Web Worker execution and IndexedDB persistence.',
+    highlights: [
+      {
+        area: '6 Leagues & 96 Clubs',
+        summary:
+          'Built the 6 domestic divisions (RPL, EPL, EFL, GNL, FNL, SFD), annual Champions Cup, quadrennial 96-club Club World Cup, youth newgen pipelines, and plain-text yearbook exports.',
+      },
+    ],
+  },
+];

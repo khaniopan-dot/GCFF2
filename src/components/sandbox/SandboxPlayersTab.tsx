@@ -16,11 +16,16 @@ import {
   ATTRIBUTE_GROUPS,
   GK_TRAITS,
   OUTFIELD_TRAITS,
+  getLeagueWealthTier,
   normalizeNationality,
 } from '../../engine/constants';
-import { formatMarketValue } from '../../engine/generator';
+import {
+  calculateReleaseClause,
+  calculateWeeklyWage,
+  formatMarketValue,
+} from '../../engine/generator';
 import { calculatePlayerAttributes } from '../../engine/sandbox';
-import { getNationFlag } from '../../utils/nationHelpers';
+import { NationFlag } from '../common/NationFlag';
 
 interface SandboxPlayersTabProps {
   database: CustomDatabase;
@@ -70,6 +75,15 @@ export function SandboxPlayersTab({
   const [formPot, setFormPot] = useState(initialPlayer?.player?.potential || 84);
   const [formValue, setFormValue] = useState(initialPlayer?.player?.market_value || 15000000);
   const [formContract, setFormContract] = useState(initialPlayer?.player?.contract_years_remaining || 3);
+  const [formWage, setFormWage] = useState(
+    initialPlayer?.player?.weekly_wage ??
+      calculateWeeklyWage(
+        initialPlayer?.player?.overall || 78,
+        initialPlayer?.player?.squad_role || 'Starting',
+        initialPlayer?.player?.age || 24
+      )
+  );
+  const [formClause, setFormClause] = useState<number>(initialPlayer?.player?.release_clause ?? 0);
   const [formTraits, setFormTraits] = useState<string[]>(initialPlayer?.player?.traits || ['Clinical Finisher']);
   const [formAttrs, setFormAttrs] = useState<Record<string, number>>(() => {
     if (initialPlayer?.player?.attributes) {
@@ -136,6 +150,9 @@ export function SandboxPlayersTab({
     setFormPot(84);
     setFormValue(18000000);
     setFormContract(3);
+    const clubRep = database.leagues[firstLg]?.clubs[firstClub]?.reputation ?? 3.5;
+    setFormWage(calculateWeeklyWage(78, 'Starting', 23, clubRep, getLeagueWealthTier(firstLg)));
+    setFormClause(calculateReleaseClause(18000000, 'Starting', 78, 1) ?? 0);
     setFormTraits(['Clinical Finisher']);
     setFormAttrs(calculatePlayerAttributes(78, 'ST', 'Starting') as unknown as Record<string, number>);
     setFormError(null);
@@ -158,6 +175,12 @@ export function SandboxPlayersTab({
     setFormPot(p.potential);
     setFormValue(p.market_value);
     setFormContract(p.contract_years_remaining);
+    const clubRep = database.leagues[lgCode]?.clubs[clubName]?.reputation ?? 3.5;
+    setFormWage(
+      p.weekly_wage ??
+        calculateWeeklyWage(p.overall, p.squad_role, p.age, clubRep, getLeagueWealthTier(lgCode))
+    );
+    setFormClause(p.release_clause ?? 0);
     setFormTraits(p.traits || []);
     setFormAttrs(
       p.attributes
@@ -204,7 +227,9 @@ export function SandboxPlayersTab({
       age: formAge,
       height_cm: formHeight,
       preferred_foot: formFoot,
-      contract_years_remaining: formContract,
+      contract_years_remaining: Math.max(1, Math.min(7, Number(formContract) || 3)),
+      weekly_wage: Math.max(1, Number(formWage) || 10),
+      release_clause: formClause > 0 ? Number(formClause) : null,
       market_value: formValue,
       traits: formTraits,
       attributes: formAttrs as unknown as PlayerAttributes,
@@ -260,7 +285,7 @@ export function SandboxPlayersTab({
             <option value="ALL">All Nations</option>
             {NATIONALITIES.map((n) => (
               <option key={n} value={n}>
-                {getNationFlag(n)} {n}
+                {n}
               </option>
             ))}
           </select>
@@ -316,10 +341,12 @@ export function SandboxPlayersTab({
                 <tr key={player.id} className="hover:bg-white/[0.03] transition-colors">
                   <td className="px-3.5 py-2.5">
                     <div className="font-semibold text-slate-100">{player.name}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {getNationFlag(player.nationality, lgCode)}{' '}
-                      {normalizeNationality(player.nationality, lgCode, player.id || player.name)} ·{' '}
-                      {player.height_cm}cm · {player.preferred_foot} foot
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <NationFlag nation={player.nationality} leagueHint={lgCode} size="xs" />
+                      <span>
+                        {normalizeNationality(player.nationality, lgCode, player.id || player.name)} ·{' '}
+                        {player.height_cm}cm · {player.preferred_foot} foot
+                      </span>
                     </div>
                   </td>
 
@@ -357,7 +384,10 @@ export function SandboxPlayersTab({
                   </td>
 
                   <td className="px-3 py-2.5 text-right font-mono text-slate-200 tabular-nums">
-                    {formatMarketValue(player.market_value)}
+                    <div>{formatMarketValue(player.market_value)}</div>
+                    <div className="text-[10px] text-slate-500">
+                      ${player.weekly_wage ?? calculateWeeklyWage(player.overall, player.squad_role, player.age)}K/wk · {player.contract_years_remaining}y
+                    </div>
                   </td>
 
                   <td className="px-3 py-2.5 text-right">
@@ -515,7 +545,10 @@ export function SandboxPlayersTab({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300">Nation</label>
+                  <label className="flex items-center gap-1.5 text-slate-300">
+                    <span>Nation</span>
+                    <NationFlag nation={formNat} size="xs" />
+                  </label>
                   <select
                     value={formNat}
                     onChange={(e) => setFormNat(e.target.value)}
@@ -523,7 +556,7 @@ export function SandboxPlayersTab({
                   >
                     {NATIONALITIES.map((n) => (
                       <option key={n} value={n}>
-                        {getNationFlag(n)} {n}
+                        {n}
                       </option>
                     ))}
                   </select>
@@ -602,6 +635,73 @@ export function SandboxPlayersTab({
                       value={formPot}
                       onChange={(e) => setFormPot(Math.max(formOvr, Number(e.target.value)))}
                       className="mt-1 w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Contract, Wage & Valuation */}
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-200">Contract &amp; Financials</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clubRep = database.leagues[formLeague]?.clubs[formClub]?.reputation ?? 3.5;
+                      const w = calculateWeeklyWage(formOvr, formRole, formAge, clubRep, getLeagueWealthTier(formLeague));
+                      const rc = calculateReleaseClause(formValue, formRole, formOvr, 1);
+                      setFormWage(w);
+                      setFormClause(rc ?? 0);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>Auto-calc Wage &amp; Clause</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Contract (Yrs)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={7}
+                      value={formContract}
+                      onChange={(e) => setFormContract(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Weekly Wage ($K)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={5}
+                      value={formWage}
+                      onChange={(e) => setFormWage(Math.max(1, Number(e.target.value) || 1))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Release Clause ($M, 0=None)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formClause}
+                      onChange={(e) => setFormClause(Math.max(0, Number(e.target.value) || 0))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 text-[11px]">Market Value ($M)</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      step={0.5}
+                      value={Math.round((formValue / 1_000_000) * 10) / 10}
+                      onChange={(e) => setFormValue(Math.max(500_000, Math.round((Number(e.target.value) || 1) * 1_000_000)))}
+                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                 </div>
