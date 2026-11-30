@@ -93,26 +93,92 @@ export function UpdatesModal({ open, onClose }: UpdatesModalProps) {
             </p>
           </div>
 
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold text-slate-200">
-              What {activeRelease.generation} Brings
-            </h4>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {activeRelease.highlights.map((item) => (
-                <article
-                  key={item.area}
-                  className="rounded-lg border border-white/10 bg-[#0B0F17] p-4"
-                >
-                  <h5 className="font-display text-xs font-semibold text-amber-400">
-                    {item.area}
-                  </h5>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    {item.summary}
-                  </p>
-                </article>
-              ))}
+          {activeRelease.liveFeatures && activeRelease.upcomingRoadmap ? (
+            <div className="space-y-6">
+              {/* Section 1: Live Features */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-emerald-500/20 pb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <h4 className="font-display text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      What {activeRelease.generation} Brings So Far (Active &amp; Functional)
+                    </h4>
+                  </div>
+                  <span className="rounded bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-400">
+                    Live in Studio
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {activeRelease.liveFeatures.map((item) => (
+                    <article
+                      key={item.area}
+                      className="rounded-lg border border-emerald-500/20 bg-[#0B0F17] p-4 transition-colors hover:border-emerald-400/40"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                        <span className="text-emerald-400">✓</span>
+                        <h5 className="font-display">{item.area}</h5>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                        {item.summary}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section 2: Upcoming Roadmap */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-2 w-2 rounded-full bg-amber-400" />
+                    <h4 className="font-display text-xs font-bold uppercase tracking-wider text-amber-400">
+                      What More Is Coming in {activeRelease.generation} (Roadmap &amp; Architecture)
+                    </h4>
+                  </div>
+                  <span className="rounded bg-amber-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-400">
+                    Next Milestone
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {activeRelease.upcomingRoadmap.map((item) => (
+                    <article
+                      key={item.area}
+                      className="rounded-lg border border-amber-500/20 bg-[#0B0F17] p-4 transition-colors hover:border-amber-400/40"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                        <span className="text-amber-400">✦</span>
+                        <h5 className="font-display">{item.area}</h5>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                        {item.summary}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              <h4 className="text-xs font-semibold text-slate-200">
+                What {activeRelease.generation} Brings
+              </h4>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {activeRelease.highlights.map((item) => (
+                  <article
+                    key={item.area}
+                    className="rounded-lg border border-white/10 bg-[#0B0F17] p-4"
+                  >
+                    <h5 className="font-display text-xs font-semibold text-amber-400">
+                      {item.area}
+                    </h5>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                      {item.summary}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

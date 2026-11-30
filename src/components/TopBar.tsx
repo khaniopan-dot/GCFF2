@@ -12,6 +12,7 @@ interface TopBarProps {
   onOpenLiveEditor?: () => void;
   onOpenAskAi?: () => void;
   onOpenUpdates?: () => void;
+  onSimulateWeek?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: AppSection; label: string; alwaysEnabled?: boolean }> = [
@@ -33,6 +34,7 @@ export function TopBar({
   onOpenLiveEditor,
   onOpenAskAi,
   onOpenUpdates,
+  onSimulateWeek,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-md">
@@ -80,7 +82,7 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Updates + Ask AI + Live Editor + Primary CTA */}
+        {/* Zone 3: Updates + Ask AI + Live Editor + Simulate Week + Primary CTA */}
         <div className="order-2 lg:order-3 flex items-center gap-2 shrink-0">
           {onOpenUpdates && (
             <button
@@ -115,6 +117,17 @@ export function TopBar({
               title="In-Game Live Editor (Edit players, transfers, club finances & reputation)"
             >
               Live Editor
+            </button>
+          )}
+          {hasActiveWorld && onSimulateWeek && (
+            <button
+              type="button"
+              disabled={isSimulating}
+              onClick={onSimulateWeek}
+              className="px-3 py-2 text-xs font-semibold text-slate-200 border border-white/15 bg-white/10 hover:bg-white/15 hover:text-white disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0"
+              title="Simulate 1 week (advance weekly wages, injuries, and fixture progress)"
+            >
+              Simulate Week
             </button>
           )}
           <button

@@ -39,6 +39,9 @@ interface WorkspaceBarProps {
   onDeleteSave: (saveId: string) => void;
   onInspect: (target: InspectorTarget) => void;
   onJumpToDatabaseSearch: (query: string) => void;
+  onOpenBookmarks?: () => void;
+  bookmarksCount?: number;
+  shortlistCount?: number;
 }
 
 interface QuickHit {
@@ -65,6 +68,9 @@ export function WorkspaceBar({
   onDeleteSave,
   onInspect,
   onJumpToDatabaseSearch,
+  onOpenBookmarks,
+  bookmarksCount = 0,
+  shortlistCount = 0,
 }: WorkspaceBarProps) {
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -370,6 +376,21 @@ export function WorkspaceBar({
               </div>
             )}
           </div>
+
+          {onOpenBookmarks && (
+            <button
+              type="button"
+              onClick={onOpenBookmarks}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 transition-colors whitespace-nowrap shrink-0"
+              title="View saved bookmarks and player shortlist"
+            >
+              <span>★ Bookmarks</span>
+              <span className="font-mono text-[11px] text-amber-400">({bookmarksCount})</span>
+              <span className="mx-0.5 text-amber-500/50">·</span>
+              <span>📌 Shortlist</span>
+              <span className="font-mono text-[11px] text-emerald-400">({shortlistCount})</span>
+            </button>
+          )}
 
           <button
             type="button"

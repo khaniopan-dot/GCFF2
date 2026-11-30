@@ -17,6 +17,10 @@ interface InspectorDrawerProps {
   state: StateFile;
   matchesDb?: MatchesDatabase | null;
   digest?: YearbookDigest | null;
+  bookmarks?: Array<{ type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }>;
+  shortlist?: string[];
+  onToggleBookmark?: (item: { type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }) => void;
+  onToggleShortlist?: (playerIdOrName: string) => void;
   onClose: () => void;
   onInspect: (target: InspectorTarget) => void;
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
@@ -27,6 +31,10 @@ export function InspectorDrawer({
   state,
   matchesDb,
   digest,
+  bookmarks = [],
+  shortlist = [],
+  onToggleBookmark,
+  onToggleShortlist,
   onClose,
   onInspect,
   onCompareH2H,
@@ -53,14 +61,12 @@ export function InspectorDrawer({
       if (retired) {
         return { kind: 'retired_player' as const, player: retired };
       }
-      // Fallback check active even if retired flag was uncertain
       for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
         for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
           const found = club.players.find((p) => p.name === target.name);
           if (found) return { kind: 'active_player' as const, player: found, club: cname, league: lgCode };
         }
       }
-      // Fallback check national reserve players
       for (const nat of Object.values(state.nations || {})) {
         const res = (nat.reserve_players || []).find(
           (rp) => (target.id && rp.id === target.id) || rp.name === target.name
@@ -104,6 +110,19 @@ export function InspectorDrawer({
     return { kind: 'match' as const, match: target.match, title: target.title, subtitle: target.subtitle };
   }, [target, state]);
 
+  const bookmarkItem = useMemo(() => {
+    if (!resolved) return null;
+    if (resolved.kind === 'club') return { type: 'club' as const, id: resolved.name, label: resolved.name, sub: resolved.league };
+    if (resolved.kind === 'league') return { type: 'league' as const, id: resolved.code, label: resolved.code };
+    if (resolved.kind === 'nation') return { type: 'nation' as const, id: resolved.name, label: resolved.name };
+    if (resolved.kind === 'active_player') return { type: 'player' as const, id: resolved.player.id || resolved.player.name, label: resolved.player.name, sub: resolved.club };
+    return null;
+  }, [resolved]);
+
+  const isBookmarked = bookmarkItem ? bookmarks.some((b) => b.type === bookmarkItem.type && b.id === bookmarkItem.id) : false;
+  const playerIdOrName = resolved?.kind === 'active_player' ? (resolved.player.id || resolved.player.name) : null;
+  const isShortlisted = playerIdOrName ? shortlist.includes(playerIdOrName) : false;
+
   if (!target) return null;
 
   const resolvedKey =
@@ -144,14 +163,38 @@ export function InspectorDrawer({
               ? resolved.title
               : 'Record Not Found'}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-white/10 p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
-            aria-label="Close inspector"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {bookmarkItem && (
+              <button
+                type="button"
+                onClick={() => onToggleBookmark?.(bookmarkItem)}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isBookmarked ? 'bg-amber-400 text-[#0B0F17]' : 'border border-white/10 bg-white/5 text-slate-300 hover:text-white'
+                }`}
+              >
+                ★ {isBookmarked ? 'Bookmarked' : 'Bookmark'}
+              </button>
+            )}
+            {resolved?.kind === 'active_player' && playerIdOrName && (
+              <button
+                type="button"
+                onClick={() => onToggleShortlist?.(playerIdOrName)}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isShortlisted ? 'bg-emerald-400 text-[#0B0F17]' : 'border border-white/10 bg-white/5 text-slate-300 hover:text-white'
+                }`}
+              >
+                📌 {isShortlisted ? 'Shortlisted' : 'Shortlist'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-white/10 p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+              aria-label="Close inspector"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable body */}

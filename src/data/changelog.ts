@@ -3,6 +3,11 @@ export interface GenerationHighlight {
   summary: string;
 }
 
+export interface GenerationHighlight {
+  area: string;
+  summary: string;
+}
+
 export interface GenerationRelease {
   generation: string;
   title: string;
@@ -10,16 +15,101 @@ export interface GenerationRelease {
   isCurrent?: boolean;
   summary: string;
   highlights: GenerationHighlight[];
+  liveFeatures?: GenerationHighlight[];
+  upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-7.5';
+export const CURRENT_GENERATION = 'Gen-8';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
+    generation: 'Gen-8',
+    title: '8th Generation: The Facility Update (Bookmarks, Week Sim & Facilities Roadmap)',
+    releasedLabel: 'Current Engine (Active & In Development)',
+    isCurrent: true,
+    summary:
+      'Initiates the 8th Generation milestone with user bookmarks, player transfer shortlists, and 1-week matchweek simulation, while charting the comprehensive roadmap for club infrastructure (stadiums, academies, scouting networks, internal staff) and dynamic retirement models.',
+    liveFeatures: [
+      {
+        area: 'Bookmarks & Transfer Shortlist',
+        summary:
+          'Users can now bookmark club dossiers, league profiles, national teams, and player profiles with 1-click toggles across headers and table rows. A dedicated Transfer Shortlist view tracks target players season-over-season with real-time stats and valuations.',
+      },
+      {
+        area: '1-Week Simulation Engine',
+        summary:
+          'Simulate step-by-step 1 week at a time directly from the top navigation bar, advancing weekly club operating expenses, squad wages, and player injury recovery countdowns without running a whole season.',
+      },
+      {
+        area: 'Calibrated Anti-Inflation Market Economics',
+        summary:
+          'Exponential valuation curve ($20M–$180M+ for Tier 1 stars/generational, $1M–$10M for Tier 2), realistic release clauses, FFP cash caps, and balanced prize/commercial revenues vs. squad upkeep to prevent runaway cash hoarding.',
+      },
+      {
+        area: 'Cross-Tier Head-to-Head & Universal Oracle Access',
+        summary:
+          'Head-to-Head explorer supports Tier 1 vs Tier 2 match-up rivalries, and the AI Desk Host has full tool-calling access across every roster, box score, and award archive with strict anti-hallucination grounding.',
+      },
+    ],
+    upcomingRoadmap: [
+      {
+        area: 'Detailed Club Facilities & Stadium Upgrades',
+        summary:
+          'Each club will feature comprehensive facility ratings: stadium tier & capacity expansion, modern training complexes, medical centers, and youth academies.',
+      },
+      {
+        area: 'Scouting Networks (Strict 4 Generational Player Cap)',
+        summary:
+          'Scouting department ratings will govern the archetype and quality of newcomers discovered by clubs, while strictly enforcing a hard ceiling of MAXIMUM 4 active Generational talents across the ENTIRE simulation world at any time.',
+      },
+      {
+        area: 'Full Academy Development & Potential Ceilings',
+        summary:
+          'Youth academies will define how fast a player progresses and whether they can successfully unlock their full potential ceiling within that club environment.',
+      },
+      {
+        area: 'Internal Staff (Medical, Coaching, Board Governance)',
+        summary:
+          'Medical staff creates major differences in injury rates, recovery speeds, and physical decline curves; coaching staff accelerates attribute growth; board governance oversees facility upgrade proposals and transfer budget limits.',
+      },
+      {
+        area: 'Dynamic Retirements at Any Age & Career-Ending Injuries',
+        summary:
+          'Introduces natural probabilities of players retiring at any age (including rare premature retirements before age 34), rare longevity beyond age 37, and rare career-ending injuries.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Bookmarks & Shortlist System',
+        summary:
+          '1-click pinning of clubs, leagues, nations, and player profiles with a dedicated Transfer Shortlist to track targets across seasons.',
+      },
+      {
+        area: '1-Week Matchweek Simulation',
+        summary:
+          'Step-by-step weekly sim runner in top navbar updating weekly wages, operating costs, and injury recovery.',
+      },
+      {
+        area: 'Club Facilities & Scouting Networks (Roadmap)',
+        summary:
+          'Planned detailed infrastructure where scouting networks determine newcomer intake profiles, strictly capping active generational talents at 4 per entire simulation world.',
+      },
+      {
+        area: 'Academy Development & Internal Staff (Roadmap)',
+        summary:
+          'Planned academy ratings governing progression speed and potential ceiling achievement, with medical, coaching, and board staff governance.',
+      },
+      {
+        area: 'Dynamic Retirement & Career-Ending Injuries (Roadmap)',
+        summary:
+          'Planned retirement adjustments adding rare early retirements before age 34, rare longevity past age 37, and rare career-ending injuries.',
+      },
+    ],
+  },
+  {
     generation: 'Gen-7.5',
     title: 'Promotion & Relegation Pyramids, Tier 2 Divisions, 2nd Champions Cup & 192-Club CWC',
-    releasedLabel: 'Current Engine',
-    isCurrent: true,
+    releasedLabel: 'Previous Milestone',
     summary:
       'Doubles the domestic club universe from 96 to 192 clubs by introducing 6 full Tier 2 feeder divisions with annual 3-up / 3-down promotion & relegation, the Second Champions Cup, tiered prestige/finances, and an expanded 192-club Club World Cup.',
     highlights: [

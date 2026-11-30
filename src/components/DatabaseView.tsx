@@ -45,7 +45,8 @@ export type DbMode =
   | 'matches'
   | 'world_rankings'
   | 'positional_ranks'
-  | 'h2h';
+  | 'h2h'
+  | 'bookmarks_shortlist';
 
 interface DatabaseViewProps {
   state: StateFile;
@@ -56,6 +57,10 @@ interface DatabaseViewProps {
   years?: number[];
   initialMode?: DbMode;
   initialH2H?: { mode: 'club' | 'player' | 'nation'; entityA: string; entityB?: string } | null;
+  bookmarks?: Array<{ type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }>;
+  shortlist?: string[];
+  onToggleBookmark?: (item: { type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }) => void;
+  onToggleShortlist?: (playerIdOrName: string) => void;
   onInspect: (target: InspectorTarget) => void;
   onAttachMatchesFile: (file: File) => void;
 }
@@ -295,6 +300,10 @@ export function DatabaseView({
   years,
   initialMode,
   initialH2H,
+  bookmarks = [],
+  shortlist = [],
+  onToggleBookmark,
+  onToggleShortlist,
   onInspect,
   onAttachMatchesFile,
 }: DatabaseViewProps) {
@@ -1515,6 +1524,18 @@ export function DatabaseView({
           >
             Head-to-Head
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('bookmarks_shortlist');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'bookmarks_shortlist' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Bookmarks &amp; Shortlist ({bookmarks.length + shortlist.length})
+          </button>
         </div>
       </div>
 
@@ -1984,8 +2005,25 @@ export function DatabaseView({
                       className="cursor-pointer hover:bg-white/[0.04] transition-colors"
                     >
                       <td className="px-4 py-2.5">
-                        <div className="font-semibold text-slate-100">
-                          {p.name}
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                          <span>{p.name}</span>
+                          {p.status === 'active' && onToggleShortlist && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleShortlist(p.id || p.name);
+                              }}
+                              className={`rounded px-1 py-0.5 text-[11px] transition-colors ${
+                                shortlist.includes(p.id || p.name)
+                                  ? 'bg-emerald-500/20 text-emerald-300 font-bold'
+                                  : 'text-slate-500 hover:text-slate-300'
+                              }`}
+                              title={shortlist.includes(p.id || p.name) ? 'Remove from shortlist' : 'Add to shortlist'}
+                            >
+                              📌
+                            </button>
+                          )}
                           {p.status === 'retired' && (
                             <span className="ml-2 text-[11px] font-normal text-slate-400">
                               Retired {p.retiredYear}
@@ -2183,7 +2221,26 @@ export function DatabaseView({
                             aria-hidden="true"
                           />
                           <div>
-                            <div className="font-semibold text-slate-100">{c.name}</div>
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                              <span>{c.name}</span>
+                              {onToggleBookmark && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleBookmark({ type: 'club', id: c.name, label: c.name, sub: c.league });
+                                  }}
+                                  className={`rounded px-1 py-0.5 text-[11px] transition-colors ${
+                                    bookmarks.some((b) => b.type === 'club' && b.id === c.name)
+                                      ? 'bg-amber-400/20 text-amber-300 font-bold'
+                                      : 'text-slate-500 hover:text-slate-300'
+                                  }`}
+                                  title={bookmarks.some((b) => b.type === 'club' && b.id === c.name) ? 'Remove bookmark' : 'Bookmark club'}
+                                >
+                                  ★
+                                </button>
+                              )}
+                            </div>
                             <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
                               <button
                                 type="button"
@@ -3025,6 +3082,126 @@ export function DatabaseView({
           initialH2H={initialH2H}
           onInspect={onInspect}
         />
+      )}
+
+      {/* BOOKMARKS & SHORTLIST VIEW */}
+      {mode === 'bookmarks_shortlist' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-white/10 bg-[#121824] p-6 shadow-xl">
+            <h3 className="font-display text-base font-semibold text-slate-100">Saved Bookmarks</h3>
+            <p className="mt-1 text-xs text-slate-400">Quick-access bookmarks for your favorite clubs, leagues, nations, and players.</p>
+            {(!bookmarks || bookmarks.length === 0) ? (
+              <div className="mt-4 rounded-lg border border-dashed border-white/10 p-8 text-center text-xs text-slate-400">
+                No bookmarks saved yet. Click the bookmark/star icon on any club, league, nation, or player profile to pin them here.
+              </div>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {bookmarks.map((b) => (
+                  <div key={`${b.type}-${b.id}`} className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0B0F17] p-3 transition-colors hover:border-amber-400/40">
+                    <div className="truncate">
+                      <span className="inline-block rounded bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-amber-400 mr-2">{b.type}</span>
+                      <span className="font-medium text-slate-200">{b.label}</span>
+                      {b.sub && <p className="text-[11px] text-slate-400">{b.sub}</p>}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (b.type === 'club') onInspect({ kind: 'club', name: b.id, league: b.sub });
+                          else if (b.type === 'league') onInspect({ kind: 'league', code: b.id });
+                          else if (b.type === 'nation') onInspect({ kind: 'nation', name: b.id });
+                          else if (b.type === 'player') onInspect({ kind: 'player', name: b.id });
+                        }}
+                        className="rounded px-2 py-1 text-xs font-semibold bg-amber-400/20 text-amber-300 hover:bg-amber-400/30"
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark?.(b)}
+                        className="rounded p-1 text-slate-400 hover:text-red-400"
+                        title="Remove bookmark"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-[#121824] p-6 shadow-xl">
+            <h3 className="font-display text-base font-semibold text-slate-100">Transfer Shortlist</h3>
+            <p className="mt-1 text-xs text-slate-400">Players you are actively tracking across the season.</p>
+            {(!shortlist || shortlist.length === 0) ? (
+              <div className="mt-4 rounded-lg border border-dashed border-white/10 p-8 text-center text-xs text-slate-400">
+                Your shortlist is empty. Add players to your shortlist from any player profile or database table.
+              </div>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-slate-400">
+                    <tr>
+                      <th className="py-2.5 px-3">Player</th>
+                      <th className="py-2.5 px-3">Pos</th>
+                      <th className="py-2.5 px-3">Club / League</th>
+                      <th className="py-2.5 px-3">Age</th>
+                      <th className="py-2.5 px-3">OVR / Pot</th>
+                      <th className="py-2.5 px-3">Value</th>
+                      <th className="py-2.5 px-3">Season Stats</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {shortlist.map((sNameOrId) => {
+                      const foundRow = allPlayers.find((p) => p.id === sNameOrId || p.name === sNameOrId);
+                      if (!foundRow) {
+                        return (
+                          <tr key={sNameOrId}>
+                            <td colSpan={8} className="py-3 px-3 text-slate-500 italic">Player &quot;{sNameOrId}&quot; not found in active world.</td>
+                          </tr>
+                        );
+                      }
+                      return (
+                        <tr key={foundRow.key} className="hover:bg-white/[0.03]">
+                          <td className="py-3 px-3 font-semibold text-slate-100">{foundRow.name}</td>
+                          <td className="py-3 px-3 font-mono text-amber-400">{foundRow.position}</td>
+                          <td className="py-3 px-3 text-slate-300">{foundRow.club} ({foundRow.league})</td>
+                          <td className="py-3 px-3 font-mono text-slate-300">{foundRow.age}</td>
+                          <td className="py-3 px-3 font-mono">
+                            <span className="font-bold text-amber-400">{foundRow.overall}</span>
+                            <span className="text-slate-500"> / {foundRow.potential}</span>
+                          </td>
+                          <td className="py-3 px-3 font-mono text-emerald-400">{formatMarketValue(foundRow.marketValue)}</td>
+                          <td className="py-3 px-3 font-mono text-slate-300">{foundRow.seasonGoals}G {foundRow.seasonAssists}A ({foundRow.seasonApps} apps)</td>
+                          <td className="py-3 px-3 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'player', name: foundRow.name, id: foundRow.id })}
+                                className="rounded px-2.5 py-1 text-xs font-semibold bg-amber-400/20 text-amber-300 hover:bg-amber-400/30"
+                              >
+                                Profile
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleShortlist?.(foundRow.id || foundRow.name)}
+                                className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

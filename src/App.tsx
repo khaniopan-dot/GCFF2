@@ -155,6 +155,98 @@ export default function App() {
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
+  const [bookmarks, setBookmarks] = useState<Array<{ type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }>>([]);
+  const [shortlist, setShortlist] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!activeSave) {
+      setBookmarks([]);
+      setShortlist([]);
+      return;
+    }
+    try {
+      const b = localStorage.getItem(`gcff_bookmarks_${activeSave.id}`);
+      if (b) setBookmarks(JSON.parse(b));
+      else setBookmarks([]);
+      const s = localStorage.getItem(`gcff_shortlist_${activeSave.id}`);
+      if (s) setShortlist(JSON.parse(s));
+      else setShortlist([]);
+    } catch {
+      setBookmarks([]);
+      setShortlist([]);
+    }
+  }, [activeSave]);
+
+  const handleToggleBookmark = (item: { type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }) => {
+    if (!activeSave) return;
+    setBookmarks((cur) => {
+      const exists = cur.some((b) => b.type === item.type && b.id === item.id);
+      const next = exists ? cur.filter((b) => !(b.type === item.type && b.id === item.id)) : [...cur, item];
+      try {
+        localStorage.setItem(`gcff_bookmarks_${activeSave.id}`, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    notify(`Updated bookmarks for ${item.label}`);
+  };
+
+  const handleToggleShortlist = (playerIdOrName: string) => {
+    if (!activeSave) return;
+    setShortlist((cur) => {
+      const exists = cur.includes(playerIdOrName);
+      const next = exists ? cur.filter((id) => id !== playerIdOrName) : [...cur, playerIdOrName];
+      try {
+        localStorage.setItem(`gcff_shortlist_${activeSave.id}`, JSON.stringify(next));
+      } catch {}
+      notify(exists ? 'Removed player from shortlist' : 'Added player to transfer shortlist!');
+      return next;
+    });
+  };
+
+  const handleSimulateWeek = async () => {
+    if (!activeSave || !bundle || isWorking) return;
+    setIsWorking(true);
+    setProgressText('Simulating next 1 week...');
+    setProgressPct(20);
+    try {
+      const state = JSON.parse(JSON.stringify(bundle.state)) as StateFile;
+      const currentWk = (state.meta as any).currentWeek || 0;
+      const nextWk = currentWk + 1;
+      (state.meta as any).currentWeek = nextWk;
+
+      for (const lgInfo of Object.values(state.players || {})) {
+        for (const club of Object.values(lgInfo.clubs || {})) {
+          if (!club.finances) continue;
+          const weeklyWageM = ((club.finances.weekly_wage_bill || 50) * 1) / 1000;
+          club.finances.balance -= weeklyWageM;
+          club.finances.season_expenses.player_wages += weeklyWageM;
+          for (const p of club.players || []) {
+            if (p.season_stats && (p.season_stats.injured_weeks || 0) > 0) {
+              p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
+            }
+          }
+        }
+      }
+
+      setProgressPct(80);
+      const updatedBundle: SeasonBundle = {
+        ...bundle,
+        state,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
+      setBundle(updatedBundle);
+      setProgressPct(100);
+      notify(`Advanced week ${nextWk} successfully! (Finances & injuries updated)`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to simulate week');
+    } finally {
+      setIsWorking(false);
+      setProgressText('');
+      setProgressPct(0);
+    }
+  };
+
   const handleSaveLiveEditorState = async (newState: StateFile) => {
     if (!activeSave || !bundle) return;
     const updatedBundle: SeasonBundle = {
@@ -774,6 +866,7 @@ export default function App() {
         onOpenLiveEditor={() => setLiveEditorOpen(true)}
         onOpenAskAi={() => setAskAiOpen(true)}
         onOpenUpdates={() => setUpdatesOpen(true)}
+        onSimulateWeek={handleSimulateWeek}
         onPrimaryAction={() => {
           if (hasActiveWorld) {
             setSimModalOpen(true);
@@ -803,6 +896,12 @@ export default function App() {
             setInitialH2H(null);
             setSection('database');
           }}
+          onOpenBookmarks={() => {
+            setDbInitialMode('bookmarks_shortlist');
+            setSection('database');
+          }}
+          bookmarksCount={bookmarks.length}
+          shortlistCount={shortlist.length}
         />
       )}
 
@@ -872,6 +971,10 @@ export default function App() {
               years={activeSave?.years}
               initialMode={dbInitialMode}
               initialH2H={initialH2H}
+              bookmarks={bookmarks}
+              shortlist={shortlist}
+              onToggleBookmark={handleToggleBookmark}
+              onToggleShortlist={handleToggleShortlist}
               onInspect={(t) => setInspector(t)}
               onAttachMatchesFile={handleAttachMatchesFile}
             />
@@ -912,6 +1015,10 @@ export default function App() {
           state={bundle.state}
           matchesDb={bundle.matchesDb}
           digest={bundle.digest}
+          bookmarks={bookmarks}
+          shortlist={shortlist}
+          onToggleBookmark={handleToggleBookmark}
+          onToggleShortlist={handleToggleShortlist}
           onClose={() => setInspector(null)}
           onInspect={(t) => setInspector(t)}
           onCompareH2H={(kind, name) => {
