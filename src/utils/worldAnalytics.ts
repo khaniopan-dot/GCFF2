@@ -1,5 +1,5 @@
 import { careerWithSeason, playerAvgRating } from '../engine/generator';
-import { normalizeNationality } from '../engine/constants';
+import { getLeagueTier, normalizeNationality } from '../engine/constants';
 import { loadSeasonBundle } from '../storage/db';
 import type {
   ChampionsKnockoutMatch,
@@ -17,6 +17,7 @@ export interface GlobalClubRankRow {
   name: string;
   league: string;
   leagueName: string;
+  tier: 1 | 2;
   powerScore: number;
   reputation: number;
   avgOvr: number;
@@ -61,7 +62,7 @@ export interface PositionalRankRow {
 export interface NormalizedSeasonMatch {
   year: number;
   compLabel: string;
-  compKind: 'league' | 'champions' | 'cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
+  compKind: 'league' | 'champions' | 'second_champions' | 'cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
   stage: string;
   match: MatchResult;
 }
@@ -175,6 +176,63 @@ export function extractAllMatchesFromDb(
     }
   }
 
+  if (matchesDb.second_champions_cup) {
+    const scc = matchesDb.second_champions_cup;
+    for (const [letter, gms] of Object.entries(scc.group_results || {})) {
+      for (const raw of gms) {
+        if ('ev' in raw && 'pos' in raw) {
+          out.push({
+            year,
+            compLabel: 'Second Champions Cup',
+            compKind: 'second_champions',
+            stage: `Group ${letter}`,
+            match: raw,
+          });
+        } else {
+          const [hg, ag] = parseScorePair(raw.sc);
+          out.push({
+            year,
+            compLabel: 'Second Champions Cup',
+            compKind: 'second_champions',
+            stage: `Group ${letter}`,
+            match: {
+              h: raw.h,
+              a: raw.a,
+              sc: raw.sc,
+              hg,
+              ag,
+              pos: [0, 0],
+              shots: [0, 0],
+              sot: [0, 0],
+              xg: [0, 0],
+              ev: [],
+              motm: null,
+              ratings: {},
+            },
+          });
+        }
+      }
+    }
+    (scc.semis || []).forEach((km, idx) => {
+      out.push({
+        year,
+        compLabel: 'Second Champions Cup',
+        compKind: 'second_champions',
+        stage: `SF ${idx + 1}`,
+        match: knockoutToMatch(km),
+      });
+    });
+    if (scc.final) {
+      out.push({
+        year,
+        compLabel: 'Second Champions Cup',
+        compKind: 'second_champions',
+        stage: 'Final',
+        match: knockoutToMatch(scc.final),
+      });
+    }
+  }
+
   if (matchesDb.cup) {
     const cwc = matchesDb.cup;
     for (const [letter, weeks] of Object.entries(cwc.group_results || {})) {
@@ -190,7 +248,7 @@ export function extractAllMatchesFromDb(
         }
       });
     }
-    for (const round of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+    for (const round of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
       for (const km of cwc.knockout?.[round] || []) {
         out.push({
           year,
@@ -372,7 +430,9 @@ export function computeGlobalClubRankings(
       );
       const trophiesTotal =
         (club.trophies?.league_titles || 0) +
+        (club.trophies?.tier2_titles || 0) +
         (club.trophies?.champions_cup_titles || 0) +
+        (club.trophies?.second_champions_cup_titles || 0) +
         (club.trophies?.cwc_titles || 0) +
         customCount;
       const leaguePos = posLookup[`${lgCode}::${cname}`] ?? 99;
@@ -394,6 +454,7 @@ export function computeGlobalClubRankings(
         name: cname,
         league: lgCode,
         leagueName: lgInfo.name,
+        tier: getLeagueTier(lgCode, lgInfo),
         powerScore,
         reputation: club.reputation,
         avgOvr,
@@ -711,6 +772,20 @@ export function getChampionsCupPastWinners(state: StateFile) {
       goldenBoot: h.award_winners?.champions_golden_boot || null,
       mvp: h.award_winners?.champions_mvp || null,
       goldenGlove: h.award_winners?.champions_golden_glove || null,
+    }));
+}
+
+export function getSecondChampionsCupPastWinners(state: StateFile) {
+  return [...(state.history || [])]
+    .reverse()
+    .filter((h) => Boolean(h.second_champions_cup_champion))
+    .map((h) => ({
+      year: h.year,
+      champion: h.second_champions_cup_champion!,
+      runnerUp: h.second_champions_cup_runner_up || null,
+      goldenBoot: h.award_winners?.second_champions_golden_boot || null,
+      mvp: h.award_winners?.second_champions_mvp || null,
+      goldenGlove: h.award_winners?.second_champions_golden_glove || null,
     }));
 }
 

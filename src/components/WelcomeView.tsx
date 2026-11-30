@@ -98,7 +98,7 @@ export function WelcomeView({
           Simulate your football universe or explore any saved season state
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
-          Launch a universe using the official 96-club &amp; 32-nation GCFF database or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with Champions Cup, Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
+          Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
         </p>
       </div>
 
@@ -181,7 +181,7 @@ export function WelcomeView({
                         GCFF Official Default Database
                       </div>
                       <div className="text-[11px] text-slate-400 leading-tight">
-                        Standard 6 leagues (Heritage, English, Expensive, German, French, Spanish), 96 clubs, ~1,980 players.
+                        6 Tier 1 + 6 Tier 2 paired leagues (Heritage, English, Expensive, German, French, Spanish pyramids), 192 clubs, ~3,840 players, pro/rel &amp; 2nd ChCup.
                       </div>
                     </div>
                   </label>

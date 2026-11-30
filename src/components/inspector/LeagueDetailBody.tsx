@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Award, Flag, Globe, Landmark, Shield, Trophy, Users } from 'lucide-react';
 import {
+  getLeagueReputation,
+  getLeagueTier,
   getLeagueWealthTier,
+  getPairedLeague,
   LEAGUE_POS_BASE_PRIZE_MLN,
   normalizeNationality,
 } from '../../engine/constants';
@@ -126,6 +129,15 @@ export function LeagueDetailBody({
 
   const standings = digest?.standings?.[leagueCode]?.table || [];
   const awards = digest?.leagueAwards?.[leagueCode];
+  const leagueTier = getLeagueTier(leagueCode, lgInfo);
+  const pairedCode = getPairedLeague(leagueCode, lgInfo);
+  const hasPairedLeague = Boolean(pairedCode && state.players?.[pairedCode]);
+  const promoSpots = lgInfo.promotion_spots ?? (leagueTier === 2 && hasPairedLeague ? 3 : 0);
+  const relSpots = lgInfo.relegation_spots ?? (leagueTier === 1 && hasPairedLeague ? 3 : 0);
+  const latestHist = state.history?.[state.history.length - 1];
+  const promoRelMap = digest?.promotionsRelegations || latestHist?.promotions_relegations;
+  const promoRelEntry =
+    promoRelMap?.[leagueCode] || (pairedCode ? promoRelMap?.[pairedCode] : undefined);
 
   const filteredCallups = summary.callups.filter((c) => {
     if (callupFilter === 'domestic') return c.isDomestic;
@@ -142,6 +154,13 @@ export function LeagueDetailBody({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="rounded border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 font-mono text-xs font-bold text-amber-400">
                 {leagueCode}
+              </span>
+              <span
+                className={`font-mono text-xs font-semibold ${
+                  leagueTier === 2 ? 'text-teal-400' : 'text-amber-300'
+                }`}
+              >
+                Tier {leagueTier} · {leagueTier === 2 ? 'Second Division' : 'Top Flight'}
               </span>
               <h2 className="font-display text-2xl font-bold text-slate-100">{lgInfo.name}</h2>
             </div>
@@ -167,6 +186,22 @@ export function LeagueDetailBody({
               <span className="font-mono tabular-nums">{summary.clubCount} clubs</span>
               <span>·</span>
               <span className="font-mono tabular-nums">{summary.totalPlayers} players</span>
+              <span>·</span>
+              <span className="font-mono tabular-nums text-slate-300">
+                Rep {getLeagueReputation(leagueCode, lgInfo).toFixed(1)}★ · Wealth {getLeagueWealthTier(leagueCode, lgInfo).toFixed(2)}x
+              </span>
+              {hasPairedLeague && pairedCode && (
+                <>
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={() => onInspect({ kind: 'league', code: pairedCode })}
+                    className="font-mono text-sky-400 hover:underline"
+                  >
+                    {leagueTier === 1 ? `Feeder: ${pairedCode}` : `Top Flight: ${pairedCode}`}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -351,10 +386,49 @@ export function LeagueDetailBody({
                   <tbody className="divide-y divide-white/5">
                     {standings.map((row) => {
                       const gd = row.GF - row.GA;
+                      const isRelZone = leagueTier === 1 && relSpots > 0 && row.pos > standings.length - relSpots;
+                      const isProZone = leagueTier === 2 && promoSpots > 0 && row.pos <= promoSpots;
+                      const isCupSpot =
+                        leagueTier === 1 ? row.pos <= 2 : row.pos <= 2;
                       return (
-                        <tr key={row.club} className="hover:bg-white/[0.03]">
-                          <td className="py-2 px-3 font-mono text-slate-400 tabular-nums">
-                            {row.pos}
+                        <tr
+                          key={row.club}
+                          className={`hover:bg-white/[0.03] ${
+                            isRelZone
+                              ? 'bg-red-500/[0.04]'
+                              : isProZone
+                              ? 'bg-emerald-500/[0.04]'
+                              : ''
+                          }`}
+                        >
+                          <td className="py-2 px-3 font-mono tabular-nums">
+                            <span
+                              className={
+                                row.pos === 1
+                                  ? 'font-bold text-amber-400'
+                                  : isRelZone
+                                  ? 'font-semibold text-red-400'
+                                  : isProZone
+                                  ? 'font-semibold text-emerald-400'
+                                  : isCupSpot
+                                  ? 'text-sky-400'
+                                  : 'text-slate-400'
+                              }
+                            >
+                              {row.pos}
+                            </span>
+                            {leagueTier === 1 && row.pos <= 2 && (
+                              <span className="ml-1 text-[10px] text-sky-400">CC</span>
+                            )}
+                            {leagueTier === 2 && isProZone && (
+                              <span className="ml-1 text-[10px] text-emerald-400">↑</span>
+                            )}
+                            {leagueTier === 2 && row.pos <= 2 && (
+                              <span className="ml-0.5 text-[10px] text-teal-400">2CC</span>
+                            )}
+                            {isRelZone && (
+                              <span className="ml-1 text-[10px] text-red-400">↓</span>
+                            )}
                           </td>
                           <td className="py-2 px-3">
                             <button
@@ -392,13 +466,25 @@ export function LeagueDetailBody({
                     })}
                   </tbody>
                 </table>
+                <div className="border-t border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>
+                    {leagueTier === 1
+                      ? `Top 2: Champions Cup (CC)${relSpots > 0 ? ` · Bottom ${relSpots}: Relegated to ${pairedCode} (↓)` : ''}`
+                      : `Top 2: Second Champions Cup (2CC)${promoSpots > 0 ? ` · Top ${promoSpots}: Promoted to ${pairedCode} (↑)` : ''}`}
+                  </span>
+                  {promoRelEntry && (
+                    <span className="font-mono text-[10px] text-slate-300">
+                      ↑ {promoRelEntry.promoted.map((x) => x.club).join(', ')} · ↓ {promoRelEntry.relegated.map((x) => x.club).join(', ')}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
           {/* League Wealth Tier & Prize / TV Distribution */}
           {(() => {
-            const wealthTier = getLeagueWealthTier(leagueCode);
+            const wealthTier = getLeagueWealthTier(leagueCode, lgInfo);
             const slots = Math.max(summary.clubCount, LEAGUE_POS_BASE_PRIZE_MLN.length);
             const rows = Array.from({ length: Math.min(16, slots) }, (_, i) => {
               const pos = i + 1;
@@ -498,7 +584,9 @@ export function LeagueDetailBody({
             {assignedNation && (
               <span className="text-[11px] text-slate-500">
                 <Flag className="inline h-3 w-3 mr-1 text-emerald-400" />
-                {assignedNation} players here receive a +4 OVR domestic selection bonus
+                {leagueTier === 2
+                  ? `${assignedNation} Tier 2 players face stricter call-up weighting (rarer national caps)`
+                  : `${assignedNation} players here receive a +4 OVR domestic selection bonus`}
               </span>
             )}
           </div>

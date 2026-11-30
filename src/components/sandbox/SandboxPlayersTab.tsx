@@ -23,6 +23,7 @@ import {
   calculateReleaseClause,
   calculateWeeklyWage,
   formatMarketValue,
+  marketValue,
 } from '../../engine/generator';
 import { calculatePlayerAttributes } from '../../engine/sandbox';
 import { NationFlag } from '../common/NationFlag';
@@ -148,11 +149,12 @@ export function SandboxPlayersTab({
     setFormFoot('Right');
     setFormOvr(78);
     setFormPot(84);
-    setFormValue(18000000);
+    const defaultVal = marketValue(78, 84, 23, 'Starting');
+    setFormValue(defaultVal);
     setFormContract(3);
     const clubRep = database.leagues[firstLg]?.clubs[firstClub]?.reputation ?? 3.5;
     setFormWage(calculateWeeklyWage(78, 'Starting', 23, clubRep, getLeagueWealthTier(firstLg)));
-    setFormClause(calculateReleaseClause(18000000, 'Starting', 78, 1) ?? 0);
+    setFormClause(calculateReleaseClause(defaultVal, 'Starting', 78, 1) ?? 0);
     setFormTraits(['Clinical Finisher']);
     setFormAttrs(calculatePlayerAttributes(78, 'ST', 'Starting') as unknown as Record<string, number>);
     setFormError(null);
@@ -648,15 +650,17 @@ export function SandboxPlayersTab({
                     type="button"
                     onClick={() => {
                       const clubRep = database.leagues[formLeague]?.clubs[formClub]?.reputation ?? 3.5;
+                      const mv = marketValue(formOvr, formPot, formAge, formRole);
                       const w = calculateWeeklyWage(formOvr, formRole, formAge, clubRep, getLeagueWealthTier(formLeague));
-                      const rc = calculateReleaseClause(formValue, formRole, formOvr, 1);
+                      const rc = calculateReleaseClause(mv, formRole, formOvr, 1);
+                      setFormValue(mv);
                       setFormWage(w);
                       setFormClause(rc ?? 0);
                     }}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
                   >
                     <Wand2 className="h-3 w-3" />
-                    <span>Auto-calc Wage &amp; Clause</span>
+                    <span>Auto-calc Value, Wage &amp; Clause</span>
                   </button>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

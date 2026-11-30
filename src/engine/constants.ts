@@ -35,13 +35,69 @@ export const LEAGUE_NATION_MAP: Record<string, string> = {
   GNL: 'Germany',
   FNL: 'France',
   SFD: 'Spain',
+  RPL2: 'Italy',
+  EPL2: 'England',
+  EFL2: 'Saudi Arabia',
+  GNL2: 'Germany',
+  FNL2: 'France',
+  SFD2: 'Spain',
+};
+
+export const LEAGUE_TIERS: Record<string, 1 | 2> = {
+  RPL: 1,
+  EPL: 1,
+  EFL: 1,
+  GNL: 1,
+  FNL: 1,
+  SFD: 1,
+  RPL2: 2,
+  EPL2: 2,
+  EFL2: 2,
+  GNL2: 2,
+  FNL2: 2,
+  SFD2: 2,
+};
+
+export const TIER1_TO_TIER2_MAP: Record<string, string> = {
+  RPL: 'RPL2',
+  EPL: 'EPL2',
+  EFL: 'EFL2',
+  GNL: 'GNL2',
+  FNL: 'FNL2',
+  SFD: 'SFD2',
+};
+
+export const TIER2_TO_TIER1_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(TIER1_TO_TIER2_MAP).map(([t1, t2]) => [t2, t1])
+);
+
+export const LEAGUE_PAIR_MAP: Record<string, string> = {
+  ...TIER1_TO_TIER2_MAP,
+  ...TIER2_TO_TIER1_MAP,
 };
 
 export const NATION_LEAGUE_MAP: Record<string, string> = Object.fromEntries(
-  Object.entries(LEAGUE_NATION_MAP).map(([lg, nation]) => [nation, lg])
+  Object.entries(LEAGUE_NATION_MAP)
+    .filter(([lg]) => (LEAGUE_TIERS[lg] ?? 1) === 1)
+    .map(([lg, nation]) => [nation, lg])
 );
 
 export const LEAGUE_HOME_NAT: Record<string, string> = { ...LEAGUE_NATION_MAP };
+
+export const LEAGUE_REPUTATIONS: Record<string, number> = {
+  EFL: 4.7,
+  EPL: 4.8,
+  SFD: 4.6,
+  GNL: 4.4,
+  RPL: 4.3,
+  FNL: 4.1,
+  EFL2: 2.7,
+  EPL2: 2.8,
+  SFD2: 2.6,
+  GNL2: 2.5,
+  RPL2: 2.4,
+  FNL2: 2.3,
+};
 
 export const LEAGUE_WEALTH_TIERS: Record<string, number> = {
   EFL: 1.5,
@@ -50,11 +106,58 @@ export const LEAGUE_WEALTH_TIERS: Record<string, number> = {
   GNL: 1.12,
   RPL: 1.06,
   FNL: 1.0,
+  EFL2: 0.56,
+  EPL2: 0.52,
+  SFD2: 0.47,
+  GNL2: 0.45,
+  RPL2: 0.43,
+  FNL2: 0.41,
 };
 
-export function getLeagueWealthTier(lgCode?: string | null): number {
-  if (!lgCode) return 1.05;
-  return LEAGUE_WEALTH_TIERS[lgCode] ?? 1.05;
+export function getLeagueTier(
+  lgCode?: string | null,
+  leagueEntry?: { tier?: number } | null
+): 1 | 2 {
+  if (leagueEntry?.tier === 2) return 2;
+  if (leagueEntry?.tier === 1) return 1;
+  if (lgCode && LEAGUE_TIERS[lgCode]) return LEAGUE_TIERS[lgCode];
+  if (lgCode && lgCode.endsWith('2')) return 2;
+  return 1;
+}
+
+export function isTier2League(
+  lgCode?: string | null,
+  leagueEntry?: { tier?: number } | null
+): boolean {
+  return getLeagueTier(lgCode, leagueEntry) === 2;
+}
+
+export function getPairedLeague(
+  lgCode: string,
+  leagueEntry?: { paired_league?: string } | null
+): string | undefined {
+  if (leagueEntry?.paired_league) return leagueEntry.paired_league;
+  return LEAGUE_PAIR_MAP[lgCode];
+}
+
+export function getLeagueReputation(
+  lgCode?: string | null,
+  leagueEntry?: { reputation?: number; tier?: number } | null
+): number {
+  if (leagueEntry?.reputation !== undefined) return leagueEntry.reputation;
+  if (lgCode && LEAGUE_REPUTATIONS[lgCode] !== undefined) return LEAGUE_REPUTATIONS[lgCode];
+  return getLeagueTier(lgCode, leagueEntry) === 2 ? 2.5 : 4.4;
+}
+
+export function getLeagueWealthTier(
+  lgCode?: string | null,
+  leagueEntry?: { tier?: number } | null
+): number {
+  if (lgCode && LEAGUE_WEALTH_TIERS[lgCode] !== undefined) {
+    return LEAGUE_WEALTH_TIERS[lgCode];
+  }
+  if (getLeagueTier(lgCode, leagueEntry) === 2) return 0.45;
+  return 1.05;
 }
 
 // Base ($M) domestic finishing position prize pool before league wealth multiplier (1st..16th)
@@ -698,6 +801,156 @@ export const LEAGUES_CLUBS: Record<
       ['Toledo Judería', 3.0],
     ],
   },
+};
+
+export const TIER2_LEAGUES_CLUBS: Record<
+  string,
+  { name: string; clubs: Array<[string, number]> }
+> = {
+  RPL2: {
+    name: 'Heritage Division 2',
+    clubs: [
+      ['Windsor Mews', 2.8],
+      ['Balmoral Lodge', 2.8],
+      ['Hampton Court', 2.6],
+      ['Kensington Gate', 2.6],
+      ['Chatsworth Hall', 2.5],
+      ['Blenheim Manor', 2.4],
+      ['Leeds Abbey', 2.4],
+      ['Dunfermline Abbey', 2.3],
+      ['Culzean Bay', 2.3],
+      ['Tantallon Cliffs', 2.2],
+      ['Kenilworth Priory', 2.1],
+      ['Corfe Ridge', 2.1],
+      ['Raglan Keep', 2.0],
+      ['Carisbrooke Hill', 1.9],
+      ['Pevensey Marsh', 1.9],
+      ['Rochester Bridge', 1.8],
+    ],
+  },
+  EPL2: {
+    name: 'English Division 2',
+    clubs: [
+      ['Cambridgeshire Fens', 2.9],
+      ['Lincolnshire Wolds', 2.8],
+      ['Cumbria Lakes', 2.7],
+      ['Northumberland Coast', 2.6],
+      ['Cheshire Plains', 2.6],
+      ['Shropshire Hills', 2.5],
+      ['Staffordshire Potteries', 2.4],
+      ['Worcestershire Malvern', 2.4],
+      ['Gloucestershire Cotswolds', 2.3],
+      ['Oxfordshire Vale', 2.2],
+      ['Buckinghamshire Beech', 2.2],
+      ['Essex Estuaries', 2.1],
+      ['Bedfordshire Greensand', 2.0],
+      ['Rutland Water', 2.0],
+      ['Herefordshire Marches', 1.9],
+      ['Derbyshire Peak', 1.9],
+    ],
+  },
+  EFL2: {
+    name: 'Expensive Division 2',
+    clubs: [
+      ['Jeddah Red Sea', 2.9],
+      ['Kuwait Towers', 2.8],
+      ['Manama Pearl', 2.7],
+      ['Muscat Cove', 2.6],
+      ['Luxembourg Kirchberg', 2.6],
+      ['Monaco Fontvieille', 2.5],
+      ['Oslo Fjord', 2.4],
+      ['Stockholm Archipelago', 2.4],
+      ['Copenhagen Nyhavn', 2.3],
+      ['Helsinki Harbour', 2.2],
+      ['Dublin Docklands', 2.2],
+      ['Lisbon Belém', 2.1],
+      ['Madrid Salamanca', 2.0],
+      ['Brussels Louise', 2.0],
+      ['Amsterdam Canal', 1.9],
+      ['Antwerp Diamond', 1.8],
+    ],
+  },
+  GNL2: {
+    name: 'German Division 2',
+    clubs: [
+      ['Dortmund Westfalen', 2.9],
+      ['Duisburg Hafen', 2.8],
+      ['Essen Zollverein', 2.7],
+      ['Bochum Ruhr', 2.6],
+      ['Kiel Förde', 2.6],
+      ['Lübeck Holstentor', 2.5],
+      ['Rostock Warnemünde', 2.4],
+      ['Karlsruhe Fächer', 2.4],
+      ['Mainz Gutenberg', 2.3],
+      ['Mannheim Quadrat', 2.2],
+      ['Würzburg Residenz', 2.2],
+      ['Regensburg Steinerne', 2.1],
+      ['Ulm Münster', 2.0],
+      ['Aachen Kaiserdom', 2.0],
+      ['Potsdam Sanssouci', 1.9],
+      ['Erfurt Krämerbrücke', 1.8],
+    ],
+  },
+  FNL2: {
+    name: 'French Division 2',
+    clubs: [
+      ['Saint-Étienne Verts', 2.8],
+      ['Lens Bollaert', 2.8],
+      ['Lorient Morbihan', 2.6],
+      ['Reims Champagne', 2.6],
+      ['Metz Moselle', 2.5],
+      ['Nancy Stanislas', 2.4],
+      ['Caen Guillaume', 2.4],
+      ['Le Havre Seine', 2.3],
+      ['Auxerre Yonne', 2.3],
+      ['Sochaux Doubs', 2.2],
+      ['Grenoble Isère', 2.1],
+      ['Dijon Ducs', 2.1],
+      ['Clermont Auvergne', 2.0],
+      ['Amiens Somme', 1.9],
+      ['Pau Pyrénées', 1.9],
+      ['Ajaccio Corse', 1.8],
+    ],
+  },
+  SFD2: {
+    name: 'Spanish Division 2',
+    clubs: [
+      ['Cádiz Caleta', 2.8],
+      ['Gijón Molinón', 2.8],
+      ['A Coruña Torre', 2.7],
+      ['Vigo Ría', 2.6],
+      ['Palma Catedral', 2.6],
+      ['Pamplona Navarrería', 2.5],
+      ['Tenerife Teide', 2.4],
+      ['Las Palmas Canteras', 2.4],
+      ['Elche Palmeral', 2.3],
+      ['Almería Alcazaba', 2.2],
+      ['Huelva Odiel', 2.2],
+      ['Burgos Cid', 2.1],
+      ['Salamanca Plaza', 2.0],
+      ['Girona Onyar', 2.0],
+      ['Tarragona Anfiteatro', 1.9],
+      ['Albacete Navaja', 1.8],
+    ],
+  },
+};
+
+export const ALL_LEAGUES_CLUBS: Record<
+  string,
+  { name: string; tier: 1 | 2; pairedLeague?: string; clubs: Array<[string, number]> }
+> = {
+  ...Object.fromEntries(
+    Object.entries(LEAGUES_CLUBS).map(([lg, info]) => [
+      lg,
+      { ...info, tier: 1 as const, pairedLeague: TIER1_TO_TIER2_MAP[lg] },
+    ])
+  ),
+  ...Object.fromEntries(
+    Object.entries(TIER2_LEAGUES_CLUBS).map(([lg, info]) => [
+      lg,
+      { ...info, tier: 2 as const, pairedLeague: TIER2_TO_TIER1_MAP[lg] },
+    ])
+  ),
 };
 
 export const FORMATIONS: Record<string, string[]> = {
@@ -1458,6 +1711,7 @@ export const CUP_PRESTIGE: Record<string, number> = {
   QF: 2.5,
   R16: 1.0,
   R32: 0.3,
+  R64: 0.1,
   GROUP: 0.0,
 };
 
@@ -1467,6 +1721,14 @@ export const CHAMPIONS_CUP_PRESTIGE: Record<string, number> = {
   SEMIFINAL: 3.2,
   GROUP_WINNER: 1.6,
   GROUP: 0.4,
+};
+
+export const SECOND_CHAMPIONS_CUP_PRESTIGE: Record<string, number> = {
+  WINNER: 1.6,
+  'RUNNER-UP': 1.0,
+  SEMIFINAL: 0.6,
+  GROUP_WINNER: 0.3,
+  GROUP: 0.1,
 };
 
 export const LEAGUE_POSITION_PRESTIGE: Record<number, number> = {

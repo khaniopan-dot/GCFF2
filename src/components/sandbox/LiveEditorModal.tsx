@@ -6,6 +6,7 @@ import {
   FORMATIONS,
   STYLE_FORMS,
   deriveManagerTacticalDNA,
+  getLeagueTier,
   getLeagueWealthTier,
   normalizeNationality,
 } from '../../engine/constants';
@@ -18,6 +19,7 @@ import {
   calculateSquadWageBill,
   calculateWeeklyWage,
   createInitialClubFinances,
+  marketValue,
 } from '../../engine/generator';
 import { NationFlag } from '../common/NationFlag';
 
@@ -40,6 +42,7 @@ export function LiveEditorModal({
 
   // Search & Selection State
   const [playerSearch, setPlayerSearch] = useState('');
+  const [sidebarTierFilter, setSidebarTierFilter] = useState<'ALL' | '1' | '2'>('ALL');
   const [selectedPlayerKey, setSelectedPlayerKey] = useState<string | null>(null); // "ClubName::PlayerName"
 
   // Edit Player Form State
@@ -84,6 +87,7 @@ export function LiveEditorModal({
   // Edit Club State
   const [selectedClubName, setSelectedClubName] = useState('');
   const [editClubRep, setEditClubRep] = useState(3.5);
+  const [editMorale, setEditMorale] = useState(75);
   const [editAcademyRating, setEditAcademyRating] = useState(0.7);
   const [editStyle, setEditStyle] = useState('Balanced');
   const [editInFormation, setEditInFormation] = useState('4-3-3');
@@ -108,10 +112,24 @@ export function LiveEditorModal({
     }
   }
 
-  const filteredPlayers = allPlayers.filter(({ clubName, player }) =>
-    player.name.toLowerCase().includes(playerSearch.toLowerCase()) ||
-    clubName.toLowerCase().includes(playerSearch.toLowerCase())
-  );
+  const q = playerSearch.trim().toLowerCase();
+  const filteredClubs = allClubs.filter(({ leagueCode, clubName }) => {
+    const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
+    if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
+    if (!q) return true;
+    return clubName.toLowerCase().includes(q) || leagueCode.toLowerCase().includes(q);
+  });
+
+  const filteredPlayers = allPlayers.filter(({ leagueCode, clubName, player }) => {
+    const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
+    if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
+    if (!q) return true;
+    return (
+      player.name.toLowerCase().includes(q) ||
+      clubName.toLowerCase().includes(q) ||
+      leagueCode.toLowerCase().includes(q)
+    );
+  });
 
   const handleSelectPlayerForEdit = (clubName: string, p: Player, lgCode?: string) => {
     setSelectedPlayerKey(`${clubName}::${p.name}`);
@@ -139,6 +157,7 @@ export function LiveEditorModal({
   const handleSelectClubForEdit = (cname: string, c: Club, lgCode?: string) => {
     setSelectedClubName(cname);
     setEditClubRep(c.reputation || 3.5);
+    setEditMorale(Math.round(c.morale ?? 75));
     setEditAcademyRating(c.academy_rating ?? 0.7);
     setEditStyle(c.playing_style || 'Balanced');
     setEditInFormation(c.in_possession_formation || '4-3-3');
@@ -151,7 +170,8 @@ export function LiveEditorModal({
         c.stadium?.capacity || 40000,
         c.academy_rating ?? 0.7,
         c.players || [],
-        lgCode
+        lgCode,
+        lgCode ? getLeagueTier(lgCode, state.players?.[lgCode]) : undefined
       );
     setEditBalance(Math.round(fin.balance * 10) / 10);
     setEditTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
@@ -291,21 +311,24 @@ export function LiveEditorModal({
       return;
     }
 
-    const marketVal = Number(newOvr) >= 84 ? 60000000 : Number(newOvr) >= 78 ? 25000000 : 8000000;
+    const calcOvr = Number(newOvr);
+    const calcPot = Math.min(99, calcOvr + 4);
+    const calcAge = Number(newAge);
+    const marketVal = marketValue(calcOvr, calcPot, calcAge, 'Squad');
     const newPlayer: Player = {
       id: `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newName.trim(),
       nationality: newNat.trim() || 'England',
       position: newPos,
       squad_role: 'Squad',
-      overall: Number(newOvr),
-      potential: Math.min(99, Number(newOvr) + 4),
-      age: Number(newAge),
+      overall: calcOvr,
+      potential: calcPot,
+      age: calcAge,
       height_cm: 182,
       preferred_foot: 'Right',
       contract_years_remaining: 4,
-      weekly_wage: calculateWeeklyWage(Number(newOvr), 'Squad', Number(newAge)),
-      release_clause: calculateReleaseClause(marketVal, 'Squad', Number(newOvr), 1),
+      weekly_wage: calculateWeeklyWage(calcOvr, 'Squad', calcAge),
+      release_clause: calculateReleaseClause(marketVal, 'Squad', calcOvr, 1),
       market_value: marketVal,
       attributes: buildAttributes(newPace, newAcc, newStam, newDrib, newPass, newFin, newTack, newGk),
       traits: [],
@@ -328,7 +351,7 @@ export function LiveEditorModal({
             newPlayer.squad_role,
             newPlayer.age,
             c.reputation || 3.5,
-            getLeagueWealthTier(lgCode)
+            getLeagueWealthTier(lgCode, newState.players?.[lgCode])
           );
           c.players.push(newPlayer);
           if (c.finances) {
@@ -358,6 +381,7 @@ export function LiveEditorModal({
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === selectedClubName) {
           c.reputation = Math.max(1.0, Math.min(5.0, Number(editClubRep) || 3.5));
+          c.morale = Math.max(20, Math.min(100, Number(editMorale) || 75));
           c.academy_rating = Math.max(0.2, Math.min(1.0, Number(editAcademyRating) || 0.7));
           c.playing_style = editStyle;
           c.in_possession_formation = editInFormation;
@@ -377,7 +401,8 @@ export function LiveEditorModal({
               c.stadium?.capacity || 40000,
               c.academy_rating,
               c.players || [],
-              lgCode
+              lgCode,
+              getLeagueTier(lgCode, newState.players?.[lgCode])
             );
           c.finances = {
             ...baseFin,
@@ -410,7 +435,7 @@ export function LiveEditorModal({
             </span>
             <div>
               <h2 className="font-display text-base font-bold text-slate-100">
-                Gen-6 In-Game Live Editor
+                Gen-7.5 In-Game Live Editor
               </h2>
               <p className="text-[11px] text-slate-400">
                 Live database editing: Edit player profiles, move players between clubs, add custom players, and adjust club reputations.
@@ -458,12 +483,30 @@ export function LiveEditorModal({
         <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[280px_minmax(0,1fr)] overflow-hidden">
           {/* Left Sidebar: Player / Club Picker */}
           <div className="flex flex-col border-r border-white/10 bg-[#0E131E] p-3 overflow-hidden">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-              Search Database
-            </span>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                Search Database
+              </span>
+              <div className="flex items-center gap-0.5 rounded border border-white/10 bg-[#0B0F17] p-0.5 text-[10px]">
+                {(['ALL', '1', '2'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setSidebarTierFilter(tf)}
+                    className={`rounded px-1.5 py-0.5 font-mono transition-colors ${
+                      sidebarTierFilter === tf
+                        ? 'bg-amber-400 text-[#0B0F17] font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tf === 'ALL' ? 'All' : `T${tf}`}
+                  </button>
+                ))}
+              </div>
+            </div>
             <input
               type="text"
-              placeholder="Search player or club..."
+              placeholder="Search player, club, or league..."
               value={playerSearch}
               onChange={(e) => setPlayerSearch(e.target.value)}
               className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none mb-2.5"
@@ -471,21 +514,29 @@ export function LiveEditorModal({
 
             <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
               {activeTab === 'editClub' ? (
-                allClubs.map(({ leagueCode, clubName, club }) => {
+                filteredClubs.map(({ leagueCode, clubName, club }) => {
                   const isSelected = selectedClubName === clubName;
+                  const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
                   return (
                     <button
-                      key={clubName}
+                      key={`${leagueCode}_${clubName}`}
                       type="button"
                       onClick={() => handleSelectClubForEdit(clubName, club, leagueCode)}
-                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                         isSelected
                           ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 font-semibold'
                           : 'bg-[#121824] text-slate-300 hover:bg-white/[0.06] border border-white/5'
                       }`}
                     >
-                      <span className="truncate">{clubName}</span>
-                      <span className="font-mono text-[10px] text-slate-500">★ {(club.reputation || 3.5).toFixed(1)}</span>
+                      <div className="min-w-0 truncate">
+                        <div className="truncate">{clubName}</div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {leagueCode} · T{tier}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                        ★ {(club.reputation || 3.5).toFixed(1)}
+                      </span>
                     </button>
                   );
                 })
@@ -493,6 +544,7 @@ export function LiveEditorModal({
                 filteredPlayers.map(({ leagueCode, clubName, player }) => {
                   const key = `${clubName}::${player.name}`;
                   const isSelected = selectedPlayerKey === key;
+                  const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
                   return (
                     <button
                       key={key}
@@ -506,7 +558,9 @@ export function LiveEditorModal({
                     >
                       <div className="min-w-0 truncate">
                         <span className="font-medium text-slate-200">{player.name}</span>
-                        <div className="truncate text-[10px] text-slate-500">{clubName}</div>
+                        <div className="truncate text-[10px] text-slate-500">
+                          {clubName} · {leagueCode} · T{tier}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
@@ -719,8 +773,10 @@ export function LiveEditorModal({
                         onChange={(e) => setTransferTargetClub(e.target.value)}
                         className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-slate-100"
                       >
-                        {allClubs.map(({ clubName }) => (
-                          <option key={clubName} value={clubName}>{clubName}</option>
+                        {allClubs.map(({ leagueCode, clubName }) => (
+                          <option key={`${leagueCode}_${clubName}`} value={clubName}>
+                            {clubName} ({leagueCode} · T{getLeagueTier(leagueCode, state.players?.[leagueCode])})
+                          </option>
                         ))}
                       </select>
                     </div>
@@ -762,8 +818,10 @@ export function LiveEditorModal({
                       className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                     >
                       <option value="">Select club...</option>
-                      {allClubs.map(({ clubName }) => (
-                        <option key={clubName} value={clubName}>{clubName}</option>
+                      {allClubs.map(({ leagueCode, clubName }) => (
+                        <option key={`${leagueCode}_${clubName}`} value={clubName}>
+                          {clubName} ({leagueCode} · T{getLeagueTier(leagueCode, state.players?.[leagueCode])})
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -969,6 +1027,21 @@ export function LiveEditorModal({
                         value={editAdaptability}
                         onChange={(e) => setEditAdaptability(Number(e.target.value))}
                         className="mt-2 w-full accent-amber-400 cursor-pointer"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Clubhouse Morale (20–100)</label>
+                        <span className="font-mono font-bold text-sky-400 tabular-nums">{editMorale}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={100}
+                        step={1}
+                        value={editMorale}
+                        onChange={(e) => setEditMorale(Number(e.target.value))}
+                        className="mt-2 w-full accent-sky-400 cursor-pointer"
                       />
                     </div>
                   </div>

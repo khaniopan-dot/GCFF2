@@ -1,3 +1,4 @@
+import { getLeagueTier } from '../engine/constants';
 import { playerAvgRating } from '../engine/generator';
 import { getFifaRankingRows } from '../engine/international';
 import type {
@@ -41,14 +42,17 @@ export function scanSeasonFilesForTalk(
   const prevYear = year - 1;
 
   // 1. Club Lookup & Multi-Year Club History Swings (state.club_histories + prevBundle + preSeasonPredictions)
-  const clubMeta: Record<string, { league: string; rep: number; style: string; titles: number; chTitles: number; cwcTitles: number }> = {};
+  const clubMeta: Record<string, { league: string; tier: 1 | 2; rep: number; style: string; titles: number; tier2Titles: number; chTitles: number; cwcTitles: number }> = {};
   for (const [lg, ldata] of Object.entries(state.players || {})) {
+    const tier = getLeagueTier(lg, ldata);
     for (const [cname, c] of Object.entries(ldata.clubs || {})) {
       clubMeta[cname] = {
         league: lg,
+        tier,
         rep: c.reputation,
         style: c.playing_style,
         titles: c.trophies?.league_titles || 0,
+        tier2Titles: c.trophies?.tier2_titles || 0,
         chTitles: c.trophies?.champions_cup_titles || 0,
         cwcTitles: c.trophies?.cwc_titles || 0,
       };
@@ -58,6 +62,7 @@ export function scanSeasonFilesForTalk(
   const standingsSummary: Array<{
     league: string;
     leagueName: string;
+    tier: 1 | 2;
     champion: string;
     championPts: number;
     runnerUp: string;
@@ -103,6 +108,7 @@ export function scanSeasonFilesForTalk(
       standingsSummary.push({
         league: lg,
         leagueName: sData.name,
+        tier: sData.tier ?? getLeagueTier(lg, state.players?.[lg]),
         champion: champ.club,
         championPts: champ.Pts,
         runnerUp: runner?.club || '',
@@ -116,7 +122,9 @@ export function scanSeasonFilesForTalk(
       const champHistory = (state.history || []).filter((h) => h.league_champions?.[lg] === champ.club);
       const prevChamp = state.history?.find((h) => h.year === prevYear)?.league_champions?.[lg];
       const meta = clubMeta[champ.club];
-      if (meta && meta.titles === 1) {
+      const isT2League = (sData.tier ?? getLeagueTier(lg, state.players?.[lg])) === 2;
+      const relevantTitles = isT2League ? meta?.tier2Titles : meta?.titles;
+      if (meta && relevantTitles === 1) {
         droughtOrDynastyNotes.push({
           club: champ.club,
           league: lg,
@@ -496,6 +504,21 @@ export function scanSeasonFilesForTalk(
         });
       }
     }
+    if (matchesDb.second_champions_cup) {
+      for (const [letter, groupMatches] of Object.entries(matchesDb.second_champions_cup.group_results || {})) {
+        for (const m of groupMatches) {
+          if (isFullMatch(m)) scanMatch(`Second Champions Cup Group ${letter}`, m);
+        }
+      }
+      matchesDb.second_champions_cup.semis?.forEach((km, idx) => {
+        const parsed = knockoutToScanMatch(km);
+        if (parsed) scanMatch(`Second Champions Cup SF${idx + 1}`, parsed);
+      });
+      if (matchesDb.second_champions_cup.final) {
+        const parsedFinal = knockoutToScanMatch(matchesDb.second_champions_cup.final);
+        if (parsedFinal) scanMatch('Second Champions Cup FINAL', parsedFinal);
+      }
+    }
     if (matchesDb.cup) {
       for (const [letter, weeks] of Object.entries(matchesDb.cup.group_results || {})) {
         weeks.forEach((wk, wIdx) => {
@@ -598,9 +621,27 @@ export function scanSeasonFilesForTalk(
       }
     : null;
 
+  const secondChampionsCupSummary = matchesDb?.second_champions_cup
+    ? {
+        champion: matchesDb.second_champions_cup.champion,
+        championRep: clubMeta[matchesDb.second_champions_cup.champion]?.rep,
+        runnerUp: matchesDb.second_champions_cup.runner_up,
+        finalScore: matchesDb.second_champions_cup.final.score,
+        finalPens: matchesDb.second_champions_cup.final.pens,
+        finalMotm: matchesDb.second_champions_cup.final.motm,
+        semis: matchesDb.second_champions_cup.semis.map((s) => ({
+          match: `${s.home} ${s.score} ${s.away}`,
+          winner: s.winner,
+          pens: s.pens,
+          motm: s.motm,
+        })),
+        awards: digest.secondChampionsAwards ?? null,
+      }
+    : null;
+
   const cwcKnockoutUpsets: Array<{ round: string; match: string; winner: string; winnerRep?: number; loserRep?: number; pens?: { H: number; A: number } | null; motm?: string | null }> = [];
   if (matchesDb?.cup) {
-    for (const r of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+    for (const r of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
       const roundMatches: ChampionsKnockoutMatch[] = matchesDb.cup.knockout?.[r] ?? [];
       for (const ko of roundMatches) {
         const loser = ko.winner === ko.home ? ko.away : ko.home;
@@ -652,6 +693,8 @@ export function scanSeasonFilesForTalk(
     topScorers: digest.topScorers.slice(0, 8),
     managerOfSeason: digest.managerOfSeason,
     championsCup: championsCupSummary,
+    secondChampionsCup: secondChampionsCupSummary,
+    promotionsRelegations: digest.promotionsRelegations || null,
     cwcChampion: matchesDb?.cup?.champion || null,
     cwcChampionRep: matchesDb?.cup?.champion ? clubMeta[matchesDb.cup.champion]?.rep : undefined,
     cwcNotableKnockouts: cwcKnockoutUpsets.slice(0, 10),

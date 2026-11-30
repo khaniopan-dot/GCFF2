@@ -37,16 +37,20 @@ import {
   STARTER_NEED,
   STYLE_FORMS,
   STYLE_MODS,
+  TIER1_TO_TIER2_MAP,
   XG_DEF_SLOPE,
   classifyDnaFamily,
   computeDeterministicAdaptability,
   deriveManagerTacticalDNA,
   getAggressiveDnaShift,
+  getLeagueTier,
   getLeagueWealthTier,
+  getPairedLeague,
   getProtectLeadDnaShift,
   getRedCardTenManFormation,
   getTacticalProfile,
   getUnderdogPreMatchShift,
+  isTier2League,
   registerCustomFormation,
   registerCustomTacticalStyle,
   resolveFormationSlots,
@@ -106,6 +110,7 @@ import type {
   MatchResult,
   NationsLeagueSeasonData,
   Player,
+  PromotionRelegationSummary,
   RejectedTransferRecord,
   RepChangeEntry,
   SeasonAwardWinnersSummary,
@@ -202,7 +207,8 @@ function progressPlayer(
   season: number,
   clubName: string,
   club?: Club,
-  wealthTier = 1.05
+  wealthTier = 1.05,
+  isTier2 = false
 ) {
   const cur = p.overall;
   if (cur > (p.peak_overall ?? 0)) {
@@ -284,7 +290,7 @@ function progressPlayer(
     const fin = club?.finances;
     const canAffordRenewal = !fin || fin.weekly_wage_bill + (demandedWage - curWage) <= fin.wage_budget * 1.04;
     const clubWantsRenewal =
-      p.overall >= 74 || ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role);
+      p.overall >= (isTier2 ? 64 : 74) || ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role);
     const playerWantsToStay =
       ((club?.morale ?? 75) >= 65 ? 0.72 : 0.45) + (isOneClubLoyal(p, club || ({ reputation: rep } as Club)) ? 0.25 : 0);
 
@@ -325,22 +331,25 @@ function generateNewgen(
   rng: RNG,
   leagueCode: string,
   clubName: string,
-  allowGenerational: boolean
+  allowGenerational: boolean,
+  isTier2 = false,
+  lgEntry?: LeagueEntry
 ): Player {
   const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
   const age = rng.randint(16, 19);
 
+  const canGenerational = allowGenerational && !isTier2;
   // Calibrated Gaussian potential with global Generational cap
   const meanPot = NEWGEN_POT_BASE + clubRep * NEWGEN_POT_REP + clubAcademy * NEWGEN_POT_ACADEMY;
   let rawPotential = rng.gauss(meanPot, NEWGEN_POT_SIGMA);
   if (rng.random() < NEWGEN_WONDERKID_CHANCE) {
     rawPotential += rng.randint(5, 9);
   }
-  let potential = clamp(rawPotential, 55, allowGenerational ? 96 : 90);
-  if (!allowGenerational && potential >= 92) {
+  let potential = clamp(rawPotential, 55, canGenerational ? 96 : isTier2 ? 87 : 90);
+  if (!canGenerational && potential >= 92) {
     potential = 90;
   }
-  const isGenerational = potential >= 92 && allowGenerational;
+  const isGenerational = potential >= 92 && canGenerational;
   const initial = Math.max(
     45,
     potential - (isGenerational ? rng.randint(8, 13) : rng.randint(10, 18))
@@ -398,7 +407,7 @@ function generateNewgen(
 
   const [name, nationality] = generateName(used, rng, LEAGUE_HOME_NAT[leagueCode] ?? null);
   const mVal = marketValue(initial, potential, age, role);
-  const wealthTier = getLeagueWealthTier(leagueCode);
+  const wealthTier = getLeagueWealthTier(leagueCode, lgEntry);
 
   return {
     id: `${clubId}_Y${season}_${String(newgenCounter).padStart(4, '0')}`,
@@ -478,7 +487,9 @@ function evaluateTransferTerms(
   bLg: string,
   buyer: Club,
   kind: 'ambition' | 'surplus' | 'peer' | 'youth',
-  rng: RNG
+  rng: RNG,
+  sTier: 1 | 2 = getLeagueTier(sLg),
+  bTier: 1 | 2 = getLeagueTier(bLg)
 ): TransferValuationQuote {
   const bWealth = buyer.finances?.league_wealth_tier ?? getLeagueWealthTier(bLg);
   const sWealth = seller.finances?.league_wealth_tier ?? getLeagueWealthTier(sLg);
@@ -516,6 +527,17 @@ function evaluateTransferTerms(
   const wageBoost = isFreeAgent ? 1.22 : kind === 'ambition' ? 1.12 : 1.05;
   const offeredWage = Math.max(3, Math.round(Math.max(curWage * wageBoost, destWage) * rng.uniform(0.95, 1.12)));
 
+  if (bTier === 2 && sTier === 1 && target.overall >= 78) {
+    return {
+      isFreeAgent,
+      fairFeeM,
+      offeredFeeM,
+      offeredWage,
+      canAfford: false,
+      rejectReason: 'Tier 2 Club Cannot Attract Tier 1 Star',
+    };
+  }
+
   const bFin = buyer.finances;
   const sFin = seller.finances;
 
@@ -529,7 +551,8 @@ function evaluateTransferTerms(
   }
 
   if (!isFreeAgent) {
-    const sellerHealthy = !sFin || (sFin.balance > 22 && (sFin.consecutive_deficit_years || 0) === 0);
+    const sellerHealthy =
+      !sFin || (sFin.balance > (sTier === 2 ? 7 : 20) && (sFin.consecutive_deficit_years || 0) === 0);
     const clauseTriggered = Boolean(target.release_clause && offeredFeeM >= target.release_clause);
     if (
       sellerHealthy &&
@@ -556,6 +579,7 @@ function evaluateTransferTerms(
   }
 
   if (
+    !(bTier === 1 && sTier === 2) &&
     (buyer.reputation ?? 3.5) < (seller.reputation ?? 3.5) - 0.65 &&
     offeredWage < curWage * 1.45 &&
     kind !== 'surplus' &&
@@ -586,10 +610,12 @@ function executeTransferMove(
   windowName: string,
   kind: 'ambition' | 'surplus' | 'peer' | 'youth',
   rng: RNG,
-  quote?: TransferValuationQuote
+  quote?: TransferValuationQuote,
+  sTier: 1 | 2 = getLeagueTier(sLg),
+  bTier: 1 | 2 = getLeagueTier(bLg)
 ): boolean {
   if ((target.career_stats?.transfers || []).some((t) => t.season === season)) return false;
-  const resolved = quote || evaluateTransferTerms(target, sLg, seller, bLg, buyer, kind, rng);
+  const resolved = quote || evaluateTransferTerms(target, sLg, seller, bLg, buyer, kind, rng, sTier, bTier);
   if (!resolved.canAfford) return false;
 
   const prevS = target.season_stats || blankSeasonStats();
@@ -625,7 +651,7 @@ function executeTransferMove(
   if (seller.finances) {
     seller.finances.balance = Math.round((seller.finances.balance + feeM) * 100) / 100;
     seller.finances.transfer_budget =
-      Math.round((seller.finances.transfer_budget + feeM * 0.65) * 100) / 100;
+      Math.round((seller.finances.transfer_budget + feeM * 0.55) * 100) / 100;
     seller.finances.season_revenue.player_sales =
       Math.round((seller.finances.season_revenue.player_sales + feeM) * 100) / 100;
     seller.finances.weekly_wage_bill = calculateSquadWageBill(seller.players);
@@ -639,8 +665,10 @@ function executeTransferMove(
     kind,
     from: sName,
     from_lg: sLg,
+    from_tier: sTier,
     to: bName,
     to_lg: bLg,
+    to_tier: bTier,
     fee_paid: feeM,
     wage_agreed: resolved.offeredWage,
     is_free_agent: resolved.isFreeAgent,
@@ -673,6 +701,7 @@ function runTransferWindow(
   const movedKeys = new Set<string>();
   const buysCount: Record<string, number> = {};
   const sellsCount: Record<string, number> = {};
+  const tierOf = (lgCode: string): 1 | 2 => getLeagueTier(lgCode, db[lgCode]);
 
   const recordRejection = (
     p: Player,
@@ -753,7 +782,22 @@ function runTransferWindow(
     kind: 'ambition' | 'surplus' | 'peer' | 'youth',
     quote?: TransferValuationQuote
   ): boolean => {
-    const success = executeTransferMove(p, sLg, sName, seller, bLg, bName, buyer, season, windowName, kind, rng, quote);
+    const success = executeTransferMove(
+      p,
+      sLg,
+      sName,
+      seller,
+      bLg,
+      bName,
+      buyer,
+      season,
+      windowName,
+      kind,
+      rng,
+      quote,
+      tierOf(sLg),
+      tierOf(bLg)
+    );
     if (!success) return false;
     movedKeys.add(playerKey(p));
     starterRanksByClub.delete(seller);
@@ -769,7 +813,7 @@ function runTransferWindow(
     const bosmanPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
     for (const [sLg, sName, seller] of allClubs) {
       for (const p of seller.players) {
-        if ((p.contract_years_remaining ?? 2) === 0 && p.overall >= 71) {
+        if ((p.contract_years_remaining ?? 2) === 0 && p.overall >= 63) {
           bosmanPool.push({ sLg, sName, seller, p });
         }
       }
@@ -778,14 +822,18 @@ function runTransferWindow(
     for (const cand of bosmanPool) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
+      const sTier = tierOf(cand.sLg);
       let bestFreeDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
       for (const [bLg, bName, buyer] of allClubs) {
         if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
         if ((buysCount[bName] || 0) >= maxBuysPerClub) continue;
+        const bTier = tierOf(bLg);
+        if (bTier === 1 && cand.p.overall < 71) continue;
+        if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
         const bStarters = starterAvg(buyer.players);
         const gain = cand.p.overall - (bStarters[cand.p.position] ?? 65);
         if (gain < 0) continue;
-        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng);
+        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng, sTier, bTier);
         if (!quote.canAfford) {
           if (gain >= 3) recordRejection(cand.p, cand.sName, bName, quote);
           continue;
@@ -812,6 +860,7 @@ function runTransferWindow(
       const squad = buyer.players;
       if (squad.length >= MAX_SQUAD_BUY || !squad.length) continue;
 
+      const bTier = tierOf(buyerLg);
       const starters = starterAvg(squad);
       const weakPositions = Object.entries(starters)
         .sort((a, b) => a[1] - b[1])
@@ -825,8 +874,10 @@ function runTransferWindow(
 
       for (const [sLg, sName, seller] of allClubs) {
         if (seller === buyer) continue;
+        const sTier = tierOf(sLg);
+        const allowT2ToT1 = bTier === 1 && sTier === 2;
         const repGap = buyer.reputation - seller.reputation;
-        if (repGap < -0.25) continue;
+        if (repGap < -0.25 && !allowT2ToT1) continue;
         if (seller.players.length <= minKeep) continue;
 
         const sellerStarters = buildStartersSet(seller);
@@ -834,11 +885,19 @@ function runTransferWindow(
           if (p.position !== targetPos) continue;
           if (!canMoveOut(sName, seller, p)) continue;
           if (isOneClubLoyal(p, seller)) continue;
+          if (allowT2ToT1) {
+            const isExceptionalT2 =
+              p.overall >= 76 || (p.age <= 22 && (p.potential ?? p.overall) >= 84 && p.overall >= 71);
+            if (!isExceptionalT2) continue;
+          }
+          if (bTier === 2 && sTier === 1 && p.overall >= 78) continue;
+
           const isSellerStarter = sellerStarters.has(playerKey(p));
-          if (repGap < 0.05 && isSellerStarter) continue;
-          if (p.overall < Math.max(71, Math.round(currentNeedOvr + 2))) continue;
+          if (!allowT2ToT1 && repGap < 0.05 && isSellerStarter) continue;
+          const minOvrFloor = bTier === 2 ? Math.max(62, Math.round(currentNeedOvr + 2)) : Math.max(71, Math.round(currentNeedOvr + 2));
+          if (p.overall < minOvrFloor) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
-          if (contractLeft > 3 && repGap < 0.5 && isSellerStarter) continue;
+          if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.5 && isSellerStarter) continue;
 
           const prevTransfers = p.career_stats?.transfers || [];
           const settledPenalty =
@@ -849,10 +908,11 @@ function runTransferWindow(
             (4 - contractLeft) * 1.4 +
             (isSellerStarter ? 0 : 2.2) +
             repGap * 1.5 +
+            (allowT2ToT1 ? 2.5 : 0) +
             settledPenalty +
             rng.uniform(-1.5, 1.5);
 
-          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'ambition', rng);
+          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'ambition', rng, sTier, bTier);
           if (!quote.canAfford) {
             if (!topRejected || score > topRejected.score) {
               topRejected = { sName, p, score, quote };
@@ -894,22 +954,26 @@ function runTransferWindow(
     if (buyer.players.length >= MAX_SQUAD_BUY) continue;
     if ((buysCount[buyerName] || 0) >= maxBuysPerClub) continue;
 
+    const bTier = tierOf(buyerLg);
+    const peerMinOvr = bTier === 2 ? 63 : 72;
     const bStarters = starterAvg(buyer.players);
     let bestPeer: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
     for (const [sLg, sName, seller] of allClubs) {
       if (seller === buyer) continue;
+      const sTier = tierOf(sLg);
       if (Math.abs(buyer.reputation - seller.reputation) > 0.85) continue;
       if (seller.players.length <= minKeep) continue;
 
       for (const p of seller.players) {
-        if (p.age < 22 || p.age > 31 || p.overall < 72) continue;
+        if (bTier === 2 && sTier === 1 && p.overall >= 78) continue;
+        if (p.age < 22 || p.age > 31 || p.overall < peerMinOvr) continue;
         if (!canMoveOut(sName, seller, p)) continue;
         if (isOneClubLoyal(p, seller)) continue;
         const gain = p.overall - (bStarters[p.position] ?? 65);
         if (gain < -1) continue;
         const contractLeft = p.contract_years_remaining ?? 2;
         if (contractLeft > 3 && rng.random() > 0.35) continue;
-        const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'peer', rng);
+        const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'peer', rng, sTier, bTier);
         if (!quote.canAfford) {
           if (gain >= 3) recordRejection(p, sName, buyerName, quote);
           continue;
@@ -945,16 +1009,19 @@ function runTransferWindow(
     if (youthMoves >= youthLimit) break;
     if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
     if (isOneClubLoyal(cand.p, cand.seller)) continue;
+    const sTier = tierOf(cand.sLg);
 
     let bestDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
     for (const [bLg, bName, buyer] of allClubs) {
       if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
       if ((buysCount[bName] || 0) >= maxBuysPerClub) continue;
       if (buyer.reputation > cand.seller.reputation + 0.1) continue;
+      const bTier = tierOf(bLg);
+      if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
       const bStarters = starterAvg(buyer.players);
       const gain = cand.p.overall - (bStarters[cand.p.position] ?? 55);
       if (gain < -1) continue;
-      const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng);
+      const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng, sTier, bTier);
       if (!quote.canAfford) continue;
       const score = gain * 1.5 + (cand.p.potential - cand.p.overall) * 0.4 + rng.uniform(-1.5, 1.5);
       if (!bestDest || score > bestDest.score) {
@@ -972,6 +1039,7 @@ function runTransferWindow(
   rng.shuffle(donors);
   for (const [sLg, sName, seller] of donors) {
     const outgoingPasses = isSummer && seller.players.length >= 22 ? 2 : 1;
+    const sTier = tierOf(sLg);
     for (let op = 0; op < outgoingPasses; op++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if (seller.players.length <= minKeep) break;
@@ -982,7 +1050,7 @@ function runTransferWindow(
         if (!canMoveOut(sName, seller, p)) return false;
         const isStarter = sellerStarters.has(playerKey(p));
         if (!isStarter) return true;
-        if (inFFP && p.overall >= 76 && !isOneClubLoyal(p, seller)) return true;
+        if (inFFP && p.overall >= (sTier === 2 ? 66 : 76) && !isOneClubLoyal(p, seller)) return true;
         return p.age >= 32 && (p.contract_years_remaining ?? 1) <= 2 && !isOneClubLoyal(p, seller);
       });
       if (!cands.length) break;
@@ -995,10 +1063,12 @@ function runTransferWindow(
       for (const [bLg, bName, b] of allClubs) {
         if (b === seller || b.players.length >= MAX_SQUAD_BUY) continue;
         if (b.reputation > seller.reputation + 0.25) continue;
+        const bTier = tierOf(bLg);
+        if (bTier === 2 && sTier === 1 && player.overall >= 78) continue;
         const bStarters = starterAvg(b.players);
         const gain = player.overall - (bStarters[player.position] ?? 55);
         if (gain < 0) continue;
-        const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng);
+        const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng, sTier, bTier);
         if (!quote.canAfford) continue;
         const score = gain - Math.abs(seller.reputation - b.reputation) * 1.5 + rng.uniform(-1.5, 1.5);
         if (!best || score > best.score) {
@@ -1562,7 +1632,7 @@ export function simulateMatch(
   aInfo: Club,
   rng: RNG,
   isKnockout = false,
-  bucket: 'league' | 'cup' | 'champions' | 'world_cup' | 'nations_league' | 'allover_league' = 'league',
+  bucket: 'league' | 'cup' | 'champions' | 'second_champions' | 'world_cup' | 'nations_league' | 'allover_league' = 'league',
   matchLabel?: string,
   matchOpts?: {
     allowExtraTime?: boolean;
@@ -2963,7 +3033,7 @@ export function simulateMatch(
     }
     if (pname === motm) s.motm += 1;
 
-    const comp = s[bucket];
+    const comp = (s[bucket] = s[bucket] || blankCompetitionStats());
     comp.apps += 1;
     comp.starts = (comp.starts || 0) + (entry.started ? 1 : 0);
     comp.sub_apps = (comp.sub_apps || 0) + (entry.started ? 0 : 1);
@@ -2989,6 +3059,9 @@ export function simulateMatch(
     if (bucket === 'champions') {
       p.career_stats = p.career_stats || blankCareerStats();
       p.career_stats.champions_cup_apps = (p.career_stats.champions_cup_apps || 0) + 1;
+    } else if (bucket === 'second_champions') {
+      p.career_stats = p.career_stats || blankCareerStats();
+      p.career_stats.second_champions_cup_apps = (p.career_stats.second_champions_cup_apps || 0) + 1;
     }
   }
 
@@ -3260,7 +3333,7 @@ export function simulateSeason(
           club.players || [],
           lgCode
         ));
-      fin.league_wealth_tier = getLeagueWealthTier(lgCode);
+      fin.league_wealth_tier = getLeagueWealthTier(lgCode, lg);
       fin.season_revenue = emptySeasonRevenue();
       fin.season_expenses = emptySeasonExpenses();
       fin.weekly_wage_bill = calculateSquadWageBill(club.players || []);
@@ -3284,7 +3357,8 @@ export function simulateSeason(
   let totalNewgens = 0;
 
   for (const [lgCode, lg] of Object.entries(db)) {
-    const wealthTier = getLeagueWealthTier(lgCode);
+    const wealthTier = getLeagueWealthTier(lgCode, lg);
+    const isTier2 = isTier2League(lgCode, lg);
     for (const [cname, club] of Object.entries(lg.clubs)) {
       // Roll up previous simulated season stats into career_stats before blanking for new season
       for (const p of club.players) {
@@ -3314,7 +3388,7 @@ export function simulateSeason(
 
       const survivors: Player[] = [];
       for (const p of club.players) {
-        progressPlayer(p, rng, season, cname, club, wealthTier);
+        progressPlayer(p, rng, season, cname, club, wealthTier, isTier2);
         if (shouldRetire(p, rng)) {
           const peakOvr = p.peak_overall ?? p.overall;
           retiredList.push({
@@ -3390,11 +3464,12 @@ export function simulateSeason(
     let needed = SQUAD_POSITIONS.filter((pos) => (posCount[pos] || 0) < squadPosCounts[pos]);
     if (!needed.length) needed = ['CM', 'ST', 'CB'];
     const forced: string[] = Array.from({ length: Math.max(0, 2 - (posCount.GK || 0)) }, () => 'GK');
+    const isTier2Club = isTier2League(lgCode, db[lgCode]);
 
     while (current.length < targetSize || forced.length > 0) {
       totalNewgens++;
       const prefs = forced.length ? [forced.pop()!] : needed;
-      const allowGenerational = activeGenerationalCount < MAX_GENERATIONAL_PLAYERS;
+      const allowGenerational = !isTier2Club && activeGenerationalCount < MAX_GENERATIONAL_PLAYERS;
       const ng = generateNewgen(
         rep,
         academy,
@@ -3406,7 +3481,9 @@ export function simulateSeason(
         rng,
         lgCode,
         cname,
-        allowGenerational
+        allowGenerational,
+        isTier2Club,
+        db[lgCode]
       );
       if (ng.squad_role === 'Generational') {
         activeGenerationalCount++;
@@ -3425,7 +3502,7 @@ export function simulateSeason(
 
   // Any remaining expired free-agent (0 yrs) who was not poached signs a 1-year survival extension at their club
   for (const [lgCode, lg] of Object.entries(db)) {
-    const wealthTier = getLeagueWealthTier(lgCode);
+    const wealthTier = getLeagueWealthTier(lgCode, lg);
     for (const club of Object.values(lg.clubs)) {
       let wageChanged = false;
       for (const p of club.players) {
@@ -3499,16 +3576,26 @@ export function simulateSeason(
 
     // Weekly recurring operating costs across all clubs (normalized to 52 weeks across league calendar)
     for (const [lgCode, lgInfo] of Object.entries(db)) {
-      const wealthTier = getLeagueWealthTier(lgCode);
+      const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
+      const isTier2 = isTier2League(lgCode, lgInfo);
+      const repAnchor = isTier2 ? 1.6 : 2.5;
       for (const club of Object.values(lgInfo.clubs)) {
         const fin = club.finances;
         if (!fin) continue;
         fin.weekly_wage_bill = calculateSquadWageBill(club.players || []);
-        const rep = club.reputation ?? 3.5;
+        const rep = club.reputation ?? (isTier2 ? 2.4 : 3.5);
         const wageCostM = (fin.weekly_wage_bill * weeksPerMw) / 1000;
-        const stadCostM = (0.045 + Math.max(0, rep - 2.5) * 0.055) * wealthTier * weeksPerMw;
-        const acadCostM = (0.03 + (club.academy_rating ?? 0.6) * 0.14) * wealthTier * weeksPerMw;
-        const staffCostM = (0.035 + Math.max(0, rep - 2.5) * 0.04) * wealthTier * weeksPerMw;
+        const stadCostM =
+          ((isTier2 ? 0.03 : 0.045) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.04 : 0.055)) *
+          wealthTier *
+          weeksPerMw *
+          1.15;
+        const acadCostM = (0.03 + (club.academy_rating ?? 0.6) * 0.14) * wealthTier * weeksPerMw * 1.15;
+        const staffCostM =
+          ((isTier2 ? 0.025 : 0.035) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.03 : 0.04)) *
+          wealthTier *
+          weeksPerMw *
+          1.15;
         fin.season_expenses.player_wages += wageCostM;
         fin.season_expenses.stadium_maintenance += stadCostM;
         fin.season_expenses.academy_operations += acadCostM;
@@ -3522,7 +3609,8 @@ export function simulateSeason(
     for (const [lgCode, lgInfo] of Object.entries(db)) {
       const fixtures = leagueFixtures[lgCode];
       if (mwIdx >= fixtures.length) continue;
-      const wealthTier = getLeagueWealthTier(lgCode);
+      const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
+      const isTier2 = isTier2League(lgCode, lgInfo);
       const clubs = lgInfo.clubs;
       const table = leagueTables[lgCode];
       const weekMatches: MatchResult[] = [];
@@ -3542,9 +3630,14 @@ export function simulateSeason(
         // Home club earns league matchday ticket revenue scaled by venue rep, visitor draw, and league wealth
         const hFin = clubs[home]?.finances;
         if (hFin) {
-          const hRep = clubs[home].reputation ?? 3.5;
-          const aRep = clubs[away].reputation ?? 3.5;
-          const gateM = (0.45 + Math.max(0, hRep - 2.4) * 0.82 + Math.max(0, aRep - 3.0) * 0.22) * wealthTier;
+          const hRep = clubs[home].reputation ?? (isTier2 ? 2.4 : 3.5);
+          const aRep = clubs[away].reputation ?? (isTier2 ? 2.4 : 3.5);
+          const gateM =
+            (isTier2
+              ? 0.25 + Math.max(0, hRep - 1.5) * 0.45 + Math.max(0, aRep - 1.8) * 0.14
+              : 0.45 + Math.max(0, hRep - 2.4) * 0.82 + Math.max(0, aRep - 3.0) * 0.22) *
+            wealthTier *
+            0.85;
           hFin.balance += gateM;
           hFin.season_revenue.matchday_tickets += gateM;
         }
@@ -3593,7 +3686,8 @@ export function simulateSeason(
   }
 
   for (const [lgCode, lgInfo] of Object.entries(db)) {
-    const wealthTier = getLeagueWealthTier(lgCode);
+    const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
+    const isTier2 = isTier2League(lgCode, lgInfo);
     const ranked = Object.entries(leagueTables[lgCode]).sort((a, b) => {
       if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
       const gdA = a[1].GF - a[1].GA;
@@ -3612,10 +3706,20 @@ export function simulateSeason(
       leaguePositions[lgCode][clubName] = pos;
       const cObj = lgInfo.clubs[clubName];
       if (cObj?.finances) {
-        const rep = cObj.reputation ?? 3.5;
-        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5) * wealthTier;
-        const tvM = (18 + Math.max(0, nClubsLg - pos) * 1.6 + Math.max(0, rep - 3.0) * 6.5) * wealthTier;
-        const commM = (4.5 + Math.max(0, rep - 2.5) * 11.5 + (pos <= 4 ? 3.5 : 0)) * wealthTier;
+        const rep = cObj.reputation ?? (isTier2 ? 2.4 : 3.5);
+        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5) * (isTier2 ? 0.35 : 1.0) * wealthTier * 0.85;
+        const tvM =
+          (isTier2
+            ? 10 + Math.max(0, nClubsLg - pos) * 0.7 + Math.max(0, rep - 1.8) * 2.2
+            : 18 + Math.max(0, nClubsLg - pos) * 1.6 + Math.max(0, rep - 3.0) * 6.5) *
+          wealthTier *
+          0.85;
+        const commM =
+          (isTier2
+            ? 3.0 + Math.max(0, rep - 1.8) * 3.8 + (pos <= 3 ? 1.5 : 0)
+            : 4.5 + Math.max(0, rep - 2.5) * 11.5 + (pos <= 4 ? 3.5 : 0)) *
+          wealthTier *
+          0.80;
         cObj.finances.season_revenue.prize_money += posPrizeM;
         cObj.finances.season_revenue.tv_broadcast += tvM;
         cObj.finances.season_revenue.commercial_sponsors += commM;
@@ -3629,7 +3733,11 @@ export function simulateSeason(
     };
     if (ranked.length) {
       const champName = ranked[0][0];
-      lgInfo.clubs[champName].trophies.league_titles += 1;
+      if (isTier2) {
+        lgInfo.clubs[champName].trophies.tier2_titles = (lgInfo.clubs[champName].trophies.tier2_titles || 0) + 1;
+      } else {
+        lgInfo.clubs[champName].trophies.league_titles += 1;
+      }
       const bw = leagueBiggestWins[lgCode];
       if (bw.margin >= 4 && bw.home && bw.away && bw.score) {
         notableMatches.push({ league: lgCode, home: bw.home, away: bw.away, score: bw.score, margin: bw.margin });
@@ -3656,14 +3764,17 @@ export function simulateSeason(
   }
 
   // ==================================================
-  // CHAMPIONS CUP (Built-in 12-team OR Custom Cup override)
+  // CHAMPIONS CUP (Built-in 12-team Tier 1 OR Custom Cup override)
   // ==================================================
   onProgress?.('Continental & Custom Cups', 60);
+
+  const t1LeagueCodes = Object.keys(db).filter((lg) => !isTier2League(lg, db[lg]));
+  const t1ClubCount = t1LeagueCodes.reduce((s, lg) => s + Object.keys(db[lg]?.clubs || {}).length, 0);
 
   const cupDefs = state.cups;
   const runBuiltinChampions =
     (!cupDefs || (Boolean(cupDefs.champions_cup) && isStandardChampionsCup(cupDefs.champions_cup))) &&
-    Object.keys(clubLookup).length >= 12;
+    t1ClubCount >= 12;
 
   let championsData: ChampionsData | null = null;
   let championsWinner: string | null = null;
@@ -3677,7 +3788,7 @@ export function simulateSeason(
   if (runBuiltinChampions) {
     const championsEntries: Array<{ club: string; league: string; pot: number }> = [];
     for (let rank = 1; rank <= 20 && championsEntries.length < 12; rank++) {
-      for (const lgCode of Object.keys(db)) {
+      for (const lgCode of t1LeagueCodes) {
         if (championsEntries.length >= 12) break;
         const row = standingsSummary[lgCode]?.table.find((r) => r.pos === rank);
         if (row && !championsEntries.some((e) => e.club === row.club)) {
@@ -3724,14 +3835,15 @@ export function simulateSeason(
         fin.balance += amountM;
         fin.season_revenue.prize_money += amountM;
       };
-      const creditChGate = (homeName: string, awayName: string, mult = 1.0) => {
+      const creditChGate = (homeName: string, _awayName: string, mult = 1.0) => {
         const hFin = clubLookup[homeName]?.finances;
         if (!hFin) return;
-        const gateM = 1.45 * mult * getLeagueWealthTier(clubLeague[homeName]);
+        const lgCode = clubLeague[homeName];
+        const gateM = 1.45 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
         hFin.balance += gateM;
         hFin.season_revenue.matchday_tickets += gateM;
       };
-      for (const entry of championsEntries) creditChPrize(entry.club, 8.0);
+      for (const entry of championsEntries) creditChPrize(entry.club, 6.0);
 
       const championsGroupsStandings: Record<string, StandingRow[]> = {};
       const championsGroupResults: Record<string, MatchResult[]> = {};
@@ -3775,19 +3887,19 @@ export function simulateSeason(
             table[home].W += 1;
             table[home].Pts += 3;
             table[away].L += 1;
-            creditChPrize(home, 1.8);
+            creditChPrize(home, 1.4);
           } else if (ag > hg) {
             table[away].W += 1;
             table[away].Pts += 3;
             table[home].L += 1;
-            creditChPrize(away, 1.8);
+            creditChPrize(away, 1.4);
           } else {
             table[home].D += 1;
             table[away].D += 1;
             table[home].Pts += 1;
             table[away].Pts += 1;
-            creditChPrize(home, 0.7);
-            creditChPrize(away, 0.7);
+            creditChPrize(home, 0.5);
+            creditChPrize(away, 0.5);
           }
           matchRecords.push(m);
         }
@@ -3810,8 +3922,8 @@ export function simulateSeason(
       const championsSemis: MatchResult[] = [];
       const sfWinners: string[] = [];
       sfTeams.forEach(([home, away], idx) => {
-        creditChPrize(home, 6.5);
-        creditChPrize(away, 6.5);
+        creditChPrize(home, 5.0);
+        creditChPrize(away, 5.0);
         recoverInjuries(clubLookup, [home, away]);
         const m = simulateMatch(
           home,
@@ -3853,8 +3965,8 @@ export function simulateSeason(
       championsWinner = championsFinal.winner!;
       championsRunnerUp = championsWinner === championsFinal.h ? championsFinal.a : championsFinal.h;
 
-      creditChPrize(championsWinner, 18.0);
-      creditChPrize(championsRunnerUp, 11.0);
+      creditChPrize(championsWinner, 14.0);
+      creditChPrize(championsRunnerUp, 9.0);
       clubLookup[championsWinner].trophies.champions_cup_titles += 1;
       clubLookup[championsWinner].trophies.champions_cup_finals += 1;
       clubLookup[championsRunnerUp].trophies.champions_cup_finals += 1;
@@ -3963,7 +4075,316 @@ export function simulateSeason(
   }
 
   // ==================================================
-  // CLUB WORLD CUP (Built-in 96-club OR Custom Cup override)
+  // SECOND CHAMPIONS CUP (Built-in 12-team Tier 2 Top 2 per League)
+  // ==================================================
+  const t2LeagueCodes = Object.keys(db).filter((lg) => isTier2League(lg, db[lg]));
+  let secondChampionsData: ChampionsData | null = null;
+  let secondChampionsWinner: string | null = null;
+  let secondChampionsRunnerUp: string | null = null;
+  let secondChampionsAwards: ChampionsAwards | null = null;
+  const secondChampionsHattricks: ReturnType<typeof extractHattricks> = [];
+  const secondChampionsRuns: Record<string, string> = {};
+
+  if (t2LeagueCodes.length >= 2) {
+    const scEntries: Array<{ club: string; league: string; pot: number }> = [];
+    for (let rank = 1; rank <= 2 && scEntries.length < 12; rank++) {
+      for (const lgCode of t2LeagueCodes) {
+        if (scEntries.length >= 12) break;
+        const row = standingsSummary[lgCode]?.table.find((r) => r.pos === rank);
+        if (row && !scEntries.some((e) => e.club === row.club)) {
+          scEntries.push({ club: row.club, league: lgCode, pot: row.pos });
+        }
+      }
+    }
+
+    if (scEntries.length === 12) {
+      const drawSecondGroups = (entries: typeof scEntries) => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const groups: Record<string, typeof scEntries> = { A: [], B: [], C: [], D: [] };
+          const pool = [...entries];
+          rng.shuffle(pool);
+          let ok = true;
+          for (const team of pool) {
+            const candidates = ['A', 'B', 'C', 'D'].filter(
+              (g) => groups[g].length < 3 && !groups[g].some((t) => t.league === team.league)
+            );
+            if (!candidates.length) {
+              ok = false;
+              break;
+            }
+            groups[rng.choice(candidates)].push(team);
+          }
+          if (ok && ['A', 'B', 'C', 'D'].every((g) => groups[g].length === 3)) {
+            return groups;
+          }
+        }
+        const pool = [...entries];
+        rng.shuffle(pool);
+        return {
+          A: pool.slice(0, 3),
+          B: pool.slice(3, 6),
+          C: pool.slice(6, 9),
+          D: pool.slice(9, 12),
+        };
+      };
+
+      const scGroups = drawSecondGroups(scEntries);
+      const creditScPrize = (cname: string, amountM: number) => {
+        const fin = clubLookup[cname]?.finances;
+        if (!fin || amountM <= 0) return;
+        fin.balance += amountM;
+        fin.season_revenue.prize_money += amountM;
+      };
+      const creditScGate = (homeName: string, _awayName: string, mult = 1.0) => {
+        const hFin = clubLookup[homeName]?.finances;
+        if (!hFin) return;
+        const lgCode = clubLeague[homeName];
+        const gateM = 0.65 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
+        hFin.balance += gateM;
+        hFin.season_revenue.matchday_tickets += gateM;
+      };
+      for (const entry of scEntries) creditScPrize(entry.club, 2.0);
+
+      const scGroupsStandings: Record<string, StandingRow[]> = {};
+      const scGroupResults: Record<string, MatchResult[]> = {};
+      const scGroupWinners: string[] = [];
+
+      for (const letter of ['A', 'B', 'C', 'D']) {
+        const teams = scGroups[letter].map((t) => t.club);
+        const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
+        for (const t of teams) table[t] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+        const pairs: Array<[string, string]> = [
+          [teams[0], teams[1]],
+          [teams[1], teams[2]],
+          [teams[0], teams[2]],
+        ];
+        rng.shuffle(pairs);
+        const matchRecords: MatchResult[] = [];
+        for (let [home, away] of pairs) {
+          recoverInjuries(clubLookup, teams);
+          if (rng.random() < 0.5) [home, away] = [away, home];
+          const m = simulateMatch(
+            home,
+            away,
+            clubLookup[home],
+            clubLookup[away],
+            rng,
+            false,
+            'second_champions',
+            `Second Champions Cup Group ${letter}`
+          );
+          creditScGate(home, away, 1.0);
+          secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup Group ${letter}`, null));
+          const { hg, ag } = m;
+          table[home].P += 1;
+          table[away].P += 1;
+          table[home].GF += hg;
+          table[home].GA += ag;
+          table[away].GF += ag;
+          table[away].GA += hg;
+          if (hg > ag) {
+            table[home].W += 1;
+            table[home].Pts += 3;
+            table[away].L += 1;
+            creditScPrize(home, 0.55);
+          } else if (ag > hg) {
+            table[away].W += 1;
+            table[away].Pts += 3;
+            table[home].L += 1;
+            creditScPrize(away, 0.55);
+          } else {
+            table[home].D += 1;
+            table[away].D += 1;
+            table[home].Pts += 1;
+            table[away].Pts += 1;
+            creditScPrize(home, 0.22);
+            creditScPrize(away, 0.22);
+          }
+          matchRecords.push(m);
+        }
+        const ranked = Object.entries(table).sort((a, b) => {
+          if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
+          const gdA = a[1].GF - a[1].GA;
+          const gdB = b[1].GF - b[1].GA;
+          if (gdB !== gdA) return gdB - gdA;
+          return b[1].GF - a[1].GF;
+        });
+        scGroupsStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
+        scGroupResults[letter] = matchRecords;
+        scGroupWinners.push(ranked[0][0]);
+      }
+
+      const scSfTeams: Array<[string, string]> = [
+        [scGroupWinners[0], scGroupWinners[1]],
+        [scGroupWinners[2], scGroupWinners[3]],
+      ];
+      const scSemis: MatchResult[] = [];
+      const scSfWinners: string[] = [];
+      scSfTeams.forEach(([home, away], idx) => {
+        creditScPrize(home, 1.8);
+        creditScPrize(away, 1.8);
+        recoverInjuries(clubLookup, [home, away]);
+        const m = simulateMatch(
+          home,
+          away,
+          clubLookup[home],
+          clubLookup[away],
+          rng,
+          true,
+          'second_champions',
+          `Second Champions Cup SF${idx + 1}`
+        );
+        creditScGate(home, away, 0.9);
+        creditScGate(away, home, 0.9);
+        secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup SF${idx + 1}`, null));
+        scSemis.push(m);
+        knockoutMatchesForHealth.push(m);
+        scSfWinners.push(m.winner!);
+      });
+
+      let [scSfHome, scSfAway] = [scSfWinners[0], scSfWinners[1]];
+      if (rng.random() < 0.5) [scSfHome, scSfAway] = [scSfAway, scSfHome];
+      recoverInjuries(clubLookup, [scSfHome, scSfAway]);
+      const scFinal = simulateMatch(
+        scSfHome,
+        scSfAway,
+        clubLookup[scSfHome],
+        clubLookup[scSfAway],
+        rng,
+        true,
+        'second_champions',
+        'Second Champions Cup FINAL'
+      );
+      creditScGate(scSfHome, scSfAway, 1.3);
+      creditScGate(scSfAway, scSfHome, 1.3);
+      secondChampionsHattricks.push(...extractHattricks(scFinal, 'Second Champions Cup FINAL', null));
+      knockoutMatchesForHealth.push(scFinal);
+      secondChampionsWinner = scFinal.winner!;
+      secondChampionsRunnerUp = secondChampionsWinner === scFinal.h ? scFinal.a : scFinal.h;
+
+      creditScPrize(secondChampionsWinner, 5.0);
+      creditScPrize(secondChampionsRunnerUp, 2.8);
+      clubLookup[secondChampionsWinner].trophies.second_champions_cup_titles =
+        (clubLookup[secondChampionsWinner].trophies.second_champions_cup_titles || 0) + 1;
+      clubLookup[secondChampionsWinner].trophies.second_champions_cup_finals =
+        (clubLookup[secondChampionsWinner].trophies.second_champions_cup_finals || 0) + 1;
+      clubLookup[secondChampionsRunnerUp].trophies.second_champions_cup_finals =
+        (clubLookup[secondChampionsRunnerUp].trophies.second_champions_cup_finals || 0) + 1;
+      for (const p of clubLookup[secondChampionsWinner].players) {
+        p.career_stats.second_champions_cup_wins = (p.career_stats.second_champions_cup_wins || 0) + 1;
+      }
+
+      const getSecondChampionsRun = (teamName: string): string | null => {
+        if (teamName === secondChampionsWinner) return 'WINNER';
+        if (teamName === secondChampionsRunnerUp) return 'RUNNER-UP';
+        for (const m of scSemis) {
+          if (m.h === teamName || m.a === teamName) return 'SEMIFINAL';
+        }
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          if (scGroupsStandings[letter][0]?.club === teamName) return 'GROUP_WINNER';
+        }
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          if (scGroupsStandings[letter].some((r) => r.club === teamName)) return 'GROUP';
+        }
+        return null;
+      };
+
+      for (const lg of Object.values(db)) {
+        for (const cname of Object.keys(lg.clubs)) {
+          const run = getSecondChampionsRun(cname);
+          if (run) secondChampionsRuns[cname] = run;
+        }
+      }
+
+      const scActiveHere: Array<{ club: string; league: string; player: Player }> = [];
+      for (const [lgCode, lgInfo] of Object.entries(db)) {
+        for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
+          for (const p of cinfo.players) {
+            if ((p.season_stats?.second_champions?.apps || 0) > 0) {
+              scActiveHere.push({ club: cname, league: lgCode, player: p });
+            }
+          }
+        }
+      }
+
+      if (scActiveHere.length) {
+        const gbSc = scActiveHere.reduce((best, cur) => {
+          const bs = best.player.season_stats.second_champions!;
+          const cs = cur.player.season_stats.second_champions!;
+          if (cs.goals !== bs.goals) return cs.goals > bs.goals ? cur : best;
+          return cs.assists > bs.assists ? cur : best;
+        });
+        const mvpPool = scActiveHere.filter((e) => (e.player.season_stats.second_champions?.apps || 0) >= 3);
+        const mvp = mvpPool.length
+          ? mvpPool.reduce((best, cur) =>
+              competitionAvgRating(cur.player, 'second_champions') >
+              competitionAvgRating(best.player, 'second_champions')
+                ? cur
+                : best
+            )
+          : null;
+        const gkPool = scActiveHere.filter((e) => e.player.position === 'GK');
+        const ggSc = gkPool.length
+          ? gkPool.reduce((best, cur) =>
+              (cur.player.season_stats.second_champions?.clean_sheets || 0) >
+              (best.player.season_stats.second_champions?.clean_sheets || 0)
+                ? cur
+                : best
+            )
+          : null;
+
+        secondChampionsAwards = {
+          golden_boot: {
+            name: gbSc.player.name,
+            club: gbSc.club,
+            g: gbSc.player.season_stats.second_champions!.goals,
+          },
+          mvp: mvp
+            ? { name: mvp.player.name, club: mvp.club, r: competitionAvgRating(mvp.player, 'second_champions') }
+            : null,
+          golden_glove: ggSc
+            ? {
+                name: ggSc.player.name,
+                club: ggSc.club,
+                cs: ggSc.player.season_stats.second_champions?.clean_sheets || 0,
+              }
+            : null,
+        };
+      }
+
+      const mapScKo = (m: MatchResult): ChampionsKnockoutMatch => ({
+        home: m.h,
+        away: m.a,
+        score: m.sc,
+        winner: m.winner,
+        et: m.et,
+        pens: m.pens ?? null,
+        motm: m.motm,
+        pos: m.pos,
+        shots: m.shots,
+        sot: m.sot,
+        xg: m.xg,
+        corners: m.corners,
+        fouls: m.fouls,
+        bigChances: m.bigChances,
+        goalTypes: m.goalTypes,
+        ev: m.ev,
+        ratings: m.ratings,
+      });
+
+      secondChampionsData = {
+        groups: scGroupsStandings,
+        group_results: scGroupResults,
+        semis: scSemis.map(mapScKo),
+        final: mapScKo(scFinal),
+        champion: secondChampionsWinner,
+        runner_up: secondChampionsRunnerUp,
+      };
+    }
+  }
+
+  // ==================================================
+  // CLUB WORLD CUP (192-club Tier 1 + Tier 2 expansion OR 96-club fallback)
   // ==================================================
   const runBuiltinCwc =
     (!cupDefs || (Boolean(cupDefs.club_world_cup) && isStandardCwc(cupDefs.club_world_cup))) &&
@@ -3975,7 +4396,10 @@ export function simulateSeason(
   let cupRunnerUp: string | null = null;
 
   if (runBuiltinCwc) {
-    onProgress?.('Club World Cup (96 Clubs)', 72);
+    const allClubs = Object.keys(clubLookup);
+    const isExpandedCwc = allClubs.length >= 192;
+    const numGroups = isExpandedCwc ? 32 : 16;
+    onProgress?.(isExpandedCwc ? 'Club World Cup (192 Clubs)' : 'Club World Cup (96 Clubs)', 72);
     const creditCwcPrize = (cname: string, amountM: number) => {
       const fin = clubLookup[cname]?.finances;
       if (!fin || amountM <= 0) return;
@@ -3986,17 +4410,19 @@ export function simulateSeason(
       for (const cname of [homeName, awayName]) {
         const fin = clubLookup[cname]?.finances;
         if (!fin) continue;
-        const gateM = 0.55 * mult * getLeagueWealthTier(clubLeague[cname]);
+        const lgCode = clubLeague[cname];
+        const gateM = 0.55 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
         fin.balance += gateM;
         fin.season_revenue.matchday_tickets += gateM;
       }
     };
-    const allClubs = Object.keys(clubLookup);
-    for (const c of allClubs) creditCwcPrize(c, 3.5);
+    for (const c of allClubs) creditCwcPrize(c, 2.5);
     rng.shuffle(allClubs);
     const groupsCwc: Record<string, string[]> = {};
-    for (let i = 0; i < 16; i++) {
-      const letter = String.fromCharCode(65 + i);
+    const groupKeys: string[] = [];
+    for (let i = 0; i < numGroups; i++) {
+      const letter = isExpandedCwc ? `G${String(i + 1).padStart(2, '0')}` : String.fromCharCode(65 + i);
+      groupKeys.push(letter);
       groupsCwc[letter] = allClubs.slice(i * 6, (i + 1) * 6);
     }
     const qualifiers: Array<{ club: string; group: string; pos: number; pts: number }> = [];
@@ -4035,19 +4461,19 @@ export function simulateSeason(
             table[home].W += 1;
             table[home].Pts += 3;
             table[away].L += 1;
-            creditCwcPrize(home, 1.0);
+            creditCwcPrize(home, 0.8);
           } else if (ag > hg) {
             table[away].W += 1;
             table[away].Pts += 3;
             table[home].L += 1;
-            creditCwcPrize(away, 1.0);
+            creditCwcPrize(away, 0.8);
           } else {
             table[home].D += 1;
             table[away].D += 1;
             table[home].Pts += 1;
             table[away].Pts += 1;
-            creditCwcPrize(home, 0.4);
-            creditCwcPrize(away, 0.4);
+            creditCwcPrize(home, 0.3);
+            creditCwcPrize(away, 0.3);
           }
           wm.push(m);
         }
@@ -4069,40 +4495,46 @@ export function simulateSeason(
 
     const qmap: Record<string, string> = {};
     for (const q of qualifiers) qmap[`${q.group}:${q.pos}`] = q.club;
-    const pairs = [
-      ['A', 'B'],
-      ['C', 'D'],
-      ['E', 'F'],
-      ['G', 'H'],
-      ['I', 'J'],
-      ['K', 'L'],
-      ['M', 'N'],
-      ['O', 'P'],
-    ];
-    const r32: Array<[string, string]> = [];
-    for (const [g1, g2] of pairs) {
-      r32.push([qmap[`${g1}:1`], qmap[`${g2}:2`]]);
-      r32.push([qmap[`${g2}:1`], qmap[`${g1}:2`]]);
+    const firstRoundPairs: Array<[string, string]> = [];
+    for (let i = 0; i < groupKeys.length; i += 2) {
+      const g1 = groupKeys[i];
+      const g2 = groupKeys[i + 1];
+      firstRoundPairs.push([qmap[`${g1}:1`], qmap[`${g2}:2`]]);
+      firstRoundPairs.push([qmap[`${g2}:1`], qmap[`${g1}:2`]]);
     }
 
     const knockoutRounds: Record<string, MatchResult[]> = {};
     let winners: string[] = [];
-    const r32Res: MatchResult[] = [];
-    for (const [home, away] of r32) {
-      creditCwcPrize(home, 1.5);
-      creditCwcPrize(away, 1.5);
+    const firstRoundName = isExpandedCwc ? 'R64' : 'R32';
+    const firstRoundPrize = isExpandedCwc ? 1.0 : 1.5;
+    const firstRoundGate = isExpandedCwc ? 1.0 : 1.2;
+    const firstRoundRes: MatchResult[] = [];
+    for (const [home, away] of firstRoundPairs) {
+      creditCwcPrize(home, firstRoundPrize);
+      creditCwcPrize(away, firstRoundPrize);
       recoverInjuries(clubLookup, [home, away]);
-      const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', 'CWC R32');
-      creditCwcGate(home, away, 1.2);
-      allHattricks.push(...extractHattricks(m, 'CWC R32', null));
-      r32Res.push(m);
+      const m = simulateMatch(
+        home,
+        away,
+        clubLookup[home],
+        clubLookup[away],
+        rng,
+        true,
+        'cup',
+        `CWC ${firstRoundName}`
+      );
+      creditCwcGate(home, away, firstRoundGate);
+      allHattricks.push(...extractHattricks(m, `CWC ${firstRoundName}`, null));
+      firstRoundRes.push(m);
       knockoutMatchesForHealth.push(m);
       winners.push(m.winner!);
     }
-    knockoutRounds.R32 = r32Res;
+    knockoutRounds[firstRoundName] = firstRoundRes;
 
-    const koBonuses: Record<string, number> = { R16: 2.5, QF: 4.0, SF: 6.5 };
-    for (const rname of ['R16', 'QF', 'SF']) {
+    const remainingRounds = isExpandedCwc ? ['R32', 'R16', 'QF', 'SF'] : ['R16', 'QF', 'SF'];
+    const koBonuses: Record<string, number> = { R32: 1.5, R16: 2.5, QF: 4.0, SF: 6.5 };
+    const koGates: Record<string, number> = { R32: 1.2, R16: 1.5, QF: 1.5, SF: 1.6 };
+    for (const rname of remainingRounds) {
       const roundPairs: Array<[string, string]> = [];
       for (let i = 0; i < winners.length; i += 2) roundPairs.push([winners[i], winners[i + 1]]);
       const res: MatchResult[] = [];
@@ -4112,7 +4544,7 @@ export function simulateSeason(
         creditCwcPrize(away, koBonuses[rname] || 2.0);
         recoverInjuries(clubLookup, [home, away]);
         const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${rname}`);
-        creditCwcGate(home, away, 1.5);
+        creditCwcGate(home, away, koGates[rname] ?? 1.5);
         allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null));
         res.push(m);
         knockoutMatchesForHealth.push(m);
@@ -4138,8 +4570,8 @@ export function simulateSeason(
     knockoutRounds.FINAL = [finalMatch];
     cupWinner = finalMatch.winner!;
     cupRunnerUp = cupWinner === finalMatch.h ? finalMatch.a : finalMatch.h;
-    creditCwcPrize(cupWinner, 18.0);
-    creditCwcPrize(cupRunnerUp, 10.0);
+    creditCwcPrize(cupWinner, 14.0);
+    creditCwcPrize(cupRunnerUp, 8.0);
     clubLookup[cupWinner].trophies.cwc_titles += 1;
 
     const koFormatted: Record<string, ChampionsKnockoutMatch[]> = {};
@@ -4285,7 +4717,7 @@ export function simulateSeason(
   if (isCupYear && cupData) {
     const getCwcRun = (teamName: string): string | null => {
       if (teamName === cupData!.champion) return 'CHAMPION';
-      for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+      for (const roundName of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
         for (const m of cupData!.knockout[roundName] || []) {
           if ((m.home === teamName || m.away === teamName) && m.winner !== teamName) {
             return roundName === 'FINAL' ? 'RUNNER-UP' : roundName;
@@ -4360,7 +4792,7 @@ export function simulateSeason(
 
   const ballonDor = computeBallonDorFromState(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION },
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 2 },
       players: db,
       records: allTimeRecords,
       history,
@@ -4376,6 +4808,7 @@ export function simulateSeason(
     {
       leaguePositions,
       championsRuns,
+      secondChampionsRuns,
       cupRuns,
       worldCupRuns,
       regionalRuns,
@@ -4668,10 +5101,14 @@ export function simulateSeason(
   for (const [lgCode, data] of Object.entries(standingsSummary)) {
     const nClubs = data.table.length;
     if (!nClubs) continue;
+    const lgTier = getLeagueTier(lgCode, db[lgCode]);
+    const targetRep = lgTier === 2 ? 2.35 : 3.75;
+    const minRep = lgTier === 2 ? 1.4 : 2.5;
+    const maxRep = lgTier === 2 ? 3.6 : 5.0;
     const preds = preSeasonPredictions[lgCode] || {};
     for (const row of data.table) {
       const club = db[lgCode].clubs[row.club];
-      const old = club.reputation ?? 3.5;
+      const old = club.reputation ?? (lgTier === 2 ? 2.4 : 3.5);
       const pos = row.pos;
       let delta = ((preds[row.club] ?? pos) - pos) / Math.max(1, nClubs - 1) * 0.1;
       if (pos === 1) delta += 0.04;
@@ -4681,9 +5118,12 @@ export function simulateSeason(
       if (chRun === 'WINNER') delta += 0.08;
       else if (chRun === 'RUNNER-UP') delta += 0.04;
       else if (chRun === 'SEMIFINAL') delta += 0.02;
+      const scRun = secondChampionsRuns[row.club];
+      if (scRun === 'WINNER') delta += 0.04;
+      else if (scRun === 'RUNNER-UP') delta += 0.02;
       if (isCupYear && cupRuns[row.club] === 'CHAMPION') delta += 0.05;
-      delta -= (old - 3.75) * 0.015;
-      const updated = Math.round(Math.max(2.5, Math.min(5.0, old + delta)) * 100) / 100;
+      delta -= (old - targetRep) * 0.015;
+      const updated = Math.round(Math.max(minRep, Math.min(maxRep, old + delta)) * 100) / 100;
       if (updated !== old) {
         club.reputation = updated;
         repChanges.push({
@@ -4699,6 +5139,7 @@ export function simulateSeason(
 
   // Record Season Snapshot into every active player's career_stats.season_history (for Best Seasons & Season Log)
   for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const lgTier = getLeagueTier(lgCode, lgInfo);
     for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
       for (const p of cinfo.players) {
         const s = p.season_stats;
@@ -4710,6 +5151,7 @@ export function simulateSeason(
             year: season,
             club: cname,
             league: lgCode,
+            league_tier: lgTier,
             age: p.age,
             overall: p.overall,
             apps: s.apps,
@@ -4777,6 +5219,68 @@ export function simulateSeason(
     }
   }
 
+  // Compute Promotion & Relegation Outcomes & Record Division History (BEFORE yearbook & club swap)
+  const promotionsRelegations: Record<string, PromotionRelegationSummary> = {};
+  const promotedClubNames = new Set<string>();
+  const relegatedClubNames = new Set<string>();
+
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    if (getLeagueTier(lgCode, lgInfo) !== 1) continue;
+    const t2Code = getPairedLeague(lgCode, lgInfo) ?? TIER1_TO_TIER2_MAP[lgCode];
+    if (!t2Code || !db[t2Code]) continue;
+    const t1Table = standingsSummary[lgCode]?.table || [];
+    const t2Table = standingsSummary[t2Code]?.table || [];
+    if (!t1Table.length || !t2Table.length) continue;
+
+    const relSpots = lgInfo.relegation_spots ?? 3;
+    const promoSpots = db[t2Code].promotion_spots ?? 3;
+    const swapCount = Math.max(
+      0,
+      Math.min(relSpots, promoSpots, Math.floor(t1Table.length / 4), Math.floor(t2Table.length / 4))
+    );
+    if (swapCount <= 0) continue;
+
+    const relegatedRows = t1Table.slice(-swapCount);
+    const promotedRows = t2Table.slice(0, swapCount);
+    for (const r of relegatedRows) relegatedClubNames.add(r.club);
+    for (const p of promotedRows) promotedClubNames.add(p.club);
+
+    promotionsRelegations[lgCode] = {
+      tier1: lgCode,
+      tier1_name: lgInfo.name,
+      tier2: t2Code,
+      tier2_name: db[t2Code].name,
+      relegated: relegatedRows.map((r) => ({ club: r.club, pos: r.pos, pts: r.Pts })),
+      promoted: promotedRows.map((p) => ({ club: p.club, pos: p.pos, pts: p.Pts })),
+    };
+  }
+
+  for (const [lgCode, data] of Object.entries(standingsSummary)) {
+    const lgInfo = db[lgCode];
+    if (!lgInfo) continue;
+    const lgTier = getLeagueTier(lgCode, lgInfo);
+    for (const row of data.table) {
+      const clubObj = lgInfo.clubs[row.club];
+      if (!clubObj) continue;
+      clubObj.division_history = clubObj.division_history || {};
+      const status: 'CHAMPION' | 'PROMOTED' | 'RELEGATED' | undefined = promotedClubNames.has(row.club)
+        ? 'PROMOTED'
+        : relegatedClubNames.has(row.club)
+        ? 'RELEGATED'
+        : row.pos === 1
+        ? 'CHAMPION'
+        : undefined;
+      clubObj.division_history[String(season)] = {
+        league: lgCode,
+        league_name: data.name,
+        tier: lgTier,
+        pos: row.pos,
+        pts: row.Pts,
+        ...(status ? { status } : {}),
+      };
+    }
+  }
+
   const leagueChamps: Record<string, string> = {};
   for (const [lg, data] of Object.entries(standingsSummary)) {
     if (data.table.length) leagueChamps[lg] = data.table[0].club;
@@ -4786,6 +5290,7 @@ export function simulateSeason(
     year: season,
     leagues: leagueData,
     champions_cup: championsData,
+    second_champions_cup: secondChampionsData,
     cup: cupData,
     custom_cups: Object.keys(customCupsDb).length ? customCupsDb : undefined,
     world_cup: worldCupData,
@@ -4795,7 +5300,7 @@ export function simulateSeason(
 
   const digest = buildYearbookDigest(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION },
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 2 },
       players: db,
       records: allTimeRecords,
       history,
@@ -4814,7 +5319,9 @@ export function simulateSeason(
       totalNewgens,
       preSeasonPredictions,
       championsAwards,
+      secondChampionsAwards,
       customCupAwards: Object.keys(customCupAwards).length ? customCupAwards : undefined,
+      promotionsRelegations: Object.keys(promotionsRelegations).length ? promotionsRelegations : undefined,
       ballonDor,
       managerOfSeason,
       seasonMilestones,
@@ -4822,6 +5329,7 @@ export function simulateSeason(
       newRecords,
       allHattricks,
       championsHattricks,
+      secondChampionsHattricks,
       worldHealth,
       repChanges,
       rejectedTransfers,
@@ -4842,6 +5350,9 @@ export function simulateSeason(
     champions_golden_boot: digest.championsAwards?.golden_boot ?? null,
     champions_mvp: digest.championsAwards?.mvp ?? null,
     champions_golden_glove: digest.championsAwards?.golden_glove ?? null,
+    second_champions_golden_boot: digest.secondChampionsAwards?.golden_boot ?? null,
+    second_champions_mvp: digest.secondChampionsAwards?.mvp ?? null,
+    second_champions_golden_glove: digest.secondChampionsAwards?.golden_glove ?? null,
     cwc_golden_boot: digest.cupAwards?.golden_boot ?? null,
     world_cup_awards: worldCupData?.awards ?? null,
     nations_league_awards: nationsLeagueData?.awards ?? null,
@@ -4873,6 +5384,8 @@ export function simulateSeason(
     league_champions: leagueChamps,
     champions_cup_champion: championsWinner,
     champions_cup_runner_up: championsRunnerUp,
+    second_champions_cup_champion: secondChampionsWinner,
+    second_champions_cup_runner_up: secondChampionsRunnerUp,
     cup_champion: cupWinner,
     cup_runner_up: cupRunnerUp,
     world_cup_champion: worldCupData?.champion ?? null,
@@ -4881,6 +5394,7 @@ export function simulateSeason(
     allover_league_champion: alloverLeagueData?.champion ?? null,
     custom_cup_champions: Object.keys(customCupChampions).length ? customCupChampions : undefined,
     custom_cup_runners_up: Object.keys(customCupRunnersUp).length ? customCupRunnersUp : undefined,
+    promotions_relegations: Object.keys(promotionsRelegations).length ? promotionsRelegations : undefined,
     ballon_dor: ballonDor?.winner ?? null,
     world: worldHealth,
     award_winners: awardSummary,
@@ -4894,6 +5408,7 @@ export function simulateSeason(
       generated: new Date().toISOString(),
       seed: activeSeed,
       sim_version: SIM_VERSION,
+      economy_version: 2,
     },
     players: db,
     records: allTimeRecords,
@@ -4908,6 +5423,56 @@ export function simulateSeason(
   };
 
   const yearbookText = renderYearbookText(stateOut, matchesDb, digest);
+
+  // Execute Promotion & Relegation Club Swaps for Next Season (AFTER yearbook/digest compilation!)
+  for (const pr of Object.values(promotionsRelegations)) {
+    const t1Info = db[pr.tier1];
+    const t2Info = db[pr.tier2];
+    if (!t1Info || !t2Info) continue;
+
+    const relClubs: Record<string, Club> = {};
+    const proClubs: Record<string, Club> = {};
+
+    for (const r of pr.relegated) {
+      if (t1Info.clubs[r.club]) {
+        relClubs[r.club] = t1Info.clubs[r.club];
+        delete t1Info.clubs[r.club];
+      }
+    }
+    for (const p of pr.promoted) {
+      if (t2Info.clubs[p.club]) {
+        proClubs[p.club] = t2Info.clubs[p.club];
+        delete t2Info.clubs[p.club];
+      }
+    }
+
+    for (const [cname, club] of Object.entries(proClubs)) {
+      club.reputation = Math.round(clampFloat((club.reputation ?? 2.6) + 0.25, 1.4, 5.0) * 100) / 100;
+      adjustMorale(club, +4.0);
+      if (club.finances) {
+        club.finances.league_wealth_tier = getLeagueWealthTier(pr.tier1, t1Info);
+        const lastRev = club.finances.financial_history?.[club.finances.financial_history.length - 1]?.total_revenue;
+        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, club.finances.league_wealth_tier, lastRev);
+        club.finances.transfer_budget = nextBudgets.transfer_budget;
+        club.finances.wage_budget = nextBudgets.wage_budget;
+      }
+      t1Info.clubs[cname] = club;
+    }
+
+    for (const [cname, club] of Object.entries(relClubs)) {
+      club.reputation = Math.round(clampFloat((club.reputation ?? 3.2) - 0.22, 1.4, 5.0) * 100) / 100;
+      adjustMorale(club, -5.0);
+      if (club.finances) {
+        club.finances.league_wealth_tier = getLeagueWealthTier(pr.tier2, t2Info);
+        const lastRev = club.finances.financial_history?.[club.finances.financial_history.length - 1]?.total_revenue;
+        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, club.finances.league_wealth_tier, lastRev);
+        club.finances.transfer_budget = nextBudgets.transfer_budget;
+        club.finances.wage_budget = nextBudgets.wage_budget;
+      }
+      t2Info.clubs[cname] = club;
+    }
+  }
+
   onProgress?.('Season Complete', 100);
 
   return { state: stateOut, matchesDb, digest, yearbookText };

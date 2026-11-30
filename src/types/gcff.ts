@@ -104,6 +104,7 @@ export interface SeasonStats {
   league: CompetitionStats;
   cup: CompetitionStats;
   champions: CompetitionStats;
+  second_champions?: CompetitionStats;
 }
 
 export interface TransferRecord {
@@ -112,8 +113,10 @@ export interface TransferRecord {
   kind?: string;
   from: string;
   from_lg: string;
+  from_tier?: 1 | 2;
   to: string;
   to_lg: string;
+  to_tier?: 1 | 2;
   fee_paid?: number; // $M
   wage_agreed?: number; // $K per week
   is_free_agent?: boolean;
@@ -132,6 +135,7 @@ export interface PlayerSeasonSnapshot {
   year: number;
   club: string;
   league: string;
+  league_tier?: 1 | 2;
   age: number;
   overall: number;
   apps: number;
@@ -160,6 +164,8 @@ export interface CareerStats {
   transfers: TransferRecord[];
   champions_cup_apps: number;
   champions_cup_wins: number;
+  second_champions_cup_apps?: number;
+  second_champions_cup_wins?: number;
   xg: number;
   ballon_dor_wins: number;
   goal_types?: Partial<Record<GoalType, number>>;
@@ -291,10 +297,31 @@ export interface RetiredPlayer {
 
 export interface ClubTrophies {
   league_titles: number;
+  tier2_titles?: number;
   champions_cup_titles: number;
   champions_cup_finals: number;
+  second_champions_cup_titles?: number;
+  second_champions_cup_finals?: number;
   cwc_titles: number;
   custom_cups_titles?: Record<string, number>;
+}
+
+export interface DivisionHistoryEntry {
+  league: string;
+  league_name?: string;
+  tier: 1 | 2;
+  pos: number;
+  pts?: number;
+  status?: 'CHAMPION' | 'PROMOTED' | 'RELEGATED';
+}
+
+export interface PromotionRelegationSummary {
+  tier1: string;
+  tier1_name: string;
+  tier2: string;
+  tier2_name: string;
+  relegated: Array<{ club: string; pos: number; pts: number }>;
+  promoted: Array<{ club: string; pos: number; pts: number }>;
 }
 
 export interface NationTrophies {
@@ -380,6 +407,7 @@ export interface Club {
   academy_rating: number;
   colors: { primary: string; secondary: string };
   trophies: ClubTrophies;
+  division_history?: Record<string, DivisionHistoryEntry>;
   finances?: ClubFinances;
   squad_size?: number;
   morale?: number;
@@ -422,6 +450,11 @@ export interface RegionalTournamentAwards {
 
 export interface LeagueEntry {
   name: string;
+  tier?: 1 | 2;
+  paired_league?: string;
+  reputation?: number;
+  promotion_spots?: number;
+  relegation_spots?: number;
   clubs: Record<string, Club>;
 }
 
@@ -468,6 +501,9 @@ export interface SeasonAwardWinnersSummary {
   champions_golden_boot?: { name: string; club: string; g: number } | null;
   champions_mvp?: { name: string; club: string; r: number } | null;
   champions_golden_glove?: { name: string; club: string; cs: number } | null;
+  second_champions_golden_boot?: { name: string; club: string; g: number } | null;
+  second_champions_mvp?: { name: string; club: string; r: number } | null;
+  second_champions_golden_glove?: { name: string; club: string; cs: number } | null;
   cwc_golden_boot?: { name: string; club: string; g: number } | null;
   world_cup_awards?: WorldCupAwards | null;
   nations_league_awards?: RegionalTournamentAwards | null;
@@ -497,6 +533,8 @@ export interface SeasonHistoryEntry {
   league_champions: Record<string, string>;
   champions_cup_champion?: string | null;
   champions_cup_runner_up?: string | null;
+  second_champions_cup_champion?: string | null;
+  second_champions_cup_runner_up?: string | null;
   cup_champion?: string | null;
   cup_runner_up?: string | null;
   world_cup_champion?: string | null;
@@ -505,6 +543,7 @@ export interface SeasonHistoryEntry {
   allover_league_champion?: string | null;
   custom_cup_champions?: Record<string, string>;
   custom_cup_runners_up?: Record<string, string>;
+  promotions_relegations?: Record<string, PromotionRelegationSummary>;
   ballon_dor?: string | null;
   world?: WorldHealthStats;
   award_winners?: SeasonAwardWinnersSummary;
@@ -581,6 +620,7 @@ export interface StateFile {
     generated: string;
     seed?: number;
     sim_version?: string;
+    economy_version?: number;
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;
@@ -748,6 +788,7 @@ export interface MatchesDatabase {
     }
   >;
   champions_cup: ChampionsData | null;
+  second_champions_cup?: ChampionsData | null;
   cup: CupData | null;
   custom_cups?: Record<string, DynamicCupData>;
   world_cup?: WorldCupData | null;
@@ -890,10 +931,12 @@ export interface YearbookDigest {
     career_xg: number;
   }>;
   totalNewgens: number;
-  standings: Record<string, { name: string; table: StandingRow[] }>;
+  standings: Record<string, { name: string; tier?: 1 | 2; table: StandingRow[] }>;
   preSeasonPredictions: Record<string, Record<string, number>>;
   championsAwards: ChampionsAwards | null;
+  secondChampionsAwards?: ChampionsAwards | null;
   cupAwards: { golden_boot: { name: string; club: string; g: number }; champion: string } | null;
+  promotionsRelegations?: Record<string, PromotionRelegationSummary>;
   worldCupSummary?: {
     champion: string;
     runner_up: string;
@@ -998,8 +1041,10 @@ export interface YearbookDigest {
     club: string;
     league: string;
     league_titles: number;
+    tier2_titles?: number;
     champions: number;
     champions_finals: number;
+    second_champions?: number;
     cwc: number;
     custom_cups?: number;
     total: number;
@@ -1185,6 +1230,9 @@ export interface CustomLeagueTemplate {
   country?: string;
   reputation?: number;
   tier?: number;
+  paired_league?: string;
+  promotion_spots?: number;
+  relegation_spots?: number;
   clubs: Record<string, CustomClubTemplate>;
 }
 

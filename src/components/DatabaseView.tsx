@@ -5,6 +5,7 @@ import {
   FORMATIONS,
   NATIONAL_TEAMS_32,
   STYLE_FORMS,
+  getLeagueTier,
   normalizeNationality,
 } from '../engine/constants';
 import {
@@ -97,6 +98,7 @@ type MatchCompFilter =
   | 'ALL'
   | 'league'
   | 'champions'
+  | 'second_champions'
   | 'cup'
   | 'world_cup'
   | 'nations_league'
@@ -123,6 +125,7 @@ interface FlatPlayerRow {
   retiredYear?: number;
   club: string;
   league: string;
+  leagueTier: 1 | 2;
   position: string;
   role: string;
   nationality: string;
@@ -155,6 +158,7 @@ interface FlatPlayerRow {
 interface FlatClubRow {
   name: string;
   league: string;
+  leagueTier: 1 | 2;
   reputation: number;
   morale: number;
   style: string;
@@ -202,7 +206,15 @@ interface FlatNationRow {
 interface FlatMatchRow {
   key: string;
   order: number;
-  competition: 'league' | 'champions' | 'cup' | 'world_cup' | 'nations_league' | 'allover_league' | 'custom';
+  competition:
+    | 'league'
+    | 'champions'
+    | 'second_champions'
+    | 'cup'
+    | 'world_cup'
+    | 'nations_league'
+    | 'allover_league'
+    | 'custom';
   competitionLabel: string;
   leagueCode: string | null;
   homeLeague: string | null;
@@ -289,6 +301,7 @@ export function DatabaseView({
   const [mode, setMode] = useState<DbMode>(initialMode || 'players');
   const [search, setSearch] = useState(initialSearch);
   const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
+  const [tierFilter, setTierFilter] = useState<'ALL' | '1' | '2'>('ALL');
 
   // Positional rankings controls
   const [posRankPos, setPosRankPos] = useState<string>('ALL');
@@ -346,6 +359,14 @@ export function DatabaseView({
 
   const leagueCodes = useMemo(() => Object.keys(state.players || {}), [state.players]);
 
+  const visibleLeagueCodes = useMemo(
+    () =>
+      leagueCodes.filter(
+        (lg) => tierFilter === 'ALL' || String(getLeagueTier(lg, state.players?.[lg])) === tierFilter
+      ),
+    [leagueCodes, tierFilter, state.players]
+  );
+
   const clubLeagueLookup = useMemo(() => {
     const map: Record<string, string> = {};
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
@@ -360,6 +381,7 @@ export function DatabaseView({
   const allPlayers = useMemo<FlatPlayerRow[]>(() => {
     const rows: FlatPlayerRow[] = [];
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      const lgTier = getLeagueTier(lgCode, lgInfo);
       for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
         for (const p of club.players || []) {
           const career = careerWithSeason(p);
@@ -371,6 +393,7 @@ export function DatabaseView({
             status: 'active',
             club: cname,
             league: lgCode,
+            leagueTier: lgTier,
             position: p.position,
             role: p.squad_role || 'Squad',
             nationality: normNat,
@@ -411,6 +434,7 @@ export function DatabaseView({
         retiredYear: rp.retired_year,
         club: rp.club_at_retirement,
         league: rp.league_at_retirement,
+        leagueTier: getLeagueTier(rp.league_at_retirement, state.players?.[rp.league_at_retirement]),
         position: rp.position,
         role: 'Retired',
         nationality: normNat,
@@ -449,6 +473,7 @@ export function DatabaseView({
 
     const list = allPlayers.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (tierFilter !== 'ALL' && String(p.leagueTier) !== tierFilter) return false;
       if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
       if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
@@ -515,6 +540,7 @@ export function DatabaseView({
     allPlayers,
     search,
     statusFilter,
+    tierFilter,
     leagueFilter,
     posFilter,
     roleFilter,
@@ -535,6 +561,7 @@ export function DatabaseView({
     }
     const list: FlatClubRow[] = [];
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      const lgTier = getLeagueTier(lgCode, lgInfo);
       for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
         const players = club.players || [];
         const avgOvr = players.length
@@ -552,7 +579,8 @@ export function DatabaseView({
             club.stadium?.capacity || 35000,
             club.academy_rating ?? 0.5,
             players,
-            lgCode
+            lgCode,
+            lgTier
           );
         const weeklyWageBill = fin.weekly_wage_bill ?? calculateSquadWageBill(players);
         const transferSpend = fin.season_expenses?.transfer_fees ?? 0;
@@ -560,12 +588,15 @@ export function DatabaseView({
         const customCupCount = Object.values(t?.custom_cups_titles || {}).reduce((a, b) => a + b, 0);
         const trophiesTotal =
           (t?.league_titles || 0) +
+          (t?.tier2_titles || 0) +
           (t?.champions_cup_titles || 0) +
+          (t?.second_champions_cup_titles || 0) +
           (t?.cwc_titles || 0) +
           customCupCount;
         list.push({
           name: cname,
           league: lgCode,
+          leagueTier: lgTier,
           reputation: club.reputation,
           morale: club.morale ?? 75.0,
           style: club.playing_style,
@@ -600,6 +631,7 @@ export function DatabaseView({
     const minM = minClubMorale.trim() ? Number(minClubMorale) : null;
 
     const list = allClubs.filter((c) => {
+      if (tierFilter !== 'ALL' && String(c.leagueTier) !== tierFilter) return false;
       if (leagueFilter !== 'ALL' && c.league !== leagueFilter) return false;
       if (styleFilter !== 'ALL' && c.style !== styleFilter) return false;
       if (
@@ -664,6 +696,7 @@ export function DatabaseView({
   }, [
     allClubs,
     search,
+    tierFilter,
     leagueFilter,
     styleFilter,
     formationFilter,
@@ -886,6 +919,40 @@ export function DatabaseView({
       }
     }
 
+    if (matchesDb.second_champions_cup) {
+      const scc = matchesDb.second_champions_cup;
+      for (const letter of Object.keys(scc.group_results || {}).sort()) {
+        for (const raw of scc.group_results[letter] || []) {
+          const full: MatchResult = isFullMatchObj(raw)
+            ? raw
+            : (() => {
+                const [hg, ag] = parseScorePair(raw.sc);
+                return {
+                  h: raw.h,
+                  a: raw.a,
+                  sc: raw.sc,
+                  hg,
+                  ag,
+                  pos: [0, 0],
+                  shots: [0, 0],
+                  sot: [0, 0],
+                  xg: [0, 0],
+                  ev: [],
+                  motm: null,
+                  ratings: {},
+                };
+              })();
+          pushRow(full, 'second_champions', '2nd Champions Cup', null, `Group ${letter}`, false, false);
+        }
+      }
+      (scc.semis || []).forEach((s, idx) => {
+        pushRow(toFullMatchFallback(s), 'second_champions', '2nd Champions Cup', null, `SF ${idx + 1}`, true, false);
+      });
+      if (scc.final) {
+        pushRow(toFullMatchFallback(scc.final), 'second_champions', '2nd Champions Cup', null, 'Final', true, false);
+      }
+    }
+
     if (matchesDb.cup) {
       const cwc = matchesDb.cup;
       for (const letter of Object.keys(cwc.group_results || {}).sort()) {
@@ -895,7 +962,7 @@ export function DatabaseView({
           }
         });
       }
-      for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+      for (const roundName of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
         for (const km of cwc.knockout?.[roundName] || []) {
           pushRow(toFullMatchFallback(km), 'cup', 'Club World Cup', null, roundName, true, false);
         }
@@ -1022,6 +1089,23 @@ export function DatabaseView({
 
     const list = allMatches.filter((m) => {
       if (matchCompFilter !== 'ALL' && m.competition !== matchCompFilter) return false;
+      if (tierFilter !== 'ALL') {
+        if (m.isInternational) return false;
+        if (m.competition === 'champions' && tierFilter !== '1') return false;
+        if (m.competition === 'second_champions' && tierFilter !== '2') return false;
+        const lgTier = m.leagueCode ? getLeagueTier(m.leagueCode, state.players?.[m.leagueCode]) : null;
+        const homeTier = m.homeLeague ? getLeagueTier(m.homeLeague, state.players?.[m.homeLeague]) : null;
+        const awayTier = m.awayLeague ? getLeagueTier(m.awayLeague, state.players?.[m.awayLeague]) : null;
+        if (
+          m.competition !== 'champions' &&
+          m.competition !== 'second_champions' &&
+          String(lgTier) !== tierFilter &&
+          String(homeTier) !== tierFilter &&
+          String(awayTier) !== tierFilter
+        ) {
+          return false;
+        }
+      }
       if (
         leagueFilter !== 'ALL' &&
         m.leagueCode !== leagueFilter &&
@@ -1094,6 +1178,8 @@ export function DatabaseView({
   }, [
     allMatches,
     search,
+    tierFilter,
+    state.players,
     leagueFilter,
     matchCompFilter,
     matchStageFilter,
@@ -1113,6 +1199,8 @@ export function DatabaseView({
   const filteredWorldRankings = useMemo(() => {
     const q = search.trim().toLowerCase();
     return worldRankings.filter((c) => {
+      const cTier = getLeagueTier(c.league, state.players?.[c.league]);
+      if (tierFilter !== 'ALL' && String(cTier) !== tierFilter) return false;
       if (leagueFilter !== 'ALL' && c.league !== leagueFilter) return false;
       if (q) {
         const hit =
@@ -1124,7 +1212,7 @@ export function DatabaseView({
       }
       return true;
     });
-  }, [worldRankings, search, leagueFilter]);
+  }, [worldRankings, search, tierFilter, leagueFilter, state.players]);
 
   // 5. Positional Rankings (Now & OAT)
   const positionalRankings = useMemo(
@@ -1135,6 +1223,8 @@ export function DatabaseView({
   const filteredPositionalRankings = useMemo(() => {
     const q = search.trim().toLowerCase();
     return positionalRankings.filter((r) => {
+      const rTier = getLeagueTier(r.league, state.players?.[r.league]);
+      if (tierFilter !== 'ALL' && String(rTier) !== tierFilter) return false;
       if (leagueFilter !== 'ALL' && r.league !== leagueFilter) return false;
       if (q) {
         const hit =
@@ -1146,7 +1236,7 @@ export function DatabaseView({
       }
       return true;
     });
-  }, [positionalRankings, search, leagueFilter]);
+  }, [positionalRankings, search, tierFilter, leagueFilter, state.players]);
 
   // Active pagination dataset
   const activeCount =
@@ -1214,6 +1304,7 @@ export function DatabaseView({
 
   const resetFilters = () => {
     setSearch('');
+    setTierFilter('ALL');
     setLeagueFilter('ALL');
     setStatusFilter('all');
     setPosFilter('ALL');
@@ -1456,22 +1547,45 @@ export function DatabaseView({
           </div>
 
           {mode !== 'nations' ? (
-            <select
-              value={leagueFilter}
-              onChange={(e) => {
-                setLeagueFilter(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter by league"
-              className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
-            >
-              <option value="ALL">All Leagues</option>
-              {leagueCodes.map((lg) => (
-                <option key={lg} value={lg}>
-                  {lg} — {state.players[lg].name}
-                </option>
-              ))}
-            </select>
+            <>
+              <select
+                value={tierFilter}
+                onChange={(e) => {
+                  const nextTier = e.target.value as 'ALL' | '1' | '2';
+                  setTierFilter(nextTier);
+                  if (
+                    nextTier !== 'ALL' &&
+                    leagueFilter !== 'ALL' &&
+                    String(getLeagueTier(leagueFilter, state.players?.[leagueFilter])) !== nextTier
+                  ) {
+                    setLeagueFilter('ALL');
+                  }
+                  setPage(1);
+                }}
+                aria-label="Filter by tier"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Tiers</option>
+                <option value="1">Tier 1 (Top Flight)</option>
+                <option value="2">Tier 2 (2nd Div)</option>
+              </select>
+              <select
+                value={leagueFilter}
+                onChange={(e) => {
+                  setLeagueFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by league"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Leagues</option>
+                {visibleLeagueCodes.map((lg) => (
+                  <option key={lg} value={lg}>
+                    {lg} · T{getLeagueTier(lg, state.players?.[lg])} — {state.players[lg].name}
+                  </option>
+                ))}
+              </select>
+            </>
           ) : (
             <select
               value={confedFilter}
@@ -1667,6 +1781,7 @@ export function DatabaseView({
                 <option value="ALL">All Competitions</option>
                 <option value="league">Domestic Leagues</option>
                 <option value="champions">Champions Cup</option>
+                <option value="second_champions">2nd Champions Cup</option>
                 <option value="cup">Club World Cup</option>
                 <option value="world_cup">FIFA World Cup</option>
                 <option value="nations_league">European Nations League</option>
@@ -1913,7 +2028,7 @@ export function DatabaseView({
                           }}
                           className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
                         >
-                          {p.league}
+                          {p.league} · T{p.leagueTier}
                         </button>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
@@ -2078,7 +2193,7 @@ export function DatabaseView({
                                 }}
                                 className="font-mono text-slate-400 hover:text-amber-400 hover:underline"
                               >
-                                {c.league}
+                                {c.league} · T{c.leagueTier}
                               </button>
                               {getLeagueNationName(c.league) && (
                                 <button
@@ -2374,6 +2489,8 @@ export function DatabaseView({
                               className={`font-mono font-semibold ${
                                 m.competition === 'champions' || m.competition === 'world_cup'
                                   ? 'text-amber-400'
+                                  : m.competition === 'second_champions'
+                                  ? 'text-sky-300'
                                   : m.competition === 'cup' || m.competition === 'allover_league'
                                   ? 'text-emerald-400'
                                   : m.competition === 'custom'
@@ -2382,6 +2499,9 @@ export function DatabaseView({
                               }`}
                             >
                               {m.competitionLabel}
+                              {m.competition === 'league' && m.leagueCode
+                                ? ` · T${getLeagueTier(m.leagueCode, state.players?.[m.leagueCode])}`
+                                : ''}
                             </span>
                             <span className="mx-1.5 text-slate-600">·</span>
                             <span className="text-slate-300">{m.stage}</span>
@@ -2423,7 +2543,7 @@ export function DatabaseView({
                                       }}
                                       className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
                                     >
-                                      {m.homeLeague}
+                                      {m.homeLeague}·T{getLeagueTier(m.homeLeague, state.players?.[m.homeLeague])}
                                     </button>
                                   )}
                                 </>
@@ -2477,7 +2597,7 @@ export function DatabaseView({
                                       }}
                                       className="ml-1.5 font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
                                     >
-                                      {m.awayLeague}
+                                      {m.awayLeague}·T{getLeagueTier(m.awayLeague, state.players?.[m.awayLeague])}
                                     </button>
                                   )}
                                 </>
@@ -2615,7 +2735,7 @@ export function DatabaseView({
                           }}
                           className="hover:text-amber-400 hover:underline"
                         >
-                          {c.league}
+                          {c.league} · T{getLeagueTier(c.league, state.players?.[c.league])}
                         </button>
                         {getLeagueNationName(c.league) && (
                           <button
@@ -2845,7 +2965,7 @@ export function DatabaseView({
                           }}
                           className="font-mono text-[11px] text-slate-500 hover:text-amber-400 hover:underline"
                         >
-                          {r.league}
+                          {r.league} · T{getLeagueTier(r.league, state.players?.[r.league])}
                         </button>
                       </td>
                       <td className="px-3 py-2.5 font-mono font-semibold text-slate-100">{r.position}</td>

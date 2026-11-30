@@ -152,9 +152,22 @@ export function SandboxValidationTab({
 
         {/* Database Inventory Breakdown */}
         <div className="rounded-xl border border-white/10 bg-[#121824] p-5 space-y-4">
-          <h4 className="font-bold text-xs text-slate-200 uppercase tracking-wide">
-            Database Elements Inventory
-          </h4>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-bold text-xs text-slate-200 uppercase tracking-wide">
+              Database Elements Inventory
+            </h4>
+            {(() => {
+              const allLgs = Object.values(database.leagues || {});
+              const t1 = allLgs.filter((l) => (l.tier || 1) === 1).length;
+              const t2 = allLgs.filter((l) => l.tier === 2).length;
+              const paired = allLgs.filter((l) => Boolean(l.paired_league)).length;
+              return (
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                  Tier 1: {t1} · Tier 2: {t2} · Pro/Rel Links: {Math.floor(paired / 2)} pairs
+                </span>
+              );
+            })()}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-center">
             <div className="rounded-lg bg-[#0B0F17] p-3 border border-white/5">
               <div className="font-mono text-lg font-bold text-amber-400">

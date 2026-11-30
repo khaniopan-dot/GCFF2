@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight, Award, Calendar, Flag, Globe, Shield, Trophy } from 'lucide-react';
-import { ATTRIBUTE_GROUPS, normalizeNationality } from '../../engine/constants';
+import { ATTRIBUTE_GROUPS, getLeagueTier, normalizeNationality } from '../../engine/constants';
 import {
   careerWithSeason,
   competitionAvgRating,
@@ -55,7 +55,7 @@ interface RetiredPlayerDetailProps {
 
 type ActivePlayerTab = 'overview' | 'attributes' | 'career' | 'compare' | 'international';
 type RetiredPlayerTab = 'summary' | 'international' | 'legacy';
-type CompSplit = 'total' | 'league' | 'cup' | 'champions';
+type CompSplit = 'total' | 'league' | 'cup' | 'champions' | 'second_champions';
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
   const parts = String(km.score || '0-0').split('-');
@@ -526,10 +526,14 @@ function RetiredOvrArcCard({ history }: { history: PlayerSeasonSnapshot[] | unde
 function BestSeasonsAndLogSection({
   history,
   position,
+  state,
+  clubDivisionHistory,
   onInspectClub,
 }: {
   history: PlayerSeasonSnapshot[] | undefined;
   position?: string;
+  state?: StateFile;
+  clubDivisionHistory?: Club['division_history'];
   onInspectClub: (club: string, league: string) => void;
 }) {
   const role = getRoleBucket(position);
@@ -747,10 +751,15 @@ function BestSeasonsAndLogSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {deduped.map((sh) => (
+                {deduped.map((sh) => {
+                  const rowTier = sh.league_tier ?? getLeagueTier(sh.league, state?.players?.[sh.league]);
+                  const divEntry =
+                    state?.players?.[sh.league]?.clubs?.[sh.club]?.division_history?.[String(sh.year)] ??
+                    clubDivisionHistory?.[String(sh.year)];
+                  return (
                   <tr key={sh.year} className="hover:bg-white/[0.03]">
                     <td className="px-3 py-2 font-mono font-bold text-amber-400 tabular-nums">{sh.year}</td>
-                    <td className="px-2 py-2 truncate max-w-[140px]">
+                    <td className="px-2 py-2 truncate max-w-[175px]">
                       <button
                         type="button"
                         onClick={() => onInspectClub(sh.club, sh.league)}
@@ -758,7 +767,28 @@ function BestSeasonsAndLogSection({
                       >
                         {sh.club}
                       </button>
-                      <span className="ml-1 font-mono text-[10px] text-slate-500">{sh.league}</span>
+                      <span
+                        className={`ml-1 font-mono text-[10px] ${
+                          rowTier === 2 ? 'text-sky-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {sh.league} · T{rowTier}
+                      </span>
+                      {divEntry?.status === 'PROMOTED' && (
+                        <span className="ml-1 font-mono text-[10px] text-emerald-400" title="Promoted">
+                          ↑
+                        </span>
+                      )}
+                      {divEntry?.status === 'RELEGATED' && (
+                        <span className="ml-1 font-mono text-[10px] text-rose-400" title="Relegated">
+                          ↓
+                        </span>
+                      )}
+                      {divEntry?.status === 'CHAMPION' && (
+                        <span className="ml-1 font-mono text-[10px] text-amber-400" title="Champion">
+                          ★
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-400">{sh.age}</td>
                     <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums text-slate-100">
@@ -801,7 +831,8 @@ function BestSeasonsAndLogSection({
                       {sh.ballon_dor_rank ? `#${sh.ballon_dor_rank}` : '—'}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -830,10 +861,17 @@ export function ActivePlayerDetailBody({
     [state, player.name, player.position]
   );
 
+  const leagueTier = getLeagueTier(league, state.players?.[league]);
   const s = player.season_stats;
   const activeStats = compSplit === 'total' ? s : s?.[compSplit];
   const avgR =
-    compSplit === 'total' ? playerAvgRating(player) : competitionAvgRating(player, compSplit);
+    compSplit === 'total'
+      ? playerAvgRating(player)
+      : compSplit === 'second_champions'
+      ? s?.second_champions?.rating_count
+        ? (s.second_champions.rating_sum || 0) / s.second_champions.rating_count
+        : 0
+      : competitionAvgRating(player, compSplit);
 
   const forecast = useMemo(
     () => computePlayerOvrForecast(player, state.meta?.year || 2026),
@@ -975,13 +1013,29 @@ export function ActivePlayerDetailBody({
       }
     }
 
+    if (matchesDb.second_champions_cup) {
+      for (const [letter, gms] of Object.entries(matchesDb.second_champions_cup.group_results || {})) {
+        for (const gm of gms) {
+          if ('ev' in gm && 'ratings' in gm) {
+            checkMatch('2nd ChCup', `Grp ${letter}`, gm);
+          }
+        }
+      }
+      matchesDb.second_champions_cup.semis?.forEach((km, idx) => {
+        checkMatch('2nd ChCup', `SF ${idx + 1}`, knockoutToMatch(km));
+      });
+      if (matchesDb.second_champions_cup.final) {
+        checkMatch('2nd ChCup', 'Final', knockoutToMatch(matchesDb.second_champions_cup.final));
+      }
+    }
+
     if (matchesDb.cup) {
       for (const [letter, weeks] of Object.entries(matchesDb.cup.group_results || {})) {
         weeks.forEach((wk, wIdx) => {
           for (const m of wk) checkMatch('CWC', `Grp ${letter} W${wIdx + 1}`, m);
         });
       }
-      for (const round of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+      for (const round of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
         const roundMatches: ChampionsKnockoutMatch[] = matchesDb.cup.knockout?.[round] ?? [];
         for (const km of roundMatches) {
           checkMatch('CWC', round, knockoutToMatch(km));
@@ -1187,10 +1241,12 @@ export function ActivePlayerDetailBody({
                 onClick={() => onInspect({ kind: 'league', code: league })}
                 className="font-mono text-sky-400 hover:underline"
               >
-                {league}
+                {league} · T{leagueTier}
               </button>
             ) : (
-              <span>{league}</span>
+              <span>
+                {league} · T{leagueTier}
+              </span>
             )}
             <span>·</span>
             <span className="font-mono text-slate-200">{player.position}</span>
@@ -1206,7 +1262,13 @@ export function ActivePlayerDetailBody({
               <span>{normalizedNation}</span>
             </button>
             <span className="font-mono text-[11px] text-slate-500">
-              ({player.internationalStats?.caps || 0} caps)
+              ({player.internationalStats?.caps || 0} caps
+              {leagueTier === 2
+                ? (player.internationalStats?.caps || 0) > 0
+                  ? ' · Tier 2 call-up'
+                  : ' · Tier 2 pool'
+                : ''}
+              )
             </span>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 tabular-nums">
@@ -1342,6 +1404,9 @@ export function ActivePlayerDetailBody({
                     ['total', 'All'],
                     ['league', 'League'],
                     ['champions', 'ChCup'],
+                    ...(leagueTier === 2 || (s?.second_champions?.apps ?? 0) > 0
+                      ? ([['second_champions', '2nd ChCup']] as const)
+                      : ([] as const)),
                     ['cup', 'CWC'],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -1918,11 +1983,57 @@ export function ActivePlayerDetailBody({
                 </div>
               ))}
             </div>
+
+            {(() => {
+              const hist = player.career_stats?.season_history || [];
+              let t1S = 0;
+              let t1A = 0;
+              let t1G = 0;
+              let t2S = 0;
+              let t2A = 0;
+              let t2G = 0;
+              for (const sh of hist) {
+                const t = sh.league_tier ?? getLeagueTier(sh.league, state.players?.[sh.league]);
+                if (t === 2) {
+                  t2S++;
+                  t2A += sh.apps || 0;
+                  t2G += sh.goals || 0;
+                } else {
+                  t1S++;
+                  t1A += sh.apps || 0;
+                  t1G += sh.goals || 0;
+                }
+              }
+              return (
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+                  <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                    <div className="text-[11px] text-amber-300/90">Tier 1 Experience</div>
+                    <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                      {t1S} seasons · {t1A} apps · {t1G}G
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                    <div className="text-[11px] text-sky-300/90">Tier 2 Experience</div>
+                    <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                      {t2S} seasons · {t2A} apps · {t2G}G
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                    <div className="text-[11px] text-slate-400">2nd ChCup Apps / Titles</div>
+                    <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                      {combinedCareer.second_champions_cup_apps || 0} / {combinedCareer.second_champions_cup_wins || 0}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           <BestSeasonsAndLogSection
             history={player.career_stats?.season_history}
             position={player.position}
+            state={state}
+            clubDivisionHistory={state.players?.[league]?.clubs?.[club]?.division_history}
             onInspectClub={(cName, lg) => onInspect({ kind: 'club', name: cName, league: lg })}
           />
 
@@ -2044,6 +2155,8 @@ export function ActivePlayerDetailBody({
                     : t.fee_paid !== undefined
                     ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
                     : `Val ${formatMarketValue(t.market_value_at_transfer)}`;
+                  const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                  const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
                   return (
                     <div key={i} className="py-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2056,14 +2169,24 @@ export function ActivePlayerDetailBody({
                           >
                             {t.from}
                           </button>{' '}
-                          →{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span> →{' '}
                           <button
                             type="button"
                             onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
                             className="text-amber-400 hover:underline"
                           >
                             {t.to}
-                          </button>
+                          </button>{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
+                          {fromTier !== toTier && (
+                            <span
+                              className={`ml-1.5 font-mono text-[10px] ${
+                                fromTier > toTier ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {fromTier > toTier ? '↑ Step Up' : '↓ Tier 1→2'}
+                            </span>
+                          )}
                         </div>
                         <span
                           className={`font-mono tabular-nums ${
@@ -3088,17 +3211,25 @@ export function RetiredPlayerDetailBody({
             >
               {player.club_at_retirement}
             </button>
-            {state.players?.[player.league_at_retirement] ? (
-              <button
-                type="button"
-                onClick={() => onInspect({ kind: 'league', code: player.league_at_retirement })}
-                className="font-mono text-sky-400 hover:underline"
-              >
-                ({player.league_at_retirement})
-              </button>
-            ) : (
-              <span>({player.league_at_retirement})</span>
-            )}
+            {(() => {
+              const retTier = getLeagueTier(
+                player.league_at_retirement,
+                state.players?.[player.league_at_retirement]
+              );
+              return state.players?.[player.league_at_retirement] ? (
+                <button
+                  type="button"
+                  onClick={() => onInspect({ kind: 'league', code: player.league_at_retirement })}
+                  className="font-mono text-sky-400 hover:underline"
+                >
+                  ({player.league_at_retirement} · T{retTier})
+                </button>
+              ) : (
+                <span>
+                  ({player.league_at_retirement} · T{retTier})
+                </span>
+              );
+            })()}
             <span>· {player.position} ·</span>
             <button
               type="button"
@@ -3266,6 +3397,50 @@ export function RetiredPlayerDetailBody({
             ))}
           </div>
 
+          {(() => {
+            const hist = c.season_history || [];
+            let t1S = 0;
+            let t1A = 0;
+            let t1G = 0;
+            let t2S = 0;
+            let t2A = 0;
+            let t2G = 0;
+            for (const sh of hist) {
+              const t = sh.league_tier ?? getLeagueTier(sh.league, state.players?.[sh.league]);
+              if (t === 2) {
+                t2S++;
+                t2A += sh.apps || 0;
+                t2G += sh.goals || 0;
+              } else {
+                t1S++;
+                t1A += sh.apps || 0;
+                t1G += sh.goals || 0;
+              }
+            }
+            return (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+                <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-amber-300/90">Tier 1 Experience</div>
+                  <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                    {t1S} seasons · {t1A} apps · {t1G}G
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-sky-300/90">Tier 2 Experience</div>
+                  <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                    {t2S} seasons · {t2A} apps · {t2G}G
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-slate-400">2nd ChCup Apps / Titles</div>
+                  <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                    {c.second_champions_cup_apps || 0} / {c.second_champions_cup_wins || 0}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <section className="border-t border-white/10 pt-4">
             <h3 className="font-display text-sm font-semibold text-slate-100">Career Longevity &amp; Efficiency</h3>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -3313,6 +3488,10 @@ export function RetiredPlayerDetailBody({
           <BestSeasonsAndLogSection
             history={c.season_history}
             position={player.position}
+            state={state}
+            clubDivisionHistory={
+              state.players?.[player.league_at_retirement]?.clubs?.[player.club_at_retirement]?.division_history
+            }
             onInspectClub={(cName, lg) => onInspect({ kind: 'club', name: cName, league: lg })}
           />
         </div>
@@ -3399,6 +3578,8 @@ export function RetiredPlayerDetailBody({
                     : t.fee_paid !== undefined
                     ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
                     : formatMarketValue(t.market_value_at_transfer);
+                  const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                  const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
                   return (
                     <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                       <div className="text-slate-200">
@@ -3410,14 +3591,24 @@ export function RetiredPlayerDetailBody({
                         >
                           {t.from}
                         </button>{' '}
-                        →{' '}
+                        <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span> →{' '}
                         <button
                           type="button"
                           onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
                           className="text-amber-400 hover:underline font-medium"
                         >
                           {t.to}
-                        </button>
+                        </button>{' '}
+                        <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
+                        {fromTier !== toTier && (
+                          <span
+                            className={`ml-1.5 font-mono text-[10px] ${
+                              fromTier > toTier ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {fromTier > toTier ? '↑ Step Up' : '↓ Tier 1→2'}
+                          </span>
+                        )}
                       </div>
                       <span className="font-mono text-slate-400 tabular-nums">
                         {t.overall_at_transfer} OVR ·{' '}

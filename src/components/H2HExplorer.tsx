@@ -927,9 +927,12 @@ export function H2HExplorer({
                         onClick={() =>
                           onInspect({ kind: 'club', name: clubAData.name, league: clubAData.league })
                         }
-                        className="font-display text-sm font-bold text-amber-400 hover:underline text-left"
+                        className="font-display text-sm font-bold text-amber-400 hover:underline text-left flex items-center gap-1.5"
                       >
-                        {clubAData.name} ({clubAData.league})
+                        <span>{clubAData.name}</span>
+                        <span className="rounded bg-amber-400/20 px-1 py-0.5 font-mono text-[10px] text-amber-300">
+                          T{clubAData.tier}
+                        </span>
                       </button>
                       <span className="text-[11px] font-mono text-slate-500">TALE OF THE TAPE</span>
                       <button
@@ -937,9 +940,12 @@ export function H2HExplorer({
                         onClick={() =>
                           onInspect({ kind: 'club', name: clubBData.name, league: clubBData.league })
                         }
-                        className="font-display text-sm font-bold text-sky-400 hover:underline text-right"
+                        className="font-display text-sm font-bold text-sky-400 hover:underline text-right flex items-center justify-end gap-1.5"
                       >
-                        {clubBData.name} ({clubBData.league})
+                        <span className="rounded bg-purple-400/20 px-1 py-0.5 font-mono text-[10px] text-purple-300">
+                          T{clubBData.tier}
+                        </span>
+                        <span>{clubBData.name}</span>
                       </button>
                     </div>
 

@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { computeBallonDorFromState } from '../engine/ballonDor';
+import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, posSuffix } from '../engine/generator';
 import { NationFlag } from './common/NationFlag';
 import {
   getAlloverLeaguePastWinners,
   getAwardPastWinners,
   getNationsLeaguePastWinners,
+  getSecondChampionsCupPastWinners,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
 import type { InspectorTarget, MatchesDatabase, StateFile, YearbookDigest } from '../types/gcff';
@@ -30,10 +32,29 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
   const [bdorPos, setBdorPos] = useState<string>('ALL');
 
   const leagueCodes = useMemo(() => Object.keys(state.players || {}), [state.players]);
+  const hasTier2 = useMemo(
+    () => leagueCodes.some((lg) => getLeagueTier(lg, state.players?.[lg]) === 2),
+    [leagueCodes, state.players]
+  );
+  const [leagueAwardsTier, setLeagueAwardsTier] = useState<'1' | '2' | 'ALL'>('1');
+  const [archiveTier, setArchiveTier] = useState<'1' | '2' | 'ALL'>('1');
+  const [transferTierFilter, setTransferTierFilter] = useState<'all' | 'step_up' | 'tier2'>('all');
+
+  const archiveLeagueOptions = useMemo(() => {
+    if (!hasTier2 || archiveTier === 'ALL') return leagueCodes;
+    const filtered = leagueCodes.filter(
+      (lg) => String(getLeagueTier(lg, state.players?.[lg])) === archiveTier
+    );
+    return filtered.length ? filtered : leagueCodes;
+  }, [hasTier2, archiveTier, leagueCodes, state.players]);
+
   const [archiveLeague, setArchiveLeague] = useState<string>(leagueCodes[0] || 'RPL');
-  const activeArchiveLg = leagueCodes.includes(archiveLeague) ? archiveLeague : leagueCodes[0] || '';
+  const activeArchiveLg = archiveLeagueOptions.includes(archiveLeague)
+    ? archiveLeague
+    : archiveLeagueOptions[0] || '';
 
   const pastAwards = useMemo(() => getAwardPastWinners(state), [state]);
+  const secCupPastWinners = useMemo(() => getSecondChampionsCupPastWinners(state), [state]);
 
   const bdorPool = useMemo(() => {
     const stored = digest.ballonDor?.top_100;
@@ -79,6 +100,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
         return false;
       }
       if (transferFilter === 'veteran' && t.age_at_transfer < 34) return false;
+      const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+      const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+      if (transferTierFilter === 'step_up' && !(fromTier === 2 && toTier === 1)) return false;
+      if (transferTierFilter === 'tier2' && fromTier !== 2 && toTier !== 2) return false;
       if (q) {
         const hit =
           t.player_name.toLowerCase().includes(q) ||
@@ -89,7 +114,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
       }
       return true;
     });
-  }, [digest.thisSeasonTransfers, transferFilter, transferSearch]);
+  }, [digest.thisSeasonTransfers, transferFilter, transferTierFilter, transferSearch, state.players]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -171,8 +196,8 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Prestige weighted by position rating, G/A, league finish, Champions Cup run, CWC
-                  run, club reputation, clean sheets &amp; MOTM. Ghost rule excludes &lt;40% league apps.
+                  Prestige weighted by position rating, G/A, league tier &amp; finish, Champions Cup
+                  run, CWC run, club reputation, clean sheets &amp; MOTM. Ghost rule excludes &lt;40% league apps.
                 </p>
               </div>
 
@@ -280,8 +305,8 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                             }}
                             className="ml-1 text-slate-500 hover:text-sky-400"
                           >
-                            ({p.league}
-                            {p.league_pos ? ` ${p.league_pos}${posSuffix(p.league_pos)}` : ''})
+                            ({p.league} · T{getLeagueTier(p.league, state.players?.[p.league])}
+                            {p.league_pos ? ` · ${p.league_pos}${posSuffix(p.league_pos)}` : ''})
                           </button>
                           {(p.champions_run || p.cup_run || p.intl_run) && (
                             <div className="text-[11px] text-sky-400">
@@ -430,18 +455,156 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
 
       {/* TAB 2: LEAGUE AWARDS */}
       {tab === 'leagues' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {Object.entries(digest.leagueAwards).length === 0 ? (
-            <div className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
-              No league award winners recorded yet. Simulate a season to crown award winners.
+        <div className="space-y-6">
+          {hasTier2 && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#121824] p-1 w-fit text-xs">
+                {(
+                  [
+                    ['1', 'Tier 1 Top Flights'],
+                    ['2', 'Tier 2 Second Divisions'],
+                    ['ALL', 'All Divisions'],
+                  ] as const
+                ).map(([tierKey, lbl]) => (
+                  <button
+                    key={tierKey}
+                    type="button"
+                    onClick={() => setLeagueAwardsTier(tierKey)}
+                    className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
+                      leagueAwardsTier === tierKey
+                        ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="text-xs text-slate-400">
+                Showing{' '}
+                {
+                  Object.entries(digest.leagueAwards).filter(
+                    ([lgCode]) =>
+                      leagueAwardsTier === 'ALL' ||
+                      String(getLeagueTier(lgCode, state.players?.[lgCode])) === leagueAwardsTier
+                  ).length
+                }{' '}
+                divisions
+              </div>
             </div>
-          ) : (
-            Object.entries(digest.leagueAwards).map(([lgCode, aw]) => (
-              <section key={lgCode} className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                <h2 className="font-display text-base font-semibold text-slate-100">
-                  [{lgCode}] {digest.standings[lgCode]?.name}
-                </h2>
-                <div className="mt-3 divide-y divide-white/5 text-xs">
+          )}
+
+          {digest.secondChampionsAwards && (
+            <section className="rounded-lg border border-sky-400/25 bg-[#121824] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-sky-300">
+                    Second Champions Cup — Season {digest.year} Awards
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Tier 2 continental tournament honors (Golden Boot, MVP, Golden Glove)
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                <div className="rounded border border-white/10 bg-[#0B0F17]/75 p-3">
+                  <div className="text-slate-400">Golden Boot</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'player',
+                        name: digest.secondChampionsAwards!.golden_boot.name,
+                        club: digest.secondChampionsAwards!.golden_boot.club,
+                      })
+                    }
+                    className="mt-1 font-semibold text-amber-400 hover:underline text-left"
+                  >
+                    {digest.secondChampionsAwards.golden_boot.name}
+                  </button>
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    {digest.secondChampionsAwards.golden_boot.club} ·{' '}
+                    {digest.secondChampionsAwards.golden_boot.g}G
+                  </div>
+                </div>
+                {digest.secondChampionsAwards.mvp && (
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/75 p-3">
+                    <div className="text-slate-400">Tournament MVP</div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: digest.secondChampionsAwards!.mvp!.name,
+                          club: digest.secondChampionsAwards!.mvp!.club,
+                        })
+                      }
+                      className="mt-1 font-semibold text-emerald-400 hover:underline text-left"
+                    >
+                      {digest.secondChampionsAwards.mvp.name}
+                    </button>
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {digest.secondChampionsAwards.mvp.club} ·{' '}
+                      {digest.secondChampionsAwards.mvp.r.toFixed(2)} avg
+                    </div>
+                  </div>
+                )}
+                {digest.secondChampionsAwards.golden_glove && (
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/75 p-3">
+                    <div className="text-slate-400">Golden Glove</div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: digest.secondChampionsAwards!.golden_glove!.name,
+                          club: digest.secondChampionsAwards!.golden_glove!.club,
+                        })
+                      }
+                      className="mt-1 font-semibold text-sky-300 hover:underline text-left"
+                    >
+                      {digest.secondChampionsAwards.golden_glove.name}
+                    </button>
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {digest.secondChampionsAwards.golden_glove.club} ·{' '}
+                      {digest.secondChampionsAwards.golden_glove.cs} CS
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {Object.entries(digest.leagueAwards).length === 0 ? (
+              <div className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
+                No league award winners recorded yet. Simulate a season to crown award winners.
+              </div>
+            ) : (
+              Object.entries(digest.leagueAwards)
+                .filter(
+                  ([lgCode]) =>
+                    !hasTier2 ||
+                    leagueAwardsTier === 'ALL' ||
+                    String(getLeagueTier(lgCode, state.players?.[lgCode])) === leagueAwardsTier
+                )
+                .map(([lgCode, aw]) => {
+                  const lgTier = getLeagueTier(lgCode, state.players?.[lgCode]);
+                  return (
+                    <section key={lgCode} className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-display text-base font-semibold text-slate-100">
+                          [{lgCode}] {digest.standings[lgCode]?.name}
+                        </h2>
+                        <span
+                          className={`font-mono text-[11px] font-semibold ${
+                            lgTier === 1 ? 'text-amber-300' : 'text-sky-300'
+                          }`}
+                        >
+                          Tier {lgTier}
+                        </span>
+                      </div>
+                      <div className="mt-3 divide-y divide-white/5 text-xs">
                   <div className="flex items-center justify-between py-2">
                     <span className="text-slate-400">Golden Boot</span>
                     <button
@@ -553,8 +716,10 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   </div>
                 )}
               </section>
-            ))
-          )}
+                  );
+                })
+            )}
+          </div>
         </div>
       )}
 
@@ -659,6 +824,30 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   placeholder="Filter player or club..."
                   className="w-44 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                 />
+                {hasTier2 && (
+                  <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                    {(
+                      [
+                        ['all', 'All Tiers'],
+                        ['step_up', 'Tier 2 → Tier 1'],
+                        ['tier2', 'Tier 2 Moves'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setTransferTierFilter(k)}
+                        className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap ${
+                          transferTierFilter === k
+                            ? 'bg-sky-400 text-[#0B0F17] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
                   {(
                     [
@@ -724,9 +913,27 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                         </td>
                         <td className="py-2.5 text-slate-400">{t.window || 'Summer'}</td>
                         <td className="py-2.5 text-slate-200">
-                          {t.from} <span className="text-slate-500">({t.from_lg})</span> →{' '}
-                          <span className="text-amber-400">{t.to}</span>{' '}
-                          <span className="text-slate-500">({t.to_lg})</span>
+                          {(() => {
+                            const fTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                            const tTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+                            return (
+                              <>
+                                {t.from}{' '}
+                                <span className="text-slate-500">
+                                  ({t.from_lg} · T{fTier})
+                                </span>{' '}
+                                → <span className="text-amber-400">{t.to}</span>{' '}
+                                <span className="text-slate-500">
+                                  ({t.to_lg} · T{tTier})
+                                </span>
+                                {fTier === 2 && tTier === 1 && (
+                                  <span className="ml-1.5 font-mono text-[10px] text-emerald-400">
+                                    ↑ Step Up
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 text-right font-mono tabular-nums font-semibold">
                           {t.overall_at_transfer}
@@ -1200,6 +1407,71 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             </div>
           </div>
 
+          {/* Second Champions Cup Past Winners */}
+          {(hasTier2 || secCupPastWinners.length > 0) && (
+            <section className="rounded-lg border border-sky-400/20 bg-[#121824] p-5">
+              <h2 className="font-display text-base font-semibold text-sky-300">
+                Second Champions Cup — Past Winners Archive ({secCupPastWinners.length})
+              </h2>
+              {secCupPastWinners.length === 0 ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  No Second Champions Cup seasons completed yet.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-72 overflow-y-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2 pr-3 font-medium">Year</th>
+                        <th className="py-2 pr-3 font-medium">Champion</th>
+                        <th className="py-2 pr-3 font-medium">Runner-Up</th>
+                        <th className="py-2 pr-3 font-medium">Golden Boot</th>
+                        <th className="py-2 font-medium">MVP</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {secCupPastWinners.map((row) => (
+                        <tr key={row.year} className="hover:bg-white/[0.03]">
+                          <td className="py-2 pr-3 font-mono font-bold tabular-nums text-amber-400">
+                            {row.year}
+                          </td>
+                          <td className="py-2 pr-3">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: row.champion })}
+                              className="font-semibold text-sky-300 hover:underline"
+                            >
+                              {row.champion}
+                            </button>
+                          </td>
+                          <td className="py-2 pr-3 text-slate-300">
+                            {row.runnerUp ? (
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: row.runnerUp! })}
+                                className="hover:text-amber-400 hover:underline"
+                              >
+                                {row.runnerUp}
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2 pr-3 text-slate-300">
+                            {row.goldenBoot ? `${row.goldenBoot.name} (${row.goldenBoot.g}G)` : '—'}
+                          </td>
+                          <td className="py-2 text-emerald-400">
+                            {row.mvp ? `${row.mvp.name} (${row.mvp.r.toFixed(2)})` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Per-League Historical Awards */}
           <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
@@ -1211,21 +1483,45 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   Golden Boot, Playmaker, Golden Glove, Player of the Season, and Young Player per year.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {leagueCodes.map((lg) => (
-                  <button
-                    key={lg}
-                    type="button"
-                    onClick={() => setArchiveLeague(lg)}
-                    className={`rounded-md px-3 py-1 font-mono text-xs font-medium transition-colors ${
-                      activeArchiveLg === lg
-                        ? 'bg-amber-400 text-[#0B0F17] font-semibold'
-                        : 'border border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {lg}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                {hasTier2 && (
+                  <div className="flex items-center gap-1 rounded border border-white/10 bg-[#0B0F17] p-0.5 text-[11px]">
+                    {(
+                      [
+                        ['1', 'Tier 1'],
+                        ['2', 'Tier 2'],
+                        ['ALL', 'All'],
+                      ] as const
+                    ).map(([tk, lbl]) => (
+                      <button
+                        key={tk}
+                        type="button"
+                        onClick={() => setArchiveTier(tk)}
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          archiveTier === tk ? 'bg-sky-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {archiveLeagueOptions.map((lg) => (
+                    <button
+                      key={lg}
+                      type="button"
+                      onClick={() => setArchiveLeague(lg)}
+                      className={`rounded-md px-3 py-1 font-mono text-xs font-medium transition-colors ${
+                        activeArchiveLg === lg
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'border border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {lg}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

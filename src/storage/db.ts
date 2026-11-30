@@ -1,5 +1,5 @@
 import { computeBallonDorFromState } from '../engine/ballonDor';
-import { marketValue, playerAvgRating } from '../engine/generator';
+import { marketValue, migrateState, playerAvgRating } from '../engine/generator';
 import type { AiChatMessage, CustomDatabase, PlayerSeasonSnapshot, SaveSlot, SeasonBundle } from '../types/gcff';
 
 const DB_NAME = 'gcff_studio_db';
@@ -204,6 +204,11 @@ export async function backfillBundleFromHistory(
 
   let changed = false;
   const working: SeasonBundle = structuredClone(bundle);
+  if (working.state.meta?.economy_version !== 2) {
+    const { state: migrated } = migrateState(working.state, working.state.meta?.seed);
+    working.state = migrated;
+    changed = true;
+  }
   const wState = working.state;
 
   if (needsHistoryScan) {

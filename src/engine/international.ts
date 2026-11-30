@@ -6,6 +6,8 @@ import {
   STYLE_FORMS,
   computeDeterministicAdaptability,
   deriveManagerTacticalDNA,
+  getLeagueTier,
+  getPairedLeague,
 } from './constants';
 import {
   blankCareerInternationalStats,
@@ -40,7 +42,7 @@ export type MatchSimFn = (
   aInfo: Club,
   rng: RNG,
   isKnockout?: boolean,
-  bucket?: 'league' | 'cup' | 'champions' | 'world_cup' | 'nations_league' | 'allover_league',
+  bucket?: 'league' | 'cup' | 'champions' | 'second_champions' | 'world_cup' | 'nations_league' | 'allover_league',
   matchLabel?: string,
   matchOpts?: {
     allowExtraTime?: boolean;
@@ -381,9 +383,15 @@ export function selectNationalSquad(
 
   const scoreCandidate = (p: Player, lgCode: string | null): number => {
     let score = p.overall;
-    // +4 OVR domestic league selection preference bonus
-    if (domesticLeague && lgCode === domesticLeague) {
+    const lgTier = lgCode ? getLeagueTier(lgCode, state.players?.[lgCode]) : 1;
+    // +4 OVR domestic league selection preference bonus (Tier 1), and Tier 2 competition penalty
+    if (lgTier === 1 && domesticLeague && lgCode === domesticLeague) {
       score += 4.0;
+    } else if (lgTier === 2) {
+      score -= 5.5;
+      if (domesticLeague && lgCode === getPairedLeague(domesticLeague)) {
+        score += 1.0;
+      }
     }
     const inj = p.season_stats?.injured_weeks || 0;
     if (inj > 0) score -= 24.0;

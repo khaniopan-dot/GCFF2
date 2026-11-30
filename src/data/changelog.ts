@@ -12,14 +12,48 @@ export interface GenerationRelease {
   highlights: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-7';
+export const CURRENT_GENERATION = 'Gen-7.5';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-7',
-    title: 'Full Club Economy, Functional Tactics Engine, SVG Flags & Studio Polish',
+    generation: 'Gen-7.5',
+    title: 'Promotion & Relegation Pyramids, Tier 2 Divisions, 2nd Champions Cup & 192-Club CWC',
     releasedLabel: 'Current Engine',
     isCurrent: true,
+    summary:
+      'Doubles the domestic club universe from 96 to 192 clubs by introducing 6 full Tier 2 feeder divisions with annual 3-up / 3-down promotion & relegation, the Second Champions Cup, tiered prestige/finances, and an expanded 192-club Club World Cup.',
+    highlights: [
+      {
+        area: '6 Tier 2 Divisions & Promotion / Relegation',
+        summary:
+          'Every Tier 1 league (RPL, EPL, EFL, GNL, FNL, SFD) now pairs with a full 16-club Tier 2 counterpart (RPL2, EPL2, EFL2, GNL2, FNL2, SFD2). The bottom 3 of Tier 1 are relegated and the top 3 of Tier 2 are promoted each year, with full multi-tier club division histories and season transfer logs.',
+      },
+      {
+        area: 'Second Champions Cup & Tiered Economics',
+        summary:
+          'Top 2 clubs per Tier 2 division qualify for the Second Champions Cup (2 groups of 6 + Semifinals & Final with Golden Boot, MVP, and Golden Glove). Tier 2 leagues feature lower wealth multipliers, prize pools, prestige, Ballon d’Or ballot weighting, and rarer international call-ups while keeping Tier 2-to-Tier 1 step-up transfers open for breakout stars.',
+      },
+      {
+        area: '192-Club Club World Cup Expansion & OAT Parity',
+        summary:
+          'Quadrennial Club World Cup expands to 32 groups of 6 and a 64-team R64→Final knockout bracket featuring both Tier 1 and Tier 2 clubs directly, while OAT career rankings and leaderboards support cross-tier evaluation and filtering.',
+      },
+      {
+        area: 'Tier-Aware Studio UI & Division Archives',
+        summary:
+          'Adds Tier 1 / Tier 2 switchers across Overview, Database, Competitions, Awards, Records, and Sandbox tabs without cluttering tables, plus full Club & Player Division History timelines, Morale & Reputation meters, and Promotion/Relegation Movers tracking.',
+      },
+      {
+        area: 'Calibrated Transfer Market & Anti-Inflation Economy',
+        summary:
+          'Recalibrates player market valuations (~$20M–$180M+ for Tier 1 starters, stars, and generational talents; ~$1M–$10M for Tier 2 players), aligns release clauses and FFP transfer budget caps with annual revenue, balances prize/TV payouts vs. wages/upkeep to stop multi-season cash hoarding, and automatically migrates existing saves to economy_version 2.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-7',
+    title: 'Full Club Economy, Functional Tactics Engine, SVG Flags & Studio Polish',
+    releasedLabel: 'Previous Milestone',
     summary:
       'Transforms GCFF Studio from a rating-driven match simulator into a deeply interconnected football economy and tactical simulation engine, paired with isolated workspace workflows and streamlined navigation.',
     highlights: [

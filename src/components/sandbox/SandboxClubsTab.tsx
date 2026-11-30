@@ -7,7 +7,13 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
-import { LEAGUE_NATION_MAP, deriveManagerTacticalDNA, getLeagueWealthTier, normalizeNationality } from '../../engine/constants';
+import {
+  LEAGUE_NATION_MAP,
+  deriveManagerTacticalDNA,
+  getLeagueTier,
+  getLeagueWealthTier,
+  normalizeNationality,
+} from '../../engine/constants';
 import type {
   CustomClubTemplate,
   CustomDatabase,
@@ -37,6 +43,7 @@ export function SandboxClubsTab({
   onOpenPlayerModal,
 }: SandboxClubsTabProps) {
   const [leagueFilter, setLeagueFilter] = useState(selectedLeagueFilter);
+  const [tierFilter, setTierFilter] = useState<'ALL' | '1' | '2'>('ALL');
   const [search, setSearch] = useState('');
   const [editingTarget, setEditingTarget] = useState<{ lgCode: string; clubName: string } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -73,7 +80,13 @@ export function SandboxClubsTab({
     }
   }
 
+  const visibleLeagues = leagues.filter(
+    (lg) => tierFilter === 'ALL' || String(getLeagueTier(lg.code, lg)) === tierFilter
+  );
+
   const filtered = allClubs.filter(({ lgCode, club }) => {
+    const tier = getLeagueTier(lgCode, database.leagues[lgCode]);
+    if (tierFilter !== 'ALL' && String(tier) !== tierFilter) return false;
     if (leagueFilter !== 'ALL' && lgCode !== leagueFilter) return false;
     const q = search.toLowerCase();
     return (
@@ -91,11 +104,14 @@ export function SandboxClubsTab({
 
   const handleOpenCreate = () => {
     setEditingTarget(null);
-    const defLg = leagues[0]?.code || 'NEW';
+    const defLg =
+      (leagueFilter !== 'ALL' ? leagueFilter : visibleLeagues[0]?.code) || leagues[0]?.code || 'NEW';
+    const defTier = getLeagueTier(defLg, database.leagues[defLg]);
+    const defRep = defTier === 2 ? 2.6 : 3.5;
     setFormName('');
     setFormShortName('');
     setFormLeague(defLg);
-    setFormReputation(3.5);
+    setFormReputation(defRep);
     setFormManagerName('Head Coach');
     setFormManagerAge(48);
     setFormManagerAdaptability(12);
@@ -103,11 +119,18 @@ export function SandboxClubsTab({
     setFormInFormation(availableFormations[0] || '4-3-3');
     setFormOutFormation('4-4-2');
     setFormStadiumName('City Stadium');
-    setFormStadiumCapacity(40000);
+    setFormStadiumCapacity(defTier === 2 ? 22000 : 40000);
     setFormPrimaryColor('#0F172A');
     setFormSecondaryColor('#F59E0B');
-    setFormAcademyRating(0.7);
-    const estFin = createInitialClubFinances(3.5, 40000, 0.7, [], defLg);
+    setFormAcademyRating(defTier === 2 ? 0.55 : 0.7);
+    const estFin = createInitialClubFinances(
+      defRep,
+      defTier === 2 ? 22000 : 40000,
+      defTier === 2 ? 0.55 : 0.7,
+      [],
+      defLg,
+      defTier
+    );
     setFormBalance(Math.round(estFin.balance * 10) / 10);
     setFormTransferBudget(Math.round(estFin.transfer_budget * 10) / 10);
     setFormWageBudget(Math.round(estFin.wage_budget));
@@ -140,7 +163,8 @@ export function SandboxClubsTab({
         club.stadium?.capacity || 40000,
         club.academy_rating ?? 0.7,
         (club.players || []) as unknown as Player[],
-        lgCode
+        lgCode,
+        getLeagueTier(lgCode, database.leagues[lgCode])
       );
     setFormBalance(Math.round(fin.balance * 10) / 10);
     setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
@@ -174,7 +198,8 @@ export function SandboxClubsTab({
           formStadiumCapacity,
           formAcademyRating,
           (origClub?.players || []) as unknown as Player[],
-          formLeague
+          formLeague,
+          getLeagueTier(formLeague, database.leagues[formLeague])
         );
       const updated: CustomClubTemplate = {
         ...origClub,
@@ -200,7 +225,7 @@ export function SandboxClubsTab({
           balance: Number(formBalance) || 0,
           transfer_budget: Math.max(0, Number(formTransferBudget) || 0),
           wage_budget: Math.max(100, Number(formWageBudget) || 500),
-          league_wealth_tier: getLeagueWealthTier(formLeague),
+          league_wealth_tier: getLeagueWealthTier(formLeague, database.leagues[formLeague]),
         },
         players: origClub?.players || [],
       };
@@ -211,7 +236,8 @@ export function SandboxClubsTab({
         formStadiumCapacity,
         formAcademyRating,
         [],
-        formLeague
+        formLeague,
+        getLeagueTier(formLeague, database.leagues[formLeague])
       );
       const newClub: CustomClubTemplate = {
         id: clubId,
@@ -273,17 +299,41 @@ export function SandboxClubsTab({
       {/* Top Filter and Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          {/* League Dropdown filter */}
+          {/* Tier & League Dropdown filters */}
+          <div>
+            <select
+              value={tierFilter}
+              onChange={(e) => {
+                const nextTier = e.target.value as 'ALL' | '1' | '2';
+                setTierFilter(nextTier);
+                if (
+                  nextTier !== 'ALL' &&
+                  leagueFilter !== 'ALL' &&
+                  String(getLeagueTier(leagueFilter, database.leagues[leagueFilter])) !== nextTier
+                ) {
+                  setLeagueFilter('ALL');
+                }
+              }}
+              aria-label="Filter clubs by tier"
+              className="rounded-md border border-white/10 bg-[#121824] px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="ALL">All Tiers</option>
+              <option value="1">Tier 1 (Top Flight)</option>
+              <option value="2">Tier 2 (2nd Div)</option>
+            </select>
+          </div>
           <div>
             <select
               value={leagueFilter}
               onChange={(e) => setLeagueFilter(e.target.value)}
               className="rounded-md border border-white/10 bg-[#121824] px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
             >
-              <option value="ALL">All Leagues ({allClubs.length} Clubs)</option>
-              {leagues.map((lg) => (
+              <option value="ALL">
+                {tierFilter === 'ALL' ? `All Leagues (${allClubs.length} Clubs)` : `All Tier ${tierFilter} Leagues (${filtered.length} Clubs)`}
+              </option>
+              {visibleLeagues.map((lg) => (
                 <option key={lg.code} value={lg.code}>
-                  {lg.name} ({Object.keys(lg.clubs || {}).length} clubs)
+                  {lg.name} ({lg.code} · T{getLeagueTier(lg.code, lg)}) — {Object.keys(lg.clubs || {}).length} clubs
                 </option>
               ))}
             </select>
@@ -360,7 +410,9 @@ export function SandboxClubsTab({
                             leagueHint={lgCode}
                             size="xs"
                           />
-                          <span className="truncate">{lgCode} · {lgName}</span>
+                          <span className="truncate">
+                            {lgCode} · T{getLeagueTier(lgCode, database.leagues[lgCode])} · {lgName}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -392,9 +444,9 @@ export function SandboxClubsTab({
                   {/* Club details snippet */}
                   <div className="mt-3.5 space-y-1.5 text-xs text-slate-300">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Reputation</span>
-                      <span className="font-mono font-semibold text-amber-400">
-                        ★ {(club.reputation || 3.5).toFixed(1)}
+                      <span className="text-slate-400">Rep &amp; Morale</span>
+                      <span className="font-mono font-semibold text-amber-400 tabular-nums">
+                        ★ {(club.reputation || 3.5).toFixed(1)} · Morale {(club.morale ?? 75).toFixed(0)}
                       </span>
                     </div>
 
@@ -410,7 +462,7 @@ export function SandboxClubsTab({
                       <span className="font-mono text-right text-emerald-400 tabular-nums">
                         {club.finances
                           ? `$${club.finances.transfer_budget.toFixed(0)}M / $${club.finances.balance.toFixed(0)}M`
-                          : `Tier ×${getLeagueWealthTier(lgCode).toFixed(2)}`}
+                          : `Tier ×${getLeagueWealthTier(lgCode, database.leagues[lgCode]).toFixed(2)}`}
                       </span>
                     </div>
 
@@ -655,12 +707,35 @@ export function SandboxClubsTab({
                   <label className="block font-medium text-slate-300">Assigned League</label>
                   <select
                     value={formLeague}
-                    onChange={(e) => setFormLeague(e.target.value)}
+                    onChange={(e) => {
+                      const nextLg = e.target.value;
+                      setFormLeague(nextLg);
+                      if (!editingTarget) {
+                        const nextTier = getLeagueTier(nextLg, database.leagues[nextLg]);
+                        const nextRep = nextTier === 2 ? 2.6 : 3.5;
+                        const nextCap = nextTier === 2 ? 22000 : 40000;
+                        const nextAcad = nextTier === 2 ? 0.55 : 0.7;
+                        setFormReputation(nextRep);
+                        setFormStadiumCapacity(nextCap);
+                        setFormAcademyRating(nextAcad);
+                        const fin = createInitialClubFinances(
+                          nextRep,
+                          nextCap,
+                          nextAcad,
+                          [],
+                          nextLg,
+                          nextTier
+                        );
+                        setFormBalance(Math.round(fin.balance * 10) / 10);
+                        setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
+                        setFormWageBudget(Math.round(fin.wage_budget));
+                      }
+                    }}
                     className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                   >
                     {leagues.map((lg) => (
                       <option key={lg.code} value={lg.code}>
-                        {lg.name} ({lg.code})
+                        {lg.name} ({lg.code} · T{getLeagueTier(lg.code, lg)})
                       </option>
                     ))}
                   </select>
@@ -772,7 +847,8 @@ export function SandboxClubsTab({
                         formStadiumCapacity,
                         formAcademyRating,
                         [],
-                        formLeague
+                        formLeague,
+                        getLeagueTier(formLeague, database.leagues[formLeague])
                       );
                       setFormBalance(Math.round(fin.balance * 10) / 10);
                       setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);

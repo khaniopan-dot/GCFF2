@@ -17,7 +17,7 @@ export type SimulateMatchFn = (
   aInfo: Club,
   rng: RNG,
   isKnockout?: boolean,
-  bucket?: 'league' | 'cup' | 'champions',
+  bucket?: 'league' | 'cup' | 'champions' | 'second_champions',
   matchLabel?: string,
   matchOpts?: {
     allowExtraTime?: boolean;

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { posSuffix } from '../engine/generator';
+import { getLeagueTier } from '../engine/constants';
 import { NationFlag } from './common/NationFlag';
 import {
   computeAllTimeInternationalLeaders,
@@ -38,10 +39,21 @@ const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof 
 export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
   const [tab, setTab] = useState<RecordsTab>('leaders');
   const [leaderMetric, setLeaderMetric] = useState<LeaderMetric>('goals');
+  const [leaderTierFilter, setLeaderTierFilter] = useState<'all' | 1 | 2>('all');
+  const [chronicleTier, setChronicleTier] = useState<1 | 2 | 'all'>(1);
   const [intlMetric, setIntlMetric] = useState<IntlLeaderMetric>('mostCaps');
 
+  const hasTier2 = useMemo(
+    () => Object.entries(state.players || {}).some(([lg, info]) => getLeagueTier(lg, info) === 2),
+    [state.players]
+  );
+
   const activeMetric = METRIC_LABELS.find((m) => m.key === leaderMetric)!;
-  const activeLeaders = digest.leaderboards[leaderMetric] || [];
+  const activeLeaders = useMemo(() => {
+    const raw = digest.leaderboards[leaderMetric] || [];
+    if (!hasTier2 || leaderTierFilter === 'all') return raw;
+    return raw.filter((p) => getLeagueTier(p.league, state.players?.[p.league]) === leaderTierFilter);
+  }, [digest.leaderboards, leaderMetric, hasTier2, leaderTierFilter, state.players]);
   const intlLeaders = useMemo(() => computeAllTimeInternationalLeaders(state), [state]);
   const nationRankings = useMemo(() => computeWorldNationRankings(state), [state]);
   const wcPastWinners = useMemo(() => getWorldCupPastWinners(state), [state]);
@@ -87,21 +99,45 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
       {/* TAB 1: ALL-TIME CAREER LEADERBOARDS */}
       {tab === 'leaders' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {METRIC_LABELS.map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => setLeaderMetric(m.key)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  leaderMetric === m.key
-                    ? 'bg-white/15 text-amber-400 border border-amber-400/40'
-                    : 'border border-white/10 bg-[#121824] text-slate-300 hover:text-white'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {METRIC_LABELS.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setLeaderMetric(m.key)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    leaderMetric === m.key
+                      ? 'bg-white/15 text-amber-400 border border-amber-400/40'
+                      : 'border border-white/10 bg-[#121824] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {hasTier2 && (
+              <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#121824] p-0.5 text-xs">
+                {(
+                  [
+                    ['all', 'All Tiers (OAT)'],
+                    [1, 'Tier 1'],
+                    [2, 'Tier 2'],
+                  ] as const
+                ).map(([v, lbl]) => (
+                  <button
+                    key={String(v)}
+                    type="button"
+                    onClick={() => setLeaderTierFilter(v)}
+                    className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                      leaderTierFilter === v ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
@@ -160,7 +196,11 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                             </div>
                           </td>
                           <td className="px-3 py-2.5 text-slate-300">
-                            {p.club} <span className="text-slate-500">({p.league})</span>
+                            {p.club}{' '}
+                            <span className="text-slate-500">
+                              ({p.league}
+                              {hasTier2 ? ` · T${getLeagueTier(p.league, state.players?.[p.league])}` : ''})
+                            </span>
                           </td>
                           <td className="px-3 py-2.5">
                             <span
@@ -502,7 +542,9 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                     <th className="px-3 py-2.5">Club</th>
                     <th className="px-3 py-2.5">League</th>
                     <th className="px-3 py-2.5 text-right">League Titles</th>
+                    {hasTier2 && <th className="px-3 py-2.5 text-right">T2 Titles</th>}
                     <th className="px-3 py-2.5 text-right">Champions Cup</th>
+                    {hasTier2 && <th className="px-3 py-2.5 text-right">2nd ChCup</th>}
                     <th className="px-3 py-2.5 text-right">ChCup Finals</th>
                     <th className="px-3 py-2.5 text-right">CWC</th>
                     <th className="px-3 py-2.5 text-right">Custom Cups</th>
@@ -518,11 +560,24 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                     >
                       <td className="px-4 py-2.5 font-mono text-slate-400 tabular-nums">{idx + 1}</td>
                       <td className="px-3 py-2.5 font-semibold text-slate-100">{c.club}</td>
-                      <td className="px-3 py-2.5 font-mono text-slate-400">{c.league}</td>
+                      <td className="px-3 py-2.5 font-mono text-slate-400">
+                        {c.league}
+                        {hasTier2 ? ` · T${getLeagueTier(c.league, state.players?.[c.league])}` : ''}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">{c.league_titles}</td>
+                      {hasTier2 && (
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-300">
+                          {c.tier2_titles ?? 0}
+                        </td>
+                      )}
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-400">
                         {c.champions}
                       </td>
+                      {hasTier2 && (
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-teal-400">
+                          {c.second_champions ?? 0}
+                        </td>
+                      )}
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
                         {c.champions_finals}
                       </td>
@@ -625,10 +680,32 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
       {tab === 'chronicle' && (
         <div className="space-y-6">
           <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
-            <div className="border-b border-white/10 px-5 py-3.5">
+            <div className="border-b border-white/10 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-base font-semibold text-slate-100">
                 Season History — Past Champions &amp; Ballon d&apos;Or Winners
               </h2>
+              {hasTier2 && (
+                <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                  {(
+                    [
+                      [1, 'Tier 1 Champs'],
+                      [2, 'Tier 2 Champs'],
+                      ['all', 'All Divisions'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      onClick={() => setChronicleTier(val)}
+                      className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                        chronicleTier === val ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {state.history.length === 0 ? (
               <div className="px-5 py-8 text-center text-xs text-slate-500">
@@ -642,6 +719,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                       <th className="px-4 py-2.5">Year</th>
                       <th className="px-3 py-2.5">League Champions</th>
                       <th className="px-3 py-2.5">Champions Cup</th>
+                      {hasTier2 && <th className="px-3 py-2.5">2nd ChCup</th>}
                       <th className="px-3 py-2.5">CWC</th>
                       <th className="px-3 py-2.5">International</th>
                       <th className="px-3 py-2.5">Custom Cups</th>
@@ -656,24 +734,29 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                         </td>
                         <td className="px-3 py-2.5 text-slate-300">
                           <div className="flex flex-wrap gap-x-3 gap-y-1">
-                            {Object.entries(h.league_champions || {}).map(([lg, club]) => (
-                              <span key={lg}>
-                                <button
-                                  type="button"
-                                  onClick={() => onInspect({ kind: 'league', code: lg })}
-                                  className="font-mono text-slate-500 hover:text-amber-400 hover:underline"
-                                >
-                                  {lg}:
-                                </button>{' '}
-                                <button
-                                  type="button"
-                                  onClick={() => onInspect({ kind: 'club', name: club, league: lg })}
-                                  className="hover:text-amber-400 hover:underline"
-                                >
-                                  {club}
-                                </button>
-                              </span>
-                            ))}
+                            {Object.entries(h.league_champions || {})
+                              .filter(([lg]) => {
+                                if (!hasTier2 || chronicleTier === 'all') return true;
+                                return getLeagueTier(lg, state.players?.[lg]) === chronicleTier;
+                              })
+                              .map(([lg, club]) => (
+                                <span key={lg}>
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspect({ kind: 'league', code: lg })}
+                                    className="font-mono text-slate-500 hover:text-amber-400 hover:underline"
+                                  >
+                                    {lg}:
+                                  </button>{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspect({ kind: 'club', name: club, league: lg })}
+                                    className="hover:text-amber-400 hover:underline"
+                                  >
+                                    {club}
+                                  </button>
+                                </span>
+                              ))}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-sky-400 font-medium">
@@ -689,6 +772,21 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                             '—'
                           )}
                         </td>
+                        {hasTier2 && (
+                          <td className="px-3 py-2.5 text-teal-400 font-medium">
+                            {h.second_champions_cup_champion ? (
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: h.second_champions_cup_champion! })}
+                                className="hover:underline"
+                              >
+                                {h.second_champions_cup_champion}
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        )}
                         <td className="px-3 py-2.5 text-emerald-400 font-medium">
                           {h.cup_champion ? (
                             <button
@@ -850,7 +948,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
             </p>
             {!digest.worldHealth ? (
               <p className="mt-4 text-xs text-slate-500">
-                World health telemetry is recorded when simulating a season with the 5th-generation engine.
+                World health telemetry is recorded when simulating a season with the Gen-7.5 engine.
               </p>
             ) : (
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

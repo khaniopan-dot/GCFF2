@@ -20,6 +20,7 @@ export function SandboxLeaguesTab({
   onSelectLeagueForClubs,
 }: SandboxLeaguesTabProps) {
   const [search, setSearch] = useState('');
+  const [tierFilter, setTierFilter] = useState<'ALL' | 1 | 2>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCode, setEditingCode] = useState<string | null>(null);
 
@@ -29,10 +30,14 @@ export function SandboxLeaguesTab({
   const [formCountry, setFormCountry] = useState('England');
   const [formReputation, setFormReputation] = useState(4.5);
   const [formTier, setFormTier] = useState(1);
+  const [formPairedLeague, setFormPairedLeague] = useState('');
+  const [formPromoSpots, setFormPromoSpots] = useState(3);
+  const [formRelSpots, setFormRelSpots] = useState(3);
   const [formError, setFormError] = useState<string | null>(null);
 
   const leaguesList = Object.values(database.leagues || {});
   const filtered = leaguesList.filter((lg) => {
+    if (tierFilter !== 'ALL' && (lg.tier || 1) !== tierFilter) return false;
     const q = search.toLowerCase();
     return (
       lg.name.toLowerCase().includes(q) ||
@@ -48,6 +53,9 @@ export function SandboxLeaguesTab({
     setFormCountry('International');
     setFormReputation(4.0);
     setFormTier(1);
+    setFormPairedLeague('');
+    setFormPromoSpots(3);
+    setFormRelSpots(3);
     setFormError(null);
     setModalOpen(true);
   };
@@ -59,6 +67,9 @@ export function SandboxLeaguesTab({
     setFormCountry(lg.country || LEAGUE_NATION_MAP[lg.code] || 'International');
     setFormReputation(lg.reputation || 4.0);
     setFormTier(lg.tier || 1);
+    setFormPairedLeague(lg.paired_league || '');
+    setFormPromoSpots(lg.promotion_spots ?? 3);
+    setFormRelSpots(lg.relegation_spots ?? 3);
     setFormError(null);
     setModalOpen(true);
   };
@@ -82,6 +93,10 @@ export function SandboxLeaguesTab({
       return;
     }
 
+    const cleanPaired = formPairedLeague.trim().toUpperCase() || undefined;
+    const promoSpots = formTier === 2 && cleanPaired ? Math.max(0, Math.min(8, formPromoSpots)) : undefined;
+    const relSpots = formTier === 1 && cleanPaired ? Math.max(0, Math.min(8, formRelSpots)) : undefined;
+
     if (editingCode) {
       const existing = database.leagues[editingCode];
       onUpdateLeague(editingCode, {
@@ -90,6 +105,9 @@ export function SandboxLeaguesTab({
         country: formCountry.trim(),
         reputation: formReputation,
         tier: formTier,
+        paired_league: cleanPaired,
+        promotion_spots: promoSpots,
+        relegation_spots: relSpots,
       });
     } else {
       onCreateLeague({
@@ -98,6 +116,9 @@ export function SandboxLeaguesTab({
         country: formCountry.trim(),
         reputation: formReputation,
         tier: formTier,
+        paired_league: cleanPaired,
+        promotion_spots: promoSpots,
+        relegation_spots: relSpots,
         clubs: {},
       });
     }
@@ -118,7 +139,27 @@ export function SandboxLeaguesTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#121824] p-0.5 text-xs">
+            {(
+              [
+                ['ALL', 'All Tiers'],
+                [1, 'Tier 1'],
+                [2, 'Tier 2'],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                key={String(val)}
+                type="button"
+                onClick={() => setTierFilter(val)}
+                className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                  tierFilter === val ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -126,7 +167,7 @@ export function SandboxLeaguesTab({
               placeholder="Search leagues..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-56 rounded-md border border-white/10 bg-[#121824] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+              className="w-48 sm:w-56 rounded-md border border-white/10 bg-[#121824] pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
           </div>
 
@@ -247,8 +288,12 @@ export function SandboxLeaguesTab({
                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3">
-                  <span className="text-[11px] text-slate-400">
-                    {clubList.length === 0 ? 'No clubs yet' : `${clubList.length} member clubs`}
+                  <span className="text-[11px] text-slate-400 truncate">
+                    {lg.paired_league
+                      ? `Paired: ${lg.paired_league} (${(lg.tier || 1) === 2 ? `↑${lg.promotion_spots ?? 3}` : `↓${lg.relegation_spots ?? 3}`})`
+                      : clubList.length === 0
+                      ? 'No clubs yet'
+                      : `${clubList.length} member clubs`}
                   </span>
                   <button
                     type="button"
@@ -336,6 +381,45 @@ export function SandboxLeaguesTab({
                     className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-300">Paired League (Pro/Rel)</label>
+                  <select
+                    value={formPairedLeague}
+                    onChange={(e) => setFormPairedLeague(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="">None (Standalone)</option>
+                    {leaguesList
+                      .filter((l) => l.code !== (editingCode || formCode.trim().toUpperCase()))
+                      .map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.code} — {l.name} (T{l.tier || 1})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {formPairedLeague && (
+                  <div>
+                    <label className="block font-medium text-slate-300">
+                      {formTier === 2 ? 'Promotion Spots (↑)' : 'Relegation Spots (↓)'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={8}
+                      value={formTier === 2 ? formPromoSpots : formRelSpots}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (formTier === 2) setFormPromoSpots(val);
+                        else setFormRelSpots(val);
+                      }}
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>

@@ -1,4 +1,5 @@
-import type { Player, RetiredPlayer, StateFile, YearbookDigest } from '../types/gcff';
+import type { ClubTrophies, DivisionHistoryEntry, Player, PromotionRelegationSummary, RetiredPlayer, StateFile, YearbookDigest } from '../types/gcff';
+import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, playerAvgRating } from '../engine/generator';
 import {
   computeWorldNationRankings,
@@ -91,8 +92,11 @@ export interface UniverseFacts {
   topClubsByTrophies: Array<{
     name: string;
     league: string;
+    leagueTier: 1 | 2;
     leagueTitles: number;
+    tier2Titles: number;
     championsCupTitles: number;
+    secondChampionsCupTitles: number;
     cwcTitles: number;
     totalTrophies: number;
     reputation: number;
@@ -117,24 +121,28 @@ export interface UniverseFacts {
   recentSeasons: Array<{
     year: number;
     championsCup?: string | null;
+    secondChampionsCup?: string | null;
     cup?: string | null;
     ballonDor?: string | null;
     worldCup?: string | null;
     nationsLeague?: string | null;
     alloverLeague?: string | null;
     customCupChampions?: Record<string, string>;
+    promotionsRelegations?: Record<string, PromotionRelegationSummary>;
     leagueWinners: Record<string, string>;
   }>;
 
   allSeasonsSummary: Array<{
     year: number;
     championsCup?: string | null;
+    secondChampionsCup?: string | null;
     cup?: string | null;
     ballonDor?: string | null;
     worldCup?: string | null;
     nationsLeague?: string | null;
     alloverLeague?: string | null;
     customCupChampions?: Record<string, string>;
+    promotionsRelegations?: Record<string, PromotionRelegationSummary>;
     leagueWinners: Record<string, string>;
   }>;
 
@@ -176,6 +184,7 @@ export interface UniverseFacts {
     string,
     {
       name: string;
+      tier: 1 | 2;
       table: Array<{
         pos: number;
         club: string;
@@ -193,6 +202,7 @@ export interface UniverseFacts {
   clubsDirectory: Array<{
     name: string;
     league: string;
+    leagueTier: 1 | 2;
     rep: number;
     morale: number;
     style: string;
@@ -207,7 +217,10 @@ export interface UniverseFacts {
   currentSeasonDigest: {
     championsCupWinner?: string | null;
     championsCupRunnerUp?: string | null;
+    secondChampionsCupWinner?: string | null;
+    secondChampionsCupRunnerUp?: string | null;
     cwcWinner?: string | null;
+    promotionsRelegations?: Record<string, PromotionRelegationSummary>;
     globalGoldenBoot?: { name: string; club: string; league: string; goals: number; assists: number } | null;
     managerOfSeason?: { league: string; club: string; manager: string; delta: number; predicted: number; actual: number } | null;
     ballonDorTop15: Array<{
@@ -274,6 +287,7 @@ export function buildUniverseFacts(
   const clubsList: Array<{
     name: string;
     league: string;
+    leagueTier: 1 | 2;
     rep: number;
     morale: number;
     style: string;
@@ -282,16 +296,18 @@ export function buildUniverseFacts(
     manager: string;
     managerAdaptability?: number;
     managerDna?: string;
-    trophies: { league_titles: number; champions_cup_titles: number; champions_cup_finals: number; cwc_titles: number };
+    trophies: ClubTrophies;
   }> = [];
 
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    const leagueTier = getLeagueTier(lgCode, lgInfo);
     for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
       const dna = club.manager?.tactical_dna;
       clubsList.push({
         name: cname,
         league: lgCode,
-        rep: club.reputation || 3.5,
+        leagueTier,
+        rep: club.reputation || (leagueTier === 2 ? 2.4 : 3.5),
         morale: club.morale || 75,
         style: club.playing_style || 'Balanced',
         inFormation: club.in_possession_formation || '4-3-3',
@@ -299,7 +315,7 @@ export function buildUniverseFacts(
         manager: club.manager?.name || 'Unknown',
         managerAdaptability: club.manager?.adaptability,
         managerDna: dna ? `${dna.mentality_tendency} · ${dna.primary_style} (${dna.preferred_formation})` : undefined,
-        trophies: club.trophies || { league_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, cwc_titles: 0 },
+        trophies: club.trophies || { league_titles: 0, tier2_titles: 0, champions_cup_titles: 0, champions_cup_finals: 0, second_champions_cup_titles: 0, second_champions_cup_finals: 0, cwc_titles: 0 },
       });
       for (const p of club.players || []) {
         allActive.push({ player: p, club: cname, league: lgCode });
@@ -450,15 +466,21 @@ export function buildUniverseFacts(
   const topClubsByTrophies = clubsList
     .map((c) => {
       const lt = c.trophies.league_titles || 0;
+      const t2 = c.trophies.tier2_titles || 0;
       const cc = c.trophies.champions_cup_titles || 0;
+      const scc = c.trophies.second_champions_cup_titles || 0;
       const cwc = c.trophies.cwc_titles || 0;
+      const custom = Object.values(c.trophies.custom_cups_titles || {}).reduce((s, v) => s + (v || 0), 0);
       return {
         name: c.name,
         league: c.league,
+        leagueTier: c.leagueTier,
         leagueTitles: lt,
+        tier2Titles: t2,
         championsCupTitles: cc,
+        secondChampionsCupTitles: scc,
         cwcTitles: cwc,
-        totalTrophies: lt + cc + cwc,
+        totalTrophies: lt + t2 + cc + scc + cwc + custom,
         reputation: c.rep,
       };
     })
@@ -512,12 +534,14 @@ export function buildUniverseFacts(
   const allSeasonsSummary = [...history].reverse().map((h) => ({
     year: h.year,
     championsCup: h.champions_cup_champion,
+    secondChampionsCup: h.second_champions_cup_champion ?? null,
     cup: h.cup_champion,
     ballonDor: h.ballon_dor,
     worldCup: h.world_cup_champion ?? null,
     nationsLeague: h.nations_league_champion ?? null,
     alloverLeague: h.allover_league_champion ?? null,
     customCupChampions: h.custom_cup_champions,
+    promotionsRelegations: h.promotions_relegations,
     leagueWinners: h.league_champions || {},
   }));
   const recentSeasons = allSeasonsSummary.slice(0, 5);
@@ -558,6 +582,7 @@ export function buildUniverseFacts(
   for (const [lgCode, s] of Object.entries(digest?.standings || {})) {
     leagueStandings[lgCode] = {
       name: s.name,
+      tier: s.tier ?? getLeagueTier(lgCode, state.players?.[lgCode]),
       table: s.table.map((r) => ({
         pos: r.pos,
         club: r.club,
@@ -578,6 +603,7 @@ export function buildUniverseFacts(
     .map((c) => ({
       name: c.name,
       league: c.league,
+      leagueTier: c.leagueTier,
       rep: c.rep,
       morale: c.morale,
       style: c.style,
@@ -586,7 +612,13 @@ export function buildUniverseFacts(
       manager: c.manager,
       managerAdaptability: c.managerAdaptability,
       managerDna: c.managerDna,
-      trophies: (c.trophies.league_titles || 0) + (c.trophies.champions_cup_titles || 0) + (c.trophies.cwc_titles || 0),
+      trophies:
+        (c.trophies.league_titles || 0) +
+        (c.trophies.tier2_titles || 0) +
+        (c.trophies.champions_cup_titles || 0) +
+        (c.trophies.second_champions_cup_titles || 0) +
+        (c.trophies.cwc_titles || 0) +
+        Object.values(c.trophies.custom_cups_titles || {}).reduce((s, v) => s + (v || 0), 0),
     }));
 
   // 13. Current season digest snapshot
@@ -594,7 +626,10 @@ export function buildUniverseFacts(
   const currentSeasonDigest: UniverseFacts['currentSeasonDigest'] = {
     championsCupWinner: latestHist?.champions_cup_champion ?? null,
     championsCupRunnerUp: latestHist?.champions_cup_runner_up ?? null,
+    secondChampionsCupWinner: latestHist?.second_champions_cup_champion ?? null,
+    secondChampionsCupRunnerUp: latestHist?.second_champions_cup_runner_up ?? null,
     cwcWinner: latestHist?.cup_champion ?? null,
+    promotionsRelegations: digest?.promotionsRelegations ?? latestHist?.promotions_relegations,
     globalGoldenBoot: digest?.globalBoot ?? null,
     managerOfSeason: digest?.managerOfSeason
       ? {
@@ -746,6 +781,7 @@ export interface QueryEntityDossiers {
   matchedClubs: Array<{
     name: string;
     league: string;
+    leagueTier: 1 | 2;
     reputation: number;
     morale: number;
     playingStyle: string;
@@ -755,7 +791,16 @@ export interface QueryEntityDossiers {
     stadium: string;
     capacity: number;
     academyRating: number;
-    trophies: { leagueTitles: number; championsCupTitles: number; championsCupFinals: number; cwcTitles: number };
+    trophies: {
+      leagueTitles: number;
+      tier2Titles: number;
+      championsCupTitles: number;
+      championsCupFinals: number;
+      secondChampionsCupTitles: number;
+      secondChampionsCupFinals: number;
+      cwcTitles: number;
+    };
+    divisionHistory?: Record<string, DivisionHistoryEntry>;
     currentStanding?: { pos: number; P: number; W: number; D: number; L: number; GF: number; GA: number; Pts: number };
     squad: Array<{
       name: string;
@@ -990,6 +1035,7 @@ export function buildQueryEntityDossiers(
         matchedClubs.push({
           name: cname,
           league: lgCode,
+          leagueTier: getLeagueTier(lgCode, lgInfo),
           reputation: club.reputation,
           morale: club.morale ?? 75,
           playingStyle: club.playing_style,
@@ -1001,10 +1047,14 @@ export function buildQueryEntityDossiers(
           academyRating: club.academy_rating,
           trophies: {
             leagueTitles: club.trophies?.league_titles || 0,
+            tier2Titles: club.trophies?.tier2_titles || 0,
             championsCupTitles: club.trophies?.champions_cup_titles || 0,
             championsCupFinals: club.trophies?.champions_cup_finals || 0,
+            secondChampionsCupTitles: club.trophies?.second_champions_cup_titles || 0,
+            secondChampionsCupFinals: club.trophies?.second_champions_cup_finals || 0,
             cwcTitles: club.trophies?.cwc_titles || 0,
           },
+          divisionHistory: club.division_history,
           currentStanding: standingsLookup.get(cname),
           squad: [...(club.players || [])]
             .sort((a, b) => b.overall - a.overall)

@@ -13,6 +13,7 @@ import type {
   YearbookDigest,
 } from '../types/gcff';
 import { formatMarketValue, posSuffix } from '../engine/generator';
+import { getLeagueTier } from '../engine/constants';
 import { exportYearbookTxt } from '../utils/exportFiles';
 import {
   getInternationalCycleStatus,
@@ -62,6 +63,7 @@ export function OverviewView({
   const [rawFilter, setRawFilter] = useState('');
   const [copied, setCopied] = useState(false);
   const [aiTab, setAiTab] = useState<'talk' | 'chat'>('chat');
+  const [leagueTierView, setLeagueTierView] = useState<'all' | 1 | 2>(1);
 
   const entitySets = useMemo(() => {
     const clubs = new Set<string>();
@@ -76,6 +78,18 @@ export function OverviewView({
     return { clubs, players };
   }, [state]);
 
+  const leagueTierStats = useMemo(() => {
+    const entries = Object.entries(digest.standings || {});
+    let t1 = 0;
+    let t2 = 0;
+    for (const [lgCode, data] of entries) {
+      const tier = data.tier ?? getLeagueTier(lgCode, state.players?.[lgCode]);
+      if (tier === 2) t2++;
+      else t1++;
+    }
+    return { total: entries.length, t1, t2, hasTier2: t2 > 0 };
+  }, [digest.standings, state.players]);
+
   const isBootstrapOnly =
     !digest.hasMatchesDb &&
     state.history.length === 0 &&
@@ -84,8 +98,13 @@ export function OverviewView({
   const championsWinner = matchesDb?.champions_cup?.champion || null;
   const championsRunner = matchesDb?.champions_cup?.runner_up || null;
   const championsFinal = matchesDb?.champions_cup?.final || null;
+  const secondChampionsWinner = matchesDb?.second_champions_cup?.champion || null;
+  const secondChampionsRunner = matchesDb?.second_champions_cup?.runner_up || null;
+  const secondChampionsFinal = matchesDb?.second_champions_cup?.final || null;
   const cwcWinner = matchesDb?.cup?.champion || null;
   const cwcFinal = matchesDb?.cup?.knockout?.FINAL?.[0] || null;
+  const cwcTeamCount =
+    Object.keys(matchesDb?.cup?.groups || {}).length * 6 || entitySets.clubs.size;
 
   const toKnockoutMatch = (k: ChampionsKnockoutMatch): MatchResult => {
     const parts = String(k.score || '0-0').split('-');
@@ -151,7 +170,9 @@ export function OverviewView({
             Season {digest.year} Executive Yearbook
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            96 clubs across 6 divisions · 32 National Teams · {digest.activeCount.toLocaleString()} active players ·{' '}
+            {entitySets.clubs.size.toLocaleString()} clubs across {leagueTierStats.total} divisions
+            {leagueTierStats.hasTier2 ? ` (${leagueTierStats.t1} Tier 1 · ${leagueTierStats.t2} Tier 2)` : ''} ·{' '}
+            {Object.keys(state.nations || {}).length || 32} National Teams · {digest.activeCount.toLocaleString()} active players ·{' '}
             {digest.retiredTotalCount.toLocaleString()} retired players archived
           </p>
         </div>
@@ -207,8 +228,8 @@ export function OverviewView({
               Bootstrap World Ready ({digest.year})
             </h2>
             <p className="mt-1 text-xs text-slate-300">
-              This is a freshly generated starting database matching PlayerGeneration.py. Browse all
-              96 clubs and ~1,980 players in the Database tab now, or click Simulate {digest.year + 1}{' '}
+              This is a freshly generated starting database matching PlayerGeneration. Browse all{' '}
+              {entitySets.clubs.size.toLocaleString()} clubs and ~{digest.activeCount.toLocaleString()} players in the Database tab now, or click Simulate {digest.year + 1}{' '}
               to run the first full competitive season.
             </p>
           </div>
@@ -335,6 +356,19 @@ export function OverviewView({
                 )}{' '}
                 · {digest.newRecords.length} new records
               </div>
+              {secondChampionsWinner && (
+                <div className="mt-1.5 text-[11px] text-teal-300 truncate">
+                  2nd ChCup:{' '}
+                  <button
+                    type="button"
+                    onClick={() => onInspect({ kind: 'club', name: secondChampionsWinner })}
+                    className="font-semibold hover:underline"
+                  >
+                    {secondChampionsWinner}
+                  </button>
+                  {secondChampionsFinal ? ` (${secondChampionsFinal.score})` : ''}
+                </div>
+              )}
             </>
           ) : latestHistory?.champions_cup_champion ? (
             <>
@@ -346,6 +380,11 @@ export function OverviewView({
                 {latestHistory.champions_cup_champion}
               </button>
               <div className="mt-1 text-xs text-slate-400">Continental champion</div>
+              {latestHistory.second_champions_cup_champion && (
+                <div className="mt-1 text-[11px] text-teal-300 truncate">
+                  2nd ChCup: {latestHistory.second_champions_cup_champion}
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -360,105 +399,214 @@ export function OverviewView({
       <div id="ov-champions" className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* League Champions (2 cols) */}
         <section className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-6">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-100">
                 Domestic League Champions
               </h2>
               <p className="text-xs text-slate-400">
-                Top 2 clubs from each league qualify for the Champions Cup
+                {leagueTierView === 2
+                  ? 'Top 3 promote to Tier 1 · Top 2 qualify for Second Champions Cup'
+                  : 'Top 2 clubs from each Tier 1 league qualify for Champions Cup · Bottom 3 relegate'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('competitions')}
-              className="text-xs font-medium text-amber-400 hover:underline whitespace-nowrap"
-            >
-              Open Standings &amp; Fixtures →
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              {leagueTierStats.hasTier2 && (
+                <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                  {(
+                    [
+                      [1, `Tier 1 (${leagueTierStats.t1})`],
+                      [2, `Tier 2 (${leagueTierStats.t2})`],
+                      ['all', `All (${leagueTierStats.total})`],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      onClick={() => setLeagueTierView(val)}
+                      className={`rounded px-2.5 py-1 font-medium whitespace-nowrap transition-colors ${
+                        leagueTierView === val
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('competitions')}
+                className="text-xs font-medium text-amber-400 hover:underline whitespace-nowrap"
+              >
+                Open Standings &amp; Fixtures →
+              </button>
+            </div>
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {Object.entries(digest.standings).map(([lgCode, data]) => {
-              const champ = data.table[0];
-              const runner = data.table[1];
-              const pred = champ ? digest.preSeasonPredictions[lgCode]?.[champ.club] : undefined;
-              return (
-                <div
-                  key={lgCode}
-                  className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-4"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-400">
-                    <button
-                      type="button"
-                      onClick={() => onInspect({ kind: 'league', code: lgCode })}
-                      className="font-mono font-semibold text-sky-400 hover:underline"
-                    >
-                      {lgCode} · {data.name}
-                    </button>
-                    {getLeagueNationName(lgCode) ? (
+            {Object.entries(digest.standings)
+              .filter(([lgCode, data]) => {
+                if (!leagueTierStats.hasTier2 || leagueTierView === 'all') return true;
+                const tier = data.tier ?? getLeagueTier(lgCode, state.players?.[lgCode]);
+                return tier === leagueTierView;
+              })
+              .map(([lgCode, data]) => {
+                const tier = data.tier ?? getLeagueTier(lgCode, state.players?.[lgCode]);
+                const champ = data.table[0];
+                const runner = data.table[1];
+                const third = data.table[2];
+                const pred = champ ? digest.preSeasonPredictions[lgCode]?.[champ.club] : undefined;
+                return (
+                  <div
+                    key={lgCode}
+                    className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-4"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-400">
                       <button
                         type="button"
-                        onClick={() =>
-                          onInspect({ kind: 'nation', name: getLeagueNationName(lgCode)! })
-                        }
-                        className="inline-flex items-center gap-1.5 hover:text-amber-400"
+                        onClick={() => onInspect({ kind: 'league', code: lgCode })}
+                        className={`font-mono font-semibold hover:underline ${
+                          tier === 2 ? 'text-teal-400' : 'text-sky-400'
+                        }`}
                       >
-                        <NationFlag nation={getLeagueNationName(lgCode)!} size="xs" />
-                        <span>{getLeagueNationName(lgCode)}</span>
+                        {lgCode} · {data.name}
+                        {leagueTierStats.hasTier2 ? ` (T${tier})` : ''}
                       </button>
-                    ) : (
-                      <span>{data.name}</span>
-                    )}
-                  </div>
-                  {champ && champ.P > 0 ? (
-                    <>
-                      <div className="mt-2 flex items-baseline justify-between gap-2">
+                      {getLeagueNationName(lgCode) ? (
                         <button
                           type="button"
-                          onClick={() => onInspect({ kind: 'club', name: champ.club, league: lgCode })}
-                          className="truncate text-left font-display text-base font-bold text-amber-400 hover:underline"
+                          onClick={() =>
+                            onInspect({ kind: 'nation', name: getLeagueNationName(lgCode)! })
+                          }
+                          className="inline-flex items-center gap-1.5 hover:text-amber-400"
                         >
-                          {champ.club}
+                          <NationFlag nation={getLeagueNationName(lgCode)!} size="xs" />
+                          <span>{getLeagueNationName(lgCode)}</span>
                         </button>
-                        <span className="font-mono text-sm font-semibold text-slate-100 tabular-nums shrink-0">
-                          {champ.Pts} pts
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
-                        <span>
-                          2nd:{' '}
+                      ) : (
+                        <span>{data.name}</span>
+                      )}
+                    </div>
+                    {champ && champ.P > 0 ? (
+                      <>
+                        <div className="mt-2 flex items-baseline justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => runner && onInspect({ kind: 'club', name: runner.club, league: lgCode })}
-                            className="text-slate-300 hover:text-white hover:underline"
+                            onClick={() => onInspect({ kind: 'club', name: champ.club, league: lgCode })}
+                            className="truncate text-left font-display text-base font-bold text-amber-400 hover:underline"
                           >
-                            {runner?.club || '—'}
-                          </button>{' '}
-                          ({runner?.Pts ?? 0})
-                        </span>
-                        <span>
-                          GD {champ.GF - champ.GA >= 0 ? `+${champ.GF - champ.GA}` : champ.GF - champ.GA}
-                          {pred ? ` · Pred #${pred}` : ''}
-                        </span>
+                            {champ.club}
+                          </button>
+                          <span className="font-mono text-sm font-semibold text-slate-100 tabular-nums shrink-0">
+                            {champ.Pts} pts
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                          <span className="truncate">
+                            2nd:{' '}
+                            <button
+                              type="button"
+                              onClick={() => runner && onInspect({ kind: 'club', name: runner.club, league: lgCode })}
+                              className="text-slate-300 hover:text-white hover:underline"
+                            >
+                              {runner?.club || '—'}
+                            </button>{' '}
+                            ({runner?.Pts ?? 0})
+                            {tier === 2 && third && (
+                              <>
+                                {' '}· 3rd ↑:{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'club', name: third.club, league: lgCode })}
+                                  className="text-emerald-400 hover:underline"
+                                >
+                                  {third.club}
+                                </button>
+                              </>
+                            )}
+                          </span>
+                          <span className="shrink-0 ml-2">
+                            GD {champ.GF - champ.GA >= 0 ? `+${champ.GF - champ.GA}` : champ.GF - champ.GA}
+                            {pred ? ` · Pred #${pred}` : ''}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mt-2 text-xs text-slate-500">
+                        {data.table.length || 16} clubs · Pre-season favorite:{' '}
+                        <button
+                          type="button"
+                          onClick={() => champ && onInspect({ kind: 'club', name: champ.club, league: lgCode })}
+                          className="text-slate-300 hover:underline"
+                        >
+                          {champ?.club || '—'}
+                        </button>
                       </div>
-                    </>
-                  ) : (
-                    <div className="mt-2 text-xs text-slate-500">
-                      16 clubs · Pre-season favorite:{' '}
-                      <button
-                        type="button"
-                        onClick={() => champ && onInspect({ kind: 'club', name: champ.club, league: lgCode })}
-                        className="text-slate-300 hover:underline"
-                      >
-                        {champ?.club || '—'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              })}
           </div>
+
+          {(() => {
+            const promoRel = digest.promotionsRelegations || latestHistory?.promotions_relegations;
+            const entries = promoRel ? Object.values(promoRel) : [];
+            if (entries.length === 0) return null;
+            return (
+              <div className="mt-5 border-t border-white/10 pt-4">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Season {digest.year} Promotion &amp; Relegation Movers
+                  </h3>
+                  <span className="text-[11px] text-slate-400">Top 3 promoted ↑ · Bottom 3 relegated ↓</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                  {entries.map((pr) => (
+                    <div key={pr.tier1} className="rounded border border-white/10 bg-[#0B0F17]/70 p-3 space-y-1.5">
+                      <div className="font-mono text-[11px] font-semibold text-slate-300 flex items-center justify-between">
+                        <span>{pr.tier1} ↔ {pr.tier2}</span>
+                        {getLeagueNationName(pr.tier1) && (
+                          <NationFlag nation={getLeagueNationName(pr.tier1)!} size="xs" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-emerald-400 truncate">
+                        <span className="font-mono font-bold mr-1">↑</span>
+                        {pr.promoted.map((c, idx) => (
+                          <span key={c.club}>
+                            {idx > 0 ? ', ' : ''}
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: c.club })}
+                              className="hover:underline"
+                            >
+                              {c.club}
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="text-[11px] text-red-400 truncate">
+                        <span className="font-mono font-bold mr-1">↓</span>
+                        {pr.relegated.map((c, idx) => (
+                          <span key={c.club}>
+                            {idx > 0 ? ', ' : ''}
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: c.club })}
+                              className="hover:underline"
+                            >
+                              {c.club}
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Global Honors */}
@@ -573,7 +721,7 @@ export function OverviewView({
                       Final {cwcFinal.score}
                     </button>
                   ) : (
-                    <span className="text-xs text-slate-400">96-Club Champion</span>
+                    <span className="text-xs text-slate-400">{cwcTeamCount}-Club Champion</span>
                   )}
                 </div>
               ) : (
@@ -582,6 +730,47 @@ export function OverviewView({
                 </div>
               )}
             </div>
+
+            {(secondChampionsWinner || latestHistory?.second_champions_cup_champion) && (
+              <div className="py-3">
+                <div className="text-xs text-slate-400">Second Champions Cup</div>
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'club',
+                        name: secondChampionsWinner || latestHistory!.second_champions_cup_champion!,
+                      })
+                    }
+                    className="truncate text-sm font-semibold text-teal-400 hover:underline"
+                  >
+                    {secondChampionsWinner || latestHistory?.second_champions_cup_champion}
+                  </button>
+                  {secondChampionsFinal ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'match',
+                          match: toKnockoutMatch(secondChampionsFinal),
+                          title: 'Second Champions Cup · Final',
+                          subtitle: secondChampionsFinal.motm ? `MOTM: ${secondChampionsFinal.motm}` : undefined,
+                        })
+                      }
+                      className="font-mono text-xs text-amber-400 hover:underline tabular-nums"
+                    >
+                      Final {secondChampionsFinal.score}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-slate-400">Tier 2 Champion</span>
+                  )}
+                </div>
+                {secondChampionsRunner && (
+                  <div className="text-xs text-slate-500">vs {secondChampionsRunner}</div>
+                )}
+              </div>
+            )}
 
             <div className="pt-3">
               <div className="text-xs text-slate-400">Top Scorer Leader</div>

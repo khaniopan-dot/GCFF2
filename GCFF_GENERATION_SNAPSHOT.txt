@@ -1,11 +1,11 @@
 ================================================================================
-GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-7)
+GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-7.5 · ENGINE + SUPPORTING UI COMPLETE)
 Purpose: Ground-truth technical handoff for any future AI engineer working on this codebase.
 ================================================================================
 
 1. CURRENT GENERATION & RELEASE LINEAGE
 --------------------------------------------------------------------------------
-Current Generation : Gen-7 (defined in src/data/changelog.ts -> CURRENT_GENERATION)
+Current Generation : Gen-7.5 (Step 1 Engine + Step 2 Supporting UI complete)
 Runtime Stack      : React 19 + TypeScript 7 + Vite 8 + Tailwind CSS v4 + Express 4 (server.ts)
 AI Integration     : @google/genai (^2.32.0) server-side via /api/season-talk and /api/universe-chat
 Port & Build       : Dev & prod server run on port 3000 (`npm run dev` -> `tsx server.ts`;
@@ -38,6 +38,41 @@ Generation History:
      Overview opening at top of page with Quick Jump anchors & Back-to-Top button,
      bounded AiChatSection with 250-message persistence, Question Jump Index, Prev/Next
      question steppers, and long-reply Collapse/Expand).
+- Gen-7.5 (Step 1 Engine + Step 2 Supporting UI — NOW):
+  1) 6 Tier 2 Leagues (96 New Clubs -> 192 Total Clubs, ~3,840 Players):
+     RPL2, EPL2, EFL2, GNL2, FNL2, SFD2 (16 clubs each) paired 1:1 with Tier 1 leagues
+     (RPL..SFD), lower reputation/wealth tier, same match/tactical identity generator.
+  2) Promotion & Relegation (Bottom 3 Tier 1 <-> Top 3 Tier 2):
+     Each season records PromotionRelegationSummary, updates Club.division_history[season],
+     appends league_tier to player season_history, and physically swaps clubs between
+     paired Tier 1 & Tier 2 LeagueEntry maps after yearbook generation with realistic
+     reputation, morale, wealth tier, and budget recalibration.
+  3) Second Champions Cup (12-Team Tier 2 Continental Cup):
+     Top 2 clubs from each of the 6 Tier 2 leagues compete across two 6-team groups
+     (GA/GB, single round-robin) into SF and FINAL, stored in MatchesDatabase.second_champions_cup
+     with dedicated MVP/Golden Boot/Goalkeeper honors, prestige, and prize money.
+  4) Expanded 192-Club Club World Cup (Quadrennial):
+     All Tier 1 + Tier 2 clubs (192 clubs) compete across 32 groups (G01..G32 of 6 clubs),
+     top 2 per group advance to a 64-team knockout bracket (R64 -> R32 -> R16 -> QF -> SF -> FINAL).
+  5) Tier 2 Integration Across Ballon d'Or, Transfers, Internationals & AI Oracle:
+     Ballon d'Or scales Tier 2 league merit (0.42x) and rewards Second Champions Cup runs
+     while preserving exact positional multipliers; exceptional Tier 2 players can transfer
+     to Tier 1 clubs; national call-ups apply a Tier 2 competition penalty (-4.5/-5.5 OVR score)
+     making Tier 2 caps rare; OAT club rankings, season scanner, universe context, and AI
+     Oracle tools expose Tier 2, Second Champions Cup, R64 CWC, and division history.
+  6) Full Gen-7.5 Supporting UI (Step 2):
+     Tier 1 / Tier 2 switchers across Overview, Competitions (with Promotion/Relegation banner,
+     Second Champions Cup tab, and 32-group/R64 CWC views), Awards (T1/T2 Honors, 2nd ChCup awards,
+     Tier 2->1 upward transfer filters), DatabaseView (Players/Clubs/Matches/World Rankings/Positional
+     Ranks + 2nd ChCup & R64 filters), RecordsView, Club & Player Inspector drawers (Reputation/Morale
+     meters, Division History pyramid SVG & table, Tier 1 vs Tier 2 career splits, transfer step badges),
+     LeagueDetailBody (promotion/relegation rules & paired division links), and Sandbox / Live Editor
+     (Tier selector, T1/T2 validation, morale editor).
+  7) Anti-Inflation Economy & Realistic Market Valuations (economy_version: 2):
+     Recalibrated marketValue() curve ($1M-$10M Tier 2, $15M-$45M Tier 1 starters, $70M-$110M stars,
+     $150M-$190M generational), lower release clause floor ($3M), FFP-capped diminishing-cash
+     computeDynamicBudgets(), balanced TV/prize/gate/upkeep P&L margins, Tier 2 seller health check,
+     and automatic one-time v1->v2 rebalance inside migrateState() & backfillBundleFromHistory().
 
 
 2. COMPLETE FILE MAP
@@ -54,16 +89,20 @@ Core Data & Types:
                                             ClubFinances, TacticalProfile, StateFile,
                                             MatchesDatabase, CustomDatabase, CustomCupTemplate,
                                             TransferRecord, RejectedTransferLog, YearbookDigest).
-- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-7') & GENERATION_CHANGELOG.
+- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-7.5') & GENERATION_CHANGELOG.
 - src/storage/db.ts                       : IndexedDB ('gcff_studio_db') stores for saves,
                                             season bundles, custom_databases (filtering out
                                             any legacy default preset), plus localStorage
                                             helpers (activeSaveId, AI chat up to 250 messages).
 
 Simulation Engine (src/engine/):
-- src/engine/constants.ts                 : 6 base leagues (RPL, EPL, EFL, GNL, FNL, SFD),
-                                            LEAGUE_NATION_MAP, LEAGUE_WEALTH_TIER, FORMATIONS
-                                            (14+ formations), STYLE_FORMS / STYLE_MODS /
+- src/engine/constants.ts                 : 6 Tier 1 + 6 Tier 2 leagues (`ALL_LEAGUES_CLUBS`:
+                                            RPL/EPL/EFL/GNL/FNL/SFD + RPL2/EPL2/EFL2/GNL2/FNL2/SFD2),
+                                            `LEAGUE_TIERS`, `TIER1_TO_TIER2_MAP`, `TIER2_TO_TIER1_MAP`,
+                                            `LEAGUE_REPUTATIONS`, `LEAGUE_WEALTH_TIERS`, `POSITION_WEIGHT`,
+                                            `SECOND_CHAMPIONS_CUP_PRESTIGE`, helpers `getLeagueTier`,
+                                            `isTier2League`, `getPairedLeague`, `getLeagueReputation`,
+                                            FORMATIONS (14+ formations), STYLE_FORMS / STYLE_MODS /
                                             STYLE_PROFILES (20 built-in styles), 32 nations,
                                             registerCustomFormation/Style, resetCustomRegistries().
 - src/engine/rng.ts                       : Seeded deterministic PRNG (Mulberry32 / crypto seed).
@@ -73,25 +112,32 @@ Simulation Engine (src/engine/):
                                             computeDynamicBudgets, migrateState (calls
                                             resetCustomRegistries() before registering only
                                             the active save's custom_* registries).
-- src/engine/simulator.ts                 : Full season engine (transfers, contract renewals,
-                                            Bosman free agents, league 30 matchweeks,
-                                            Champions Cup, quadrennial Club World Cup,
-                                            weekly/seasonal club finances, tactical modifiers,
-                                            progression, retirements, newgens).
+- src/engine/simulator.ts                 : Full season engine (transfers w/ Tier 2->1 upward
+                                            mobility, contract renewals, Bosman free agents,
+                                            12-league 30-matchweek rounds, Champions Cup [T1],
+                                            Second Champions Cup [12 T2], 192-club CWC [32
+                                            groups + R64..FINAL], Tier 1/2 club finances,
+                                            division_history & post-yearbook promotion/relegation
+                                            club swaps, progression, retirements, newgens).
 - src/engine/cupSimulator.ts              : Custom Cup tournament engine (knockout, group+KO,
                                             round-robin, super cup) + cup prize money payouts.
 - src/engine/international.ts             : 32-nation World Cup, European Nations League,
-                                            Allover World League, FIFA rankings, call-ups.
+                                            Allover World League, FIFA rankings, call-ups
+                                            (with Tier 2 domestic competition penalty).
 - src/engine/highlights.ts                : Detailed match event simulation (shots, xG, goal
                                             types, fouls/cards, corners, offsides, stamina,
                                             substitutions, MOTM, player match ratings).
-- src/engine/ballonDor.ts                 : 500-coach ranked-choice Ballon d'Or Top-100 engine.
-- src/engine/digest.ts                    : YearbookDigest aggregator & yearbook_YYYY.txt renderer.
+- src/engine/ballonDor.ts                 : 500-coach ranked-choice Ballon d'Or Top-100 engine
+                                            (with POSITION_WEIGHT multipliers & Tier 2 scaling).
+- src/engine/digest.ts                    : YearbookDigest aggregator & yearbook_YYYY.txt renderer
+                                            (includes Tier 1/2 tags, Second Champions Cup,
+                                            Promotion & Relegation summary, R64 CWC, T1/T2/2CC).
 - src/engine/sandbox.ts                   : Preset-free CustomDatabase builder:
                                             createBlankCustomDatabase(), cloneCustomDatabase(),
                                             validateCustomDatabase(), autoFillClubRoster(),
                                             generateWorldFromDatabase() (resets registries
-                                            first, sets custom_formations/styles only if non-empty).
+                                            first, sets custom_formations/styles only if non-empty,
+                                            propagates tier/paired_league/division_history).
 - src/engine/simWorker.ts / workerClient.ts: Web Worker orchestration with progress callbacks.
 
 Frontend Views & Components (src/components/):
@@ -100,34 +146,42 @@ Frontend Views & Components (src/components/):
                                             on section/save changes, floating Top button.
 - src/components/TopBar.tsx               : Non-scrollable 3-zone header (Brand | Overview,
                                             Database, Competitions, Awards, Records, Sandbox |
-                                            Updates Gen-7, Ask AI, Live Editor, Primary CTA).
-- src/components/UpdatesModal.tsx         : Generation changelog modal ("What Gen-7 Brings").
-- src/components/WelcomeView.tsx          : New World creator (Official Default vs isolated
-                                            Custom Sandbox DB) & Colab JSON importer.
+                                            Updates Gen-7.5, Ask AI, Live Editor, Primary CTA).
+- src/components/UpdatesModal.tsx         : Generation changelog modal ("What Gen-7.5 Brings").
+- src/components/WelcomeView.tsx          : New World creator (Official 12-League 192-Club Pyramid
+                                            vs Custom Sandbox DB) & Colab JSON importer.
 - src/components/WorkspaceBar.tsx         : Save switcher, year switcher, exports, quick actions.
 - src/components/OverviewView.tsx         : Executive Yearbook, Quick Jump bar, KPI cards,
-                                            League Champions, Honors, Intl Spotlight, AI Desk
-                                            (Chat + Season Talk), Headlines, Raw Yearbook.
+                                            Tier 1/2 League Champions, 2nd ChCup & Promo/Relegation
+                                            highlights, Honors, Intl Spotlight, AI Desk (Chat +
+                                            Season Talk), Headlines, Raw Yearbook.
 - src/components/AiChatSection.tsx        : Bounded-height internal scrolling chat (never
                                             scrolls outer page on mount), Question Jump Index,
                                             Prev/Next question steppers, Top/Latest buttons,
                                             Collapse/Expand toggle for long bot replies.
 - src/components/AskAiModal.tsx           : Modal wrapper hosting AiChatSection (compact mode).
 - src/components/DatabaseView.tsx         : Searchable Players, Clubs (with Balance/Wage Bill/
-                                            Transfer Spend), Managers, Nations, and H2H tab.
-- src/components/CompetitionsView.tsx     : League tables/fixtures, Champions Cup, Club World
-                                            Cup, Custom Cups, International brackets & rankings.
-- src/components/AwardsView.tsx           : Ballon d'Or Top 100, Golden Boot, Best XI,
-                                            Transfers (with Fee Paid) & Rejected Transfers feed.
-- src/components/RecordsView.tsx          : All-time universe records across clubs/players/nations.
+                                            Transfer Spend), Matches (w/ 2nd ChCup & CWC R64),
+                                            World Rankings, Positional Ranks, Nations, and H2H tab
+                                            with Tier 1 / Tier 2 pyramid filtering.
+- src/components/CompetitionsView.tsx     : Tier 1/2 League tables/fixtures + Promo/Relegation exchange,
+                                            Champions Cup, Second Champions Cup, 192-Club World Cup
+                                            (32 groups & R64..FINAL), Custom Cups, Intl brackets.
+- src/components/AwardsView.tsx           : Ballon d'Or Top 100 (w/ T1/T2 badge), Tier 1/2 League
+                                            Awards, 2nd ChCup Awards & Archive, Transfers (T2->T1 &
+                                            Tier 2 Moves filters) & Rejected Transfers feed.
+- src/components/RecordsView.tsx          : All-time universe records & OAT Tier 1/2 club/player/nation ranks.
 - src/components/H2HExplorer.tsx          : Club, Player, and Nation head-to-head comparison.
 - src/components/SimModal.tsx / ImportModal.tsx: Season runner & JSON import modals.
 - src/components/InspectorDrawer.tsx      : Slide-over inspector hosting detail bodies:
-  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Finances & Wage Bill P&L ledger,
-                                            multi-season financial history, Squad Contracts.
-  * inspector/PlayerDetailBody.tsx        : Attributes, Radar/Stats, Weekly Wage, Release Clause,
-                                            Contract Expiry, 5-year OVR forecast, Transfer fees.
-  * inspector/LeagueDetailBody.tsx        : Table, League Wealth Tier, TV/Prize distribution.
+  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Reputation/Morale meters, Division
+                                            History & Pyramid Trajectory SVG, Trophy Cabinet (incl.
+                                            Tier 2 & 2nd ChCup), Finances & Wage Bill P&L ledger.
+  * inspector/PlayerDetailBody.tsx        : Attributes, Tier badge & intl note, Tier 1 vs Tier 2 career
+                                            split, 2nd ChCup stats, Season-by-season Tier & Pro/Rel
+                                            badges, Wage/Release Clause, 5-year OVR forecast, Transfer steps.
+  * inspector/LeagueDetailBody.tsx        : Tier 1/2 Table w/ Promo/Relegation zones, Paired Division link,
+                                            League Wealth Tier, TV/Prize distribution.
   * inspector/MatchDetailBody.tsx & MatchHighlightsModal.tsx: Timeline, xG, stats, lineups.
   * inspector/NationDetailBody.tsx        : 32-nation squad, FIFA rank history, trophies.
   * inspector/TacticalPitch.tsx           : Dual In/Out-of-Possession visual formation pitch.
@@ -136,17 +190,18 @@ Frontend Views & Components (src/components/):
 - src/components/sandbox/                 : Pre-Game Sandbox Editor (isolated, zero presets):
   * SandboxEditorView.tsx                 : Empty Workspace state + inline Create/Clone modals.
   * SandboxOverviewHeader.tsx             : DB switcher, Save/Clone/New/Export/Import/Delete/Launch.
-  * SandboxLeaguesTab.tsx                 : Custom leagues, country flags, wealth tier, rep.
-  * SandboxClubsTab.tsx                   : Clubs, budgets, finances, auto-fill, squad drawer.
+  * SandboxLeaguesTab.tsx                 : Custom leagues, Tier 1/2, paired league, promo/releg spots.
+  * SandboxClubsTab.tsx                   : Clubs w/ Tier filter & Morale, budgets, auto-fill, squad drawer.
   * SandboxPlayersTab.tsx                 : Player attributes, traits, contract & wage editor.
   * SandboxCupsTab.tsx                    : Custom cup rules & bracket builder (zero presets).
   * SandboxFormationsTab.tsx              : 11-slot interactive pitch formation designer.
   * SandboxTacticsTab.tsx                 : 7 tactical sliders + 11 instructions + att/mid/def mods.
-  * SandboxValidationTab.tsx              : Pre-launch health check & 32-nation eligibility audit.
-  * LiveEditorModal.tsx                   : Mid-save live editor for players, clubs, finances.
+  * SandboxValidationTab.tsx              : Pre-launch health check, Tier 1/2 pairing & 32-nation audit.
+  * LiveEditorModal.tsx                   : Mid-save Gen-7.5 live editor (Tier filter, morale, finances).
 
 Utilities (src/utils/):
-- nationHelpers.ts, worldAnalytics.ts, playerForecast.ts, seasonScanner.ts,
+- nationHelpers.ts, worldAnalytics.ts (includes second_champions_cup, CWC R64, T2/2CC rankings),
+  playerForecast.ts, seasonScanner.ts (includes T2, 2CC, promos/relegs),
   universeContext.ts, universeTools.ts, exportFiles.ts.
 
 
@@ -154,12 +209,15 @@ Utilities (src/utils/):
 --------------------------------------------------------------------------------
 1) StateFile (src/types/gcff.ts):
    - meta: { year, generated, is_custom_universe? }
-   - players: Record<leagueCode, LeagueEntry> -> clubs: Record<clubName, Club>
+   - players: Record<leagueCode, LeagueEntry> -> tier (1|2), paired_league, clubs: Record<clubName, Club>
+     * Each Club tracks division_history: Record<seasonStr, DivisionHistoryEntry>
+     * ClubTrophies includes tier2_titles & second_champions_cup_titles/_finals
    - cups?: Record<cupId, CustomCupTemplate>
    - custom_formations?: Record<name, CustomFormationSlot[]>  (only set when non-empty)
    - custom_tactical_styles?: Record<name, CustomTacticalStyleModifier>
    - rejected_transfers?: RejectedTransferLog[]
-   - records, history, retired_players, club_histories, nations, international_cycle.
+   - records, history (SeasonHistoryEntry w/ second_champions_cup & promotions_relegations),
+     retired_players, club_histories, nations, international_cycle.
 
 2) ClubFinances:
    - Monetary units convention (CRITICAL):
@@ -217,7 +275,7 @@ Utilities (src/utils/):
 [ ] Always keep `<NationFlag />` SVG flags instead of OS Unicode emoji flags (`getNationFlag`).
 [ ] Keep all financial unit conversions consistent ($M vs $K/wk) in generator.ts,
     simulator.ts, cupSimulator.ts, and ClubDetailBody.tsx.
-[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-7.
+[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-7.5.
 [ ] Before completing any change, co-execute `compile_applet` and `lint_applet` (`tsc --noEmit`
     + `vite build`).
 ================================================================================

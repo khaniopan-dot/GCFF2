@@ -3,6 +3,8 @@ import {
   CHAMPIONS_CUP_PRESTIGE,
   LEAGUE_POSITION_PRESTIGE,
   POSITION_WEIGHT,
+  SECOND_CHAMPIONS_CUP_PRESTIGE,
+  getLeagueTier,
 } from './constants';
 import { playerAvgRating } from './generator';
 import { RNG } from './rng';
@@ -18,6 +20,7 @@ import type {
 export interface BallonDorContextOverrides {
   leaguePositions?: Record<string, Record<string, number>>;
   championsRuns?: Record<string, string>;
+  secondChampionsRuns?: Record<string, string>;
   cupRuns?: Record<string, string>;
   worldCupRuns?: Record<string, string>;
   regionalRuns?: Record<string, string>;
@@ -110,6 +113,26 @@ function deriveChampionsRuns(matchesDb: MatchesDatabase | null): Record<string, 
   return runs;
 }
 
+function deriveSecondChampionsRuns(matchesDb: MatchesDatabase | null): Record<string, string> {
+  const runs: Record<string, string> = {};
+  const scc = matchesDb?.second_champions_cup;
+  if (!scc) return runs;
+
+  for (const letter of Object.keys(scc.groups || {})) {
+    const rows = scc.groups[letter] || [];
+    rows.forEach((r, idx) => {
+      runs[r.club] = idx === 0 ? 'GROUP_WINNER' : 'GROUP';
+    });
+  }
+  for (const m of scc.semis || []) {
+    if (m.home) runs[m.home] = 'SEMIFINAL';
+    if (m.away) runs[m.away] = 'SEMIFINAL';
+  }
+  if (scc.runner_up) runs[scc.runner_up] = 'RUNNER-UP';
+  if (scc.champion) runs[scc.champion] = 'WINNER';
+  return runs;
+}
+
 function deriveCupRuns(matchesDb: MatchesDatabase | null): Record<string, string> {
   const runs: Record<string, string> = {};
   const cup = matchesDb?.cup;
@@ -120,7 +143,7 @@ function deriveCupRuns(matchesDb: MatchesDatabase | null): Record<string, string
       if (!runs[r.club]) runs[r.club] = 'GROUP';
     }
   }
-  for (const roundName of ['R32', 'R16', 'QF', 'SF', 'FINAL']) {
+  for (const roundName of ['R64', 'R32', 'R16', 'QF', 'SF', 'FINAL']) {
     for (const m of cup.knockout?.[roundName] || []) {
       const tag = roundName === 'FINAL' ? 'RUNNER-UP' : roundName;
       if (m.home && m.home !== cup.champion) runs[m.home] = tag;
@@ -215,6 +238,7 @@ export function computeBallonDorFromState(
 
   const leaguePositions = overrides?.leaguePositions || deriveLeaguePositions(state, matchesDb);
   const championsRuns = overrides?.championsRuns || deriveChampionsRuns(matchesDb);
+  const secondChampionsRuns = overrides?.secondChampionsRuns || deriveSecondChampionsRuns(matchesDb);
   const cupRuns = overrides?.cupRuns || (isCupYear ? deriveCupRuns(matchesDb) : {});
   const worldCupRuns = overrides?.worldCupRuns || (isWorldCupYear ? deriveWorldCupRuns(state, matchesDb) : {});
   const regionalRuns = overrides?.regionalRuns || deriveRegionalRuns(state, matchesDb);
@@ -222,8 +246,10 @@ export function computeBallonDorFromState(
   const computePrestige = (
     player: Player,
     club: Club,
+    leagueTier: 1 | 2,
     cupRun: string | null,
     championsRun: string | null,
+    secondChampRun: string | null,
     leaguePos: number | undefined,
     gamesForLeague: number
   ): { prestige: number; intlRun: string | null } | null => {
@@ -293,8 +319,10 @@ export function computeBallonDorFromState(
         Math.min(3.5, wcGoals * 0.45 + wcAssists * 0.35 + wcMotm * 0.5 + otherGoals * 0.22 + otherAssists * 0.18 + otherMotm * 0.25);
     }
 
-    const individualMerit =
-      ratingScore + contrib + defBonus + playmakerBonus + motmBonus + intlIndividualMerit;
+    const clubIndividualMerit =
+      ratingScore + contrib + defBonus + playmakerBonus + motmBonus;
+    const scaledClubMerit = leagueTier === 2 ? clubIndividualMerit * 0.42 : clubIndividualMerit;
+    const individualMerit = scaledClubMerit + intlIndividualMerit;
 
     // 2. Percentage Multipliers on Individual Merit (NO flat point dumps for WC / CWC / Regional League)
     const wcRun = isWorldCupYear ? worldCupRuns[player.nationality] ?? null : null;
@@ -320,8 +348,12 @@ export function computeBallonDorFromState(
 
     // 3. Modest domestic league & Champions Cup context bonuses (scaled by position weight)
     let leagueBonus = 0.0;
-    if (leaguePos !== undefined && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
-      leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+    if (leaguePos !== undefined) {
+      if (leagueTier === 1 && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
+        leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+      } else if (leagueTier === 2 && leaguePos === 1) {
+        leagueBonus = 0.35 * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+      }
     }
     let championsBonus = 0.0;
     if (championsRun) {
@@ -330,9 +362,17 @@ export function computeBallonDorFromState(
         championsBonus = (CHAMPIONS_CUP_PRESTIGE[championsRun] ?? 0) * Math.min(1.0, chApps / 6.0);
       }
     }
+    let secondChampionsBonus = 0.0;
+    if (secondChampRun) {
+      const schApps = s.second_champions?.apps || 0;
+      if (schApps >= 2) {
+        secondChampionsBonus =
+          (SECOND_CHAMPIONS_CUP_PRESTIGE[secondChampRun] ?? 0) * Math.min(1.0, schApps / 6.0);
+      }
+    }
 
     const trophyMult = 0.55 + 0.45 * posW;
-    const weightedContextTrophies = (leagueBonus + championsBonus) * trophyMult;
+    const weightedContextTrophies = (leagueBonus + championsBonus + secondChampionsBonus) * trophyMult;
     const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 1.6 * trophyMult;
 
     let intlRunLabel: string | null = null;
@@ -357,11 +397,14 @@ export function computeBallonDorFromState(
     const p = e.player;
     const cupRun = isCupYear ? cupRuns[e.club] ?? null : null;
     const champRun = championsRuns[e.club] ?? null;
+    const secondChampRun = secondChampionsRuns[e.club] ?? null;
     const lgPos = leaguePositions[e.league]?.[e.club];
     const games = seasonGames[e.league] ?? 30;
-    const clubObj = db[e.league]?.clubs?.[e.club];
+    const lgInfo = db[e.league];
+    const clubObj = lgInfo?.clubs?.[e.club];
     if (!clubObj) continue;
-    const res = computePrestige(p, clubObj, cupRun, champRun, lgPos, games);
+    const lgTier = getLeagueTier(e.league, lgInfo);
+    const res = computePrestige(p, clubObj, lgTier, cupRun, champRun, secondChampRun, lgPos, games);
     if (!res) continue;
     entries.push({ key: playerKey(p), ...e, prestige: res.prestige, intlRun: res.intlRun });
   }

@@ -17,6 +17,7 @@ import {
   STYLE_PROFILES,
   computeDeterministicAdaptability,
   deriveManagerTacticalDNA,
+  getLeagueTier,
   getLeagueWealthTier,
   normalizeNationality,
   registerCustomFormation,
@@ -763,12 +764,20 @@ export function generateWorldFromDatabase(
   const clubHistories: Record<string, Record<string, Record<string, number>>> = {};
 
   for (const [lgCode, lgTemplate] of Object.entries(customDb.leagues)) {
-    playersDb[lgCode] = { name: lgTemplate.name, clubs: {} };
+    playersDb[lgCode] = {
+      name: lgTemplate.name,
+      tier: getLeagueTier(lgCode, lgTemplate),
+      paired_league: lgTemplate.paired_league,
+      reputation: lgTemplate.reputation,
+      promotion_spots: lgTemplate.promotion_spots,
+      relegation_spots: lgTemplate.relegation_spots,
+      clubs: {},
+    };
     clubHistories[lgCode] = {};
     const homeNation = lgTemplate.country && lgTemplate.country !== 'International'
       ? lgTemplate.country
       : LEAGUE_NATION_MAP[lgCode];
-    const wealthTier = getLeagueWealthTier(lgCode);
+    const wealthTier = getLeagueWealthTier(lgCode, lgTemplate);
 
     for (const [cname, cTemplate] of Object.entries(lgTemplate.clubs)) {
       const clubCopy: CustomClubTemplate = JSON.parse(JSON.stringify(cTemplate));
@@ -856,9 +865,17 @@ export function generateWorldFromDatabase(
         academy_rating: academyRating,
         colors: clubCopy.colors || { primary: '#1E293B', secondary: '#F8FAFC' },
         trophies,
+        division_history: {},
         finances: clubCopy.finances
           ? JSON.parse(JSON.stringify(clubCopy.finances))
-          : createInitialClubFinances(clubRep, stadiumCap, academyRating, livePlayers, lgCode),
+          : createInitialClubFinances(
+              clubRep,
+              stadiumCap,
+              academyRating,
+              livePlayers,
+              lgCode,
+              playersDb[lgCode].tier as 1 | 2
+            ),
         squad_size: livePlayers.length,
         morale: clubCopy.morale ?? 75.0,
         players: livePlayers,
@@ -873,6 +890,7 @@ export function generateWorldFromDatabase(
     meta: {
       year: season,
       generated: new Date().toISOString(),
+      economy_version: 2,
     },
     players: playersDb,
     records: {},

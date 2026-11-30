@@ -471,7 +471,7 @@ async function startServer() {
           },
           league: {
             type: Type.STRING,
-            description: 'Optional league code (e.g. "RPL", "EPL", etc.) or confederation for nations.',
+            description: 'Optional league code (Tier 1: "RPL","EPL","EFL","GNL","FNL","SFD"; Tier 2: "RPL2","EPL2","EFL2","GNL2","FNL2","SFD2") or confederation for nations.',
           },
           club: {
             type: Type.STRING,
@@ -563,11 +563,11 @@ async function startServer() {
           },
           competition: {
             type: Type.STRING,
-            description: 'One of: "league", "champions_cup", "cup" (Club World Cup), "custom_cup", "world_cup", "nations_league", "allover_league", "international", "all". Default "league".',
+            description: 'One of: "league", "champions_cup", "second_champions_cup", "cup" (Club World Cup), "custom_cup", "world_cup", "nations_league", "allover_league", "international", "all". Default "league".',
           },
           leagueCode: {
             type: Type.STRING,
-            description: 'League code (e.g. "RPL", "EPL") or custom cup name/shortName/id, or "ALL".',
+            description: 'League code (e.g. "RPL", "EPL", "RPL2", "EPL2") or custom cup name/shortName/id, or "ALL".',
           },
           matchweek: {
             type: Type.NUMBER,
@@ -575,7 +575,7 @@ async function startServer() {
           },
           stage: {
             type: Type.STRING,
-            description: 'Stage filter for cups/international, e.g. "Group A", "League A A1", "Semis", "Final", "QF", "R16", "R32".',
+            description: 'Stage filter for cups/international, e.g. "Group A", "League A A1", "Semis", "Final", "QF", "R16", "R32", "R64".',
           },
           clubFilter: {
             type: Type.STRING,
@@ -598,7 +598,7 @@ async function startServer() {
           club: { type: Type.STRING, description: 'Filter matches involving this club or nation.' },
           opponent: { type: Type.STRING, description: 'Filter matches also involving this second club or nation.' },
           player: { type: Type.STRING, description: 'Filter matches where this player appeared, scored, assisted, or won MOTM.' },
-          competition: { type: Type.STRING, description: 'Optional: "league", "champions_cup", "cup", "world_cup", "nations_league", "allover_league", "international", or custom cup name.' },
+          competition: { type: Type.STRING, description: 'Optional: "league", "champions_cup", "second_champions_cup", "cup", "world_cup", "nations_league", "allover_league", "international", or custom cup name.' },
           year: { type: Type.NUMBER, description: 'Specific season year to scan. Omit or set allYears=true to scan history.' },
           allYears: { type: Type.BOOLEAN, description: 'Set true to search across all saved historical seasons.' },
           sortBy: {
@@ -629,7 +629,7 @@ async function startServer() {
     {
       name: 'get_season_standings_and_awards',
       description:
-        'Fetch complete league tables, Champions Cup / Club World Cup / Custom Cups / World Cup / European Nations League / Allover World League group tables, upcoming multi-year fixtures, knockout brackets & winners, FIFA rankings, Ballon d\'Or rankings (up to top 100), all league & tournament awards, transfers, injuries, retirements, and headlines for ANY simulated season year.',
+        'Fetch complete Tier 1 & Tier 2 league tables, promotion/relegation outcomes, Champions Cup / Second Champions Cup / Club World Cup / Custom Cups / World Cup / European Nations League / Allover World League group tables, upcoming multi-year fixtures, knockout brackets & winners, FIFA rankings, Ballon d\'Or rankings (up to top 100), all league & tournament awards, transfers, injuries, retirements, and headlines for ANY simulated season year.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -666,7 +666,7 @@ async function startServer() {
           },
           competition: {
             type: Type.STRING,
-            description: 'For competition_history: "champions_cup", "cwc", "world_cup", "nations_league", "allover_league", "ballon_dor", league code (e.g. "EPL"), or custom cup name/shortName/id.',
+            description: 'For competition_history: "champions_cup", "second_champions_cup", "cwc", "world_cup", "nations_league", "allover_league", "ballon_dor", league code (e.g. "EPL", "EPL2"), or custom cup name/shortName/id.',
           },
           limit: { type: Type.NUMBER, description: 'Number of rows to return (5..50, default 25).' },
         },
@@ -713,19 +713,18 @@ PRE-MATCHED ENTITY DOSSIERS (if any):
 ${JSON.stringify(dossiers)}
 
 CRITICAL ANTI-HALLUCINATION & DEEP-DIVE TOOL RULES:
-1. You have live read-only query tools giving you COMPLETE access to EVERYTHING in the universe across ALL simulated seasons: all active, national reserve, and retired players; all 20 attributes; 5-yr OVR rise/fall forecasts; club squads & tactics; all 32 national teams & FIFA rankings; every matchday & match box-score/events/ratings across Leagues, Champions Cup, Club World Cup, Custom Cups, World Cup, European Nations League (ENL), and Allover World League (AWL); Ballon d'Or Top 100; H2H across all years; and all-time records/winners.
-2. The VERIFIED TOP-LEVEL SNAPSHOT above intentionally omits granular matchday details, match events/ratings, full player attributes/season logs, full club & national squads, Ballon d'Or 16-100, and historical season details.
+1. You have complete live access to EVERYTHING in the simulation universe across all seasons and menus: player profiles (active, reserve, and retired), all 20 attributes, 5-year OVR rise/fall forecasts, tactical fit, season competition splits, career stats, international call-ups, transfer ledgers, match logs, club squads & division histories (Tier 1 & Tier 2 leagues RPL..SFD & RPL2..SFD2), all 32 national teams & FIFA rankings, awards (Ballon d'Or top 100, Golden Boots, World Cup, European Nations League, Allover World League, Second Champions Cup, 192-club Club World Cup, Custom Cups, league & tier 2 titles), matchday events/ratings, H2H across all years, and all records/rankings.
+2. ALWAYS try to get real information via tools or context instead of making facts up. If you are unsure of any stat, player, club, scoreline, or award winner, you MUST call the appropriate tool to query the database. NEVER invent, guess, extrapolate, or fabricate player ratings, match scores, transfer fees, or award winners. Every factual number, name, and result you cite MUST come from either the VERIFIED SNAPSHOT / DOSSIERS or a tool output you just received.
 3. ALWAYS call the appropriate tool(s) BEFORE stating specific facts whenever the user asks about:
    - Any specific matchday / matchweek, cup tie, World Cup / ENL / Allover League game, upcoming multi-year international fixtures, match scoreline, xG, goalscorers, cards, or player match ratings -> call \`get_matchday_matches\` or \`search_matches\`.
    - Any player's exact profile, attributes, goal types, international stats/call-ups, OVR trajectory/forecast, season-by-season history, transfer history, or season match log -> call \`get_player_profile\` (or \`search_universe\` first to find matching names).
-   - Any club or national team's full squad, manager details, tactical bonus, regional international league (ENL vs Allover World League), league finish history, or match schedule -> call \`get_club_profile\`.
+   - Any club or national team's full squad, manager details, tactical bonus, regional international league (ENL vs Allover World League), league finish history, division history, or match schedule -> call \`get_club_profile\`.
    - Any club-vs-club, nation-vs-nation, or player-vs-player comparison/rivalry -> call \`get_head_to_head\`.
    - Any season's exact standings, custom cup brackets/winners, World Cup / ENL / Allover League tables, or Ballon d'Or ranks beyond top 15 -> call \`get_season_standings_and_awards\`.
    - Any leaderboard, FIFA world rankings, positional ranking, club power ranking, or exact past winners list -> call \`get_records_and_rankings\`.
 4. You may call multiple tools in parallel in one turn to gather all needed facts quickly.
-5. NEVER invent, guess, extrapolate, or fill in missing match scores, goalscorers, minutes, player attributes, transfers, winners, or stats. Every single factual number, name, and result you cite MUST come from either the VERIFIED SNAPSHOT / DOSSIERS or a tool output you just received.
-6. If a tool returns an error or says a season's detailed matchesDb was not saved, state that clearly and honestly instead of guessing.
-7. Conversational style: Respond like a knowledgeable, engaging football pundit & analyst—crisp markdown (**bold** for player/club/nation names, clean bullet points or mini tables for matchdays/comparisons). Adapt response depth to the user's question.`;
+5. If a tool returns an error or says a season's detailed matchesDb was not saved, state that clearly and honestly instead of guessing.
+6. Conversational style: Respond like a knowledgeable, engaging football pundit & analyst—crisp markdown (**bold** for player/club/nation names, clean bullet points or mini tables for matchdays/comparisons). Adapt response depth to the user's question.`;
 
     const contents: Content[] = isContinuation
       ? (body.conversationContents as Content[])
