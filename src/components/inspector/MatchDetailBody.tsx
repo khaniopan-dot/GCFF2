@@ -913,7 +913,11 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                         )}
                         {type === 'I' && (
                           <span className="text-red-400 truncate">
-                            Injury:{' '}
+                            {ev[5] ? (
+                              <span className="font-semibold text-red-300">Career-Ending Injury: </span>
+                            ) : (
+                              'Injury: '
+                            )}
                             <button
                               type="button"
                               onClick={() => onInspect({ kind: 'player', name: p1 })}
@@ -921,7 +925,9 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                             >
                               {p1}
                             </button>{' '}
-                            ({p2} wks)
+                            {ev[5]
+                              ? `(${ev[6] ? `${ev[6]} · ` : ''}career over)`
+                              : `(${p2} wks)`}
                           </span>
                         )}
                         {type === 'T' && (

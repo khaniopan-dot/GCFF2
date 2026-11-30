@@ -16,6 +16,16 @@ import {
   playerAvgRating,
   posSuffix,
 } from '../../engine/generator';
+import {
+  BOARD_CULTURE_LABELS,
+  MAX_COACHES_PER_CLUB,
+  MAX_MEDICAL_STAFF_PER_CLUB,
+  computeMatchdayDemandAndRevenue,
+  computeStaffWeeklyWageBillK,
+  getClubDevelopmentProfile,
+  getClubMedicalProfile,
+  stadiumTierFromCapacity,
+} from '../../engine/facilities';
 import { getLeagueNationName, getNationCode } from '../../utils/nationHelpers';
 import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
@@ -46,7 +56,7 @@ interface ClubDetailBodyProps {
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
 }
 
-type ClubTab = 'overview' | 'squad' | 'finances' | 'results' | 'history';
+type ClubTab = 'overview' | 'squad' | 'facilities' | 'finances' | 'results' | 'history';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg';
 type CompFilter = 'ALL' | 'League' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
@@ -147,7 +157,7 @@ export function ClubDetailBody({
       const bucket = posBucket(p.position);
       unitGroups[bucket].ovrs.push(p.overall);
 
-      const fc = computePlayerOvrForecast(p, currentYear);
+      const fc = computePlayerOvrForecast(p, currentYear, club);
       forecastMap.set(p.id || p.name, fc);
       if (fc.status === 'Rising') risingCount++;
       else if (fc.status === 'Declining' || fc.status === 'Steep Decline') decliningCount++;
@@ -190,7 +200,7 @@ export function ClubDetailBody({
       topProspects,
       forecastMap,
     };
-  }, [roster, currentYear]);
+  }, [roster, currentYear, club]);
 
   const standingRow = useMemo(
     () => digest?.standings?.[league]?.table?.find((r) => r.club === name) || null,
@@ -776,7 +786,7 @@ export function ClubDetailBody({
                 </>
               )}
               <span>
-                · Rep {club.reputation.toFixed(1)} · Academy {club.academy_rating.toFixed(2)} · Morale{' '}
+                · Rep {club.reputation.toFixed(1)} · Academy {club.facilities?.academy ?? Math.round((club.academy_rating ?? 0.65) * 100)}/100 · Scouting {club.facilities?.scouting ?? Math.round((club.academy_rating ?? 0.65) * 100)}/100 · Morale{' '}
                 {(club.morale ?? 75).toFixed(1)}
               </span>
             </div>
@@ -828,6 +838,7 @@ export function ClubDetailBody({
           [
             ['overview', 'Overview'],
             ['squad', `Squad & Tactics (${roster.length})`],
+            ['facilities', 'Facilities & Board'],
             ['finances', 'Finances & Wage Bill'],
             ['results', `Season Results (${clubMatches.length})`],
             ['history', 'History & Transfers'],
@@ -1726,6 +1737,320 @@ export function ClubDetailBody({
                 </table>
               </div>
             </div>
+          </div>
+        );
+      })()}
+
+      {/* SUB-PAGE: FACILITIES, STAFF & BOARD */}
+      {tab === 'facilities' && (() => {
+        const isTier2 = leagueTier === 2;
+        const dev = getClubDevelopmentProfile(club);
+        const med = getClubMedicalProfile(club);
+        const fac = club.facilities ?? {
+          academy: dev.academyRating,
+          scouting: dev.scoutingRating,
+          training_complex: dev.trainingRating,
+          medical_center: med.medicalCenter,
+          stadium_tier: stadiumTierFromCapacity(club.stadium?.capacity || 28000, isTier2),
+        };
+        const coaches = club.coaches || [];
+        const medStaff = club.medical_staff || [];
+        const board = club.board;
+        const leagueClubCount = Object.keys(leagueEntry?.clubs || {}).length || 16;
+        const avgPos = standingRow?.pos || Math.ceil(leagueClubCount / 2);
+        const wealthTier = getLeagueWealthTier(league, leagueEntry);
+        const projectedMatchday = computeMatchdayDemandAndRevenue(
+          club,
+          undefined,
+          avgPos,
+          leagueClubCount,
+          wealthTier,
+          isTier2
+        );
+        const totalStaffWagesK = computeStaffWeeklyWageBillK(club);
+        const recentActions = board?.recent_actions || [];
+
+        const facilityRows = [
+          {
+            label: 'Youth Academy',
+            val: fac.academy,
+            detail: `Club Dev Cap: ${dev.clubPotentialCeiling} OVR · Growth Speed ×${dev.academySpeedMult.toFixed(2)}`,
+            barColor: 'bg-amber-400',
+          },
+          {
+            label: 'Scouting Network',
+            val: fac.scouting,
+            detail: `Newcomer & Wonderkid Intake Quality (${fac.scouting}/100 · Max intake ≤82 OVR)`,
+            barColor: 'bg-sky-400',
+          },
+          {
+            label: 'Training Complex',
+            val: fac.training_complex,
+            detail: `Training Speed ×${dev.trainingSpeedMult.toFixed(2)} · Decline Mitigation -${Math.round(dev.declineMitigation * 100)}%`,
+            barColor: 'bg-emerald-400',
+          },
+          {
+            label: 'Medical Center',
+            val: fac.medical_center,
+            detail: `Injury Risk ×${med.injuryRateMult.toFixed(2)} · Career-End Risk ×${med.careerEndingMult.toFixed(2)} · +1wk Heal ${Math.round(med.extraRecoveryChance * 100)}%`,
+            barColor: 'bg-indigo-400',
+          },
+        ];
+
+        return (
+          <div className="space-y-5">
+            {/* Top Infrastructure & Stadium Demand */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Club Infrastructure (0–100)
+                  </h3>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    Tier {leagueTier} Baseline
+                  </span>
+                </div>
+                <div className="space-y-3 text-xs">
+                  {facilityRows.map((row) => (
+                    <div key={row.label}>
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-slate-200">{row.label}</span>
+                        <span className="font-mono font-bold text-slate-100 tabular-nums">
+                          {row.val} / 100
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div className={`h-full ${row.barColor}`} style={{ width: `${row.val}%` }} />
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400 font-mono tabular-nums">
+                        {row.detail}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Stadium & Smart Board Governance */}
+              <div className="space-y-4">
+                <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                      Stadium &amp; Matchday Demand
+                    </h3>
+                    <span className="font-mono font-semibold text-amber-400 tabular-nums">
+                      Tier {fac.stadium_tier} / 5
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <div className="text-[11px] text-slate-400">Ground &amp; Capacity</div>
+                      <div className="mt-0.5 font-medium text-slate-100">{club.stadium?.name}</div>
+                      <div className="font-mono text-slate-300 tabular-nums">
+                        {(club.stadium?.capacity || 0).toLocaleString()} seats
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Projected Home Demand</div>
+                      <div className="mt-0.5 font-mono font-bold text-emerald-400 tabular-nums">
+                        {projectedMatchday.attendance.toLocaleString()} ({Math.round(projectedMatchday.fillRate * 100)}% fill)
+                      </div>
+                      <div className="font-mono text-slate-300 tabular-nums">
+                        ~${projectedMatchday.revenueM.toFixed(2)}M / home match
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                      Board Culture &amp; Governance
+                    </h3>
+                    <span className="font-mono text-[11px] text-amber-300">
+                      {board ? BOARD_CULTURE_LABELS[board.culture] : 'Balanced Ambition'}
+                    </span>
+                  </div>
+                  {board ? (
+                    <>
+                      <div className="grid grid-cols-4 gap-2 text-center font-mono tabular-nums">
+                        <div>
+                          <div className="text-[10px] text-slate-400">Ambition</div>
+                          <div className="mt-0.5 font-bold text-slate-100">{board.ambition}/10</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">Prudence</div>
+                          <div className="mt-0.5 font-bold text-slate-100">{board.fiscal_prudence}/10</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">Patience</div>
+                          <div className="mt-0.5 font-bold text-slate-100">{board.patience}/10</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">Last Upg</div>
+                          <div className="mt-0.5 font-bold text-amber-400">{board.last_upgrade_year}</div>
+                        </div>
+                      </div>
+                      <div className="border-t border-white/10 pt-2">
+                        <div className="text-[11px] font-medium text-slate-400 mb-1.5">
+                          Recent Board Decisions ({recentActions.length})
+                        </div>
+                        {recentActions.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">
+                            No major board interventions logged yet. Investments and audits run at season close.
+                          </p>
+                        ) : (
+                          <div className="max-h-32 overflow-y-auto divide-y divide-white/5">
+                            {recentActions.slice(0, 6).map((act, idx) => (
+                              <div key={idx} className="py-1.5 text-[11px] text-slate-300">
+                                <span className="font-mono text-amber-400 mr-1.5 tabular-nums">[{act.year}]</span>
+                                <span className="text-slate-400 mr-1.5">{act.category} ·</span>
+                                <span>{act.summary}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Board dossier initializes on first season advance.
+                    </p>
+                  )}
+                </section>
+              </div>
+            </div>
+
+            {/* Coaching Staff Ledger (Max 5) */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Coaching Staff ({coaches.length} / {MAX_COACHES_PER_CLUB})
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Max 2 specialties per coach · Multiplies matched positional player development &amp; potential breakthroughs
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-slate-300 tabular-nums">
+                  Avg Coach {dev.avgCoachRating}/100 · Staff Payroll ${totalStaffWagesK.toLocaleString()}K/wk
+                </span>
+              </div>
+              {coaches.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500">No coaching staff records yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2 px-4">Coach</th>
+                        <th className="py-2 px-2">Nationality</th>
+                        <th className="py-2 px-2 text-right">Age</th>
+                        <th className="py-2 px-2 text-right">Rating</th>
+                        <th className="py-2 px-2">Specialties (Max 2)</th>
+                        <th className="py-2 px-2">Tactical Affinity</th>
+                        <th className="py-2 px-2 text-right">Developed</th>
+                        <th className="py-2 px-2 text-right">Wage</th>
+                        <th className="py-2 px-4 text-right">Contract</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {coaches.map((c) => (
+                        <tr key={c.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-4 font-medium text-slate-100">{c.name}</td>
+                          <td className="py-2 px-2 text-slate-300">
+                            <span className="inline-flex items-center gap-1.5">
+                              <NationFlag nation={c.nationality} size="xs" />
+                              <span>{c.nationality}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">{c.age}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold tabular-nums text-amber-400">
+                            {c.rating}
+                          </td>
+                          <td className="py-2 px-2 text-slate-200 font-medium">
+                            {c.specialties.join(' / ')}
+                          </td>
+                          <td className="py-2 px-2 text-slate-400">{c.tactical_affinity}</td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-emerald-400">
+                            {c.players_developed}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">
+                            ${c.weekly_wage}K/wk
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums text-slate-400">
+                            {c.contract_years_remaining}y
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Medical Staff Ledger (Max 5) */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Medical Department ({medStaff.length} / {MAX_MEDICAL_STAFF_PER_CLUB})
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Reduces matchday injury rate, mitigates career-ending risk, and speeds rehab recovery
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-slate-300 tabular-nums">
+                  Avg Med {med.avgMedRating}/100 · Head {med.headMedRating}/100
+                </span>
+              </div>
+              {medStaff.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500">No medical staff records yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2 px-4">Specialist</th>
+                        <th className="py-2 px-2">Role</th>
+                        <th className="py-2 px-2">Nationality</th>
+                        <th className="py-2 px-2 text-right">Age</th>
+                        <th className="py-2 px-2 text-right">Rating</th>
+                        <th className="py-2 px-2 text-right">Treated</th>
+                        <th className="py-2 px-2 text-right">Wage</th>
+                        <th className="py-2 px-4 text-right">Contract</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {medStaff.map((m) => (
+                        <tr key={m.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-4 font-medium text-slate-100">{m.name}</td>
+                          <td className="py-2 px-2 text-slate-300">{m.role}</td>
+                          <td className="py-2 px-2 text-slate-300">
+                            <span className="inline-flex items-center gap-1.5">
+                              <NationFlag nation={m.nationality} size="xs" />
+                              <span>{m.nationality}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">{m.age}</td>
+                          <td className="py-2 px-2 text-right font-mono font-bold tabular-nums text-sky-400">
+                            {m.rating}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-emerald-400">
+                            {m.injuries_treated}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">
+                            ${m.weekly_wage}K/wk
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums text-slate-400">
+                            {m.contract_years_remaining}y
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           </div>
         );
       })()}

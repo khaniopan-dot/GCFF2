@@ -18,6 +18,7 @@ import type {
   PromotionRelegationSummary,
   RejectedTransferRecord,
   RepChangeEntry,
+  RetirementReason,
   SeasonTransferEntry,
   SignificantInjuryEntry,
   StandingRow,
@@ -26,6 +27,24 @@ import type {
   WorldHealthStats,
   YearbookDigest,
 } from '../types/gcff';
+
+function formatRetirementReasonLabel(reason?: RetirementReason): string {
+  switch (reason) {
+    case 'CAREER_ENDING_INJURY':
+      return 'Career-Ending Injury';
+    case 'EARLY_PHYSICAL_DECLINE':
+      return 'Early Physical Decline';
+    case 'LACK_OF_PLAYING_TIME':
+      return 'Lack of Playing Time';
+    case 'LOSS_OF_MOTIVATION':
+      return 'Personal / Loss of Motivation';
+    case 'VETERAN_LONGEVITY':
+      return 'Veteran Longevity';
+    case 'NATURAL_AGE':
+    default:
+      return 'Natural Retirement';
+  }
+}
 
 export interface DigestExtraContext {
   retiredThisYear?: YearbookDigest['retiredThisYear'];
@@ -78,6 +97,8 @@ export interface DigestExtraContext {
     league: string | null;
     motm: string | null;
   }>;
+  facilityUpgrades?: YearbookDigest['facilityUpgrades'];
+  boardActions?: YearbookDigest['boardActions'];
 }
 
 function computeStandingsFromMatches(matchesDb: MatchesDatabase): Record<string, { name: string; table: StandingRow[] }> {
@@ -577,7 +598,7 @@ export function buildYearbookDigest(
       for (const p of cinfo.players || []) {
         for (const entry of p.season_stats?.injury_log || []) {
           const weeks = entry.weeks || 0;
-          if (weeks >= 4 && (p.overall >= 82 || weeks >= 6)) {
+          if (entry.career_ending || (weeks >= 4 && (p.overall >= 82 || weeks >= 6))) {
             significantInjuries.push({
               name: p.name,
               club: cname,
@@ -587,13 +608,19 @@ export function buildYearbookDigest(
               age: p.age,
               weeks_out: weeks,
               competition: entry.competition || '?',
+              ...(entry.career_ending ? { career_ending: true, diagnosis: entry.diagnosis } : {}),
             });
           }
         }
       }
     }
   }
-  significantInjuries.sort((a, b) => b.weeks_out - a.weeks_out || b.overall - a.overall);
+  significantInjuries.sort(
+    (a, b) =>
+      Number(Boolean(b.career_ending)) - Number(Boolean(a.career_ending)) ||
+      b.weeks_out - a.weeks_out ||
+      b.overall - a.overall
+  );
 
   // Trajectories
   const trajectoryClimbers: TrajectoryEntry[] = [];
@@ -948,7 +975,14 @@ export function buildYearbookDigest(
     }
     headlines.push(line);
   }
-  if (significantInjuries.length && significantInjuries[0].weeks_out >= 6) {
+  const careerEndingInjuries = significantInjuries.filter((inj) => inj.career_ending);
+  if (careerEndingInjuries.length) {
+    for (const cei of careerEndingInjuries.slice(0, 2)) {
+      headlines.push(
+        `CAREER OVER — ${cei.name} (${cei.club}, ${cei.age}yo, OVR ${cei.overall}) suffered a ${cei.diagnosis || 'catastrophic injury'} in ${cei.competition}, forcing retirement at the end of the season.`
+      );
+    }
+  } else if (significantInjuries.length && significantInjuries[0].weeks_out >= 6) {
     const wi = significantInjuries[0];
     headlines.push(
       `CROCKED — ${wi.name} (${wi.club}, OVR ${wi.overall}) was ruled out for ${wi.weeks_out} weeks with injury during the ${wi.competition}.`
@@ -985,6 +1019,26 @@ export function buildYearbookDigest(
     } else if (names.length >= 2) {
       headlines.push(
         `END OF AN ERA — ${retiredThisYear.length} players hung up the boots this season, led by ${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}.`
+      );
+    }
+    const shockEarly = retiredThisYear
+      .filter((r) => r.age < 33 && r.overall >= 74)
+      .sort((a, b) => b.overall - a.overall)[0];
+    if (shockEarly) {
+      const reasonTxt =
+        shockEarly.retirement_reason === 'CAREER_ENDING_INJURY'
+          ? `following a career-ending injury (${shockEarly.retirement_detail || 'medical retirement'})`
+          : `due to ${formatRetirementReasonLabel(shockEarly.retirement_reason).toLowerCase()}`;
+      headlines.push(
+        `SHOCK EXIT — ${shockEarly.name} (${shockEarly.club}) stunned football by retiring at just ${shockEarly.age} years old (${shockEarly.overall} OVR) ${reasonTxt}.`
+      );
+    }
+    const ironVet = retiredThisYear
+      .filter((r) => r.age >= 39)
+      .sort((a, b) => b.age - a.age || b.career_apps - a.career_apps)[0];
+    if (ironVet) {
+      headlines.push(
+        `AGELESS ICON — ${ironVet.name} (${ironVet.club}) finally retired at age ${ironVet.age} after ${ironVet.career_apps} career appearances.`
       );
     }
   }
@@ -1037,6 +1091,13 @@ export function buildYearbookDigest(
     );
   }
 
+  if (extra.facilityUpgrades?.length) {
+    const bigUpg = [...extra.facilityUpgrades].sort((a, b) => b.costM - a.costM)[0];
+    headlines.push(
+      `BOARD INVESTMENT — ${bigUpg.club} (${bigUpg.league}) unveiled a $${bigUpg.costM}M ${bigUpg.facility} upgrade, headline of ${extra.facilityUpgrades.length} club infrastructure projects this year.`
+    );
+  }
+
   return {
     year: season,
     isCupYear,
@@ -1081,6 +1142,8 @@ export function buildYearbookDigest(
     headlines,
     notableMatches,
     newRecords,
+    facilityUpgrades: extra.facilityUpgrades || [],
+    boardActions: extra.boardActions || [],
   };
 }
 
@@ -1588,6 +1651,19 @@ export function renderYearbookText(
     w();
   }
 
+  if (digest.facilityUpgrades && digest.facilityUpgrades.length) {
+    bar();
+    w(`  🏗️ BOARD INFRASTRUCTURE & FACILITY UPGRADES (${digest.facilityUpgrades.length}) 🏗️`);
+    bar();
+    [...digest.facilityUpgrades]
+      .sort((a, b) => b.costM - a.costM)
+      .slice(0, 14)
+      .forEach((u) => {
+        w(`  • ${pad(u.club, 24)} (${u.league}) — ${u.facility}: ${u.from} → ${u.to} ($${u.costM.toFixed(1)}M)`);
+      });
+    w();
+  }
+
   bar();
   w('  📜 ALL-TIME CAREER LEADERS 📜');
   bar();
@@ -1672,13 +1748,45 @@ export function renderYearbookText(
     w(`  Total significant injuries: ${digest.significantInjuries.length}`);
     w();
     digest.significantInjuries.slice(0, 30).forEach((inj) => {
-      w(`  🚑 ${inj.name} (${inj.club}, ${inj.league}, ${inj.age}yo, OVR ${inj.overall})`);
-      w(`      Out for ${inj.weeks_out} weeks · ${inj.competition}`);
+      const ceTag = inj.career_ending ? ' [CAREER-ENDING]' : '';
+      w(`  🚑 ${inj.name} (${inj.club}, ${inj.league}, ${inj.age}yo, OVR ${inj.overall})${ceTag}`);
+      w(
+        `      ${
+          inj.career_ending
+            ? `${inj.diagnosis || 'Career-ending injury'} · Forced retirement (${inj.competition})`
+            : `Out for ${inj.weeks_out} weeks · ${inj.competition}`
+        }`
+      );
     });
   } else {
     w('  No significant injuries (4+ weeks) this season.');
   }
   w();
+
+  if (digest.retiredThisYear.length) {
+    bar();
+    w(`  👋 RETIREMENTS & FAREWELLS — ${season} 👋`);
+    bar();
+    const notableRetirees = [...digest.retiredThisYear]
+      .sort(
+        (a, b) =>
+          Number(b.retirement_reason === 'CAREER_ENDING_INJURY') - Number(a.retirement_reason === 'CAREER_ENDING_INJURY') ||
+          Number(b.age < 33 || b.age >= 39) - Number(a.age < 33 || a.age >= 39) ||
+          b.career_ballon_dor_wins - a.career_ballon_dor_wins ||
+          b.overall - a.overall
+      )
+      .slice(0, 25);
+    notableRetirees.forEach((r) => {
+      const reasonLbl = formatRetirementReasonLabel(r.retirement_reason);
+      w(
+        `  👋 ${r.name} (${r.club}, ${r.league}, ${r.position}, ${r.age}yo, OVR ${r.overall}) — ${reasonLbl}${
+          r.retirement_detail ? ` [${r.retirement_detail}]` : ''
+        }`
+      );
+      w(`      Career: ${r.career_seasons} yrs · ${r.career_apps} apps · ${r.career_goals}G ${r.career_assists}A`);
+    });
+    w();
+  }
 
   bar();
   w('  📊 CLUB TRAJECTORIES 📊');

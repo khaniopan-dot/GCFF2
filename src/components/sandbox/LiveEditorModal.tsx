@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
-import type { Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
+import type { BoardCulture, Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
 import {
   ALL_32_NATION_NAMES,
   FORMATIONS,
@@ -21,6 +21,13 @@ import {
   createInitialClubFinances,
   marketValue,
 } from '../../engine/generator';
+import {
+  BOARD_CULTURES,
+  BOARD_CULTURE_LABELS,
+  ensureClubFacilitiesAndStaff,
+  stadiumTierFromCapacity,
+  syncAcademyRating,
+} from '../../engine/facilities';
 import { NationFlag } from '../common/NationFlag';
 
 interface LiveEditorModalProps {
@@ -89,6 +96,11 @@ export function LiveEditorModal({
   const [editClubRep, setEditClubRep] = useState(3.5);
   const [editMorale, setEditMorale] = useState(75);
   const [editAcademyRating, setEditAcademyRating] = useState(0.7);
+  const [editScoutingRating, setEditScoutingRating] = useState(70);
+  const [editTrainingRating, setEditTrainingRating] = useState(70);
+  const [editMedicalRating, setEditMedicalRating] = useState(70);
+  const [editStadiumTier, setEditStadiumTier] = useState(3);
+  const [editBoardCulture, setEditBoardCulture] = useState<BoardCulture>('BALANCED_AMBITION');
   const [editStyle, setEditStyle] = useState('Balanced');
   const [editInFormation, setEditInFormation] = useState('4-3-3');
   const [editOutFormation, setEditOutFormation] = useState('4-4-2');
@@ -149,16 +161,27 @@ export function LiveEditorModal({
     setEditGk(p.attributes?.Goalkeeping ?? 30);
     setEditVal(p.market_value || 10000000);
     setEditContract(p.contract_years_remaining ?? 3);
-    setEditWage(p.weekly_wage ?? calculateWeeklyWage(p.overall || 75, p.squad_role || 'Starting', p.age || 24));
+    const wealth = lgCode ? getLeagueWealthTier(lgCode, state.players?.[lgCode]) : 1.05;
+    setEditWage(p.weekly_wage ?? calculateWeeklyWage(p.overall || 75, p.squad_role || 'Starting', p.age || 24, 3.5, wealth));
     setEditClause(p.release_clause ?? 0);
     setTransferTargetClub(clubName);
   };
 
   const handleSelectClubForEdit = (cname: string, c: Club, lgCode?: string) => {
+    const tier = lgCode ? getLeagueTier(lgCode, state.players?.[lgCode]) : 1;
+    const isTier2 = tier === 2;
+    const acad100 = c.facilities?.academy ?? Math.round((c.academy_rating ?? 0.7) * 100);
     setSelectedClubName(cname);
     setEditClubRep(c.reputation || 3.5);
     setEditMorale(Math.round(c.morale ?? 75));
-    setEditAcademyRating(c.academy_rating ?? 0.7);
+    setEditAcademyRating(Math.max(0.2, Math.min(1.0, acad100 / 100)));
+    setEditScoutingRating(c.facilities?.scouting ?? acad100);
+    setEditTrainingRating(c.facilities?.training_complex ?? acad100);
+    setEditMedicalRating(c.facilities?.medical_center ?? acad100);
+    setEditStadiumTier(
+      c.facilities?.stadium_tier ?? stadiumTierFromCapacity(c.stadium?.capacity || 35000, isTier2)
+    );
+    setEditBoardCulture(c.board?.culture ?? 'BALANCED_AMBITION');
     setEditStyle(c.playing_style || 'Balanced');
     setEditInFormation(c.in_possession_formation || '4-3-3');
     setEditOutFormation(c.out_of_possession_formation || '4-4-2');
@@ -209,7 +232,8 @@ export function LiveEditorModal({
     const newState: StateFile = JSON.parse(JSON.stringify(state));
     let updated = false;
 
-    for (const lgInfo of Object.values(newState.players || {})) {
+    for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
+      const wTier = getLeagueWealthTier(lgCode, lgInfo);
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === origClubName) {
           const idx = c.players.findIndex((p) => p.name === origPlayerName);
@@ -232,7 +256,7 @@ export function LiveEditorModal({
               attributes: buildAttributes(editPace, editAcc, editStam, editDrib, editPass, editFin, editTack, editGk),
             };
             if (c.finances) {
-              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players, wTier);
             }
             updated = true;
           }
@@ -261,14 +285,15 @@ export function LiveEditorModal({
     let movedPlayer: Player | null = null;
 
     // Remove from source club
-    for (const lgInfo of Object.values(newState.players || {})) {
+    for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
+      const wTier = getLeagueWealthTier(lgCode, lgInfo);
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === origClubName) {
           const idx = c.players.findIndex((p) => p.name === origPlayerName);
           if (idx !== -1) {
             movedPlayer = c.players.splice(idx, 1)[0];
             if (c.finances) {
-              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+              c.finances.weekly_wage_bill = calculateSquadWageBill(c.players, wTier);
             }
           }
         }
@@ -282,12 +307,13 @@ export function LiveEditorModal({
 
     // Add to target club
     let added = false;
-    for (const lgInfo of Object.values(newState.players || {})) {
+    for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
+      const wTier = getLeagueWealthTier(lgCode, lgInfo);
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === transferTargetClub) {
           c.players.push(movedPlayer);
           if (c.finances) {
-            c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+            c.finances.weekly_wage_bill = calculateSquadWageBill(c.players, wTier);
           }
           added = true;
         }
@@ -355,7 +381,10 @@ export function LiveEditorModal({
           );
           c.players.push(newPlayer);
           if (c.finances) {
-            c.finances.weekly_wage_bill = calculateSquadWageBill(c.players);
+            c.finances.weekly_wage_bill = calculateSquadWageBill(
+              c.players,
+              getLeagueWealthTier(lgCode, newState.players?.[lgCode])
+            );
           }
           added = true;
         }
@@ -380,9 +409,22 @@ export function LiveEditorModal({
     for (const [lgCode, lgInfo] of Object.entries(newState.players || {})) {
       for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
         if (cname === selectedClubName) {
+          const tier = getLeagueTier(lgCode, newState.players?.[lgCode]);
           c.reputation = Math.max(1.0, Math.min(5.0, Number(editClubRep) || 3.5));
           c.morale = Math.max(20, Math.min(100, Number(editMorale) || 75));
-          c.academy_rating = Math.max(0.2, Math.min(1.0, Number(editAcademyRating) || 0.7));
+          ensureClubFacilitiesAndStaff(c, lgCode, tier, newState.meta?.year || 2026);
+          const acadInt = Math.max(0, Math.min(100, Math.round((Number(editAcademyRating) || 0.7) * 100)));
+          c.facilities = {
+            academy: acadInt,
+            scouting: Math.max(0, Math.min(100, Math.round(Number(editScoutingRating) || acadInt))),
+            training_complex: Math.max(0, Math.min(100, Math.round(Number(editTrainingRating) || acadInt))),
+            medical_center: Math.max(0, Math.min(100, Math.round(Number(editMedicalRating) || acadInt))),
+            stadium_tier: Math.max(1, Math.min(5, Math.round(Number(editStadiumTier) || 3))),
+          };
+          syncAcademyRating(c);
+          if (c.board) {
+            c.board.culture = editBoardCulture;
+          }
           c.playing_style = editStyle;
           c.in_possession_formation = editInFormation;
           c.out_of_possession_formation = editOutFormation;
@@ -402,14 +444,14 @@ export function LiveEditorModal({
               c.academy_rating,
               c.players || [],
               lgCode,
-              getLeagueTier(lgCode, newState.players?.[lgCode])
+              tier
             );
           c.finances = {
             ...baseFin,
             balance: Number(editBalance) || 0,
             transfer_budget: Math.max(0, Number(editTransferBudget) || 0),
             wage_budget: Math.max(100, Number(editWageBudget) || 500),
-            weekly_wage_bill: calculateSquadWageBill(c.players || []),
+            weekly_wage_bill: calculateSquadWageBill(c.players || [], getLeagueWealthTier(lgCode, newState.players?.[lgCode])),
           };
           updated = true;
         }
@@ -1001,17 +1043,93 @@ export function LiveEditorModal({
                     </div>
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Academy Rating (0.20–1.00)</label>
-                        <span className="font-mono font-bold text-emerald-400 tabular-nums">{editAcademyRating.toFixed(2)}</span>
+                        <label className="text-slate-400">Academy (0–100)</label>
+                        <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                          {Math.round(editAcademyRating * 100)}
+                        </span>
                       </div>
                       <input
                         type="range"
-                        min={0.2}
+                        min={0.15}
                         max={1.0}
-                        step={0.05}
+                        step={0.01}
                         value={editAcademyRating}
                         onChange={(e) => setEditAcademyRating(Number(e.target.value))}
                         className="mt-2 w-full accent-emerald-400 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Scouting Network (0–100)</label>
+                        <span className="font-mono font-bold text-sky-400 tabular-nums">{editScoutingRating}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        step={1}
+                        value={editScoutingRating}
+                        onChange={(e) => setEditScoutingRating(Number(e.target.value))}
+                        className="mt-2 w-full accent-sky-400 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Training Complex (0–100)</label>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums">{editTrainingRating}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        step={1}
+                        value={editTrainingRating}
+                        onChange={(e) => setEditTrainingRating(Number(e.target.value))}
+                        className="mt-2 w-full accent-amber-400 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Medical Center (0–100)</label>
+                        <span className="font-mono font-bold text-indigo-400 tabular-nums">{editMedicalRating}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        step={1}
+                        value={editMedicalRating}
+                        onChange={(e) => setEditMedicalRating(Number(e.target.value))}
+                        className="mt-2 w-full accent-indigo-400 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Board Culture</label>
+                      <select
+                        value={editBoardCulture}
+                        onChange={(e) => setEditBoardCulture(e.target.value as BoardCulture)}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 text-slate-100"
+                      >
+                        {BOARD_CULTURES.map((bc) => (
+                          <option key={bc} value={bc}>
+                            {BOARD_CULTURE_LABELS[bc]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Stadium Tier (1–5)</label>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums">Tier {editStadiumTier}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={5}
+                        step={1}
+                        value={editStadiumTier}
+                        onChange={(e) => setEditStadiumTier(Number(e.target.value))}
+                        className="mt-2 w-full accent-amber-400 cursor-pointer"
                       />
                     </div>
                     <div>
@@ -1029,7 +1147,7 @@ export function LiveEditorModal({
                         className="mt-2 w-full accent-amber-400 cursor-pointer"
                       />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-slate-400">Clubhouse Morale (20–100)</label>
                         <span className="font-mono font-bold text-sky-400 tabular-nums">{editMorale}</span>

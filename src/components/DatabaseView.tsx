@@ -15,6 +15,7 @@ import {
   formatMarketValue,
   playerAvgRating,
 } from '../engine/generator';
+import { BOARD_CULTURE_LABELS } from '../engine/facilities';
 import {
   getLeagueNationName,
   isNationalTeamName,
@@ -96,6 +97,7 @@ type ClubSortKey =
   | 'transfer_spend'
   | 'trophies'
   | 'academy'
+  | 'scouting'
   | 'capacity'
   | 'league_pos';
 type NationSortKey = 'world_rank' | 'ranking_points' | 'wc_titles' | 'total_titles' | 'pool_count' | 'morale';
@@ -174,6 +176,8 @@ interface FlatClubRow {
   stadium: string;
   capacity: number;
   academy: number;
+  scouting: number;
+  boardCulture: string;
   avgOvr: number;
   top11Ovr: number;
   squadValue: number;
@@ -615,7 +619,9 @@ export function DatabaseView({
           manager: club.manager?.name || 'Unknown',
           stadium: club.stadium?.name || '—',
           capacity: club.stadium?.capacity || 0,
-          academy: club.academy_rating ?? 0.5,
+          academy: club.facilities?.academy ?? Math.round((club.academy_rating ?? 0.5) * 100),
+          scouting: club.facilities?.scouting ?? Math.round((club.academy_rating ?? 0.5) * 100),
+          boardCulture: club.board ? BOARD_CULTURE_LABELS[club.board.culture] : 'Balanced Ambition',
           avgOvr,
           top11Ovr,
           squadValue,
@@ -690,6 +696,8 @@ export function DatabaseView({
           return c.trophiesTotal;
         case 'academy':
           return c.academy;
+        case 'scouting':
+          return c.scouting;
         case 'capacity':
           return c.capacity;
         case 'league_pos':
@@ -2193,6 +2201,7 @@ export function DatabaseView({
                   <ClubSortHeader label="Spend" k="transfer_spend" />
                   <ClubSortHeader label="Morale" k="morale" />
                   <ClubSortHeader label="Academy" k="academy" />
+                  <ClubSortHeader label="Scouting" k="scouting" />
                   <ClubSortHeader label="Capacity" k="capacity" />
                   <ClubSortHeader label="Trophies" k="trophies" extraClass="px-4" />
                 </tr>
@@ -2200,7 +2209,7 @@ export function DatabaseView({
               <tbody className="divide-y divide-white/5">
                 {pagedClubs.length === 0 ? (
                   <tr>
-                    <td colSpan={16} className="px-4 py-10 text-center text-xs text-slate-400">
+                    <td colSpan={17} className="px-4 py-10 text-center text-xs text-slate-400">
                       No clubs matched the current filters. Try clearing Style, Formation, or Min Morale.
                     </td>
                   </tr>
@@ -2275,7 +2284,7 @@ export function DatabaseView({
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="text-slate-200">{c.manager}</div>
-                        <div className="text-[11px] text-slate-400">{c.style}</div>
+                        <div className="text-[11px] text-slate-400">{c.style} · {c.boardCulture}</div>
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-300 whitespace-nowrap">
                         {c.formations}
@@ -2322,8 +2331,11 @@ export function DatabaseView({
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {c.morale.toFixed(1)}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
-                        {c.academy.toFixed(2)}
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                        {c.academy}/100
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-300">
+                        {c.scouting}/100
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
                         {c.capacity.toLocaleString()}

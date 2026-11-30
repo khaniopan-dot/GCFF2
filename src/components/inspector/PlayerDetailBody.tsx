@@ -30,10 +30,47 @@ import type {
   Player,
   PlayerSeasonSnapshot,
   RetiredPlayer,
+  RetirementReason,
   SeasonInternationalStats,
   StateFile,
   YearbookDigest,
 } from '../../types/gcff';
+
+function formatRetirementReasonBadge(reason?: RetirementReason): { label: string; cls: string } {
+  switch (reason) {
+    case 'CAREER_ENDING_INJURY':
+      return {
+        label: 'Career-Ending Injury',
+        cls: 'border-red-500/40 bg-red-500/15 text-red-300',
+      };
+    case 'EARLY_PHYSICAL_DECLINE':
+      return {
+        label: 'Early Physical Decline',
+        cls: 'border-orange-500/40 bg-orange-500/15 text-orange-300',
+      };
+    case 'LACK_OF_PLAYING_TIME':
+      return {
+        label: 'Lack of Playing Time',
+        cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+      };
+    case 'LOSS_OF_MOTIVATION':
+      return {
+        label: 'Loss of Motivation',
+        cls: 'border-violet-500/40 bg-violet-500/15 text-violet-300',
+      };
+    case 'VETERAN_LONGEVITY':
+      return {
+        label: 'Veteran Longevity',
+        cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+      };
+    case 'NATURAL_AGE':
+    default:
+      return {
+        label: 'Natural Retirement',
+        cls: 'border-white/15 bg-white/5 text-slate-300',
+      };
+  }
+}
 
 interface ActivePlayerDetailProps {
   player: Player;
@@ -458,12 +495,35 @@ function OvrTrajectoryCard({
                 </div>
                 <div className="text-[10px] text-slate-500">
                   {pt.min}–{pt.max}
-                  {pt.retireChancePct > 0 ? ` · ${pt.retireChancePct}% ret` : ''}
+                  {pt.retireChancePct >= 1
+                    ? ` · ${Math.round(pt.retireChancePct)}% ret`
+                    : pt.retireChancePct > 0
+                    ? ` · ${pt.retireChancePct.toFixed(1)}% ret`
+                    : ''}
                 </div>
               </div>
             );
           })}
         </div>
+
+        {(forecast.potentialBlockedByAcademy || (forecast.matchedCoachNames && forecast.matchedCoachNames.length > 0)) && (
+          <div className="mt-2.5 border-t border-white/10 pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            {forecast.potentialBlockedByAcademy && forecast.clubPotentialCeiling !== undefined ? (
+              <span className="text-amber-300">
+                Academy cap: growth capped near <span className="font-mono tabular-nums font-semibold">{forecast.clubPotentialCeiling} OVR</span> at current club unless academy upgrades or player transfers (true pot {forecast.potential}).
+              </span>
+            ) : (
+              <span className="text-emerald-300/90">
+                Academy headroom unlocked (<span className="font-mono tabular-nums">{forecast.clubPotentialCeiling ?? forecast.potential}</span> club cap).
+              </span>
+            )}
+            {forecast.matchedCoachNames && forecast.matchedCoachNames.length > 0 && (
+              <span className="text-slate-400">
+                Matched Coaches: <span className="text-slate-200">{forecast.matchedCoachNames.slice(0, 3).join(', ')}</span>
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -873,11 +933,12 @@ export function ActivePlayerDetailBody({
         : 0
       : competitionAvgRating(player, compSplit);
 
+  const clubObj = state.players?.[league]?.clubs?.[club];
   const forecast = useMemo(
-    () => computePlayerOvrForecast(player, state.meta?.year || 2026),
-    [player, state.meta?.year]
+    () => computePlayerOvrForecast(player, state.meta?.year || 2026, clubObj),
+    [player, state.meta?.year, clubObj]
   );
-  const clubStyle = state.players?.[league]?.clubs?.[club]?.playing_style || 'Balanced';
+  const clubStyle = clubObj?.playing_style || 'Balanced';
   const tacticalFit = useMemo(
     () => computePlayerTacticalFit(player, clubStyle),
     [player, clubStyle]
@@ -1305,6 +1366,12 @@ export function ActivePlayerDetailBody({
           {player.traits.length > 0 && (
             <div className="mt-1.5 text-xs text-sky-400">
               Traits: <span className="text-slate-300">{player.traits.join(' · ')}</span>
+            </div>
+          )}
+          {player.career_ending_injury && (
+            <div className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-200">
+              <span className="font-semibold text-red-300">CAREER-ENDING INJURY:</span>{' '}
+              {player.career_ending_injury.diagnosis} ({player.career_ending_injury.competition}) — ruled out for the season and set to retire at season end.
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-slate-300">
@@ -2216,9 +2283,23 @@ export function ActivePlayerDetailBody({
               </h3>
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
                 {player.season_stats.injury_log.map((inj, i) => (
-                  <div key={i} className="flex items-center justify-between py-2">
-                    <span className="text-slate-300">{inj.competition}</span>
-                    <span className="font-mono text-red-400 tabular-nums">{inj.weeks} weeks</span>
+                  <div key={i} className="flex items-center justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <span className="text-slate-300">{inj.competition}</span>
+                      {inj.career_ending && (
+                        <span className="ml-2 rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                          CAREER-ENDING
+                        </span>
+                      )}
+                      {inj.diagnosis && (
+                        <span className="ml-1.5 text-[11px] text-red-300/90">
+                          ({inj.diagnosis})
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono text-red-400 tabular-nums shrink-0">
+                      {inj.career_ending ? 'Career Over' : `${inj.weeks} weeks`}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -3249,6 +3330,19 @@ export function RetiredPlayerDetailBody({
               {player.peak_overall_year ? ` (${player.peak_overall_year})` : ''}
             </div>
           )}
+          {(player.retirement_reason || player.retirement_detail) && (() => {
+            const badge = formatRetirementReasonBadge(player.retirement_reason);
+            return (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className={`rounded border px-2 py-0.5 font-medium ${badge.cls}`}>
+                  {badge.label}
+                </span>
+                {player.retirement_detail && (
+                  <span className="text-slate-400">{player.retirement_detail}</span>
+                )}
+              </div>
+            );
+          })()}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-slate-300">
             {posRanks.oatRank && (
               <span className="rounded border border-white/10 bg-[#121824] px-2 py-0.5">

@@ -1,11 +1,11 @@
 ================================================================================
-GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-8 · THE FACILITY UPDATE PLANNING)
+GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-8 · THE FACILITY UPDATE)
 Purpose: Ground-truth technical handoff for any future AI engineer working on this codebase.
 ================================================================================
 
 1. CURRENT GENERATION & RELEASE LINEAGE
 --------------------------------------------------------------------------------
-Current Generation : Gen-8 (The Facility Update — Active Planning & Roadmap Stage)
+Current Generation : Gen-8 (The Facility Update — Live & Complete)
 Runtime Stack      : React 19 + TypeScript 7 + Vite 8 + Tailwind CSS v4 + Express 4 (server.ts)
 AI Integration     : @google/genai (^2.32.0) server-side via /api/season-talk and /api/universe-chat
 Port & Build       : Dev & prod server run on port 3000 (`npm run dev` -> `tsx server.ts`;
@@ -22,19 +22,16 @@ Generation History:
                   Gemini tool-calling Universe Oracle & Season Talk narrative scanner.
 - Gen-7 / 7.5   : Full Club Economy, Functional Tactics Engine, 6 Tier 2 divisions, promotion &
                   relegation, Second Champions Cup, 192-club CWC, calibrated anti-inflation transfer market.
-- Gen-8 (CURRENT ACTIVE ENGINE):
-  What 8th Gen Brings So Far (Active & Functional):
+- Gen-8 (CURRENT LIVE ENGINE):
   1) Bookmarks & Transfer Shortlist: 1-click pinning of clubs, leagues, nations, and players; dedicated transfer shortlist tab with real-time stats and valuations across seasons.
-  2) 1-Week Matchweek Simulation: Step-by-step weekly sim runner in top navbar updating weekly wages, operating expenses, and injury recovery countdowns.
+  2) 1-Week Matchweek Simulation: Step-by-step weekly sim runner updating weekly player/staff wages, facility upkeep, and medical-adjusted injury recovery countdowns.
   3) Calibrated Anti-Inflation Market Economics: Exponential valuation curves ($20M-$180M+ Tier 1 stars/generational, $1M-$10M Tier 2), realistic release clauses, FFP caps, and multi-season cash balance.
-  4) Cross-Tier Head-to-Head & Universal Oracle: Tier 1 vs Tier 2 rivalry match-ups in H2H explorer and grounded AI queries across every roster, box score, and record.
-  What More is Coming in 8th Gen (Roadmap & Architecture):
-  1) Detailed Club Facilities: Stadium expansion, youth academies, scouting networks, and internal staff.
-  2) Scouting & Youth Intakes: Scouting network quality determines newcomer & youth intake profiles, strictly enforcing a maximum of 4 active Generational players per entire world.
-  3) Academy Development: Academy ratings define player development speed and ceiling potential achievement.
-  4) Internal Staff: Medical staff impacts injuries and physical decline; coaching staff assists in player development; board manages facility upgrades and transfer budget allocations.
-  5) Dynamic Retirement & Injuries: Adds rare early retirements before age 34, rare longevity past age 37, and rare career-ending injuries.
-  *Note: Implementation code for Gen-8 facilities and dynamic retirement rules will be introduced in subsequent steps.*
+  4) Cross-Tier Head-to-Head & Universal Oracle: Tier 1 vs Tier 2 rivalry match-ups in H2H explorer and grounded AI queries across every roster, box score, facility, staff, and board dossier.
+  5) Dynamic Retirement & Career-Ending Injuries: Rare early retirements before age 33 (early physical decline, lack of playing time, loss of motivation, or catastrophic matchday career-ending injuries) and rare veteran longevity past age 38 up to 42 (hard cap 43).
+  6) Club Facilities (0-100 + Stadium Tier 1-5): Academy, Scouting Network, Training Complex, Medical Center, Stadium Tier; Tier 2 starts strictly lower than Tier 1 baselines across all facilities. Matchday ticket revenue driven by real attendance demand (reputation, opponent draw, rank, morale).
+  7) Scouting & <=82 OVR Newcomer Cap: Scouting (0-100) drives intake quality & wonderkid likelihood without OVR inflation; ALL newcomers spawn <=82 OVR (including 94-99 potential Generational prodigies); global MAX_GENERATIONAL_PLAYERS = 4 enforced strictly.
+  8) Coaching & Medical Departments (Max 5 each): Coaches hold 1-2 specialties (Defensive/Attacking/Midfield/Mental), multiplying matched positional growth and granting rare +1/+2 potential bumps. Medical staff cut injury rates, career-ending risk, and speed recovery.
+  9) Smart Board Governance & Club Cultures: SCOUTING_FIRST, ACADEMY_FACTORY, INFRASTRUCTURE_FIRST, GALACTICO_SPENDERS, BALANCED_AMBITION. Boards age/retire/audit staff (firing corrupt or underperforming staff and hiring by need/style), invest surplus/windfall cash (underdog title wins) with cooldowns + bare-minimum floors, and intervene on morale/contract issues.
 
 
 2. COMPLETE FILE MAP
@@ -51,7 +48,7 @@ Core Data & Types:
                                             ClubFinances, TacticalProfile, StateFile,
                                             MatchesDatabase, CustomDatabase, CustomCupTemplate,
                                             TransferRecord, RejectedTransferLog, YearbookDigest).
-- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-7.5') & GENERATION_CHANGELOG.
+- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-8') & GENERATION_CHANGELOG.
 - src/storage/db.ts                       : IndexedDB ('gcff_studio_db') stores for saves,
                                             season bundles, custom_databases (filtering out
                                             any legacy default preset), plus localStorage
@@ -100,6 +97,10 @@ Simulation Engine (src/engine/):
                                             generateWorldFromDatabase() (resets registries
                                             first, sets custom_formations/styles only if non-empty,
                                             propagates tier/paired_league/division_history).
+- src/engine/facilities.ts                : Gen-8 Club Facilities (0-100), Stadium Demand &
+                                            Upkeep, Coaching Staff (max 5, 1-2 specialties),
+                                            Medical Staff (max 5), Development/Medical profiles,
+                                            and Smart Annual Board Governance.
 - src/engine/simWorker.ts / workerClient.ts: Web Worker orchestration with progress callbacks.
 
 Frontend Views & Components (src/components/):
@@ -136,9 +137,9 @@ Frontend Views & Components (src/components/):
 - src/components/H2HExplorer.tsx          : Club, Player, and Nation head-to-head comparison.
 - src/components/SimModal.tsx / ImportModal.tsx: Season runner & JSON import modals.
 - src/components/InspectorDrawer.tsx      : Slide-over inspector hosting detail bodies:
-  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Reputation/Morale meters, Division
-                                            History & Pyramid Trajectory SVG, Trophy Cabinet (incl.
-                                            Tier 2 & 2nd ChCup), Finances & Wage Bill P&L ledger.
+  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Facilities/Staff/Board tab,
+                                            Reputation/Morale meters, Division History & Pyramid
+                                            Trajectory SVG, Trophy Cabinet, Finances & Wage Bill.
   * inspector/PlayerDetailBody.tsx        : Attributes, Tier badge & intl note, Tier 1 vs Tier 2 career
                                             split, 2nd ChCup stats, Season-by-season Tier & Pro/Rel
                                             badges, Wage/Release Clause, 5-year OVR forecast, Transfer steps.
@@ -187,11 +188,13 @@ Utilities (src/utils/):
        are in MILLIONS USD ($M).
      * player.weekly_wage, club.finances.weekly_wage_bill, club.finances.wage_budget are in
        THOUSANDS USD PER WEEK ($K/wk). Annual wage cost in $M = (weekly_wage_bill * 52) / 1000.
-   - Anti-bankruptcy & FFP rules:
-     * computeDynamicBudgets() scales transfer_budget and wage_budget with balance, projected
-       revenue, reputation, league_wealth_tier, and consecutive_deficit_years.
-     * Clubs never hard-freeze in season 3; transfer_budget maintains a structural floor while
-       consecutive deficits tighten spending power.
+   - Anti-bankruptcy, Tier 2 parity & FFP rules (economy_version: 3):
+     * computeDynamicBudgets() anchors wage_budget and transfer_budget to sustainable recurring
+       revenue (excluding one-off player sale spikes), reputation, league_wealth_tier, balance
+       reserves, and consecutive_deficit_years.
+     * Tier 2 player/staff wage curves, leaner Tier 2 facility upkeep, cross-tier wage alignment,
+       and standard relegation wage-drop clauses (+ 1-year parachute solidarity) keep Tier 2 clubs
+       sustainable without systemic deficits; migrateState() auto-upgrades saves < v3.
 
 3) TacticalProfile (7 Sliders + 11 Boolean Instructions):
    - Sliders (1–5): attackingWidth, tempo, passingDirectness, defensiveLine,

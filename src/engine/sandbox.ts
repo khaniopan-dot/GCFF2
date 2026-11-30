@@ -24,6 +24,7 @@ import {
   registerCustomTacticalStyle,
   resetCustomRegistries,
 } from './constants';
+import { ensureClubFacilitiesAndStaff } from './facilities';
 import {
   blankCareerInternationalStats,
   blankCareerStats,
@@ -33,6 +34,7 @@ import {
   calculateReleaseClause,
   calculateWeeklyWage,
   clamp,
+  computeDynamicBudgets,
   createInitialClubFinances,
   createInitialNationsMap,
   marketValue,
@@ -646,7 +648,9 @@ export function autoFillClubRoster(
   club: CustomClubTemplate,
   targetCount = 20,
   seed?: number,
-  homeNation?: string
+  homeNation?: string,
+  leagueTier: 1 | 2 = 1,
+  wealthTier = 1.05
 ): void {
   const rng = new RNG(seed ?? Date.now() + Math.random() * 1000);
   const existing = club.players || [];
@@ -669,12 +673,16 @@ export function autoFillClubRoster(
 
   for (let i = 0; i < neededCount; i++) {
     const pos = missingSlots[i] || templateSlots[i % templateSlots.length] || 'CM';
-    const baseOvr = Math.round(clamp(club.reputation * 14 + 10 + rng.randint(-3, 3), 50, 90));
+    const rawOvr = Math.round(clamp(club.reputation * 14 + 10 + rng.randint(-3, 3), 50, 90));
+    const baseOvr =
+      leagueTier === 2
+        ? Math.round(clamp(rawOvr - 4 + rng.randint(-2, 1), 54, 79))
+        : rawOvr;
     const potBonus = rng.randint(2, 8);
     const age = rng.randint(18, 30);
     const [name, nat] = pickNameWithNationality(usedNames, rng, homeNation, Boolean(homeNation && rng.random() < 0.55));
     const id = `${club.id}_AUTO_${Date.now()}_${i + 1}`;
-    const role = i === 0 && club.reputation >= 4.0 ? 'Star' : i < 4 ? 'Starting' : 'Squad';
+    const role = i === 0 && club.reputation >= 4.0 && leagueTier === 1 ? 'Star' : i < 4 ? 'Starting' : 'Squad';
     const attrs = calculatePlayerAttributes(baseOvr, pos, role, rng.randint(1, 999999));
     const traits = pos === 'GK' ? [rng.choice(GK_TRAITS)] : [rng.choice(OUTFIELD_TRAITS)];
 
@@ -687,12 +695,12 @@ export function autoFillClubRoster(
       position: pos,
       squad_role: role,
       overall: baseOvr,
-      potential: Math.min(99, baseOvr + potBonus),
+      potential: Math.min(leagueTier === 2 ? 86 : 99, baseOvr + potBonus),
       age,
       height_cm: rng.randint(172, 192),
       preferred_foot: rng.choice(['Right', 'Left', 'Both']),
       contract_years_remaining: rng.randint(1, 4),
-      weekly_wage: calculateWeeklyWage(baseOvr, role, age, club.reputation || 3.5),
+      weekly_wage: calculateWeeklyWage(baseOvr, role, age, club.reputation || (leagueTier === 2 ? 2.4 : 3.5), wealthTier),
       release_clause: calculateReleaseClause(mVal, role, baseOvr, i + baseOvr),
       market_value: mVal,
       traits,
@@ -782,7 +790,14 @@ export function generateWorldFromDatabase(
     for (const [cname, cTemplate] of Object.entries(lgTemplate.clubs)) {
       const clubCopy: CustomClubTemplate = JSON.parse(JSON.stringify(cTemplate));
       if (!clubCopy.players || clubCopy.players.length < 18) {
-        autoFillClubRoster(clubCopy, 20, rng.randint(1, 999999), homeNation);
+        autoFillClubRoster(
+          clubCopy,
+          20,
+          rng.randint(1, 999999),
+          homeNation,
+          getLeagueTier(lgCode, lgTemplate),
+          wealthTier
+        );
       }
 
       const clubRep = clubCopy.reputation || 3.5;
@@ -835,6 +850,7 @@ export function generateWorldFromDatabase(
 
       const stadiumCap = clubCopy.stadium?.capacity || 40000;
       const academyRating = clubCopy.academy_rating ?? 0.7;
+      const tier = (playersDb[lgCode].tier as 1 | 2) || 1;
       const liveClub: Club = {
         id: clubCopy.id || `${lgCode}_${cname.replace(/ /g, '')}`,
         reputation: clubRep,
@@ -863,6 +879,10 @@ export function generateWorldFromDatabase(
             ),
         },
         academy_rating: academyRating,
+        ...(clubCopy.facilities ? { facilities: JSON.parse(JSON.stringify(clubCopy.facilities)) } : {}),
+        ...(clubCopy.coaches ? { coaches: JSON.parse(JSON.stringify(clubCopy.coaches)) } : {}),
+        ...(clubCopy.medical_staff ? { medical_staff: JSON.parse(JSON.stringify(clubCopy.medical_staff)) } : {}),
+        ...(clubCopy.board ? { board: JSON.parse(JSON.stringify(clubCopy.board)) } : {}),
         colors: clubCopy.colors || { primary: '#1E293B', secondary: '#F8FAFC' },
         trophies,
         division_history: {},
@@ -871,15 +891,27 @@ export function generateWorldFromDatabase(
           : createInitialClubFinances(
               clubRep,
               stadiumCap,
-              academyRating,
+              clubCopy.facilities ? clubCopy.facilities.academy / 100 : academyRating,
               livePlayers,
               lgCode,
-              playersDb[lgCode].tier as 1 | 2
+              tier
             ),
         squad_size: livePlayers.length,
         morale: clubCopy.morale ?? 75.0,
         players: livePlayers,
       };
+      ensureClubFacilitiesAndStaff(liveClub, lgCode, tier, season, rng);
+      if (liveClub.finances && !clubCopy.finances) {
+        const b = computeDynamicBudgets(
+          liveClub.finances,
+          clubRep,
+          liveClub.finances.league_wealth_tier,
+          0,
+          liveClub.board?.culture
+        );
+        liveClub.finances.transfer_budget = b.transfer_budget;
+        liveClub.finances.wage_budget = b.wage_budget;
+      }
 
       playersDb[lgCode].clubs[cname] = liveClub;
       clubHistories[lgCode][cname] = {};
@@ -890,7 +922,8 @@ export function generateWorldFromDatabase(
     meta: {
       year: season,
       generated: new Date().toISOString(),
-      economy_version: 2,
+      economy_version: 3,
+      facilities_version: 1,
     },
     players: playersDb,
     records: {},

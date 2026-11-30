@@ -409,7 +409,7 @@ export function selectNationalSquad(
     for (const club of Object.values(lg.clubs || {})) {
       for (const p of club.players || []) {
         if (p.nationality !== nation.name) continue;
-        if (p.internationalRetired) continue;
+        if (p.internationalRetired || p.career_ending_injury) continue;
         const key = playerKey(p);
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);

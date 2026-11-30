@@ -16,6 +16,8 @@ import { SandboxEditorView } from './components/sandbox/SandboxEditorView';
 import { LiveEditorModal } from './components/sandbox/LiveEditorModal';
 import { AskAiModal } from './components/AskAiModal';
 import { runBuildDigest, runGenerateWorld, runSimulateSeason } from './engine/workerClient';
+import { getLeagueWealthTier, isTier2League } from './engine/constants';
+import { computeFacilityUpkeepWeeklyM, getClubMedicalProfile } from './engine/facilities';
 import { generateWorldFromDatabase } from './engine/sandbox';
 import {
   backfillBundleFromHistory,
@@ -214,15 +216,31 @@ export default function App() {
       const nextWk = currentWk + 1;
       (state.meta as any).currentWeek = nextWk;
 
-      for (const lgInfo of Object.values(state.players || {})) {
+      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+        const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
+        const isTier2 = isTier2League(lgCode, lgInfo);
         for (const club of Object.values(lgInfo.clubs || {})) {
-          if (!club.finances) continue;
-          const weeklyWageM = ((club.finances.weekly_wage_bill || 50) * 1) / 1000;
-          club.finances.balance -= weeklyWageM;
-          club.finances.season_expenses.player_wages += weeklyWageM;
+          const med = getClubMedicalProfile(club);
+          if (club.finances) {
+            const weeklyWageM = ((club.finances.weekly_wage_bill || 50) * 1) / 1000;
+            const { stadiumCostM, academyCostM, staffAdminCostM } = computeFacilityUpkeepWeeklyM(
+              club,
+              wealthTier,
+              isTier2,
+              1
+            );
+            club.finances.balance -= weeklyWageM + stadiumCostM + academyCostM + staffAdminCostM;
+            club.finances.season_expenses.player_wages += weeklyWageM;
+            club.finances.season_expenses.stadium_maintenance += stadiumCostM;
+            club.finances.season_expenses.academy_operations += academyCostM;
+            club.finances.season_expenses.staff_and_admin += staffAdminCostM;
+          }
           for (const p of club.players || []) {
             if (p.season_stats && (p.season_stats.injured_weeks || 0) > 0) {
               p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
+              if (p.season_stats.injured_weeks > 0 && Math.random() < med.extraRecoveryChance) {
+                p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
+              }
             }
           }
         }

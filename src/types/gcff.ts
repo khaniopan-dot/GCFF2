@@ -64,9 +64,19 @@ export interface CompetitionStats {
   xg?: number;
 }
 
+export type RetirementReason =
+  | 'NATURAL_AGE'
+  | 'VETERAN_LONGEVITY'
+  | 'CAREER_ENDING_INJURY'
+  | 'EARLY_PHYSICAL_DECLINE'
+  | 'LACK_OF_PLAYING_TIME'
+  | 'LOSS_OF_MOTIVATION';
+
 export interface InjuryLogEntry {
   weeks: number;
   competition: string;
+  career_ending?: boolean;
+  diagnosis?: string;
 }
 
 export type GoalType =
@@ -273,6 +283,11 @@ export interface Player {
   internationalStats?: CareerInternationalStats;
   is_national_reserve?: boolean;
   domestic_club_label?: string;
+  career_ending_injury?: {
+    competition: string;
+    diagnosis: string;
+    age: number;
+  } | null;
   _milestones_seen?: Record<string, boolean>;
 }
 
@@ -290,6 +305,8 @@ export interface RetiredPlayer {
   nationality: string;
   career_stats: CareerStats;
   retired_year: number;
+  retirement_reason?: RetirementReason;
+  retirement_detail?: string;
   internationalRetired?: boolean;
   internationalRetiredYear?: number;
   internationalStats?: CareerInternationalStats;
@@ -396,6 +413,76 @@ export interface ClubFinances {
   financial_history: ClubFinancialSnapshot[];
 }
 
+export type CoachSpecialty = 'Defensive' | 'Attacking' | 'Midfield' | 'Mental';
+
+export type MedicalRole =
+  | 'Head Physio'
+  | 'Sports Scientist'
+  | 'Rehab Specialist'
+  | 'Trauma Doctor'
+  | 'Conditioning Coach';
+
+export type BoardCulture =
+  | 'SCOUTING_FIRST'
+  | 'ACADEMY_FACTORY'
+  | 'INFRASTRUCTURE_FIRST'
+  | 'GALACTICO_SPENDERS'
+  | 'BALANCED_AMBITION';
+
+export interface ClubFacilities {
+  academy: number; // 0-100
+  scouting: number; // 0-100
+  training_complex: number; // 0-100
+  medical_center: number; // 0-100
+  stadium_tier: number; // 1-5
+}
+
+export interface ClubCoach {
+  id: string;
+  name: string;
+  age: number;
+  nationality: string;
+  rating: number; // 0-100
+  specialties: CoachSpecialty[]; // Max 2 per coach, most have 1
+  weekly_wage: number; // $K/wk
+  contract_years_remaining: number;
+  tactical_affinity: string;
+  is_corrupt?: boolean;
+  performance_score: number; // 0-100
+  years_at_club: number;
+  players_developed: number;
+}
+
+export interface ClubMedicalStaff {
+  id: string;
+  name: string;
+  age: number;
+  nationality: string;
+  role: MedicalRole;
+  rating: number; // 0-100
+  weekly_wage: number; // $K/wk
+  contract_years_remaining: number;
+  is_corrupt?: boolean;
+  performance_score: number; // 0-100
+  years_at_club: number;
+  injuries_treated: number;
+}
+
+export interface BoardActionLog {
+  year: number;
+  category: 'FACILITY' | 'STAFF_FIRE' | 'STAFF_HIRE' | 'PLAYER_ISSUE' | 'BUDGET';
+  summary: string;
+}
+
+export interface ClubBoard {
+  culture: BoardCulture;
+  ambition: number; // 1-10
+  fiscal_prudence: number; // 1-10
+  patience: number; // 1-10
+  last_upgrade_year?: number;
+  recent_actions: BoardActionLog[];
+}
+
 export interface Club {
   id: string;
   reputation: number;
@@ -405,6 +492,10 @@ export interface Club {
   stadium: { name: string; capacity: number };
   manager: ClubManager;
   academy_rating: number;
+  facilities?: ClubFacilities;
+  coaches?: ClubCoach[]; // max 5
+  medical_staff?: ClubMedicalStaff[]; // max 5
+  board?: ClubBoard;
   colors: { primary: string; secondary: string };
   trophies: ClubTrophies;
   division_history?: Record<string, DivisionHistoryEntry>;
@@ -621,6 +712,7 @@ export interface StateFile {
     seed?: number;
     sim_version?: string;
     economy_version?: number;
+    facilities_version?: number;
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;
@@ -647,7 +739,7 @@ export type MatchEventTuple =
   | [number, 'G', 'H' | 'A', string, string | null, GoalType?]
   | [number, 'Y' | 'R', 'H' | 'A', string, null]
   | [number, 'S', 'H' | 'A', string, string]
-  | [number, 'I', 'H' | 'A', string, number]
+  | [number, 'I', 'H' | 'A', string, number, boolean?, string?]
   | [number, 'T', 'H' | 'A', string, string | null, string?];
 
 export interface MatchResult {
@@ -895,6 +987,8 @@ export interface SignificantInjuryEntry {
   age: number;
   weeks_out: number;
   competition: string;
+  career_ending?: boolean;
+  diagnosis?: string;
 }
 
 export interface TrajectoryEntry {
@@ -929,6 +1023,8 @@ export interface YearbookDigest {
     career_champions_cup_wins: number;
     career_ballon_dor_wins: number;
     career_xg: number;
+    retirement_reason?: RetirementReason;
+    retirement_detail?: string;
   }>;
   totalNewgens: number;
   standings: Record<string, { name: string; tier?: 1 | 2; table: StandingRow[] }>;
@@ -1074,6 +1170,21 @@ export interface YearbookDigest {
   headlines: string[];
   notableMatches: Array<{ league: string; home: string; away: string; score: string; margin: number }>;
   newRecords: Array<{ record: string; value: number; year: number; player?: string; club?: string; team?: string; home?: string; away?: string; score?: string }>;
+  facilityUpgrades?: Array<{
+    club: string;
+    league: string;
+    facility: string;
+    from: number;
+    to: number;
+    costM: number;
+    culture: BoardCulture;
+  }>;
+  boardActions?: Array<{
+    club: string;
+    league: string;
+    category: BoardActionLog['category'];
+    summary: string;
+  }>;
 }
 
 export interface SeasonTalkTake {
@@ -1216,6 +1327,10 @@ export interface CustomClubTemplate {
     adaptability?: number;
   };
   academy_rating: number;
+  facilities?: ClubFacilities;
+  coaches?: ClubCoach[];
+  medical_staff?: ClubMedicalStaff[];
+  board?: ClubBoard;
   colors: { primary: string; secondary: string };
   trophies?: ClubTrophies;
   finances?: ClubFinances;

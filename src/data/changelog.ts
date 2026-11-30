@@ -24,85 +24,89 @@ export const CURRENT_GENERATION = 'Gen-8';
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
     generation: 'Gen-8',
-    title: '8th Generation: The Facility Update (Bookmarks, Week Sim & Facilities Roadmap)',
-    releasedLabel: 'Current Engine (Active & In Development)',
+    title: '8th Generation: The Facility Update',
+    releasedLabel: 'Current Engine (Live)',
     isCurrent: true,
     summary:
-      'Initiates the 8th Generation milestone with user bookmarks, player transfer shortlists, and 1-week matchweek simulation, while charting the comprehensive roadmap for club infrastructure (stadiums, academies, scouting networks, internal staff) and dynamic retirement models.',
+      'Completes the 8th Generation Facility Update: 0–100 club infrastructure (Academies with club potential ceilings, Scouting networks with ≤82 OVR newcomer caps & strict 4-Generational global limit, Training Complexes, Medical Centers, and demand-driven Stadium Tiers), 5-member Coaching & Medical departments, Smart Board governance with distinct Club Cultures, Dynamic Retirements & Career-Ending Injuries, 1-Week Simulation, and Bookmarks/Shortlists.',
     liveFeatures: [
       {
-        area: 'Bookmarks & Transfer Shortlist',
+        area: 'Club Infrastructure (0–100) & Tiered Baseline Parity',
         summary:
-          'Users can now bookmark club dossiers, league profiles, national teams, and player profiles with 1-click toggles across headers and table rows. A dedicated Transfer Shortlist view tracks target players season-over-season with real-time stats and valuations.',
+          'Every club now operates a Youth Academy, Scouting Network, Training Complex, Medical Center (all 0–100), and Tier 1–5 Stadium Complex. Tier 2 divisions strictly start below Tier 1 baselines, and facilities contribute subtle annual reputation drift alongside league finishes and matchdays.',
       },
       {
-        area: '1-Week Simulation Engine',
+        area: 'Scouting Networks & Hard ≤82 OVR Newcomer Cap',
         summary:
-          'Simulate step-by-step 1 week at a time directly from the top navigation bar, advancing weekly club operating expenses, squad wages, and player injury recovery countdowns without running a whole season.',
+          'Scouting (0–100) drives youth intake quality and wonderkid odds without OVR inflation—even Generational newcomers (93–99 potential) now enter at ≤82 OVR and grow through the system, while maintaining a strict cap of MAX 4 active Generational talents worldwide.',
       },
       {
-        area: 'Calibrated Anti-Inflation Market Economics',
+        area: 'Academies, Training Complex & Potential Ceilings',
         summary:
-          'Exponential valuation curve ($20M–$180M+ for Tier 1 stars/generational, $1M–$10M for Tier 2), realistic release clauses, FFP cash caps, and balanced prize/commercial revenues vs. squad upkeep to prevent runaway cash hoarding.',
+          'Academy ratings regulate player growth speed AND impose a club development ceiling until upgraded or the player moves on. Training Complexes accelerate development and soften age 27–32 decline.',
       },
       {
-        area: 'Cross-Tier Head-to-Head & Universal Oracle Access',
+        area: 'Coaching Staff (Max 5) & Positional Specialties',
         summary:
-          'Head-to-Head explorer supports Tier 1 vs Tier 2 match-up rivalries, and the AI Desk Host has full tool-calling access across every roster, box score, and award archive with strict anti-hallucination grounding.',
-      },
-    ],
-    upcomingRoadmap: [
-      {
-        area: 'Detailed Club Facilities & Stadium Upgrades',
-        summary:
-          'Each club will feature comprehensive facility ratings: stadium tier & capacity expansion, modern training complexes, medical centers, and youth academies.',
+          'Each coach has a full profile (age, nation, rating, wages, contract) and up to 2 specialties (Defensive, Attacking, Midfield, Mental). Matched coaches multiply positional growth and unlock rare +1/+2 potential breakthroughs.',
       },
       {
-        area: 'Scouting Networks (Strict 4 Generational Player Cap)',
+        area: 'Medical Center & Medical Staff (Max 5)',
         summary:
-          'Scouting department ratings will govern the archetype and quality of newcomers discovered by clubs, while strictly enforcing a hard ceiling of MAXIMUM 4 active Generational talents across the ENTIRE simulation world at any time.',
+          'Medical specialists (Head Physio, Sports Scientist, Rehab Specialist, Trauma Doctor, Conditioning Coach) work with the Medical Center to cut injury rates, lower career-ending injury risk, and accelerate weekly rehab recovery.',
       },
       {
-        area: 'Full Academy Development & Potential Ceilings',
+        area: 'Smart Board Governance, Club Culture & Stadium Demand',
         summary:
-          'Youth academies will define how fast a player progresses and whether they can successfully unlock their full potential ceiling within that club environment.',
-      },
-      {
-        area: 'Internal Staff (Medical, Coaching, Board Governance)',
-        summary:
-          'Medical staff creates major differences in injury rates, recovery speeds, and physical decline curves; coaching staff accelerates attribute growth; board governance oversees facility upgrade proposals and transfer budget limits.',
+          'Boards follow distinct Club Cultures (Scouting-First, Academy Factory, Infrastructure-First, Galáctico Spenders, Balanced Ambition), audit/fire corrupt or underperforming staff, hire replacements, resolve morale/contract issues, and invest surpluses (e.g., underdog title windfalls) into facility & stadium expansions tied to live ticket demand.',
       },
       {
         area: 'Dynamic Retirements at Any Age & Career-Ending Injuries',
         summary:
-          'Introduces natural probabilities of players retiring at any age (including rare premature retirements before age 34), rare longevity beyond age 37, and rare career-ending injuries.',
+          'Players can rarely retire before age 33 due to early decline, lack of minutes, motivation, or career-ending match injuries—while elite veterans and goalkeepers can rarely play past age 38 up to 42.',
+      },
+      {
+        area: 'Bookmarks, Shortlists & 1-Week Simulation',
+        summary:
+          '1-click bookmarks and transfer shortlists across views, paired with step-by-step 1-week simulation deducting weekly wages/facility upkeep and advancing injury recovery.',
+      },
+      {
+        area: 'Tier 2 Wage & Financial Parity (Economy v3)',
+        summary:
+          'Recalibrates Tier 2 player/staff wage scales, non-player facility upkeep, revenue-anchored wage & transfer budgets, cross-tier transfer wage expectations, and standard relegation wage-drop clauses (+ 1-year parachute solidarity) so Tier 2 clubs operate sustainably without systemic deficits.',
       },
     ],
+    upcomingRoadmap: [],
     highlights: [
       {
-        area: 'Bookmarks & Shortlist System',
+        area: 'Facilities (0–100) & Demand-Driven Stadiums',
         summary:
-          '1-click pinning of clubs, leagues, nations, and player profiles with a dedicated Transfer Shortlist to track targets across seasons.',
+          'Academies, Scouting Networks, Training Complexes, Medical Centers, and Tier 1–5 Stadiums (Tier 2 < Tier 1 baseline) integrated across matchday revenue, upkeep, reputation drift, Club Inspector, Database, and Sandbox/Live Editors.',
       },
       {
-        area: '1-Week Matchweek Simulation',
+        area: '≤82 OVR Newcomers & Max 4 Generational Cap',
         summary:
-          'Step-by-step weekly sim runner in top navbar updating weekly wages, operating costs, and injury recovery.',
+          'Every newly generated player spawns at ≤82 OVR (including 94–99 potential Generational prodigies) shaped by club Scouting quality while capping active Generational players at 4 globally.',
       },
       {
-        area: 'Club Facilities & Scouting Networks (Roadmap)',
+        area: 'Coaching & Medical Departments (Max 5 Each)',
         summary:
-          'Planned detailed infrastructure where scouting networks determine newcomer intake profiles, strictly capping active generational talents at 4 per entire simulation world.',
+          'Full staff profiles with aging, retirement, corruption audits, firing/hiring, 1–2 coach specialties multiplying player growth & rare potential bumps, and medical staff reducing injuries & speeding recovery.',
       },
       {
-        area: 'Academy Development & Internal Staff (Roadmap)',
+        area: 'Smart Board Governance & Club Cultures',
         summary:
-          'Planned academy ratings governing progression speed and potential ceiling achievement, with medical, coaching, and board staff governance.',
+          'Club boards invest windfall & surplus cash by Club Culture (while upholding bare-minimum facility floors), oversee staff, stabilize dressing-room morale, and protect key contracts.',
       },
       {
-        area: 'Dynamic Retirement & Career-Ending Injuries (Roadmap)',
+        area: 'Dynamic Retirement & Career-Ending Injuries',
         summary:
-          'Planned retirement adjustments adding rare early retirements before age 34, rare longevity past age 37, and rare career-ending injuries.',
+          'Rare early retirements before age 33 (including career-ending matchday injuries) and longevity up to age 42 across match timelines, forecasts, and yearbooks.',
+      },
+      {
+        area: 'Tier 2 Financial & Wage Sustainability (Economy v3)',
+        summary:
+          'Fixes Tier 2 structural deficits via Tier 2 wage/staff scaling, revenue-anchored wage & transfer budgets, relegation wage clauses + 1-year parachute solidarity, and automatic Economy v3 save migration.',
       },
     ],
   },

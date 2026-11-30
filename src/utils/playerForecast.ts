@@ -1,6 +1,7 @@
 import { GEN_STYLE_MODS, GK_ATTRS, PHYSICAL_ATTRS } from '../engine/constants';
+import { getClubDevelopmentProfile, type ClubDevelopmentProfile } from '../engine/facilities';
 import { clamp } from '../engine/generator';
-import type { Player } from '../types/gcff';
+import type { Club, Player } from '../types/gcff';
 
 export type OvrTrajectoryStatus =
   | 'Rising'
@@ -35,10 +36,13 @@ export interface PlayerOvrForecast {
   intlRetireChanceNextPct?: number;
   projectedIntlRetirementAge?: number | null;
   internationalStatusSummary?: string;
+  clubPotentialCeiling?: number;
+  potentialBlockedByAcademy?: boolean;
+  matchedCoachNames?: string[];
   points: OvrForecastPoint[];
 }
 
-function baseCurveForAge(age: number): number {
+function baseCurveForAge(age: number, position?: string): number {
   if (age <= 17) return 6;
   if (age <= 19) return 4;
   if (age <= 21) return 3;
@@ -50,14 +54,59 @@ function baseCurveForAge(age: number): number {
   if (age <= 33) return -3;
   if (age === 34) return -4;
   if (age === 35) return -6;
-  return -9;
+  if (position === 'GK') return age <= 37 ? -4 : -5;
+  return age <= 37 ? -7 : -8;
 }
 
-export function retireChanceForAge(age: number): number {
-  if (age < 33) return 0;
-  if (age >= 38) return 100;
-  const probs: Record<number, number> = { 33: 5, 34: 15, 35: 30, 36: 55, 37: 75 };
-  return probs[age] ?? 0;
+export function retireChanceForAge(
+  age: number,
+  overall?: number,
+  position?: string,
+  traits?: string[]
+): number {
+  if (age < 21) return 0;
+  const isGk = position === 'GK';
+  const isInjuryProne = (traits || []).includes('Injury Prone');
+  if (age < 33) {
+    // Rare early retirement risk (physical decline, chronic injury toll, lack of minutes, personal)
+    let pct =
+      age <= 26
+        ? 0.2
+        : age <= 28
+        ? 0.4
+        : age <= 30
+        ? 0.7
+        : age === 31
+        ? 1.1
+        : 2.0;
+    if (isInjuryProne) pct += age >= 28 ? 1.5 : 0.7;
+    if (overall !== undefined && overall <= 65 && age >= 27) pct += 1.0;
+    return Math.round(pct * 10) / 10;
+  }
+  if (age >= 43) return 100;
+  const probs: Record<number, number> = {
+    33: 5,
+    34: 14,
+    35: 28,
+    36: 48,
+    37: 68,
+    38: 78,
+    39: 86,
+    40: 92,
+    41: 96,
+    42: 98,
+  };
+  let pct = probs[age] ?? 98;
+  if (isGk) {
+    pct *= (overall ?? 75) >= 76 ? 0.7 : 0.82;
+  } else if ((overall ?? 75) >= 83) {
+    pct *= 0.72;
+  } else if ((overall ?? 75) >= 78 && age <= 39) {
+    pct *= 0.86;
+  }
+  if (overall !== undefined && overall <= 67) pct = Math.min(99, pct * 1.25 + 6);
+  if (isInjuryProne) pct = Math.min(99, pct * 1.2 + 5);
+  return Math.round(Math.max(age >= 38 ? 45 : 2, Math.min(99, pct)));
 }
 
 export function intlRetireChanceForAge(age: number, overall: number, position?: string): number {
@@ -75,20 +124,28 @@ function stepProjection(
   cur: number,
   nextAge: number,
   initialPot: number,
-  noiseOffset: number
+  noiseOffset: number,
+  position?: string,
+  dev?: ClubDevelopmentProfile
 ): { nextOvr: number; nextPot: number; baseDelta: number } {
   const gap = initialPot - cur;
-  let base = baseCurveForAge(nextAge);
+  let base = baseCurveForAge(nextAge, position);
 
   if (base > 0) {
     if (gap <= 0) base = Math.max(0, Math.floor(base / 3));
     else if (gap <= 2) base = Math.max(1, Math.floor(base / 2));
+    if (dev) {
+      base = Math.round(base * dev.academySpeedMult * dev.trainingSpeedMult * dev.coachMultiplier);
+    }
+  } else if (base < 0 && nextAge >= 27 && nextAge <= 32 && dev) {
+    base = Math.round(base * (1 - dev.declineMitigation));
   }
   if (cur >= 92 && base > 0) base = Math.max(0, base - 3);
   else if (cur >= 88 && base > 0) base = Math.max(0, base - 2);
 
+  const clubCap = dev ? Math.max(cur, Math.min(initialPot, dev.clubPotentialCeiling)) : initialPot;
   let nextOvr = clamp(cur + base + noiseOffset, 55, 99);
-  if (nextOvr > initialPot) nextOvr = initialPot;
+  if (nextOvr > clubCap) nextOvr = clubCap;
 
   // Potential decay mirrors progressPlayer() in simulator.ts
   const reachedPeak = cur >= initialPot - 2;
@@ -110,17 +167,33 @@ function stepProjection(
 
 /**
  * Projects a player's OVR over the next 5 seasons using the exact age-curve,
- * potential ceiling damping, and retirement odds of the match simulator.
+ * potential ceiling damping, club academy/coach multipliers, and dynamic retirement odds.
  */
 export function computePlayerOvrForecast(
   player: Pick<Player, 'overall' | 'potential' | 'age'> &
-    Partial<Pick<Player, 'position' | 'nationality' | 'internationalRetired' | 'internationalRetiredYear' | 'internationalStats'>>,
-  currentYear: number
+    Partial<
+      Pick<
+        Player,
+        | 'position'
+        | 'traits'
+        | 'nationality'
+        | 'internationalRetired'
+        | 'internationalRetiredYear'
+        | 'internationalStats'
+        | 'career_ending_injury'
+      >
+    >,
+  currentYear: number,
+  club?: Club
 ): PlayerOvrForecast {
   const curOvr = player.overall;
   const curPot = Math.max(curOvr, player.potential ?? curOvr);
   const curAge = player.age;
   const headroom = Math.max(0, curPot - curOvr);
+  const hasCareerEndingInjury = Boolean(player.career_ending_injury);
+  const dev = club ? getClubDevelopmentProfile(club, player.position) : undefined;
+  const clubCeilingCap = dev ? Math.max(curOvr, Math.min(curPot, dev.clubPotentialCeiling)) : curPot;
+  const potentialBlockedByAcademy = Boolean(dev && curAge <= 25 && curPot > dev.clubPotentialCeiling);
 
   const points: OvrForecastPoint[] = [];
 
@@ -133,12 +206,12 @@ export function computePlayerOvrForecast(
 
   for (let yrOffset = 1; yrOffset <= 5; yrOffset++) {
     const projAge = curAge + yrOffset;
-    const expStep = stepProjection(expOvr, projAge, expPot, 0);
+    const expStep = stepProjection(expOvr, projAge, expPot, 0, player.position, dev);
     // Use bounded realistic cumulative envelope (+/- 1.5/yr style spread, clamped to simulator rules)
     const minNoise = yrOffset === 1 ? -2 : -1;
     const maxNoise = yrOffset === 1 ? 2 : 1;
-    const minStep = stepProjection(minOvr, projAge, minPot, minNoise);
-    const maxStep = stepProjection(maxOvr, projAge, maxPot, maxNoise);
+    const minStep = stepProjection(minOvr, projAge, minPot, minNoise, player.position, dev);
+    const maxStep = stepProjection(maxOvr, projAge, maxPot, maxNoise, player.position, dev);
 
     expOvr = expStep.nextOvr;
     expPot = expStep.nextPot;
@@ -154,7 +227,9 @@ export function computePlayerOvrForecast(
       min: minOvr,
       max: maxOvr,
       baseDelta: expStep.baseDelta,
-      retireChancePct: retireChanceForAge(projAge),
+      retireChancePct: hasCareerEndingInjury
+        ? 100
+        : retireChanceForAge(projAge, expOvr, player.position, player.traits),
     });
   }
 
@@ -175,18 +250,31 @@ export function computePlayerOvrForecast(
   let shortLabel: string;
   let summary: string;
 
-  if (nextDelta >= 1 || (curAge <= 23 && headroom >= 3)) {
+  const nextRetireRisk = hasCareerEndingInjury
+    ? 100
+    : retireChanceForAge(curAge + 1, curOvr, player.position, player.traits);
+
+  if (hasCareerEndingInjury) {
+    status = 'Steep Decline';
+    shortLabel = 'Retiring';
+    summary = `Sustained a career-ending injury (${player.career_ending_injury!.diagnosis}) — set to retire before next season.`;
+  } else if (nextDelta >= 1 || (curAge <= 23 && headroom >= 3 && (!potentialBlockedByAcademy || curOvr < clubCeilingCap))) {
     status = 'Rising';
     shortLabel = `+${Math.max(1, nextDelta)}/yr`;
     const gain3 = threeYearExpected - curOvr;
+    const academyNote = potentialBlockedByAcademy
+      ? ` Club academy (${dev?.academyRating}/100) caps realization around ${clubCeilingCap} OVR unless upgraded or transferred.`
+      : '';
     summary =
       gain3 > 0
-        ? `Expected to rise +${gain3} OVR over the next 3 seasons toward a ${curPot} ceiling (${headroom} headroom left).`
-        : `Entering peak development years (${curAge}yo) with +${headroom} ceiling remaining before plateau.`;
-  } else if (curAge <= 25 && headroom <= 2 && nextDelta >= 0) {
+        ? `Expected to rise +${gain3} OVR over the next 3 seasons toward a ${curPot} ceiling (${headroom} headroom left).${academyNote}`
+        : `Entering peak development years (${curAge}yo) with +${headroom} ceiling remaining before plateau.${academyNote}`;
+  } else if (curAge <= 25 && (headroom <= 2 || potentialBlockedByAcademy) && nextDelta >= 0) {
     status = 'Near Ceiling';
-    shortLabel = 'Near Cap';
-    summary = `Already within ${headroom} OVR of their ${curPot} potential ceiling; expect minor fluctuation before prime years.`;
+    shortLabel = potentialBlockedByAcademy ? 'Club Cap' : 'Near Cap';
+    summary = potentialBlockedByAcademy
+      ? `Capped near ${clubCeilingCap} OVR at current academy (${dev?.academyRating}/100) despite ${curPot} potential; an upgrade or move unlocks higher growth.`
+      : `Already within ${headroom} OVR of their ${curPot} potential ceiling; expect minor fluctuation before prime years.`;
   } else if (curAge <= 28 && threeYearExpected >= curOvr - 2 && nextDelta >= -1) {
     status = 'Prime Plateau';
     shortLabel = 'Steady';
@@ -199,10 +287,9 @@ export function computePlayerOvrForecast(
   } else {
     status = 'Steep Decline';
     shortLabel = `${nextDelta}/yr`;
-    const retireNext = retireChanceForAge(curAge + 1);
     summary =
-      retireNext > 0
-        ? `Late-career drop-off (${nextDelta} OVR/yr expected) with a ${retireNext}% retirement probability after next season.`
+      nextRetireRisk >= 5
+        ? `Late-career drop-off (${nextDelta} OVR/yr expected) with a ~${nextRetireRisk}% retirement probability after next season.`
         : `Entering steep physical decline (${nextDelta} OVR/yr expected); likely to shed ~${Math.max(1, curOvr - threeYearExpected)} OVR within 3 years.`;
   }
 
@@ -244,10 +331,13 @@ export function computePlayerOvrForecast(
     fiveYearExpected,
     peakExpectedOvr,
     peakExpectedAge,
-    retirementRiskNextPct: retireChanceForAge(curAge + 1),
+    retirementRiskNextPct: nextRetireRisk,
     intlRetireChanceNextPct: intlRetireNextPct,
     projectedIntlRetirementAge,
     internationalStatusSummary,
+    clubPotentialCeiling: dev ? clubCeilingCap : undefined,
+    potentialBlockedByAcademy,
+    matchedCoachNames: dev?.matchedCoachNames,
     points,
   };
 }
