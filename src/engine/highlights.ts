@@ -18,6 +18,10 @@ export interface HighlightSlotPlayer {
   passing: number;
   finishing: number;
   tackling: number;
+  positioning: number;
+  workrate: number;
+  offTheBall: number;
+  reflexes: number;
   goalkeeping: number;
   matchRating: number;
   baseX: number; // 0..100 horizontal (Home attacks right -> 100, Away attacks left -> 0)
@@ -482,6 +486,10 @@ function extractSlotAttributes(
   | 'passing'
   | 'finishing'
   | 'tackling'
+  | 'positioning'
+  | 'workrate'
+  | 'offTheBall'
+  | 'reflexes'
   | 'goalkeeping'
   | 'matchRating'
 > {
@@ -498,6 +506,10 @@ function extractSlotAttributes(
     passing: a?.Passing ?? clamp(ovr - 5, 50, 96),
     finishing: a?.Finishing ?? clamp(ovr - (slotPos === 'ST' ? 1 : 14), 35, 97),
     tackling: a?.Tackling ?? clamp(ovr - (slotPos === 'CB' || slotPos === 'CDM' ? 1 : 22), 30, 96),
+    positioning: a?.Positioning ?? clamp(ovr - (slotPos === 'CB' || slotPos === 'CDM' ? 1 : 8), 35, 96),
+    workrate: a?.Workrate ?? clamp(ovr - 4, 45, 96),
+    offTheBall: a?.Off_the_Ball ?? clamp(ovr - (['ST', 'LW', 'RW', 'CAM'].includes(slotPos) ? 1 : 12), 25, 96),
+    reflexes: a?.Reflexes ?? (slotPos === 'GK' ? a?.Goalkeeping ?? ovr : 16),
     goalkeeping: a?.Goalkeeping ?? (slotPos === 'GK' ? ovr : 30),
     matchRating: (p?.name ? ratingsMap[p.name] : undefined) ?? 6.8,
   };
@@ -514,10 +526,31 @@ function assignRosterToSlots(
   const remaining = [...players];
   const assigned: Array<Player | null> = new Array(slots.length).fill(null);
 
+  // Pass 1: Native position
   slots.forEach((slot, idx) => {
     const i = remaining.findIndex((p) => p.position === slot);
     if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
   });
+  // Pass 2: Backup position
+  slots.forEach((slot, idx) => {
+    if (assigned[idx]) return;
+    const i = remaining.findIndex(
+      (p) => p.backup_position === slot && (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
+    );
+    if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
+  });
+  // Pass 3: Club-trained position
+  slots.forEach((slot, idx) => {
+    if (assigned[idx]) return;
+    const i = remaining.findIndex(
+      (p) =>
+        p.club_trained_position === slot &&
+        (p.club_trained_skill ?? 50) >= 35 &&
+        (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
+    );
+    if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
+  });
+  // Pass 4: Natural compatibility
   slots.forEach((slot, idx) => {
     if (assigned[idx]) return;
     const compat = POSITION_COMPAT[slot] || [slot];
@@ -571,11 +604,26 @@ function pickBestEleven(club: Club | null, formation: string): Player[] {
       if (gks.length) pool = gks;
     } else {
       const compat = POSITION_COMPAT[slot] || [slot];
-      const cp = remaining.filter((p) => p.position !== 'GK' && compat.includes(p.position));
-      if (cp.length) pool = cp;
-      else {
-        const of = remaining.filter((p) => p.position !== 'GK');
-        if (of.length) pool = of;
+      const outfield = remaining.filter((p) => p.position !== 'GK');
+      const nativeOrLearned = outfield.filter(
+        (p) =>
+          p.position === slot ||
+          p.backup_position === slot ||
+          p.club_trained_position === slot ||
+          compat.includes(p.position)
+      );
+      if (nativeOrLearned.length) {
+        pool = [...nativeOrLearned].sort((a, b) => {
+          const scoreFit = (pl: Player) => {
+            if (pl.position === slot) return pl.overall + 5;
+            if (pl.backup_position === slot) return pl.overall + 2.5 + ((pl.backup_skill ?? 75) - 70) * 0.05;
+            if (pl.club_trained_position === slot) return pl.overall + 1 + ((pl.club_trained_skill ?? 58) - 55) * 0.05;
+            return pl.overall;
+          };
+          return scoreFit(b) - scoreFit(a);
+        });
+      } else if (outfield.length) {
+        pool = outfield;
       }
     }
     if (!pool.length) continue;
@@ -588,8 +636,9 @@ function pickBestEleven(club: Club | null, formation: string): Player[] {
 }
 
 function playerPaceFactor(p: HighlightSlotPlayer, minute: number): number {
-  const rawPace = 0.62 * p.pace + 0.38 * p.acceleration;
-  const fatigueDrop = minute > 62 ? ((100 - p.stamina) / 100) * ((minute - 62) / 58) * 0.22 : 0;
+  const rawPace = 0.6 * p.pace + 0.34 * p.acceleration + 0.06 * p.workrate;
+  const effStam = p.stamina * 0.72 + p.workrate * 0.28;
+  const fatigueDrop = minute > 62 ? ((100 - effStam) / 100) * ((minute - 62) / 58) * 0.22 : 0;
   const eff = clamp(rawPace * (1 - fatigueDrop), 35, 99);
   // Maps ~50 pace -> 0.78x speed, ~75 -> 1.04x, ~95 -> 1.32x
   return 0.65 + (eff / 100) * 0.68;
@@ -1040,7 +1089,10 @@ export function buildMatchHighlights(match: MatchResult, state: StateFile): Matc
     if (!outfield.length) return 'Attacker';
     const weights = outfield.map((p) => {
       const posBoost = ['ST', 'LW', 'RW', 'CAM'].includes(p.slotPos) ? 2.4 : ['CM', 'LM', 'RM'].includes(p.slotPos) ? 1.2 : 0.45;
-      return Math.max(0.2, posBoost * (0.4 + p.finishing / 100 + Math.max(0, p.matchRating - 6.0) * 0.35));
+      return Math.max(
+        0.2,
+        posBoost * (0.35 + p.finishing / 115 + p.offTheBall / 180 + Math.max(0, p.matchRating - 6.0) * 0.32)
+      );
     });
     return rng.weightedChoice(outfield, weights).name;
   };

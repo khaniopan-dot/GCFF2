@@ -14,6 +14,7 @@ import {
   getLeagueWealthTier,
   normalizeNationality,
 } from '../../engine/constants';
+import { StudioIcon } from '../common/StudioIcon';
 import type {
   BoardCulture,
   CustomClubTemplate,
@@ -174,7 +175,7 @@ export function SandboxClubsTab({
     setFormStadiumCapacity(club.stadium?.capacity || 40000);
     setFormPrimaryColor(club.colors?.primary || '#0F172A');
     setFormSecondaryColor(club.colors?.secondary || '#F59E0B');
-    setFormAcademyRating(Math.max(0.2, Math.min(1.0, baseAcad / 100)));
+    setFormAcademyRating(Math.max(0.1, baseAcad / 100));
     setFormScouting(club.facilities?.scouting ?? baseAcad);
     setFormTraining(club.facilities?.training_complex ?? baseAcad);
     setFormMedical(club.facilities?.medical_center ?? baseAcad);
@@ -227,7 +228,7 @@ export function SandboxClubsTab({
           formLeague,
           getLeagueTier(formLeague, database.leagues[formLeague])
         );
-      const acadInt = Math.max(0, Math.min(100, Math.round(formAcademyRating * 100)));
+      const acadInt = Math.max(0, Math.round(formAcademyRating * 100));
       const updated: CustomClubTemplate = {
         ...origClub,
         name: cleanName,
@@ -245,13 +246,13 @@ export function SandboxClubsTab({
           tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
           adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
-        academy_rating: Math.round(Math.max(0.2, Math.min(1.0, acadInt / 100)) * 100) / 100,
+        academy_rating: Math.round(Math.max(0.2, Math.min(1.6, acadInt / 100)) * 100) / 100,
         facilities: {
           academy: acadInt,
-          scouting: Math.max(0, Math.min(100, Math.round(formScouting))),
-          training_complex: Math.max(0, Math.min(100, Math.round(formTraining))),
-          medical_center: Math.max(0, Math.min(100, Math.round(formMedical))),
-          stadium_tier: Math.max(1, Math.min(5, Math.round(formStadiumTier))),
+          scouting: Math.max(0, Math.round(formScouting)),
+          training_complex: Math.max(0, Math.round(formTraining)),
+          medical_center: Math.max(0, Math.round(formMedical)),
+          stadium_tier: Math.max(1, Math.round(formStadiumTier)),
         },
         board: {
           culture: formBoardCulture,
@@ -273,7 +274,7 @@ export function SandboxClubsTab({
       };
       onUpdateClub(editingTarget.lgCode, editingTarget.clubName, updated);
     } else {
-      const acadInt = Math.max(0, Math.min(100, Math.round(formAcademyRating * 100)));
+      const acadInt = Math.max(0, Math.round(formAcademyRating * 100));
       const initFin = createInitialClubFinances(
         formReputation,
         formStadiumCapacity,
@@ -299,13 +300,13 @@ export function SandboxClubsTab({
           tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
           adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
-        academy_rating: Math.round(Math.max(0.2, Math.min(1.0, acadInt / 100)) * 100) / 100,
+        academy_rating: Math.round(Math.max(0.2, Math.min(1.6, acadInt / 100)) * 100) / 100,
         facilities: {
           academy: acadInt,
-          scouting: Math.max(0, Math.min(100, Math.round(formScouting))),
-          training_complex: Math.max(0, Math.min(100, Math.round(formTraining))),
-          medical_center: Math.max(0, Math.min(100, Math.round(formMedical))),
-          stadium_tier: Math.max(1, Math.min(5, Math.round(formStadiumTier))),
+          scouting: Math.max(0, Math.round(formScouting)),
+          training_complex: Math.max(0, Math.round(formTraining)),
+          medical_center: Math.max(0, Math.round(formMedical)),
+          stadium_tier: Math.max(1, Math.round(formStadiumTier)),
         },
         board: {
           culture: formBoardCulture,
@@ -517,8 +518,9 @@ export function SandboxClubsTab({
                   <div className="mt-3.5 space-y-1.5 text-xs text-slate-300">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-400">Rep &amp; Morale</span>
-                      <span className="font-mono font-semibold text-amber-400 tabular-nums">
-                        ★ {(club.reputation || 3.5).toFixed(1)} · Morale {(club.morale ?? 75).toFixed(0)}
+                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-400 tabular-nums">
+                        <StudioIcon name="star" size="xs" alt="Reputation" />
+                        <span>{(club.reputation || 3.5).toFixed(1)} · Morale {(club.morale ?? 75).toFixed(0)}</span>
                       </span>
                     </div>
 
@@ -600,7 +602,7 @@ export function SandboxClubsTab({
       {/* Squad Drawer / Modal */}
       {squadDrawerClub && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex justify-end bg-black/75"
           onClick={() => setSquadDrawerClub(null)}
         >
           <div
@@ -668,7 +670,7 @@ export function SandboxClubsTab({
             </div>
 
             {/* Players Table */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-[#0B0F17]">
+            <div className="scroll-surface flex-1 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-[#0B0F17]">
               {(!squadDrawerClub.club.players || squadDrawerClub.club.players.length === 0) ? (
                 <div className="p-8 text-center text-xs text-slate-500">
                   No players assigned yet. Click &quot;Create Custom Player&quot; or &quot;Auto-Fill to 20&quot;.
@@ -740,7 +742,7 @@ export function SandboxClubsTab({
 
       {/* Create / Edit Club Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
           <div className="w-full max-w-xl rounded-xl border border-white/15 bg-[#121824] p-6 shadow-2xl my-8">
             <h3 className="font-display text-base font-bold text-slate-100">
               {editingTarget ? `Edit Club: ${editingTarget.clubName}` : 'Create New Football Club'}
@@ -827,8 +829,9 @@ export function SandboxClubsTab({
                 <div>
                   <div className="flex items-center justify-between">
                     <label className="font-medium text-slate-300">Reputation</label>
-                    <span className="font-mono text-amber-400 font-semibold tabular-nums">
-                      ★ {formReputation.toFixed(1)} / 5.0
+                    <span className="inline-flex items-center gap-1 font-mono text-amber-400 font-semibold tabular-nums">
+                      <StudioIcon name="star" size="xs" alt="Reputation" />
+                      <span>{formReputation.toFixed(1)} / 5.0</span>
                     </span>
                   </div>
                   <input
@@ -1034,75 +1037,68 @@ export function SandboxClubsTab({
                 </div>
               </div>
 
-              {/* Facilities (0-100) & Board Culture */}
+              {/* Uncapped Facilities & Board Culture */}
               <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">Facilities (0–100) &amp; Board Culture</span>
+                  <span className="font-semibold text-slate-200">Facilities (Uncapped) &amp; Board Culture</span>
                   <span className="font-mono text-[10px] text-slate-400">
-                    Tier {formStadiumTier}/5 Stadium
+                    Tier {formStadiumTier} Stadium
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-[11px]">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-[11px]">
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
-                      <span>Youth Academy</span>
-                      <span className="font-mono text-amber-400 tabular-nums">
-                        {Math.round(formAcademyRating * 100)}
-                      </span>
-                    </div>
+                    <label className="block text-slate-400 mb-1">Youth Academy</label>
                     <input
-                      type="range"
-                      min={0.15}
-                      max={1.0}
-                      step={0.01}
-                      value={formAcademyRating}
-                      onChange={(e) => setFormAcademyRating(Number(e.target.value))}
-                      className="w-full accent-amber-400 cursor-pointer"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={Math.round(formAcademyRating * 100)}
+                      onChange={(e) => setFormAcademyRating(Math.max(0, Number(e.target.value) || 0) / 100)}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-amber-400 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
-                      <span>Scouting Network</span>
-                      <span className="font-mono text-sky-400 tabular-nums">{formScouting}</span>
-                    </div>
+                    <label className="block text-slate-400 mb-1">Scouting Network</label>
                     <input
-                      type="range"
-                      min={15}
-                      max={100}
+                      type="number"
+                      min={0}
                       step={1}
                       value={formScouting}
-                      onChange={(e) => setFormScouting(Number(e.target.value))}
-                      className="w-full accent-sky-400 cursor-pointer"
+                      onChange={(e) => setFormScouting(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-sky-400 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
-                      <span>Training Complex</span>
-                      <span className="font-mono text-emerald-400 tabular-nums">{formTraining}</span>
-                    </div>
+                    <label className="block text-slate-400 mb-1">Training Complex</label>
                     <input
-                      type="range"
-                      min={15}
-                      max={100}
+                      type="number"
+                      min={0}
                       step={1}
                       value={formTraining}
-                      onChange={(e) => setFormTraining(Number(e.target.value))}
-                      className="w-full accent-emerald-400 cursor-pointer"
+                      onChange={(e) => setFormTraining(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-emerald-400 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
-                      <span>Medical Center</span>
-                      <span className="font-mono text-indigo-400 tabular-nums">{formMedical}</span>
-                    </div>
+                    <label className="block text-slate-400 mb-1">Medical Center</label>
                     <input
-                      type="range"
-                      min={15}
-                      max={100}
+                      type="number"
+                      min={0}
                       step={1}
                       value={formMedical}
-                      onChange={(e) => setFormMedical(Number(e.target.value))}
-                      className="w-full accent-indigo-400 cursor-pointer"
+                      onChange={(e) => setFormMedical(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-indigo-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Stadium Tier</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={formStadiumTier}
+                      onChange={(e) => setFormStadiumTier(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-amber-400 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1118,21 +1114,6 @@ export function SandboxClubsTab({
                         </option>
                       ))}
                     </select>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-slate-400 mb-1">
-                      <span>Stadium Tier (1–5)</span>
-                      <span className="font-mono text-amber-400 tabular-nums">Tier {formStadiumTier}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={5}
-                      step={1}
-                      value={formStadiumTier}
-                      onChange={(e) => setFormStadiumTier(Number(e.target.value))}
-                      className="w-full accent-amber-400 cursor-pointer"
-                    />
                   </div>
                 </div>
               </div>

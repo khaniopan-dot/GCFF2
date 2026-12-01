@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
 import type { BoardCulture, Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
+import { StudioIcon } from '../common/StudioIcon';
 import {
   ALL_32_NATION_NAMES,
   FORMATIONS,
@@ -67,6 +68,15 @@ export function LiveEditorModal({
   const [editFin, setEditFin] = useState(75);
   const [editTack, setEditTack] = useState(75);
   const [editGk, setEditGk] = useState(30);
+  const [editPositioning, setEditPositioning] = useState(75);
+  const [editWorkrate, setEditWorkrate] = useState(75);
+  const [editOffBall, setEditOffBall] = useState(75);
+  const [editReflexes, setEditReflexes] = useState(30);
+  const [editMoral, setEditMoral] = useState(68);
+  const [editBackupPos, setEditBackupPos] = useState('');
+  const [editBackupSkill, setEditBackupSkill] = useState(65);
+  const [editTrainedPos, setEditTrainedPos] = useState('');
+  const [editTrainedSkill, setEditTrainedSkill] = useState(45);
   const [editVal, setEditVal] = useState(10000000);
   const [editContract, setEditContract] = useState(3);
   const [editWage, setEditWage] = useState(50);
@@ -90,6 +100,11 @@ export function LiveEditorModal({
   const [newFin, setNewFin] = useState(80);
   const [newTack, setNewTack] = useState(40);
   const [newGk, setNewGk] = useState(30);
+  const [newPositioning, setNewPositioning] = useState(74);
+  const [newWorkrate, setNewWorkrate] = useState(76);
+  const [newOffBall, setNewOffBall] = useState(80);
+  const [newReflexes, setNewReflexes] = useState(25);
+  const [newMoral, setNewMoral] = useState(70);
 
   // Edit Club State
   const [selectedClubName, setSelectedClubName] = useState('');
@@ -159,6 +174,15 @@ export function LiveEditorModal({
     setEditFin(p.attributes?.Finishing ?? 75);
     setEditTack(p.attributes?.Tackling ?? 75);
     setEditGk(p.attributes?.Goalkeeping ?? 30);
+    setEditPositioning(p.attributes?.Positioning ?? 74);
+    setEditWorkrate(p.attributes?.Workrate ?? 74);
+    setEditOffBall(p.attributes?.Off_the_Ball ?? 74);
+    setEditReflexes(p.attributes?.Reflexes ?? (p.position === 'GK' ? 76 : 24));
+    setEditMoral(p.attributes?.Moral ?? 68);
+    setEditBackupPos(p.backup_position ?? '');
+    setEditBackupSkill(Math.round(p.backup_skill ?? 65));
+    setEditTrainedPos(p.club_trained_position ?? '');
+    setEditTrainedSkill(Math.round(p.club_trained_skill ?? 45));
     setEditVal(p.market_value || 10000000);
     setEditContract(p.contract_years_remaining ?? 3);
     const wealth = lgCode ? getLeagueWealthTier(lgCode, state.players?.[lgCode]) : 1.05;
@@ -174,7 +198,7 @@ export function LiveEditorModal({
     setSelectedClubName(cname);
     setEditClubRep(c.reputation || 3.5);
     setEditMorale(Math.round(c.morale ?? 75));
-    setEditAcademyRating(Math.max(0.2, Math.min(1.0, acad100 / 100)));
+    setEditAcademyRating(Math.max(0.1, acad100 / 100));
     setEditScoutingRating(c.facilities?.scouting ?? acad100);
     setEditTrainingRating(c.facilities?.training_complex ?? acad100);
     setEditMedicalRating(c.facilities?.medical_center ?? acad100);
@@ -201,27 +225,47 @@ export function LiveEditorModal({
     setEditWageBudget(Math.round(fin.wage_budget));
   };
 
-  const buildAttributes = (pace: number, acc: number, stam: number, drib: number, pass: number, fin: number, tack: number, gk: number): PlayerAttributes => ({
+  const buildAttributes = (
+    pace: number,
+    acc: number,
+    stam: number,
+    drib: number,
+    pass: number,
+    fin: number,
+    tack: number,
+    gk: number,
+    positioning: number,
+    workrate: number,
+    offBall: number,
+    reflexes: number,
+    moral: number,
+    existing?: Partial<PlayerAttributes>
+  ): PlayerAttributes => ({
     Finishing: fin,
-    Longshots: Math.round(fin * 0.9),
+    Longshots: existing?.Longshots ?? Math.round(fin * 0.9),
     Dribbling: drib,
-    Technique: Math.round(drib * 0.95),
-    Flair: 70,
-    Composure: 75,
-    Aggression: 70,
+    Technique: existing?.Technique ?? Math.round(drib * 0.95),
+    Flair: existing?.Flair ?? 70,
+    Composure: existing?.Composure ?? 75,
+    Aggression: existing?.Aggression ?? 70,
     Tackling: tack,
+    Positioning: positioning,
+    Workrate: workrate,
+    Off_the_Ball: offBall,
+    Moral: moral,
     Pace: pace,
     Acceleration: acc,
     Stamina: stam,
     Goalkeeping: gk,
-    Punching_Tendency: 50,
-    Rushing_Out_Tendency: 50,
-    Jumping_Reach: 70,
-    Heading: 70,
-    Vision: pass,
-    Crossing: Math.round(pass * 0.9),
+    Reflexes: reflexes,
+    Punching_Tendency: existing?.Punching_Tendency ?? 50,
+    Rushing_Out_Tendency: existing?.Rushing_Out_Tendency ?? 50,
+    Jumping_Reach: existing?.Jumping_Reach ?? 70,
+    Heading: existing?.Heading ?? 70,
+    Vision: existing?.Vision ?? pass,
+    Crossing: existing?.Crossing ?? Math.round(pass * 0.9),
     Passing: pass,
-    Tempo: 70,
+    Tempo: existing?.Tempo ?? 70,
   });
 
   // 1. Save Player Edits
@@ -242,6 +286,10 @@ export function LiveEditorModal({
               ...c.players[idx],
               name: editName.trim() || origPlayerName,
               position: editPos,
+              backup_position: editPos === 'GK' ? null : editBackupPos || null,
+              backup_skill: editPos === 'GK' || !editBackupPos ? 0 : Math.max(0, Math.min(100, Number(editBackupSkill) || 65)),
+              club_trained_position: editPos === 'GK' ? null : editTrainedPos || null,
+              club_trained_skill: editPos === 'GK' || !editTrainedPos ? 0 : Math.max(0, Math.min(100, Number(editTrainedSkill) || 45)),
               overall: Number(editOvr),
               age: Number(editAge),
               nationality: editNat.trim() || 'England',
@@ -253,7 +301,22 @@ export function LiveEditorModal({
               contract_years_remaining: Math.max(1, Math.min(7, Number(editContract) || 3)),
               weekly_wage: Math.max(1, Number(editWage) || 10),
               release_clause: Number(editClause) > 0 ? Number(editClause) : null,
-              attributes: buildAttributes(editPace, editAcc, editStam, editDrib, editPass, editFin, editTack, editGk),
+              attributes: buildAttributes(
+                editPace,
+                editAcc,
+                editStam,
+                editDrib,
+                editPass,
+                editFin,
+                editTack,
+                editGk,
+                editPositioning,
+                editWorkrate,
+                editOffBall,
+                editReflexes,
+                editMoral,
+                c.players[idx].attributes
+              ),
             };
             if (c.finances) {
               c.finances.weekly_wage_bill = calculateSquadWageBill(c.players, wTier);
@@ -356,7 +419,26 @@ export function LiveEditorModal({
       weekly_wage: calculateWeeklyWage(calcOvr, 'Squad', calcAge),
       release_clause: calculateReleaseClause(marketVal, 'Squad', calcOvr, 1),
       market_value: marketVal,
-      attributes: buildAttributes(newPace, newAcc, newStam, newDrib, newPass, newFin, newTack, newGk),
+      attributes: buildAttributes(
+        newPace,
+        newAcc,
+        newStam,
+        newDrib,
+        newPass,
+        newFin,
+        newTack,
+        newGk,
+        newPositioning,
+        newWorkrate,
+        newOffBall,
+        newReflexes,
+        newMoral
+      ),
+      backup_position: newPos === 'GK' ? null : 'CM',
+      backup_skill: newPos === 'GK' ? 0 : 65,
+      club_trained_position: null,
+      club_trained_skill: 0,
+      position_apps: { native: 0, backup: 0, club_trained: 0 },
       traits: [],
       career_stats: blankCareerStats(),
       season_stats: blankSeasonStats(),
@@ -413,13 +495,13 @@ export function LiveEditorModal({
           c.reputation = Math.max(1.0, Math.min(5.0, Number(editClubRep) || 3.5));
           c.morale = Math.max(20, Math.min(100, Number(editMorale) || 75));
           ensureClubFacilitiesAndStaff(c, lgCode, tier, newState.meta?.year || 2026);
-          const acadInt = Math.max(0, Math.min(100, Math.round((Number(editAcademyRating) || 0.7) * 100)));
+          const acadInt = Math.max(0, Math.round((Number(editAcademyRating) || 0.7) * 100));
           c.facilities = {
             academy: acadInt,
-            scouting: Math.max(0, Math.min(100, Math.round(Number(editScoutingRating) || acadInt))),
-            training_complex: Math.max(0, Math.min(100, Math.round(Number(editTrainingRating) || acadInt))),
-            medical_center: Math.max(0, Math.min(100, Math.round(Number(editMedicalRating) || acadInt))),
-            stadium_tier: Math.max(1, Math.min(5, Math.round(Number(editStadiumTier) || 3))),
+            scouting: Math.max(0, Math.round(Number(editScoutingRating) || acadInt)),
+            training_complex: Math.max(0, Math.round(Number(editTrainingRating) || acadInt)),
+            medical_center: Math.max(0, Math.round(Number(editMedicalRating) || acadInt)),
+            stadium_tier: Math.max(1, Math.round(Number(editStadiumTier) || 3)),
           };
           syncAcademyRating(c);
           if (c.board) {
@@ -467,7 +549,7 @@ export function LiveEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3">
       <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-[#121824] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 bg-[#161D2C] px-5 py-3 shrink-0">
@@ -477,7 +559,7 @@ export function LiveEditorModal({
             </span>
             <div>
               <h2 className="font-display text-base font-bold text-slate-100">
-                Gen-7.5 In-Game Live Editor
+                Gen-9 In-Game Live Editor
               </h2>
               <p className="text-[11px] text-slate-400">
                 Live database editing: Edit player profiles, move players between clubs, add custom players, and adjust club reputations.
@@ -554,7 +636,7 @@ export function LiveEditorModal({
               className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none mb-2.5"
             />
 
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
+            <div className="scroll-surface flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
               {activeTab === 'editClub' ? (
                 filteredClubs.map(({ leagueCode, clubName, club }) => {
                   const isSelected = selectedClubName === clubName;
@@ -576,8 +658,9 @@ export function LiveEditorModal({
                           {leagueCode} · T{tier}
                         </div>
                       </div>
-                      <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                        ★ {(club.reputation || 3.5).toFixed(1)}
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400 shrink-0">
+                        <StudioIcon name="star" size="xs" alt="Reputation" />
+                        <span>{(club.reputation || 3.5).toFixed(1)}</span>
                       </span>
                     </button>
                   );
@@ -620,7 +703,7 @@ export function LiveEditorModal({
           </div>
 
           {/* Right Area: Form Panels */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-5 bg-[#121824]">
+          <div className="scroll-surface flex-1 min-h-0 overflow-y-auto p-5 bg-[#121824]">
             {activeTab === 'editPlayer' && (
               selectedPlayerKey ? (
                 <div className="space-y-4">
@@ -755,6 +838,70 @@ export function LiveEditorModal({
 
                   <div className="pt-2 border-t border-white/10">
                     <span className="text-xs font-semibold text-slate-300 block mb-2.5">
+                      3-Position Instincts (Backup &amp; Club-Trained)
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="block text-slate-400 mb-1">Backup Pos</label>
+                        <select
+                          value={editBackupPos}
+                          disabled={editPos === 'GK'}
+                          onChange={(e) => setEditBackupPos(e.target.value)}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-slate-100 disabled:opacity-50"
+                        >
+                          <option value="">None</option>
+                          {['CB', 'LB', 'RB', 'CDM', 'CM', 'LM', 'RM', 'CAM', 'LW', 'RW', 'ST']
+                            .filter((p) => p !== editPos)
+                            .map((pos) => (
+                              <option key={pos} value={pos}>{pos}</option>
+                            ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Backup Skill</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          disabled={!editBackupPos || editPos === 'GK'}
+                          value={editBackupSkill}
+                          onChange={(e) => setEditBackupSkill(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-slate-100 disabled:opacity-50"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Club-Trained Pos</label>
+                        <select
+                          value={editTrainedPos}
+                          disabled={editPos === 'GK'}
+                          onChange={(e) => setEditTrainedPos(e.target.value)}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-slate-100 disabled:opacity-50"
+                        >
+                          <option value="">None</option>
+                          {['CB', 'LB', 'RB', 'CDM', 'CM', 'LM', 'RM', 'CAM', 'LW', 'RW', 'ST']
+                            .filter((p) => p !== editPos)
+                            .map((pos) => (
+                              <option key={pos} value={pos}>{pos}</option>
+                            ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Trained Skill</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          disabled={!editTrainedPos || editPos === 'GK'}
+                          value={editTrainedSkill}
+                          onChange={(e) => setEditTrainedSkill(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-slate-100 disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-white/10">
+                    <span className="text-xs font-semibold text-slate-300 block mb-2.5">
                       Attributes (20–99)
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -762,11 +909,16 @@ export function LiveEditorModal({
                         { label: 'Pace', val: editPace, set: setEditPace },
                         { label: 'Acceleration', val: editAcc, set: setEditAcc },
                         { label: 'Stamina', val: editStam, set: setEditStam },
+                        { label: 'Workrate', val: editWorkrate, set: setEditWorkrate },
                         { label: 'Dribbling', val: editDrib, set: setEditDrib },
                         { label: 'Passing', val: editPass, set: setEditPass },
                         { label: 'Finishing', val: editFin, set: setEditFin },
+                        { label: 'Off the Ball', val: editOffBall, set: setEditOffBall },
                         { label: 'Tackling', val: editTack, set: setEditTack },
+                        { label: 'Positioning', val: editPositioning, set: setEditPositioning },
                         { label: 'Goalkeeping', val: editGk, set: setEditGk },
+                        { label: 'Reflexes', val: editReflexes, set: setEditReflexes },
+                        { label: 'Moral', val: editMoral, set: setEditMoral },
                       ].map((attr) => (
                         <div key={attr.label}>
                           <div className="flex justify-between text-[11px] text-slate-400 mb-1">
@@ -939,11 +1091,16 @@ export function LiveEditorModal({
                       { label: 'Pace', val: newPace, set: setNewPace },
                       { label: 'Acceleration', val: newAcc, set: setNewAcc },
                       { label: 'Stamina', val: newStam, set: setNewStam },
+                      { label: 'Workrate', val: newWorkrate, set: setNewWorkrate },
                       { label: 'Dribbling', val: newDrib, set: setNewDrib },
                       { label: 'Passing', val: newPass, set: setNewPass },
                       { label: 'Finishing', val: newFin, set: setNewFin },
+                      { label: 'Off the Ball', val: newOffBall, set: setNewOffBall },
                       { label: 'Tackling', val: newTack, set: setNewTack },
+                      { label: 'Positioning', val: newPositioning, set: setNewPositioning },
                       { label: 'Goalkeeping', val: newGk, set: setNewGk },
+                      { label: 'Reflexes', val: newReflexes, set: setNewReflexes },
+                      { label: 'Moral', val: newMoral, set: setNewMoral },
                     ].map((attr) => (
                       <div key={attr.label}>
                         <div className="flex justify-between text-[11px] text-slate-400 mb-1">
@@ -993,7 +1150,10 @@ export function LiveEditorModal({
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-slate-400">Club Reputation (1.0–5.0)</label>
-                        <span className="font-mono font-bold text-amber-400 tabular-nums">★ {editClubRep.toFixed(1)}</span>
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-400 tabular-nums">
+                          <StudioIcon name="star" size="xs" alt="Reputation" />
+                          <span>{editClubRep.toFixed(1)}</span>
+                        </span>
                       </div>
                       <input
                         type="range"
@@ -1042,65 +1202,47 @@ export function LiveEditorModal({
                       </select>
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Academy (0–100)</label>
-                        <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                          {Math.round(editAcademyRating * 100)}
-                        </span>
-                      </div>
+                      <label className="block text-slate-400 mb-1">Academy (Uncapped)</label>
                       <input
-                        type="range"
-                        min={0.15}
-                        max={1.0}
-                        step={0.01}
-                        value={editAcademyRating}
-                        onChange={(e) => setEditAcademyRating(Number(e.target.value))}
-                        className="mt-2 w-full accent-emerald-400 cursor-pointer"
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={Math.round(editAcademyRating * 100)}
+                        onChange={(e) => setEditAcademyRating(Math.max(0, Number(e.target.value) || 0) / 100)}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-emerald-400"
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Scouting Network (0–100)</label>
-                        <span className="font-mono font-bold text-sky-400 tabular-nums">{editScoutingRating}</span>
-                      </div>
+                      <label className="block text-slate-400 mb-1">Scouting Network (Uncapped)</label>
                       <input
-                        type="range"
-                        min={15}
-                        max={100}
+                        type="number"
+                        min={0}
                         step={1}
                         value={editScoutingRating}
-                        onChange={(e) => setEditScoutingRating(Number(e.target.value))}
-                        className="mt-2 w-full accent-sky-400 cursor-pointer"
+                        onChange={(e) => setEditScoutingRating(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-sky-400"
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Training Complex (0–100)</label>
-                        <span className="font-mono font-bold text-amber-400 tabular-nums">{editTrainingRating}</span>
-                      </div>
+                      <label className="block text-slate-400 mb-1">Training Complex (Uncapped)</label>
                       <input
-                        type="range"
-                        min={15}
-                        max={100}
+                        type="number"
+                        min={0}
                         step={1}
                         value={editTrainingRating}
-                        onChange={(e) => setEditTrainingRating(Number(e.target.value))}
-                        className="mt-2 w-full accent-amber-400 cursor-pointer"
+                        onChange={(e) => setEditTrainingRating(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-amber-400"
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Medical Center (0–100)</label>
-                        <span className="font-mono font-bold text-indigo-400 tabular-nums">{editMedicalRating}</span>
-                      </div>
+                      <label className="block text-slate-400 mb-1">Medical Center (Uncapped)</label>
                       <input
-                        type="range"
-                        min={15}
-                        max={100}
+                        type="number"
+                        min={0}
                         step={1}
                         value={editMedicalRating}
-                        onChange={(e) => setEditMedicalRating(Number(e.target.value))}
-                        className="mt-2 w-full accent-indigo-400 cursor-pointer"
+                        onChange={(e) => setEditMedicalRating(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-indigo-400"
                       />
                     </div>
                     <div>
@@ -1118,18 +1260,14 @@ export function LiveEditorModal({
                       </select>
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-slate-400">Stadium Tier (1–5)</label>
-                        <span className="font-mono font-bold text-amber-400 tabular-nums">Tier {editStadiumTier}</span>
-                      </div>
+                      <label className="block text-slate-400 mb-1">Stadium Tier (Uncapped)</label>
                       <input
-                        type="range"
+                        type="number"
                         min={1}
-                        max={5}
                         step={1}
                         value={editStadiumTier}
-                        onChange={(e) => setEditStadiumTier(Number(e.target.value))}
-                        className="mt-2 w-full accent-amber-400 cursor-pointer"
+                        onChange={(e) => setEditStadiumTier(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-amber-400"
                       />
                     </div>
                     <div>

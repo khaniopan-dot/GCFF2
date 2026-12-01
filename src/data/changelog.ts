@@ -3,11 +3,6 @@ export interface GenerationHighlight {
   summary: string;
 }
 
-export interface GenerationHighlight {
-  area: string;
-  summary: string;
-}
-
 export interface GenerationRelease {
   generation: string;
   title: string;
@@ -19,64 +14,87 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-8';
+export const CURRENT_GENERATION = 'Gen-9';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-8',
-    title: '8th Generation: The Facility Update',
-    releasedLabel: 'Current Engine (Live)',
+    generation: 'Gen-9',
+    title: '9th Generation: Match Engine Realism, 3-Position Instincts & Dynamic Facilities',
+    releasedLabel: 'Current Generation',
     isCurrent: true,
     summary:
-      'Completes the 8th Generation Facility Update: 0–100 club infrastructure (Academies with club potential ceilings, Scouting networks with ≤82 OVR newcomer caps & strict 4-Generational global limit, Training Complexes, Medical Centers, and demand-driven Stadium Tiers), 5-member Coaching & Medical departments, Smart Board governance with distinct Club Cultures, Dynamic Retirements & Career-Ending Injuries, 1-Week Simulation, and Bookmarks/Shortlists.',
+      'Generation 9 overhauls the match engine, player development, and club infrastructure: adding 5 functional match-engine attributes (Positioning, Workrate, Off the Ball, Reflexes, and independent Moral), a 3-position Native / Backup / Club-Trained instinct system with decay when neglected, position-aware development & decline curves (zero GK growth for outfielders, delayed GK decline, and accelerated age decline on physical pace/stamina/workrate traits), uncapped technology-obsolescent facilities with upkeep abandonment & deficit downsizing, and a 17-record Misc Awards archive.',
     liveFeatures: [
       {
-        area: 'Club Infrastructure (0–100) & Tiered Baseline Parity',
+        area: '5 New Functional Match-Engine Attributes',
         summary:
-          'Every club now operates a Youth Academy, Scouting Network, Training Complex, Medical Center (all 0–100), and Tier 1–5 Stadium Complex. Tier 2 divisions strictly start below Tier 1 baselines, and facilities contribute subtle annual reputation drift alongside league finishes and matchdays.',
+          'Positioning, Workrate, Off the Ball, Reflexes (GK), and Moral (independent of standard growth curves) now directly govern team strength, shot creation & xG, shot-stopping & penalty shootouts, stamina drain/pressing fouls, disciplinary cards, and match ratings.',
       },
       {
-        area: 'Scouting Networks & Hard ≤82 OVR Newcomer Cap',
+        area: '3-Position System (Native, Backup & Club-Trained) + Instinct Decay',
         summary:
-          'Scouting (0–100) drives youth intake quality and wonderkid odds without OVR inflation—even Generational newcomers (93–99 potential) now enter at ≤82 OVR and grow through the system, while maintaining a strict cap of MAX 4 active Generational talents worldwide.',
+          'Outfielders carry a Native position, a Backup role, and an optional coach-drilled Club-Trained role (including rare ST↔CB tactical conversions). Rarely or never playing in Backup or Club-Trained roles erodes those instincts over time.',
       },
       {
-        area: 'Academies, Training Complex & Potential Ceilings',
+        area: 'Position-Aware Growth, Zero Outfield GK Growth & Targeted Decline',
         summary:
-          'Academy ratings regulate player growth speed AND impose a club development ceiling until upgraded or the player moves on. Training Complexes accelerate development and soften age 27–32 decline.',
+          'Strikers & wingers gain minimal defensive Tackling growth while defenders grow faster defensively; non-GKs never gain Goalkeeping/Reflexes attributes; GKs retain attributes later before declining; and Stamina, Tempo, Pace, Acceleration, Dribbling, and Workrate decline faster with age.',
       },
       {
-        area: 'Coaching Staff (Max 5) & Positional Specialties',
+        area: 'Uncapped Facilities, Tech Obsolescence & Deficit Downsizing',
         summary:
-          'Each coach has a full profile (age, nation, rating, wages, contract) and up to 2 specialties (Defensive, Attacking, Midfield, Mental). Matched coaches multiply positional growth and unlock rare +1/+2 potential breakthroughs.',
+          'Removes artificial 100-point and Tier-5 facility caps. Annual technological progress erodes static facility effectiveness every season, unpaid facilities become Abandoned (0× multiplier until re-funded), and indebted boards actively downsize facilities to cut upkeep.',
       },
       {
-        area: 'Medical Center & Medical Staff (Max 5)',
+        area: 'Misc Awards & All-Time Minor Records Archive (17 Records)',
         summary:
-          'Medical specialists (Head Physio, Sports Scientist, Rehab Specialist, Trauma Doctor, Conditioning Coach) work with the Medical Center to cut injury rates, lower career-ending injury risk, and accelerate weekly rehab recovery.',
+          'Adds the Misc Awards tab in Awards showcasing Oldest player ever, Oldest & Youngest retirees, Most red cards ever, Most Ballon d’Or runner-up finishes, and 12 additional all-time career records.',
       },
       {
-        area: 'Smart Board Governance, Club Culture & Stadium Demand',
+        area: 'Season Matchday Superlatives, Dual-Radar Comparator & Dynasties Archive',
         summary:
-          'Boards follow distinct Club Cultures (Scouting-First, Academy Factory, Infrastructure-First, Galáctico Spenders, Balanced Ambition), audit/fire corrupt or underperforming staff, hire replacements, resolve morale/contract issues, and invest surpluses (e.g., underdog title windfalls) into facility & stadium expansions tied to live ticket demand.',
-      },
-      {
-        area: 'Dynamic Retirements at Any Age & Career-Ending Injuries',
-        summary:
-          'Players can rarely retire before age 33 due to early decline, lack of minutes, motivation, or career-ending match injuries—while elite veterans and goalkeepers can rarely play past age 38 up to 42.',
-      },
-      {
-        area: 'Bookmarks, Shortlists & 1-Week Simulation',
-        summary:
-          '1-click bookmarks and transfer shortlists across views, paired with step-by-step 1-week simulation deducting weekly wages/facility upkeep and advancing injury recovery.',
-      },
-      {
-        area: 'Tier 2 Wage & Financial Parity (Economy v3)',
-        summary:
-          'Recalibrates Tier 2 player/staff wage scales, non-player facility upkeep, revenue-anchored wage & transfer budgets, cross-tier transfer wage expectations, and standard relegation wage-drop clauses (+ 1-year parachute solidarity) so Tier 2 clubs operate sustainably without systemic deficits.',
+          'Adds Overview Matchday Superlatives (Giant-Killings, Goal-Fest Thrillers, xG Heists, and Peak Single-Match Ratings), a Dual Overlaid 25-Attribute Player Scout Radar & 3-Position Comparator in H2H Explorer, an 8-Zone Positional Depth Matrix + 5-Season Tech-Drift Runway Forecast in Club Inspector, and a Multi-Season Dynasties & Eras tracker in Records.',
       },
     ],
-    upcomingRoadmap: [],
+    highlights: [
+      {
+        area: 'Functional Match-Engine Attributes & Adjusted Coaches',
+        summary:
+          'Positioning, Workrate, Off the Ball, Reflexes, and Moral impact live match events and coaching specialties across engine, tactical pitch, inspector, and live/sandbox editors.',
+      },
+      {
+        area: 'Native / Backup / Club-Trained Roles & Decay',
+        summary:
+          'Lineup selectors prioritize Native → Backup → Club-Trained fit, while annual progression tracks positional appearances and decays neglected secondary instincts.',
+      },
+      {
+        area: 'Position-Weighted Development & Age Curves',
+        summary:
+          'Strict non-GK goalkeeper attribute lock, positional growth weights, delayed GK aging, and accelerated physical/workrate decline curves.',
+      },
+      {
+        area: 'Perpetual Uncapped Facilities & Upkeep Economy',
+        summary:
+          'Tech-drift effective ratings, abandonment on missed upkeep, 5-year tech-drift runway projections, and board downsizing safeguards replace static maxed-out clubs.',
+      },
+      {
+        area: 'Matchday Superlatives, Dual-Radar Scouting & Dynasties',
+        summary:
+          'Extracts Giant-Killings, xG Heists & top ratings in Overview, adds Dual 25-Attribute Player Radars in H2H, 8-Zone Club Depth coverage matrices, and All-Time Club/Nation Dynasties.',
+      },
+      {
+        area: 'Misc Awards Minor Records',
+        summary:
+          '17 all-time trivia & milestone records tracking longevity, early retirements, discipline, podium near-misses, scoring peaks, and silverware streaks.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-8',
+    title: '8th Generation: The Facility Update',
+    releasedLabel: 'Completed Milestone',
+    summary:
+      'Completed 8th Generation Facility Update: 0–100 club infrastructure (Academies with club potential ceilings, Scouting networks with ≤82 OVR newcomer caps & strict 4-Generational global limit, Training Complexes, Medical Centers, and demand-driven Stadium Tiers), 5-member Coaching & Medical departments, Smart Board governance with distinct Club Cultures, Dynamic Retirements & Career-Ending Injuries, Tier 2 wage sustainability (Economy v3), 1-Week Simulation, Bookmarks/Shortlists, and high-res league & competition crests.',
     highlights: [
       {
         area: 'Facilities (0–100) & Demand-Driven Stadiums',
@@ -104,9 +122,9 @@ export const GENERATION_CHANGELOG: GenerationRelease[] = [
           'Rare early retirements before age 33 (including career-ending matchday injuries) and longevity up to age 42 across match timelines, forecasts, and yearbooks.',
       },
       {
-        area: 'Tier 2 Financial & Wage Sustainability (Economy v3)',
+        area: 'Tier 2 Wage Sustainability (Economy v3) & High-Res Logos',
         summary:
-          'Fixes Tier 2 structural deficits via Tier 2 wage/staff scaling, revenue-anchored wage & transfer budgets, relegation wage clauses + 1-year parachute solidarity, and automatic Economy v3 save migration.',
+          'Recalibrated Tier 2 player/staff wage scales, relegation wage clauses + parachute solidarity, 1-week simulation, bookmarks/shortlists, and crisp crest & trophy logos across competitions.',
       },
     ],
   },

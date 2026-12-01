@@ -20,7 +20,13 @@ import {
   getLeagueNationName,
 } from '../utils/nationHelpers';
 import { NationFlag } from './common/NationFlag';
-import { computeWorldNationRankings } from '../utils/worldAnalytics';
+import { StudioIcon } from './common/StudioIcon';
+import { LeagueLogo } from './common/LeagueLogo';
+import { CompetitionLogo } from './common/CompetitionLogo';
+import {
+  computeSeasonMatchSuperlatives,
+  computeWorldNationRankings,
+} from '../utils/worldAnalytics';
 
 interface OverviewViewProps {
   state: StateFile;
@@ -157,6 +163,10 @@ export function OverviewView({
     [digest, state, matchesDb]
   );
   const top5Nations = useMemo(() => computeWorldNationRankings(state).slice(0, 5), [state]);
+  const matchSuperlatives = useMemo(
+    () => computeSeasonMatchSuperlatives(state, matchesDb, digest),
+    [state, matchesDb, digest]
+  );
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-8">
@@ -203,6 +213,7 @@ export function OverviewView({
         {[
           { id: 'ov-kpis', label: 'Key Metrics' },
           { id: 'ov-champions', label: 'League Champions & Honors' },
+          { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
           { id: 'ov-ai', label: 'AI Desk & Chat' },
           { id: 'ov-headlines', label: 'Headlines' },
@@ -281,7 +292,10 @@ export function OverviewView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-          <div className="text-xs text-slate-400">Ballon d&apos;Or Winner</div>
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Ballon d&apos;Or Winner</span>
+            <StudioIcon name="trophy" size="xs" alt="Ballon d'Or Trophy" />
+          </div>
           {bdorWinner ? (
             <>
               <button
@@ -322,7 +336,10 @@ export function OverviewView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-          <div className="text-xs text-slate-400">Champions Cup &amp; Records</div>
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Champions Cup &amp; Records</span>
+            <CompetitionLogo competition="champions_cup" size="xs" />
+          </div>
           {championsWinner ? (
             <>
               <button
@@ -464,16 +481,19 @@ export function OverviewView({
                     className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-4"
                   >
                     <div className="flex items-center justify-between text-xs text-slate-400">
-                      <button
-                        type="button"
-                        onClick={() => onInspect({ kind: 'league', code: lgCode })}
-                        className={`font-mono font-semibold hover:underline ${
-                          tier === 2 ? 'text-teal-400' : 'text-sky-400'
-                        }`}
-                      >
-                        {lgCode} · {data.name}
-                        {leagueTierStats.hasTier2 ? ` (T${tier})` : ''}
-                      </button>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <LeagueLogo code={lgCode} size="sm" />
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'league', code: lgCode })}
+                          className={`truncate font-mono font-semibold hover:underline ${
+                            tier === 2 ? 'text-teal-400' : 'text-sky-400'
+                          }`}
+                        >
+                          {lgCode} · {data.name}
+                          {leagueTierStats.hasTier2 ? ` (T${tier})` : ''}
+                        </button>
+                      </div>
                       {getLeagueNationName(lgCode) ? (
                         <button
                           type="button"
@@ -566,7 +586,11 @@ export function OverviewView({
                   {entries.map((pr) => (
                     <div key={pr.tier1} className="rounded border border-white/10 bg-[#0B0F17]/70 p-3 space-y-1.5">
                       <div className="font-mono text-[11px] font-semibold text-slate-300 flex items-center justify-between">
-                        <span>{pr.tier1} ↔ {pr.tier2}</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{pr.tier1}</span>
+                          <StudioIcon name="exchange" size="xs" alt="Promotion and Relegation" />
+                          <span>{pr.tier2}</span>
+                        </span>
                         {getLeagueNationName(pr.tier1) && (
                           <NationFlag nation={getLeagueNationName(pr.tier1)!} size="xs" />
                         )}
@@ -695,7 +719,10 @@ export function OverviewView({
             </div>
 
             <div className="py-3">
-              <div className="text-xs text-slate-400">Club World Cup ({digest.isCupYear ? 'Active' : 'Next in ' + (digest.year + (4 - (digest.year % 4)))})</div>
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Club World Cup ({digest.isCupYear ? 'Active' : 'Next in ' + (digest.year + (4 - (digest.year % 4)))})</span>
+                <CompetitionLogo competition="club_world_cup" size="xs" />
+              </div>
               {cwcWinner ? (
                 <div className="mt-1 flex items-baseline justify-between gap-2">
                   <button
@@ -733,7 +760,10 @@ export function OverviewView({
 
             {(secondChampionsWinner || latestHistory?.second_champions_cup_champion) && (
               <div className="py-3">
-                <div className="text-xs text-slate-400">Second Champions Cup</div>
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Second Champions Cup</span>
+                  <CompetitionLogo competition="second_champions_cup" size="xs" />
+                </div>
                 <div className="mt-1 flex items-baseline justify-between gap-2">
                   <button
                     type="button"
@@ -791,13 +821,236 @@ export function OverviewView({
         </section>
       </div>
 
+      {/* Matchday Superlatives & Giant-Killings */}
+      {!isBootstrapOnly && matchSuperlatives.totalMatches > 0 && (
+        <section id="ov-drama" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-100">
+                Season {digest.year} Matchday Superlatives &amp; Giant-Killings
+              </h2>
+              <p className="text-xs text-slate-400">
+                Extracted across {matchSuperlatives.totalMatches.toLocaleString()} simulated fixtures · Click any fixture to launch full box score &amp; 2D highlights
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('competitions')}
+              className="text-xs font-medium text-amber-400 hover:underline whitespace-nowrap"
+            >
+              Browse All Fixtures →
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {/* Biggest Upsets */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-amber-400">Biggest Giant-Killings</span>
+                <span className="font-mono text-[10px] text-slate-500">RANK GAP</span>
+              </div>
+              {matchSuperlatives.biggestUpsets.length === 0 ? (
+                <p className="text-xs text-slate-500">No major rank-gap upsets recorded this year.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {matchSuperlatives.biggestUpsets.map((u, idx) => (
+                    <button
+                      key={`${u.stage}-${u.match.h}-${u.match.a}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'match',
+                          match: u.match,
+                          title: `${digest.year} · ${u.compLabel} · ${u.stage}`,
+                          subtitle: `Upset: #${u.underdogRank} ${u.underdog} toppled #${u.favoriteRank} ${u.favorite}`,
+                        })
+                      }
+                      className="w-full py-2.5 text-left hover:bg-white/[0.04] px-1 rounded transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-emerald-300">
+                          #{u.underdogRank} {u.underdog}
+                        </span>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                          {u.match.sc}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span className="truncate">def. #{u.favoriteRank} {u.favorite}</span>
+                        <span className="font-mono text-emerald-400/90 tabular-nums shrink-0">
+                          +{u.rankGap} spots
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
+                        {u.compLabel} · {u.stage}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Highest-Scoring Thrillers */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-sky-400">Goal-Fest Thrillers</span>
+                <span className="font-mono text-[10px] text-slate-500">TOTAL GOALS</span>
+              </div>
+              {matchSuperlatives.highestScoring.length === 0 ? (
+                <p className="text-xs text-slate-500">No 5+ goal thrillers recorded this season.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {matchSuperlatives.highestScoring.map((t, idx) => (
+                    <button
+                      key={`${t.stage}-${t.match.h}-${t.match.a}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'match',
+                          match: t.match,
+                          title: `${digest.year} · ${t.compLabel} · ${t.stage}`,
+                          subtitle: t.match.motm ? `MOTM: ${t.match.motm}` : undefined,
+                        })
+                      }
+                      className="w-full py-2.5 text-left hover:bg-white/[0.04] px-1 rounded transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium text-slate-100">
+                          {t.match.h} vs {t.match.a}
+                        </span>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                          {t.match.sc}
+                          {t.match.pens ? ' (p)' : ''}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span className="truncate font-mono text-slate-500">
+                          {t.compLabel} · {t.stage}
+                        </span>
+                        <span className="font-mono text-sky-400 tabular-nums shrink-0">
+                          {t.totalGoals} goals
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* xG Heists */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-rose-400">Biggest xG Heists</span>
+                <span className="font-mono text-[10px] text-slate-500">XG DEFICIT</span>
+              </div>
+              {matchSuperlatives.xgHeists.length === 0 ? (
+                <p className="text-xs text-slate-500">No extreme xG smash-and-grabs recorded.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {matchSuperlatives.xgHeists.map((h, idx) => (
+                    <button
+                      key={`${h.stage}-${h.match.h}-${h.match.a}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'match',
+                          match: h.match,
+                          title: `${digest.year} · ${h.compLabel} · ${h.stage}`,
+                          subtitle: `${h.winner} won despite trailing ${h.winnerXg.toFixed(1)} to ${h.loserXg.toFixed(1)} xG`,
+                        })
+                      }
+                      className="w-full py-2.5 text-left hover:bg-white/[0.04] px-1 rounded transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-slate-100">
+                          {h.winner} beat {h.loser}
+                        </span>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                          {h.match.sc}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                        <span className="text-slate-400">
+                          xG {h.winnerXg.toFixed(2)} vs {h.loserXg.toFixed(2)}
+                        </span>
+                        <span className="text-rose-400 shrink-0">-{h.xgGap.toFixed(2)} xG</span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
+                        {h.compLabel} · {h.stage}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Best Single-Match Performances */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-emerald-400">Peak Match Ratings</span>
+                <span className="font-mono text-[10px] text-slate-500">SINGLE GAME</span>
+              </div>
+              {matchSuperlatives.bestPerformances.length === 0 ? (
+                <p className="text-xs text-slate-500">No 8.2+ rated performances extracted.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {matchSuperlatives.bestPerformances.map((bp, idx) => (
+                    <div key={`${bp.playerName}-${bp.stage}-${idx}`} className="py-2 px-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: bp.playerName,
+                              club: bp.club || undefined,
+                              league: bp.league || undefined,
+                            })
+                          }
+                          className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                        >
+                          {bp.playerName}
+                          {bp.position ? ` (${bp.position})` : ''}
+                        </button>
+                        <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
+                          {bp.rating.toFixed(2)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({
+                            kind: 'match',
+                            match: bp.match,
+                            title: `${digest.year} · ${bp.compLabel} · ${bp.stage}`,
+                            subtitle: `${bp.playerName}: ${bp.rating.toFixed(2)} rating`,
+                          })
+                        }
+                        className="flex w-full items-center justify-between gap-2 text-[11px] text-slate-400 hover:text-slate-200 text-left"
+                      >
+                        <span className="truncate">
+                          {bp.match.h} {bp.match.sc} {bp.match.a}
+                        </span>
+                        <span className="font-mono text-amber-300 tabular-nums shrink-0">
+                          {bp.goals}G {bp.assists}A
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* International Football & National Teams Spotlight */}
       <div id="ov-intl" className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400">
-              <Globe className="h-3.5 w-3.5" />
-              International Cycle ({digest.year})
+              <CompetitionLogo competition="world_cup" size="xs" />
+              <span>International Cycle ({digest.year})</span>
             </div>
             <button
               type="button"

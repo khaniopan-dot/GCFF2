@@ -3,7 +3,9 @@ import { computeBallonDorFromState } from '../engine/ballonDor';
 import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, posSuffix } from '../engine/generator';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import {
+  computeMiscAwards,
   getAlloverLeaguePastWinners,
   getAwardPastWinners,
   getNationsLeaguePastWinners,
@@ -36,7 +38,7 @@ interface AwardsViewProps {
   onInspect: (target: InspectorTarget) => void;
 }
 
-type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners';
+type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners' | 'misc';
 
 const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 
@@ -72,6 +74,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
 
   const pastAwards = useMemo(() => getAwardPastWinners(state), [state]);
   const secCupPastWinners = useMemo(() => getSecondChampionsCupPastWinners(state), [state]);
+  const miscAwards = useMemo(() => computeMiscAwards(state), [state]);
 
   const bdorPool = useMemo(() => {
     const stored = digest.ballonDor?.top_100;
@@ -200,6 +203,15 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
           >
             Past Winners Archive
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('misc')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'misc' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Misc Awards ({miscAwards.filter((m) => Boolean(m.winner)).length})
+          </button>
         </div>
       </div>
 
@@ -209,8 +221,11 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
           <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
               <div>
-                <h2 className="font-display text-lg font-semibold text-slate-100">
-                  Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-slate-100">
+                  <StudioIcon name="trophy" size="md" alt="Ballon d'Or Trophy" />
+                  <span>
+                    Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
+                  </span>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
                   Prestige weighted by position rating, G/A, league tier &amp; finish, Champions Cup
@@ -1976,6 +1991,133 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                 </div>
               </div>
             )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB: MISC AWARDS & HISTORICAL RECORDS */}
+      {tab === 'misc' && (
+        <div className="space-y-6">
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="border-b border-white/10 pb-3">
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-slate-100">
+                <StudioIcon name="boot" size="md" alt="Misc Awards Emblem" />
+                <span>Misc Awards &amp; Historical Oddities</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                All-time minor awards across active &amp; retired players — longevity extremes, red/yellow cards, Ballon d&apos;Or near-misses, transfer records &amp; tactical versatility.
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {miscAwards.map((aw) => (
+                <article
+                  key={aw.id}
+                  className="flex flex-col justify-between rounded-lg border border-white/10 bg-[#0B0F17]/75 p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                          {aw.category}
+                        </div>
+                        <h3 className="mt-0.5 text-sm font-semibold text-slate-100">{aw.title}</h3>
+                      </div>
+                      {aw.winner && (
+                        <span className="font-mono text-sm font-bold tabular-nums text-amber-400">
+                          {aw.winner.valueLabel}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">{aw.subtitle}</p>
+
+                    {aw.winner ? (
+                      <div className="mt-3 border-t border-white/10 pt-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: aw.winner!.name,
+                                club: aw.winner!.club,
+                                league: aw.winner!.league,
+                              })
+                            }
+                            className="text-left text-sm font-semibold text-white hover:text-amber-400 hover:underline"
+                          >
+                            {aw.winner.name}
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {aw.winner.position} · {aw.winner.status === 'retired' ? 'RET' : 'ACT'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-400">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'club',
+                                name: aw.winner!.club,
+                                league: aw.winner!.league,
+                              })
+                            }
+                            className="hover:text-sky-300 hover:underline"
+                          >
+                            {aw.winner.club}
+                          </button>{' '}
+                          <span className="text-slate-500">({aw.winner.league})</span>
+                        </div>
+                        <div className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
+                          {aw.winner.detail}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 border-t border-white/10 pt-3 text-xs text-slate-500">
+                        No qualifying players yet — simulate seasons to unlock this record.
+                      </div>
+                    )}
+                  </div>
+
+                  {aw.runnersUp.length > 0 && (
+                    <div className="mt-3 border-t border-white/5 pt-2">
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                        Contenders
+                      </div>
+                      <div className="mt-1 space-y-1">
+                        {aw.runnersUp.map((r, rIdx) => (
+                          <div
+                            key={`${aw.id}_${r.name}_${rIdx}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: r.name,
+                                  club: r.club,
+                                  league: r.league,
+                                })
+                              }
+                              className="truncate text-left text-slate-300 hover:text-amber-400 hover:underline"
+                            >
+                              {rIdx + 2}. {r.name}{' '}
+                              <span className="text-slate-500">
+                                ({r.club} · {r.position})
+                              </span>
+                            </button>
+                            <span className="shrink-0 font-mono tabular-nums text-slate-400">
+                              {r.valueLabel}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
           </section>
         </div>
       )}

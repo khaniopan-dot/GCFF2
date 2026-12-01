@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, CheckCircle2, ChevronDown, Play, Search, Square, X } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, ChevronDown, Play, RotateCcw, Search, Sliders, Square, Trophy, X } from 'lucide-react';
 import { formatMarketValue } from '../engine/generator';
-import { NATIONAL_TEAMS_32 } from '../engine/constants';
+import { ATTRIBUTE_GROUPS, NATIONAL_TEAMS_32 } from '../engine/constants';
+import { simulateMatch } from '../engine/simulator';
+import { RNG } from '../engine/rng';
+import { getNationalTeamClubProxy } from '../engine/international';
 import type {
+  Club,
   InspectorTarget,
   MatchesDatabase,
+  MatchResult,
+  PlayerAttributes,
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
@@ -364,6 +370,157 @@ function ScanControlBar({
   );
 }
 
+function avgAttrKeys(attrs: PlayerAttributes, keys: string[]): number {
+  let sum = 0;
+  for (const k of keys) sum += attrs[k] ?? 50;
+  return sum / keys.length;
+}
+
+function DualPlayerRadarChart({
+  playerA,
+  playerB,
+}: {
+  playerA: PlayerCatalogItem;
+  playerB: PlayerCatalogItem;
+}) {
+  const attrsA = playerA.attributes;
+  const attrsB = playerB.attributes;
+  const bothGk = playerA.position === 'GK' && playerB.position === 'GK';
+
+  const axes = useMemo(() => {
+    if (!attrsA || !attrsB) return [];
+    if (bothGk) {
+      return [
+        { label: 'Shot Stop', a: avgAttrKeys(attrsA, ['Goalkeeping', 'Reflexes']), b: avgAttrKeys(attrsB, ['Goalkeeping', 'Reflexes']) },
+        { label: 'Command', a: avgAttrKeys(attrsA, ['Jumping_Reach', 'Heading', 'Punching_Tendency']), b: avgAttrKeys(attrsB, ['Jumping_Reach', 'Heading', 'Punching_Tendency']) },
+        { label: 'Sweeping', a: avgAttrKeys(attrsA, ['Rushing_Out_Tendency', 'Pace', 'Acceleration']), b: avgAttrKeys(attrsB, ['Rushing_Out_Tendency', 'Pace', 'Acceleration']) },
+        { label: 'Distrib.', a: avgAttrKeys(attrsA, ['Passing', 'Vision', 'Tempo']), b: avgAttrKeys(attrsB, ['Passing', 'Vision', 'Tempo']) },
+        { label: 'Pos/Work', a: avgAttrKeys(attrsA, ['Positioning', 'Composure', 'Workrate']), b: avgAttrKeys(attrsB, ['Positioning', 'Composure', 'Workrate']) },
+        { label: 'Aggress.', a: avgAttrKeys(attrsA, ['Aggression', 'Stamina']), b: avgAttrKeys(attrsB, ['Aggression', 'Stamina']) },
+      ];
+    }
+    return [
+      { label: 'Pace/Work', a: avgAttrKeys(attrsA, ['Pace', 'Acceleration', 'Stamina', 'Workrate']), b: avgAttrKeys(attrsB, ['Pace', 'Acceleration', 'Stamina', 'Workrate']) },
+      { label: 'Attack/OTB', a: avgAttrKeys(attrsA, ['Finishing', 'Longshots', 'Heading', 'Off_the_Ball']), b: avgAttrKeys(attrsB, ['Finishing', 'Longshots', 'Heading', 'Off_the_Ball']) },
+      { label: 'Passing', a: avgAttrKeys(attrsA, ['Passing', 'Vision', 'Crossing', 'Tempo']), b: avgAttrKeys(attrsB, ['Passing', 'Vision', 'Crossing', 'Tempo']) },
+      { label: 'Dribbling', a: avgAttrKeys(attrsA, ['Dribbling', 'Technique', 'Flair']), b: avgAttrKeys(attrsB, ['Dribbling', 'Technique', 'Flair']) },
+      { label: 'Defending', a: avgAttrKeys(attrsA, ['Tackling', 'Positioning', 'Aggression', 'Jumping_Reach']), b: avgAttrKeys(attrsB, ['Tackling', 'Positioning', 'Aggression', 'Jumping_Reach']) },
+      { label: 'Mental/Pos', a: avgAttrKeys(attrsA, ['Composure', 'Positioning', 'Workrate', 'Off_the_Ball']), b: avgAttrKeys(attrsB, ['Composure', 'Positioning', 'Workrate', 'Off_the_Ball']) },
+    ];
+  }, [bothGk, attrsA, attrsB]);
+
+  if (!attrsA || !attrsB || axes.length === 0) return null;
+
+  const cx = 145;
+  const cy = 128;
+  const maxR = 84;
+  const rings = [25, 50, 75, 100];
+
+  const pointAt = (idx: number, val: number) => {
+    const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / axes.length;
+    const r = (Math.max(0, Math.min(100, val)) / 100) * maxR;
+    return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+  };
+
+  const polyA = axes.map((ax, i) => {
+    const p = pointAt(i, ax.a);
+    return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+  }).join(' ');
+
+  const polyB = axes.map((ax, i) => {
+    const p = pointAt(i, ax.b);
+    return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+  }).join(' ');
+
+  return (
+    <div className="flex flex-col items-center space-y-3">
+      <svg viewBox="0 0 290 256" className="w-full max-w-[290px] h-auto select-none">
+        {rings.map((ring) => {
+          const pts = axes
+            .map((_, i) => {
+              const p = pointAt(i, ring);
+              return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <polygon
+              key={ring}
+              points={pts}
+              fill="none"
+              stroke="rgba(255,255,255,0.1)"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        {axes.map((ax, i) => {
+          const outer = pointAt(i, 100);
+          const lbl = pointAt(i, 120);
+          return (
+            <g key={ax.label}>
+              <line x1={cx} y1={cy} x2={outer.x} y2={outer.y} stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+              <text
+                x={lbl.x}
+                y={lbl.y}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fill="#94A3B8"
+                fontSize="9.5"
+                fontFamily="ui-sans-serif, system-ui, sans-serif"
+              >
+                {ax.label}
+              </text>
+            </g>
+          );
+        })}
+
+        <polygon
+          points={polyB}
+          fill="rgba(56, 189, 248, 0.18)"
+          stroke="#38BDF8"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        <polygon
+          points={polyA}
+          fill="rgba(251, 191, 36, 0.18)"
+          stroke="#FBBF24"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+
+        {axes.map((ax, i) => {
+          const pA = pointAt(i, ax.a);
+          const pB = pointAt(i, ax.b);
+          return (
+            <g key={`${ax.label}-dots`}>
+              <circle cx={pB.x} cy={pB.y} r="3" fill="#38BDF8" />
+              <circle cx={pA.x} cy={pA.y} r="3" fill="#FBBF24" />
+            </g>
+          );
+        })}
+      </svg>
+
+      <div className="w-full grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+        {axes.map((ax) => {
+          const aVal = Math.round(ax.a);
+          const bVal = Math.round(ax.b);
+          return (
+            <div key={ax.label} className="rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1.5">
+              <div className="font-sans text-[10px] text-slate-400">{ax.label}</div>
+              <div className="mt-0.5 flex items-center justify-between">
+                <span className={aVal > bVal ? 'font-bold text-amber-400' : 'text-amber-300/80'}>{aVal}</span>
+                <span className="text-slate-600">vs</span>
+                <span className={bVal > aVal ? 'font-bold text-sky-400' : 'text-sky-300/80'}>{bVal}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 interface NationRankOption {
   rank: number;
   name: string;
@@ -379,6 +536,15 @@ interface NationRankOption {
   worldCupFinals: number;
   nationsLeagueTitles: number;
   alloverLeagueTitles: number;
+}
+
+function findClubInState(state: StateFile, name: string): Club | null {
+  for (const lg of Object.values(state.players || {})) {
+    if (lg.clubs && lg.clubs[name]) {
+      return lg.clubs[name];
+    }
+  }
+  return null;
 }
 
 interface H2HExplorerProps {
@@ -473,6 +639,94 @@ export function H2HExplorer({
   const [clubH2H, setClubH2H] = useState<ClubH2HResult | null>(null);
   const [playerH2H, setPlayerH2H] = useState<PlayerH2HResult | null>(null);
   const [nationH2H, setNationH2H] = useState<ClubH2HResult | null>(null);
+
+  // Exhibition match simulation states
+  const [clubVenue, setClubVenue] = useState<'neutral' | 'homeA' | 'homeB'>('neutral');
+  const [clubKnockout, setClubKnockout] = useState<boolean>(false);
+  const [clubSimResult, setClubSimResult] = useState<MatchResult | null>(null);
+  const [isSimulatingClub, setIsSimulatingClub] = useState(false);
+
+  const [nationVenue, setNationVenue] = useState<'neutral' | 'homeA' | 'homeB'>('neutral');
+  const [nationKnockout, setNationKnockout] = useState<boolean>(true);
+  const [nationSimResult, setNationSimResult] = useState<MatchResult | null>(null);
+  const [isSimulatingNation, setIsSimulatingNation] = useState(false);
+
+  // Reset exhibition when selection changes
+  useEffect(() => {
+    setClubSimResult(null);
+  }, [clubA, clubB]);
+
+  useEffect(() => {
+    setNationSimResult(null);
+  }, [nationA, nationB]);
+
+  const handleSimulateClubMatch = () => {
+    const clubObjA = findClubInState(state, clubA);
+    const clubObjB = findClubInState(state, clubB);
+    if (!clubObjA || !clubObjB) return;
+
+    setIsSimulatingClub(true);
+    setTimeout(() => {
+      const rng = new RNG(Date.now() + Math.floor(Math.random() * 10000));
+      const homeName = clubVenue === 'homeB' ? clubB : clubA;
+      const awayName = clubVenue === 'homeB' ? clubA : clubB;
+      const hInfo = clubVenue === 'homeB' ? clubObjB : clubObjA;
+      const aInfo = clubVenue === 'homeB' ? clubObjA : clubObjB;
+      const isNeutral = clubVenue === 'neutral';
+
+      const result = simulateMatch(
+        homeName,
+        awayName,
+        hInfo,
+        aInfo,
+        rng,
+        clubKnockout,
+        'cup',
+        `Gen-9 Tactical Exhibition · ${homeName} vs ${awayName}`,
+        {
+          allowExtraTime: clubKnockout,
+          allowPenalties: clubKnockout,
+          neutralVenue: isNeutral,
+        }
+      );
+      setClubSimResult(result);
+      setIsSimulatingClub(false);
+    }, 120);
+  };
+
+  const handleSimulateNationMatch = () => {
+    const proxyA = getNationalTeamClubProxy(nationA, state);
+    const proxyB = getNationalTeamClubProxy(nationB, state);
+    if (!proxyA || !proxyB) return;
+
+    setIsSimulatingNation(true);
+    setTimeout(() => {
+      const rng = new RNG(Date.now() + Math.floor(Math.random() * 10000));
+      const homeName = nationVenue === 'homeB' ? nationB : nationA;
+      const awayName = nationVenue === 'homeB' ? nationA : nationB;
+      const hInfo = nationVenue === 'homeB' ? proxyB : proxyA;
+      const aInfo = nationVenue === 'homeB' ? proxyA : proxyB;
+      const isNeutral = nationVenue === 'neutral';
+
+      const result = simulateMatch(
+        homeName,
+        awayName,
+        hInfo,
+        aInfo,
+        rng,
+        nationKnockout,
+        'world_cup',
+        `International Friendly · ${homeName} vs ${awayName}`,
+        {
+          allowExtraTime: nationKnockout,
+          allowPenalties: nationKnockout,
+          neutralVenue: isNeutral,
+        }
+      );
+      setNationSimResult(result);
+      setIsSimulatingNation(false);
+    }, 120);
+  };
 
   // Sync incoming deep-link from Inspector
   useEffect(() => {
@@ -1008,6 +1262,255 @@ export function H2HExplorer({
                   </section>
                 </div>
 
+                {/* Gen-9 Tactical Exhibition & Instant Match Simulation */}
+                <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
+                        <span>Tactical Exhibition &amp; Match Simulation</span>
+                        <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] text-purple-300">
+                          Gen-9 Engine
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Run live engine simulation with current tactical formations, 3-position familiarities, and workrates
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      {/* Venue selector */}
+                      <div className="flex items-center gap-1 rounded bg-[#0B0F17] p-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setClubVenue('neutral')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            clubVenue === 'neutral'
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Neutral
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClubVenue('homeA')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            clubVenue === 'homeA'
+                              ? 'bg-amber-400/25 text-amber-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {clubAData.name.split(' ').pop()} Home
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClubVenue('homeB')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            clubVenue === 'homeB'
+                              ? 'bg-sky-400/25 text-sky-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {clubBData.name.split(' ').pop()} Home
+                        </button>
+                      </div>
+
+                      {/* Format selector */}
+                      <div className="flex items-center gap-1 rounded bg-[#0B0F17] p-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setClubKnockout(false)}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            !clubKnockout
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          90 Mins
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClubKnockout(true)}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            clubKnockout
+                              ? 'bg-purple-500/25 text-purple-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Knockout (ET/Pens)
+                        </button>
+                      </div>
+
+                      {/* Kickoff button */}
+                      <button
+                        type="button"
+                        onClick={handleSimulateClubMatch}
+                        disabled={isSimulatingClub}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-md hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 transition-all cursor-pointer"
+                      >
+                        {isSimulatingClub ? (
+                          <span>Simulating...</span>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            <span>{clubSimResult ? 'Simulate Rematch' : 'Kick Off Exhibition'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Simulation Result Display */}
+                  {clubSimResult && (
+                    <div className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 space-y-4">
+                      {/* Scoreline and header */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                        <div className="text-xs text-slate-400">
+                          <span>{clubSimResult.h} (H) vs {clubSimResult.a} (A)</span>
+                          <span className="mx-1.5">·</span>
+                          <span className="font-mono text-slate-300">{clubVenue === 'neutral' ? 'Neutral Pitch' : 'Home Advantage Active'}</span>
+                          {clubSimResult.pens && (
+                            <>
+                              <span className="mx-1.5">·</span>
+                              <span className="font-mono text-purple-400">Penalties ({clubSimResult.pens.H}-{clubSimResult.pens.A})</span>
+                            </>
+                          )}
+                          {clubSimResult.et && !clubSimResult.pens && (
+                            <>
+                              <span className="mx-1.5">·</span>
+                              <span className="font-mono text-amber-400">After Extra Time (120&apos;)</span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'match',
+                                match: clubSimResult,
+                                title: `Exhibition · ${clubSimResult.h} vs ${clubSimResult.a}`,
+                                subtitle: clubSimResult.motm ? `MOTM: ${clubSimResult.motm}` : undefined,
+                              })
+                            }
+                            className="rounded border border-purple-400/40 bg-purple-500/10 px-2.5 py-1 text-xs font-semibold text-purple-300 hover:bg-purple-500/20 transition-colors"
+                          >
+                            Inspect Full Match Pitch &amp; Ratings
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Main Score & Teams */}
+                      <div className="grid grid-cols-1 md:grid-cols-11 items-center gap-4 py-2">
+                        <div className="md:col-span-4 text-center md:text-right">
+                          <div className="font-display text-base font-bold text-slate-100">
+                            {clubSimResult.h}
+                          </div>
+                          <div className="font-mono text-xs text-slate-400 tabular-nums mt-0.5">
+                            xG: {clubSimResult.xg[0].toFixed(2)} · {clubSimResult.shots[0]} shots ({clubSimResult.sot[0]} on target)
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-3 text-center">
+                          <div className="inline-block rounded-lg border border-white/15 bg-[#121824] px-5 py-2 font-mono text-3xl font-bold text-amber-400 tabular-nums">
+                            {clubSimResult.sc}
+                          </div>
+                          {clubSimResult.motm && (
+                            <div className="mt-1.5 text-[11px] text-slate-300 truncate">
+                              MOTM: <strong className="text-amber-300">{clubSimResult.motm}</strong>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="md:col-span-4 text-center md:text-left">
+                          <div className="font-display text-base font-bold text-slate-100">
+                            {clubSimResult.a}
+                          </div>
+                          <div className="font-mono text-xs text-slate-400 tabular-nums mt-0.5">
+                            xG: {clubSimResult.xg[1].toFixed(2)} · {clubSimResult.shots[1]} shots ({clubSimResult.sot[1]} on target)
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Goalscorers & Key Events */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-white/10 pt-3 text-xs">
+                        <div>
+                          <div className="text-[11px] font-semibold text-slate-400 mb-1">
+                            {clubSimResult.h} Scorers
+                          </div>
+                          {((clubSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'H').length === 0) ? (
+                            <div className="text-[11px] text-slate-500 italic">No goals scored</div>
+                          ) : (
+                            <div className="space-y-1">
+                              {(clubSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'H').map((e, idx) => (
+                                <div key={idx} className="font-mono tabular-nums text-slate-300 text-[11px]">
+                                  <span className="text-amber-400 font-bold">{e[0]}&apos;</span> {e[3]}
+                                  {e[4] && <span className="text-slate-400 font-sans"> (ast: {e[4]})</span>}
+                                  {e[5] && <span className="text-slate-400 font-sans"> · {e[5]}</span>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-semibold text-slate-400 mb-1">
+                            {clubSimResult.a} Scorers
+                          </div>
+                          {((clubSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'A').length === 0) ? (
+                            <div className="text-[11px] text-slate-500 italic">No goals scored</div>
+                          ) : (
+                            <div className="space-y-1">
+                              {(clubSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'A').map((e, idx) => (
+                                <div key={idx} className="font-mono tabular-nums text-slate-300 text-[11px]">
+                                  <span className="text-sky-400 font-bold">{e[0]}&apos;</span> {e[3]}
+                                  {e[4] && <span className="text-slate-400 font-sans"> (ast: {e[4]})</span>}
+                                  {e[5] && <span className="text-slate-400 font-sans"> · {e[5]}</span>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Stat Breakdown Grid */}
+                      <div className="grid grid-cols-5 gap-2 border-t border-white/10 pt-3 text-center font-mono text-xs tabular-nums">
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Possession</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {clubSimResult.pos[0]}% – {clubSimResult.pos[1]}%
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Shots (Target)</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {clubSimResult.shots[0]} ({clubSimResult.sot[0]}) – {clubSimResult.shots[1]} ({clubSimResult.sot[1]})
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Expected Goals</div>
+                          <div className="mt-0.5 text-amber-400">
+                            {clubSimResult.xg[0].toFixed(2)} – {clubSimResult.xg[1].toFixed(2)}
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Corners</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {clubSimResult.corners ? `${clubSimResult.corners[0]} – ${clubSimResult.corners[1]}` : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Fouls</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {clubSimResult.fouls ? `${clubSimResult.fouls[0]} – ${clubSimResult.fouls[1]}` : '—'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
                 {/* Match Archive Table */}
                 <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
                   <h3 className="font-display text-sm font-semibold text-slate-100">
@@ -1422,6 +1925,147 @@ export function H2HExplorer({
                   </section>
                 </div>
 
+                {/* Gen-9 Dual Attribute Radar, 3-Position Roles & 25-Attribute Breakdown */}
+                {playerAData.attributes && playerBData.attributes && (
+                  <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                      <div>
+                        <h3 className="font-display text-sm font-semibold text-slate-100">
+                          Gen-9 Attribute Radar, 3-Position Versatility &amp; Scouting Matrix
+                        </h3>
+                        <p className="text-xs text-slate-400">
+                          All 25 functional match-engine attributes · Native, Backup &amp; Club-Trained positional instincts
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-4 text-xs font-mono">
+                        <span className="text-amber-400">■ {playerAData.name.split(' ').pop()}</span>
+                        <span className="text-sky-400">■ {playerBData.name.split(' ').pop()}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+                      <div className="lg:col-span-5">
+                        <DualPlayerRadarChart playerA={playerAData} playerB={playerBData} />
+                      </div>
+
+                      <div className="lg:col-span-7 space-y-4">
+                        {/* Contract, Physical & 3-Position Instinct Comparison */}
+                        <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 divide-y divide-white/5 text-xs">
+                          {[
+                            {
+                              label: 'Age · Peak / Potential',
+                              a: `${playerAData.age}yo · POT ${playerAData.potential ?? playerAData.peakOvr}`,
+                              b: `${playerBData.age}yo · POT ${playerBData.potential ?? playerBData.peakOvr}`,
+                            },
+                            {
+                              label: 'Market Value · Weekly Wage',
+                              a: `${playerAData.marketValue !== undefined ? formatMarketValue(playerAData.marketValue) : '—'}${playerAData.weeklyWage !== undefined ? ` · $${playerAData.weeklyWage}K/wk` : ''}`,
+                              b: `${playerBData.marketValue !== undefined ? formatMarketValue(playerBData.marketValue) : '—'}${playerBData.weeklyWage !== undefined ? ` · $${playerBData.weeklyWage}K/wk` : ''}`,
+                            },
+                            {
+                              label: 'Goals + Assists per 90',
+                              a:
+                                (playerAData.minutes || 0) >= 90
+                                  ? `${(((playerAData.goals + playerAData.assists) / playerAData.minutes!) * 90).toFixed(2)} /90`
+                                  : '—',
+                              b:
+                                (playerBData.minutes || 0) >= 90
+                                  ? `${(((playerBData.goals + playerBData.assists) / playerBData.minutes!) * 90).toFixed(2)} /90`
+                                  : '—',
+                            },
+                            {
+                              label: '3-Position: Native',
+                              a: `${playerAData.position} (100)`,
+                              b: `${playerBData.position} (100)`,
+                            },
+                            {
+                              label: '3-Position: Backup Instinct',
+                              a: playerAData.backupPosition
+                                ? `${playerAData.backupPosition} (${Math.round(playerAData.backupSkill || 0)})`
+                                : 'None',
+                              b: playerBData.backupPosition
+                                ? `${playerBData.backupPosition} (${Math.round(playerBData.backupSkill || 0)})`
+                                : 'None',
+                            },
+                            {
+                              label: '3-Position: Club-Trained',
+                              a: playerAData.clubTrainedPosition
+                                ? `${playerAData.clubTrainedPosition} (${Math.round(playerAData.clubTrainedSkill || 0)})`
+                                : 'None',
+                              b: playerBData.clubTrainedPosition
+                                ? `${playerBData.clubTrainedPosition} (${Math.round(playerBData.clubTrainedSkill || 0)})`
+                                : 'None',
+                            },
+                            {
+                              label: 'Foot · Height',
+                              a: `${playerAData.preferredFoot || 'Right'} · ${playerAData.heightCm ? `${playerAData.heightCm}cm` : '—'}`,
+                              b: `${playerBData.preferredFoot || 'Right'} · ${playerBData.heightCm ? `${playerBData.heightCm}cm` : '—'}`,
+                            },
+                          ].map((r) => (
+                            <div key={r.label} className="grid grid-cols-3 items-center py-2 font-mono tabular-nums gap-2">
+                              <span className="truncate text-amber-300">{r.a}</span>
+                              <span className="text-center font-sans text-slate-400">{r.label}</span>
+                              <span className="truncate text-right text-sky-300">{r.b}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 25-Attribute Group Breakdown */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {ATTRIBUTE_GROUPS.map((grp) => (
+                        <div key={grp.title} className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-2.5">
+                          <div className="text-xs font-semibold text-slate-200 border-b border-white/10 pb-1.5">
+                            {grp.title}
+                          </div>
+                          <div className="space-y-2 text-xs font-mono tabular-nums">
+                            {grp.keys.map(({ key, label }) => {
+                              const vA = Math.round(playerAData.attributes?.[key] ?? 0);
+                              const vB = Math.round(playerBData.attributes?.[key] ?? 0);
+                              const diff = vA - vB;
+                              return (
+                                <div key={key} className="grid grid-cols-12 items-center gap-2">
+                                  <span className={`col-span-2 text-right ${vA > vB ? 'font-bold text-amber-400' : 'text-slate-300'}`}>
+                                    {vA}
+                                  </span>
+                                  <div className="col-span-8 text-center">
+                                    <div className="flex items-center justify-between text-[11px] font-sans text-slate-400 mb-0.5">
+                                      <span>{label}</span>
+                                      <span
+                                        className={`font-mono text-[10px] ${
+                                          diff > 0
+                                            ? 'text-amber-400'
+                                            : diff < 0
+                                            ? 'text-sky-400'
+                                            : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {diff > 0 ? `+${diff} A` : diff < 0 ? `+${Math.abs(diff)} B` : 'Even'}
+                                      </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1 h-1">
+                                      <div className="flex justify-end rounded-l bg-white/10 overflow-hidden">
+                                        <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, vA)}%` }} />
+                                      </div>
+                                      <div className="flex justify-start rounded-r bg-white/10 overflow-hidden">
+                                        <div className="h-full bg-sky-400" style={{ width: `${Math.min(100, vB)}%` }} />
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className={`col-span-2 text-left ${vB > vA ? 'font-bold text-sky-400' : 'text-slate-300'}`}>
+                                    {vB}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {/* Shared Match History */}
                 <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
                   <h3 className="font-display text-sm font-semibold text-slate-100">
@@ -1788,6 +2432,259 @@ export function H2HExplorer({
                     </div>
                   </section>
                 </div>
+
+                {/* Gen-9 International Exhibition & Instant Match Simulation */}
+                <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
+                        <span>International Friendly &amp; Exhibition</span>
+                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                          Gen-9 International Engine
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Simulate full 90-minute or knockout fixtures between current national team squads
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      {/* Venue selector */}
+                      <div className="flex items-center gap-1 rounded bg-[#0B0F17] p-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setNationVenue('neutral')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            nationVenue === 'neutral'
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Neutral
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNationVenue('homeA')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            nationVenue === 'homeA'
+                              ? 'bg-amber-400/25 text-amber-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {nationAData.name} Home
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNationVenue('homeB')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            nationVenue === 'homeB'
+                              ? 'bg-sky-400/25 text-sky-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {nationBData.name} Home
+                        </button>
+                      </div>
+
+                      {/* Format selector */}
+                      <div className="flex items-center gap-1 rounded bg-[#0B0F17] p-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setNationKnockout(false)}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            !nationKnockout
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          90 Mins
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNationKnockout(true)}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            nationKnockout
+                              ? 'bg-sky-500/25 text-sky-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Knockout (ET/Pens)
+                        </button>
+                      </div>
+
+                      {/* Kickoff button */}
+                      <button
+                        type="button"
+                        onClick={handleSimulateNationMatch}
+                        disabled={isSimulatingNation}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-md hover:from-sky-500 hover:to-indigo-500 disabled:opacity-50 transition-all cursor-pointer"
+                      >
+                        {isSimulatingNation ? (
+                          <span>Simulating...</span>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            <span>{nationSimResult ? 'Simulate Rematch' : 'Kick Off Friendly'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Simulation Result Display */}
+                  {nationSimResult && (
+                    <div className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 space-y-4">
+                      {/* Scoreline and header */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                        <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                          <NationFlag nation={nationSimResult.h} size="xs" />
+                          <span>{nationSimResult.h} (H) vs {nationSimResult.a} (A)</span>
+                          <NationFlag nation={nationSimResult.a} size="xs" />
+                          <span className="mx-1.5">·</span>
+                          <span className="font-mono text-slate-300">{nationVenue === 'neutral' ? 'Neutral Venue' : 'Home Advantage Active'}</span>
+                          {nationSimResult.pens && (
+                            <>
+                              <span className="mx-1.5">·</span>
+                              <span className="font-mono text-purple-400">Penalties ({nationSimResult.pens.H}-{nationSimResult.pens.A})</span>
+                            </>
+                          )}
+                          {nationSimResult.et && !nationSimResult.pens && (
+                            <>
+                              <span className="mx-1.5">·</span>
+                              <span className="font-mono text-amber-400">After Extra Time (120&apos;)</span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'match',
+                                match: nationSimResult,
+                                title: `Friendly · ${nationSimResult.h} vs ${nationSimResult.a}`,
+                                subtitle: nationSimResult.motm ? `MOTM: ${nationSimResult.motm}` : undefined,
+                              })
+                            }
+                            className="rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors"
+                          >
+                            Inspect Full Match Pitch &amp; Ratings
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Main Score & Teams */}
+                      <div className="grid grid-cols-1 md:grid-cols-11 items-center gap-4 py-2">
+                        <div className="md:col-span-4 text-center md:text-right">
+                          <div className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-100">
+                            <NationFlag nation={nationSimResult.h} size="sm" />
+                            <span>{nationSimResult.h}</span>
+                          </div>
+                          <div className="font-mono text-xs text-slate-400 tabular-nums mt-0.5">
+                            xG: {nationSimResult.xg[0].toFixed(2)} · {nationSimResult.shots[0]} shots ({nationSimResult.sot[0]} on target)
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-3 text-center">
+                          <div className="inline-block rounded-lg border border-white/15 bg-[#121824] px-5 py-2 font-mono text-3xl font-bold text-amber-400 tabular-nums">
+                            {nationSimResult.sc}
+                          </div>
+                          {nationSimResult.motm && (
+                            <div className="mt-1.5 text-[11px] text-slate-300 truncate">
+                              MOTM: <strong className="text-amber-300">{nationSimResult.motm}</strong>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="md:col-span-4 text-center md:text-left">
+                          <div className="inline-flex items-center gap-2 font-display text-base font-bold text-slate-100">
+                            <NationFlag nation={nationSimResult.a} size="sm" />
+                            <span>{nationSimResult.a}</span>
+                          </div>
+                          <div className="font-mono text-xs text-slate-400 tabular-nums mt-0.5">
+                            xG: {nationSimResult.xg[1].toFixed(2)} · {nationSimResult.shots[1]} shots ({nationSimResult.sot[1]} on target)
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Goalscorers & Key Events */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-white/10 pt-3 text-xs">
+                        <div>
+                          <div className="text-[11px] font-semibold text-slate-400 mb-1">
+                            {nationSimResult.h} Scorers
+                          </div>
+                          {((nationSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'H').length === 0) ? (
+                            <div className="text-[11px] text-slate-500 italic">No goals scored</div>
+                          ) : (
+                            <div className="space-y-1">
+                              {(nationSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'H').map((e, idx) => (
+                                <div key={idx} className="font-mono tabular-nums text-slate-300 text-[11px]">
+                                  <span className="text-amber-400 font-bold">{e[0]}&apos;</span> {e[3]}
+                                  {e[4] && <span className="text-slate-400 font-sans"> (ast: {e[4]})</span>}
+                                  {e[5] && <span className="text-slate-400 font-sans"> · {e[5]}</span>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-semibold text-slate-400 mb-1">
+                            {nationSimResult.a} Scorers
+                          </div>
+                          {((nationSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'A').length === 0) ? (
+                            <div className="text-[11px] text-slate-500 italic">No goals scored</div>
+                          ) : (
+                            <div className="space-y-1">
+                              {(nationSimResult.ev || []).filter((e) => e[1] === 'G' && e[2] === 'A').map((e, idx) => (
+                                <div key={idx} className="font-mono tabular-nums text-slate-300 text-[11px]">
+                                  <span className="text-sky-400 font-bold">{e[0]}&apos;</span> {e[3]}
+                                  {e[4] && <span className="text-slate-400 font-sans"> (ast: {e[4]})</span>}
+                                  {e[5] && <span className="text-slate-400 font-sans"> · {e[5]}</span>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Stat Breakdown Grid */}
+                      <div className="grid grid-cols-5 gap-2 border-t border-white/10 pt-3 text-center font-mono text-xs tabular-nums">
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Possession</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {nationSimResult.pos[0]}% – {nationSimResult.pos[1]}%
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Shots (Target)</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {nationSimResult.shots[0]} ({nationSimResult.sot[0]}) – {nationSimResult.shots[1]} ({nationSimResult.sot[1]})
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Expected Goals</div>
+                          <div className="mt-0.5 text-amber-400">
+                            {nationSimResult.xg[0].toFixed(2)} – {nationSimResult.xg[1].toFixed(2)}
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Corners</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {nationSimResult.corners ? `${nationSimResult.corners[0]} – ${nationSimResult.corners[1]}` : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded bg-[#121824] p-2">
+                          <div className="text-[10px] font-sans text-slate-400">Fouls</div>
+                          <div className="mt-0.5 text-slate-200">
+                            {nationSimResult.fouls ? `${nationSimResult.fouls[0]} – ${nationSimResult.fouls[1]}` : '—'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
 
                 <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
                   <h3 className="font-display text-sm font-semibold text-slate-100">

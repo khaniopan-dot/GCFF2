@@ -1,11 +1,11 @@
 ================================================================================
-GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-8 · THE FACILITY UPDATE)
+GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-9 · MATCH ENGINE, 3-POSITION INSTINCTS & FACILITIES OVERHAUL)
 Purpose: Ground-truth technical handoff for any future AI engineer working on this codebase.
 ================================================================================
 
 1. CURRENT GENERATION & RELEASE LINEAGE
 --------------------------------------------------------------------------------
-Current Generation : Gen-8 (The Facility Update — Live & Complete)
+Current Generation : Gen-9 (Match Engine Realism, 3-Position Instincts, Uncapped Tech-Drift Facilities & Misc Awards; Gen-8 Complete)
 Runtime Stack      : React 19 + TypeScript 7 + Vite 8 + Tailwind CSS v4 + Express 4 (server.ts)
 AI Integration     : @google/genai (^2.32.0) server-side via /api/season-talk and /api/universe-chat
 Port & Build       : Dev & prod server run on port 3000 (`npm run dev` -> `tsx server.ts`;
@@ -22,16 +22,25 @@ Generation History:
                   Gemini tool-calling Universe Oracle & Season Talk narrative scanner.
 - Gen-7 / 7.5   : Full Club Economy, Functional Tactics Engine, 6 Tier 2 divisions, promotion &
                   relegation, Second Champions Cup, 192-club CWC, calibrated anti-inflation transfer market.
-- Gen-8 (CURRENT LIVE ENGINE):
+- Gen-8 (COMPLETED):
   1) Bookmarks & Transfer Shortlist: 1-click pinning of clubs, leagues, nations, and players; dedicated transfer shortlist tab with real-time stats and valuations across seasons.
   2) 1-Week Matchweek Simulation: Step-by-step weekly sim runner updating weekly player/staff wages, facility upkeep, and medical-adjusted injury recovery countdowns.
-  3) Calibrated Anti-Inflation Market Economics: Exponential valuation curves ($20M-$180M+ Tier 1 stars/generational, $1M-$10M Tier 2), realistic release clauses, FFP caps, and multi-season cash balance.
+  3) Calibrated Anti-Inflation Market Economics & Tier 2 Wage Parity (Economy v3): Exponential valuation curves ($20M-$180M+ Tier 1 stars/generational, $1M-$10M Tier 2), Tier 2 wage/staff scaling, relegation wage-drop clauses + 1-year parachute solidarity, and multi-season cash balance.
   4) Cross-Tier Head-to-Head & Universal Oracle: Tier 1 vs Tier 2 rivalry match-ups in H2H explorer and grounded AI queries across every roster, box score, facility, staff, and board dossier.
   5) Dynamic Retirement & Career-Ending Injuries: Rare early retirements before age 33 (early physical decline, lack of playing time, loss of motivation, or catastrophic matchday career-ending injuries) and rare veteran longevity past age 38 up to 42 (hard cap 43).
   6) Club Facilities (0-100 + Stadium Tier 1-5): Academy, Scouting Network, Training Complex, Medical Center, Stadium Tier; Tier 2 starts strictly lower than Tier 1 baselines across all facilities. Matchday ticket revenue driven by real attendance demand (reputation, opponent draw, rank, morale).
   7) Scouting & <=82 OVR Newcomer Cap: Scouting (0-100) drives intake quality & wonderkid likelihood without OVR inflation; ALL newcomers spawn <=82 OVR (including 94-99 potential Generational prodigies); global MAX_GENERATIONAL_PLAYERS = 4 enforced strictly.
   8) Coaching & Medical Departments (Max 5 each): Coaches hold 1-2 specialties (Defensive/Attacking/Midfield/Mental), multiplying matched positional growth and granting rare +1/+2 potential bumps. Medical staff cut injury rates, career-ending risk, and speed recovery.
   9) Smart Board Governance & Club Cultures: SCOUTING_FIRST, ACADEMY_FACTORY, INFRASTRUCTURE_FIRST, GALACTICO_SPENDERS, BALANCED_AMBITION. Boards age/retire/audit staff (firing corrupt or underperforming staff and hiring by need/style), invest surplus/windfall cash (underdog title wins) with cooldowns + bare-minimum floors, and intervene on morale/contract issues.
+  10) High-Res League & Competition Crests: Replaced placeholder icons/badges with high-resolution league crests (RPL, EPL, EFL, GNL, FNL, SFD + T2 variants) and tournament trophies (Champions Cup, 2nd Champions Cup, Club World Cup, FIFA World Cup, European Nations League, Allover Nations League).
+- Gen-9 (CURRENT GENERATION — IMPLEMENTED):
+  1) Brand & Identity: GEN-9 Football Studio Engine logo (`Gen9Logo.tsx`) across TopBar, WelcomeView, UpdatesModal, LiveEditorModal, and changelog.
+  2) 5 New Functional Attributes: `Positioning`, `Workrate`, `Off_the_Ball`, `Reflexes` (GK), and independent `Moral` (explicitly excluded from standard growth curves). Fully integrated across `simulator.ts`, `international.ts`, `highlights.ts`, `facilities.ts` coach specialties, `playerForecast.ts`, `PlayerDetailBody.tsx` radar/cards, `SandboxPlayersTab.tsx`, and `LiveEditorModal.tsx`.
+  3) 3-Position System & Instinct Decay: Players hold Native (`position`), Backup (`backup_position`, `backup_skill`), and optional coach-drilled Club-Trained (`club_trained_position`, `club_trained_skill`, mostly null, including rare `ST`<->`CB` cross-training). Lineup assignment (`TacticalPitch.tsx`, `simulator.ts`) uses Native -> Backup -> Club-Trained priority; neglecting Backup/Club-Trained roles causes annual skill decay (`position_apps` tracking).
+  4) Position-Aware Development & Decline Curves: Strikers/wingers receive minimal `Tackling` growth while defenders receive higher defensive growth; GK attributes (`Goalkeeping`, `Reflexes`, `Punching_Tendency`, `Rushing_Out_Tendency`) NEVER grow for non-GKs; GK decline starts later (preserved through age 35); `FAST_DECLINE_ATTRS` (`Stamina`, `Tempo`, `Pace`, `Acceleration`, `Dribbling`, `Workrate`) decline faster with age.
+  5) Uncapped Facilities, Tech Obsolescence & Insolvency Controls (`facilities_version: 2`): Removed 100-point and Tier-5 caps across academy, scouting, training, medical, and stadium. Annual tech drift (`1.45/yr` from `meta.tech_base_year`) reduces effective ratings if clubs stop upgrading; unpaid upkeep marks facilities in `abandoned_facilities` (`0` effective / `1.0x` neutral multiplier until re-funded); boards actively downsize facilities during deficits/debt.
+  6) Misc Awards Archive: Added `Misc Awards` tab (`computeMiscAwards()` in `worldAnalytics.ts`, rendered in `AwardsView.tsx`) tracking 17 all-time minor & historical records (Oldest player ever, Oldest & Youngest retirees, Most red card player ever, Most Ballon d'Or runner-up finishes, plus 12 more).
+  7) Matchday Superlatives, Dual-Radar Comparator, Squad Depth Matrix & Dynasties: Added `computeSeasonMatchSuperlatives()` Showcase (`OverviewView.tsx`: Giant-Killings, Thrillers, xG Heists, Peak Ratings), Dual Overlaid 25-Attribute Scouting Radar & 3-Role Comparison (`H2HExplorer.tsx`), 8-Zone Native/Backup/CT Squad Depth Matrix + 5-Season Tech-Drift Runway Forecast (`ClubDetailBody.tsx`), and `Dynasties & Eras` Multi-Season Dominance Tracker (`RecordsView.tsx` / `computeDynastyEras()`).
 
 
 2. COMPLETE FILE MAP
@@ -48,7 +57,7 @@ Core Data & Types:
                                             ClubFinances, TacticalProfile, StateFile,
                                             MatchesDatabase, CustomDatabase, CustomCupTemplate,
                                             TransferRecord, RejectedTransferLog, YearbookDigest).
-- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-8') & GENERATION_CHANGELOG.
+- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-9') & GENERATION_CHANGELOG.
 - src/storage/db.ts                       : IndexedDB ('gcff_studio_db') stores for saves,
                                             season bundles, custom_databases (filtering out
                                             any legacy default preset), plus localStorage
@@ -97,10 +106,11 @@ Simulation Engine (src/engine/):
                                             generateWorldFromDatabase() (resets registries
                                             first, sets custom_formations/styles only if non-empty,
                                             propagates tier/paired_league/division_history).
-- src/engine/facilities.ts                : Gen-8 Club Facilities (0-100), Stadium Demand &
-                                            Upkeep, Coaching Staff (max 5, 1-2 specialties),
-                                            Medical Staff (max 5), Development/Medical profiles,
-                                            and Smart Annual Board Governance.
+- src/engine/facilities.ts                : Gen-9 Uncapped Club Facilities (`facilities_version: 2`),
+                                            Annual Tech Obsolescence Drift, Upkeep Abandonment &
+                                            Board Deficit Downsizing, Coaching Staff (max 5, 1-2
+                                            specialties), Medical Staff (max 5), Development/Medical
+                                            profiles, and Smart Annual Board Governance.
 - src/engine/simWorker.ts / workerClient.ts: Web Worker orchestration with progress callbacks.
 
 Frontend Views & Components (src/components/):
@@ -109,10 +119,10 @@ Frontend Views & Components (src/components/):
                                             on section/save changes, floating Top button.
 - src/components/TopBar.tsx               : Non-scrollable 3-zone header (Brand | Overview,
                                             Database, Competitions, Awards, Records, Sandbox |
-                                            Updates Gen-7.5, Ask AI, Live Editor, Primary CTA).
-- src/components/UpdatesModal.tsx         : Generation changelog modal ("What Gen-7.5 Brings").
+                                            Updates Gen-9 logo, Ask AI, Live Editor, Sim Week, Primary CTA).
+- src/components/UpdatesModal.tsx         : Generation changelog modal (Gen-9 roadmap + lineage).
 - src/components/WelcomeView.tsx          : New World creator (Official 12-League 192-Club Pyramid
-                                            vs Custom Sandbox DB) & Colab JSON importer.
+                                            vs Custom Sandbox DB), Gen-9 showcase & Colab JSON importer.
 - src/components/WorkspaceBar.tsx         : Save switcher, year switcher, exports, quick actions.
 - src/components/OverviewView.tsx         : Executive Yearbook, Quick Jump bar, KPI cards,
                                             Tier 1/2 League Champions, 2nd ChCup & Promo/Relegation
@@ -131,18 +141,22 @@ Frontend Views & Components (src/components/):
                                             Champions Cup, Second Champions Cup, 192-Club World Cup
                                             (32 groups & R64..FINAL), Custom Cups, Intl brackets.
 - src/components/AwardsView.tsx           : Ballon d'Or Top 100 (w/ T1/T2 badge), Tier 1/2 League
-                                            Awards, 2nd ChCup Awards & Archive, Transfers (T2->T1 &
+                                            Awards, 2nd ChCup Awards & Archive, Misc Awards (17
+                                            all-time minor/historical records), Transfers (T2->T1 &
                                             Tier 2 Moves filters) & Rejected Transfers feed.
 - src/components/RecordsView.tsx          : All-time universe records & OAT Tier 1/2 club/player/nation ranks.
 - src/components/H2HExplorer.tsx          : Club, Player, and Nation head-to-head comparison.
 - src/components/SimModal.tsx / ImportModal.tsx: Season runner & JSON import modals.
 - src/components/InspectorDrawer.tsx      : Slide-over inspector hosting detail bodies:
-  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Facilities/Staff/Board tab,
-                                            Reputation/Morale meters, Division History & Pyramid
-                                            Trajectory SVG, Trophy Cabinet, Finances & Wage Bill.
-  * inspector/PlayerDetailBody.tsx        : Attributes, Tier badge & intl note, Tier 1 vs Tier 2 career
+  * inspector/ClubDetailBody.tsx          : Squad, Tactics/Pitch, Uncapped Facilities/Tech-Drift/
+                                            Abandonment/Staff/Board tab, Reputation/Morale meters,
+                                            Division History & Pyramid Trajectory SVG, Trophy
+                                            Cabinet, Finances & Wage Bill.
+  * inspector/PlayerDetailBody.tsx        : 25 Attributes + Radar (`Reflexes`/`Positioning`/
+                                            `Workrate`/`Off_the_Ball`) + independent `Moral`, Native/
+                                            Backup/Club-Trained Role cards, Tier 1 vs Tier 2 career
                                             split, 2nd ChCup stats, Season-by-season Tier & Pro/Rel
-                                            badges, Wage/Release Clause, 5-year OVR forecast, Transfer steps.
+                                            badges, Wage/Release Clause, 5-year OVR forecast.
   * inspector/LeagueDetailBody.tsx        : Tier 1/2 Table w/ Promo/Relegation zones, Paired Division link,
                                             League Wealth Tier, TV/Prize distribution.
   * inspector/MatchDetailBody.tsx & MatchHighlightsModal.tsx: Timeline, xG, stats, lineups.
@@ -150,6 +164,9 @@ Frontend Views & Components (src/components/):
   * inspector/TacticalPitch.tsx           : Dual In/Out-of-Possession visual formation pitch.
   * inspector/TacticalProfilePanel.tsx    : Full 7-slider + 11-instruction display/editor.
 - src/components/common/NationFlag.tsx    : Cross-platform crisp SVG flags for all 32 nations.
+- src/components/common/LeagueLogo.tsx    : High-res crests for all 6 Tier 1 & 6 Tier 2 divisions.
+- src/components/common/CompetitionLogo.tsx: High-res trophies/logos for Champions Cup, 2CC, CWC, WC, ENL, AWL.
+- src/components/common/Gen9Logo.tsx      : GEN-9 Football Studio Engine logo component.
 - src/components/sandbox/                 : Pre-Game Sandbox Editor (isolated, zero presets):
   * SandboxEditorView.tsx                 : Empty Workspace state + inline Create/Clone modals.
   * SandboxOverviewHeader.tsx             : DB switcher, Save/Clone/New/Export/Import/Delete/Launch.
@@ -171,9 +188,13 @@ Utilities (src/utils/):
 3. KEY DATA STRUCTURES & INVARIANTS
 --------------------------------------------------------------------------------
 1) StateFile (src/types/gcff.ts):
-   - meta: { year, generated, is_custom_universe? }
+   - meta: { year, generated, tech_base_year?, is_custom_universe? }
    - players: Record<leagueCode, LeagueEntry> -> tier (1|2), paired_league, clubs: Record<clubName, Club>
-     * Each Club tracks division_history: Record<seasonStr, DivisionHistoryEntry>
+     * Each Club tracks division_history, facilities (`facilities_version: 2`, uncapped ratings +
+       `abandoned_facilities?: Partial<Record<FacilityKey, boolean>>`), staff, and board governance.
+     * Each Player tracks 25 functional attributes (`Positioning`, `Workrate`, `Off_the_Ball`,
+       `Reflexes`, independent `Moral`, etc.), `backup_position`/`backup_skill`, optional
+       `club_trained_position`/`club_trained_skill`, and `position_apps`.
      * ClubTrophies includes tier2_titles & second_champions_cup_titles/_finals
    - cups?: Record<cupId, CustomCupTemplate>
    - custom_formations?: Record<name, CustomFormationSlot[]>  (only set when non-empty)
@@ -240,7 +261,7 @@ Utilities (src/utils/):
 [ ] Always keep `<NationFlag />` SVG flags instead of OS Unicode emoji flags (`getNationFlag`).
 [ ] Keep all financial unit conversions consistent ($M vs $K/wk) in generator.ts,
     simulator.ts, cupSimulator.ts, and ClubDetailBody.tsx.
-[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-7.5.
+[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-9.
 [ ] Before completing any change, co-execute `compile_applet` and `lint_applet` (`tsc --noEmit`
     + `vite build`).
 ================================================================================

@@ -1045,6 +1045,7 @@ export default function App() {
             setDbInitialMode('h2h');
             setSection('database');
           }}
+          onUpdateState={handleSaveLiveEditorState}
         />
       )}
 
@@ -1103,7 +1104,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#121824]/95 px-3 py-2 text-xs font-semibold text-slate-200 shadow-xl backdrop-blur hover:border-amber-400/50 hover:text-amber-300 transition-colors"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#121824] px-3 py-2 text-xs font-semibold text-slate-200 shadow-xl hover:border-amber-400/50 hover:text-amber-300 transition-colors"
           aria-label="Back to top"
         >
           <ArrowUp className="h-3.5 w-3.5 text-amber-400" />

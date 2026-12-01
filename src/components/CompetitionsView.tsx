@@ -6,6 +6,7 @@ import {
   getInternationalCycleStatus,
 } from '../utils/nationHelpers';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import {
   computeWorldNationRankings,
   getAlloverLeaguePastWinners,
@@ -371,8 +372,10 @@ export function CompetitionsView({
               if (!exchange) return null;
               return (
                 <div className="rounded-lg border border-white/10 bg-[#121824] px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3">
-                  <div className="font-semibold text-slate-200">
-                    End-of-Season Exchange ({exchange.tier1} ↔ {exchange.tier2})
+                  <div className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+                    <span>End-of-Season Exchange ({exchange.tier1}</span>
+                    <StudioIcon name="exchange" size="xs" alt="Exchange" />
+                    <span>{exchange.tier2})</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                     <div>

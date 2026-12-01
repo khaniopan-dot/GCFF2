@@ -693,7 +693,7 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-2 sm:p-3"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-2 sm:p-3"
       onClick={onClose}
     >
       <div

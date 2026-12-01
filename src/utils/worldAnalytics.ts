@@ -7,6 +7,7 @@ import type {
   MatchesDatabase,
   MatchResult,
   Player,
+  PlayerAttributes,
   RetiredPlayer,
   StateFile,
   YearbookDigest,
@@ -1432,6 +1433,18 @@ export interface PlayerCatalogItem {
   intlAvgRating: number;
   internationalRetired: boolean;
   retiredYear?: number;
+  // Gen-9 active player tactical & attribute metadata for deep comparisons
+  potential?: number;
+  marketValue?: number;
+  weeklyWage?: number;
+  heightCm?: number;
+  preferredFoot?: string;
+  minutes?: number;
+  attributes?: PlayerAttributes;
+  backupPosition?: string | null;
+  backupSkill?: number;
+  clubTrainedPosition?: string | null;
+  clubTrainedSkill?: number;
 }
 
 export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
@@ -1476,6 +1489,17 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
           intlTrophies: ist?.tournament_trophies || 0,
           intlAvgRating,
           internationalRetired: Boolean(p.internationalRetired),
+          potential: p.potential,
+          marketValue: p.market_value,
+          weeklyWage: p.weekly_wage,
+          heightCm: p.height_cm,
+          preferredFoot: p.preferred_foot,
+          minutes: c.minutes || 0,
+          attributes: p.attributes,
+          backupPosition: p.backup_position ?? null,
+          backupSkill: p.backup_skill ?? 0,
+          clubTrainedPosition: p.club_trained_position ?? null,
+          clubTrainedSkill: p.club_trained_skill ?? 0,
         });
       }
     }
@@ -1756,3 +1780,964 @@ export function findActiveOrRetiredPlayer(
   const r = (state.retired_players || []).find((rp) => rp.name === name);
   return r ? { retired: r } : {};
 }
+
+export interface MiscAwardRunnerUp {
+  name: string;
+  club: string;
+  league: string;
+  position: string;
+  status: 'active' | 'retired';
+  valueLabel: string;
+}
+
+export interface MiscAwardEntry {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: 'Longevity & Age' | 'Discipline & Medical' | 'Prestige & Ballon d\'Or' | 'Journeys & Specialties';
+  winner: {
+    name: string;
+    club: string;
+    league: string;
+    position: string;
+    nationality?: string;
+    status: 'active' | 'retired';
+    year?: number;
+    valueLabel: string;
+    detail: string;
+  } | null;
+  runnersUp: MiscAwardRunnerUp[];
+}
+
+export function computeMiscAwards(state: StateFile): MiscAwardEntry[] {
+  interface UnifiedCareerCandidate {
+    id: string;
+    name: string;
+    club: string;
+    league: string;
+    position: string;
+    nationality?: string;
+    age: number;
+    overall: number;
+    peakOvr: number;
+    status: 'active' | 'retired';
+    retiredYear?: number;
+    apps: number;
+    goals: number;
+    assists: number;
+    saves: number;
+    motm: number;
+    xg: number;
+    redCards: number;
+    yellowCards: number;
+    injuries: number;
+    injuredWeeks: number;
+    bdorWins: number;
+    bdorRunnerUps: number;
+    bdorPodiums: number;
+    transferCount: number;
+    transferSpendM: number;
+    clubTrainedPos: string | null;
+    clubTrainedSkill: number;
+    clubTrainedApps: number;
+  }
+
+  // Build Ballon d'Or podium counts from season history as fallback for legacy saves
+  const runnerUpHistCount = new Map<string, number>();
+  const podiumHistCount = new Map<string, number>();
+  const winnerHistCount = new Map<string, number>();
+  for (const h of state.history || []) {
+    const podium = h.award_winners?.ballon_dor_podium || [];
+    podium.forEach((cand, idx) => {
+      if (!cand?.name) return;
+      podiumHistCount.set(cand.name, (podiumHistCount.get(cand.name) || 0) + 1);
+      if (idx === 0 || cand.rank === 1) {
+        winnerHistCount.set(cand.name, (winnerHistCount.get(cand.name) || 0) + 1);
+      } else if (idx === 1 || cand.rank === 2) {
+        runnerUpHistCount.set(cand.name, (runnerUpHistCount.get(cand.name) || 0) + 1);
+      }
+    });
+  }
+
+  const all: UnifiedCareerCandidate[] = [];
+
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of club.players || []) {
+        const c = careerWithSeason(p);
+        const s = p.season_stats;
+        const transfers = p.career_stats?.transfers || [];
+        const redCards = (p.career_stats?.red_cards || 0) + (s?.red_cards || 0);
+        const yellowCards = (p.career_stats?.yellow_cards || 0) + (s?.yellow_cards || 0);
+        const curSeasonInj = s?.injuries || 0;
+        const curSeasonInjWeeks = (s?.injury_log || []).reduce((sm, il) => sm + (il.weeks || 0), 0);
+        const injuries = (p.career_stats?.injuries || 0) + curSeasonInj;
+        const injuredWeeks = (p.career_stats?.injured_weeks || 0) + Math.max(curSeasonInjWeeks, s?.injured_weeks || 0);
+        const bdorWins = Math.max(c.ballon_dor_wins || 0, winnerHistCount.get(p.name) || 0);
+        const bdorRunnerUps = Math.max(p.career_stats?.ballon_dor_runner_ups || 0, runnerUpHistCount.get(p.name) || 0);
+        const shPodiums = (p.career_stats?.season_history || []).filter(
+          (sh) => (sh.ballon_dor_rank ?? 99) <= 3
+        ).length;
+        const bdorPodiums = Math.max(shPodiums, podiumHistCount.get(p.name) || 0);
+        const transferSpendM = transfers.reduce((sm, t) => sm + (t.fee_paid || 0), 0);
+
+        all.push({
+          id: p.id,
+          name: p.name,
+          club: cname,
+          league: lgCode,
+          position: p.position,
+          nationality: p.nationality,
+          age: p.age,
+          overall: p.overall,
+          peakOvr: p.peak_overall ?? p.overall,
+          status: 'active',
+          apps: c.apps || 0,
+          goals: c.goals || 0,
+          assists: c.assists || 0,
+          saves: c.saves || 0,
+          motm: c.motm || 0,
+          xg: c.xg || 0,
+          redCards,
+          yellowCards,
+          injuries,
+          injuredWeeks,
+          bdorWins,
+          bdorRunnerUps,
+          bdorPodiums,
+          transferCount: transfers.length,
+          transferSpendM: Math.round(transferSpendM * 10) / 10,
+          clubTrainedPos: p.club_trained_position ?? null,
+          clubTrainedSkill: p.club_trained_skill || 0,
+          clubTrainedApps: p.position_apps?.club_trained || 0,
+        });
+      }
+    }
+  }
+
+  for (const rp of state.retired_players || []) {
+    const c = rp.career_stats;
+    const transfers = c.transfers || [];
+    const bdorWins = Math.max(c.ballon_dor_wins || 0, winnerHistCount.get(rp.name) || 0);
+    const bdorRunnerUps = Math.max(c.ballon_dor_runner_ups || 0, runnerUpHistCount.get(rp.name) || 0);
+    const shPodiums = (c.season_history || []).filter((sh) => (sh.ballon_dor_rank ?? 99) <= 3).length;
+    const bdorPodiums = Math.max(shPodiums, podiumHistCount.get(rp.name) || 0);
+    const transferSpendM = transfers.reduce((sm, t) => sm + (t.fee_paid || 0), 0);
+
+    all.push({
+      id: rp.id,
+      name: rp.name,
+      club: rp.club_at_retirement,
+      league: rp.league_at_retirement,
+      position: rp.position,
+      nationality: rp.nationality,
+      age: rp.age_at_retirement,
+      overall: rp.overall_at_retirement,
+      peakOvr: rp.peak_overall ?? rp.overall_at_retirement,
+      status: 'retired',
+      retiredYear: rp.retired_year,
+      apps: c.apps || 0,
+      goals: c.goals || 0,
+      assists: c.assists || 0,
+      saves: c.saves || 0,
+      motm: c.motm || 0,
+      xg: c.xg || 0,
+      redCards: c.red_cards || 0,
+      yellowCards: c.yellow_cards || 0,
+      injuries: c.injuries || 0,
+      injuredWeeks: c.injured_weeks || 0,
+      bdorWins,
+      bdorRunnerUps,
+      bdorPodiums,
+      transferCount: transfers.length,
+      transferSpendM: Math.round(transferSpendM * 10) / 10,
+      clubTrainedPos: null,
+      clubTrainedSkill: 0,
+      clubTrainedApps: 0,
+    });
+  }
+
+  const pickRecord = (
+    id: string,
+    title: string,
+    subtitle: string,
+    category: MiscAwardEntry['category'],
+    pool: UnifiedCareerCandidate[],
+    sortFn: (a: UnifiedCareerCandidate, b: UnifiedCareerCandidate) => number,
+    formatVal: (c: UnifiedCareerCandidate) => string,
+    formatDetail: (c: UnifiedCareerCandidate) => string
+  ): MiscAwardEntry => {
+    const sorted = [...pool].sort(sortFn);
+    const top = sorted[0];
+    return {
+      id,
+      title,
+      subtitle,
+      category,
+      winner: top
+        ? {
+            name: top.name,
+            club: top.club,
+            league: top.league,
+            position: top.position,
+            nationality: top.nationality,
+            status: top.status,
+            year: top.retiredYear,
+            valueLabel: formatVal(top),
+            detail: formatDetail(top),
+          }
+        : null,
+      runnersUp: sorted.slice(1, 4).map((r) => ({
+        name: r.name,
+        club: r.club,
+        league: r.league,
+        position: r.position,
+        status: r.status,
+        valueLabel: formatVal(r),
+      })),
+    };
+  };
+
+  const activeOnly = all.filter((x) => x.status === 'active');
+  const retiredOnly = all.filter((x) => x.status === 'retired');
+
+  return [
+    pickRecord(
+      'oldest_player_ever',
+      'Oldest Player Ever',
+      'Highest age reached across active & retired players',
+      'Longevity & Age',
+      all,
+      (a, b) => b.age - a.age || b.apps - a.apps || b.peakOvr - a.peakOvr,
+      (c) => `${c.age} yrs`,
+      (c) => `${c.status === 'retired' ? `Retired ${c.retiredYear ?? ''}` : 'Still active'} · ${c.apps} career apps`
+    ),
+    pickRecord(
+      'oldest_retiree',
+      'Oldest Player Ever to Retire',
+      'Eldest football servant upon hanging up the boots',
+      'Longevity & Age',
+      retiredOnly,
+      (a, b) => b.age - a.age || b.apps - a.apps,
+      (c) => `${c.age} yrs`,
+      (c) => `Retired in ${c.retiredYear ?? '?'} · Final OVR ${c.overall} · ${c.apps} apps`
+    ),
+    pickRecord(
+      'youngest_retiree',
+      'Youngest Player Ever to Retire',
+      'Earliest career end (typically forced by injury or early burnout)',
+      'Longevity & Age',
+      retiredOnly,
+      (a, b) => a.age - b.age || (a.retiredYear || 9999) - (b.retiredYear || 9999),
+      (c) => `${c.age} yrs`,
+      (c) => `Retired in ${c.retiredYear ?? '?'} at ${c.club} · ${c.apps} apps`
+    ),
+    pickRecord(
+      'most_red_cards',
+      'Most Red Cards Ever',
+      'Highest career dismissals across all club competitions',
+      'Discipline & Medical',
+      all.filter((x) => x.redCards > 0),
+      (a, b) => b.redCards - a.redCards || b.yellowCards - a.yellowCards,
+      (c) => `${c.redCards} RC`,
+      (c) => `${c.yellowCards} yellow cards across ${c.apps} apps`
+    ),
+    pickRecord(
+      'most_bdor_runner_up',
+      "Most Ballon d'Or Runner-Up Finishes",
+      'Most times finishing 2nd in the 500-coach global Ballon d\'Or vote',
+      "Prestige & Ballon d'Or",
+      all.filter((x) => x.bdorRunnerUps > 0),
+      (a, b) => b.bdorRunnerUps - a.bdorRunnerUps || b.bdorWins - a.bdorWins || b.peakOvr - a.peakOvr,
+      (c) => `${c.bdorRunnerUps}× 2nd`,
+      (c) => `${c.bdorWins} wins · ${c.bdorPodiums} total podiums · Peak ${c.peakOvr} OVR`
+    ),
+    pickRecord(
+      'most_yellow_cards',
+      'Most Yellow Cards Ever',
+      'Most career cautions accumulated across domestic & continental play',
+      'Discipline & Medical',
+      all.filter((x) => x.yellowCards > 0),
+      (a, b) => b.yellowCards - a.yellowCards || b.redCards - a.redCards,
+      (c) => `${c.yellowCards} YC`,
+      (c) => `${c.redCards} red cards across ${c.apps} apps`
+    ),
+    pickRecord(
+      'youngest_active',
+      'Youngest Active Prodigy',
+      'Youngest senior-squad prospect currently active in the world',
+      'Longevity & Age',
+      activeOnly,
+      (a, b) => a.age - b.age || b.overall - a.overall,
+      (c) => `${c.age} yrs`,
+      (c) => `OVR ${c.overall} · ${c.apps} apps`
+    ),
+    pickRecord(
+      'iron_man_apps',
+      'All-Time Iron Man (Most Apps)',
+      'Most career club appearances across league, cup & continental matches',
+      'Longevity & Age',
+      all.filter((x) => x.apps > 0),
+      (a, b) => b.apps - a.apps || b.goals - a.goals,
+      (c) => `${c.apps} apps`,
+      (c) => `${c.goals}G ${c.assists}A · Peak ${c.peakOvr} OVR`
+    ),
+    pickRecord(
+      'one_club_servant',
+      'Ultimate One-Club Servant',
+      'Most appearances without ever completing a transfer',
+      'Journeys & Specialties',
+      all.filter((x) => x.transferCount === 0 && x.apps > 0),
+      (a, b) => b.apps - a.apps || b.peakOvr - a.peakOvr,
+      (c) => `${c.apps} apps`,
+      (c) => `0 transfers · Loyal to ${c.club}`
+    ),
+    pickRecord(
+      'highest_scoring_defender',
+      'Highest-Scoring Defender Ever',
+      'Most career goals scored by a CB, LB, or RB',
+      'Journeys & Specialties',
+      all.filter((x) => ['CB', 'LB', 'RB'].includes(x.position) && x.goals > 0),
+      (a, b) => b.goals - a.goals || b.assists - a.assists,
+      (c) => `${c.goals}G`,
+      (c) => `${c.position} · ${c.assists}A across ${c.apps} apps`
+    ),
+    pickRecord(
+      'most_career_saves',
+      'Most Career GK Saves',
+      'Shot-stopper with the most cumulative career saves',
+      'Journeys & Specialties',
+      all.filter((x) => x.position === 'GK' && x.saves > 0),
+      (a, b) => b.saves - a.saves || b.apps - a.apps,
+      (c) => `${c.saves} saves`,
+      (c) => `${c.apps} career GK appearances · Peak ${c.peakOvr}`
+    ),
+    pickRecord(
+      'biggest_journeyman',
+      'Biggest Career Journeyman',
+      'Player who changed clubs the most times',
+      'Journeys & Specialties',
+      all.filter((x) => x.transferCount > 0),
+      (a, b) => b.transferCount - a.transferCount || b.transferSpendM - a.transferSpendM,
+      (c) => `${c.transferCount} moves`,
+      (c) => `$${c.transferSpendM.toFixed(1)}M cumulative fees · ${c.apps} apps`
+    ),
+    pickRecord(
+      'highest_cumulative_fees',
+      'Most Expensive Career (Cumulative Fees)',
+      'Highest combined transfer fees paid for a single player',
+      'Journeys & Specialties',
+      all.filter((x) => x.transferSpendM > 0),
+      (a, b) => b.transferSpendM - a.transferSpendM || b.transferCount - a.transferCount,
+      (c) => `$${c.transferSpendM.toFixed(1)}M`,
+      (c) => `Across ${c.transferCount} transfer${c.transferCount === 1 ? '' : 's'}`
+    ),
+    pickRecord(
+      'most_career_injuries',
+      'Most Career Injuries Suffered',
+      'Highest cumulative injury count across a career',
+      'Discipline & Medical',
+      all.filter((x) => x.injuries > 0),
+      (a, b) => b.injuries - a.injuries || b.injuredWeeks - a.injuredWeeks,
+      (c) => `${c.injuries} inj`,
+      (c) => `${c.injuredWeeks} total weeks sidelined`
+    ),
+    pickRecord(
+      'uncrowned_bdor_legend',
+      "Uncrowned Ballon d'Or Legend",
+      "Most Ballon d'Or Top-3 podium finishes without ever winning the trophy",
+      "Prestige & Ballon d'Or",
+      all.filter((x) => x.bdorWins === 0 && x.bdorPodiums > 0),
+      (a, b) => b.bdorPodiums - a.bdorPodiums || b.bdorRunnerUps - a.bdorRunnerUps || b.peakOvr - a.peakOvr,
+      (c) => `${c.bdorPodiums}× Podium`,
+      (c) => `0 wins · ${c.bdorRunnerUps}× runner-up · Peak ${c.peakOvr}`
+    ),
+    pickRecord(
+      'career_xg_overachiever',
+      'Greatest Career Clinical Overachiever',
+      'Highest career Goals − xG differential (min 25 goals)',
+      "Prestige & Ballon d'Or",
+      all.filter((x) => x.goals >= 25 && x.xg > 0),
+      (a, b) => (b.goals - b.xg) - (a.goals - a.xg),
+      (c) => `+${(c.goals - c.xg).toFixed(1)}`,
+      (c) => `${c.goals}G from ${c.xg.toFixed(1)} xG`
+    ),
+    pickRecord(
+      'most_club_trained_utility',
+      'Most Versatile Club-Trained Player',
+      'Highest coach-drilled non-native position skill rating among active players',
+      'Journeys & Specialties',
+      activeOnly.filter((x) => Boolean(x.clubTrainedPos) && x.clubTrainedSkill > 0),
+      (a, b) => b.clubTrainedSkill - a.clubTrainedSkill || b.clubTrainedApps - a.clubTrainedApps || b.overall - a.overall,
+      (c) => `${c.clubTrainedPos} (${c.clubTrainedSkill})`,
+      (c) => `Native ${c.position} · ${c.clubTrainedApps} apps in ${c.clubTrainedPos}`
+    ),
+  ];
+}
+
+export interface MatchSuperlativeUpset {
+  compLabel: string;
+  compKind: NormalizedSeasonMatch['compKind'];
+  stage: string;
+  underdog: string;
+  favorite: string;
+  underdogRank: number;
+  favoriteRank: number;
+  rankGap: number;
+  isNation: boolean;
+  match: MatchResult;
+}
+
+export interface MatchSuperlativeThriller {
+  compLabel: string;
+  compKind: NormalizedSeasonMatch['compKind'];
+  stage: string;
+  totalGoals: number;
+  margin: number;
+  match: MatchResult;
+}
+
+export interface MatchSuperlativeXgHeist {
+  compLabel: string;
+  compKind: NormalizedSeasonMatch['compKind'];
+  stage: string;
+  winner: string;
+  loser: string;
+  winnerXg: number;
+  loserXg: number;
+  xgGap: number;
+  match: MatchResult;
+}
+
+export interface MatchSuperlativePerformance {
+  playerName: string;
+  rating: number;
+  goals: number;
+  assists: number;
+  club: string;
+  league: string;
+  position: string;
+  compLabel: string;
+  stage: string;
+  match: MatchResult;
+}
+
+export interface SeasonMatchSuperlatives {
+  totalMatches: number;
+  biggestUpsets: MatchSuperlativeUpset[];
+  highestScoring: MatchSuperlativeThriller[];
+  xgHeists: MatchSuperlativeXgHeist[];
+  bestPerformances: MatchSuperlativePerformance[];
+}
+
+export function computeSeasonMatchSuperlatives(
+  state: StateFile,
+  matchesDb: MatchesDatabase | null,
+  digest?: YearbookDigest | null
+): SeasonMatchSuperlatives {
+  if (!matchesDb) {
+    return {
+      totalMatches: 0,
+      biggestUpsets: [],
+      highestScoring: [],
+      xgHeists: [],
+      bestPerformances: [],
+    };
+  }
+
+  const year = matchesDb.year || state.meta?.year || 2026;
+  const allMatches = extractAllMatchesFromDb(matchesDb, year);
+  const clubRanks = computeGlobalClubRankings(state, digest);
+  const clubRankMap = new Map<string, GlobalClubRankRow>();
+  for (const r of clubRanks) clubRankMap.set(r.name, r);
+
+  const nationRankMap = new Map<string, number>();
+  for (const n of Object.values(state.nations || {})) {
+    nationRankMap.set(n.name, n.world_rank);
+  }
+
+  const playerLookup = new Map<string, { club: string; league: string; position: string }>();
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
+      for (const p of club.players || []) {
+        playerLookup.set(p.name, { club: cname, league: lgCode, position: p.position });
+      }
+    }
+  }
+
+  const upsets: MatchSuperlativeUpset[] = [];
+  const thrillers: MatchSuperlativeThriller[] = [];
+  const heists: MatchSuperlativeXgHeist[] = [];
+  const perfCandidates: MatchSuperlativePerformance[] = [];
+
+  for (const nm of allMatches) {
+    const m = nm.match;
+    const isNation =
+      nm.compKind === 'world_cup' ||
+      nm.compKind === 'nations_league' ||
+      nm.compKind === 'allover_league';
+
+    const totalGoals = m.hg + m.ag;
+    const margin = Math.abs(m.hg - m.ag);
+
+    // Thrillers
+    if (totalGoals >= 5) {
+      thrillers.push({
+        compLabel: nm.compLabel,
+        compKind: nm.compKind,
+        stage: nm.stage,
+        totalGoals,
+        margin,
+        match: m,
+      });
+    }
+
+    // Winner resolution (regulation or penalties)
+    const winnerName =
+      m.hg > m.ag ? m.h : m.ag > m.hg ? m.a : m.winner || null;
+
+    if (winnerName && (winnerName === m.h || winnerName === m.a)) {
+      const loserName = winnerName === m.h ? m.a : m.h;
+      const winIsHome = winnerName === m.h;
+
+      // Upsets
+      if (isNation) {
+        const rW = nationRankMap.get(winnerName);
+        const rL = nationRankMap.get(loserName);
+        if (rW && rL && rW - rL >= 6) {
+          upsets.push({
+            compLabel: nm.compLabel,
+            compKind: nm.compKind,
+            stage: nm.stage,
+            underdog: winnerName,
+            favorite: loserName,
+            underdogRank: rW,
+            favoriteRank: rL,
+            rankGap: rW - rL,
+            isNation: true,
+            match: m,
+          });
+        }
+      } else {
+        const cW = clubRankMap.get(winnerName);
+        const cL = clubRankMap.get(loserName);
+        if (cW && cL && cW.rank - cL.rank >= 18) {
+          upsets.push({
+            compLabel: nm.compLabel,
+            compKind: nm.compKind,
+            stage: nm.stage,
+            underdog: winnerName,
+            favorite: loserName,
+            underdogRank: cW.rank,
+            favoriteRank: cL.rank,
+            rankGap: cW.rank - cL.rank,
+            isNation: false,
+            match: m,
+          });
+        }
+      }
+
+      // xG Heists (loser generated notably more xG than the winning side)
+      if (m.xg && (m.xg[0] > 0 || m.xg[1] > 0)) {
+        const wXg = winIsHome ? m.xg[0] : m.xg[1];
+        const lXg = winIsHome ? m.xg[1] : m.xg[0];
+        const xgGap = lXg - wXg;
+        if (xgGap >= 0.95) {
+          heists.push({
+            compLabel: nm.compLabel,
+            compKind: nm.compKind,
+            stage: nm.stage,
+            winner: winnerName,
+            loser: loserName,
+            winnerXg: Math.round(wXg * 100) / 100,
+            loserXg: Math.round(lXg * 100) / 100,
+            xgGap: Math.round(xgGap * 100) / 100,
+            match: m,
+          });
+        }
+      }
+    }
+
+    // Best single-match player ratings
+    const entries = Object.entries(m.ratings || {});
+    if (entries.length > 0) {
+      let bestName = '';
+      let bestRating = 0;
+      for (const [pName, rt] of entries) {
+        if (rt > bestRating) {
+          bestRating = rt;
+          bestName = pName;
+        }
+      }
+      if (bestName && bestRating >= 8.2) {
+        let g = 0;
+        let a = 0;
+        for (const ev of m.ev || []) {
+          if (ev[1] === 'G') {
+            if (ev[3] === bestName) g++;
+            if (ev[4] === bestName) a++;
+          }
+        }
+        const meta = playerLookup.get(bestName);
+        perfCandidates.push({
+          playerName: bestName,
+          rating: Math.round(bestRating * 100) / 100,
+          goals: g,
+          assists: a,
+          club: meta?.club || '',
+          league: meta?.league || '',
+          position: meta?.position || '',
+          compLabel: nm.compLabel,
+          stage: nm.stage,
+          match: m,
+        });
+      }
+    }
+  }
+
+  upsets.sort(
+    (a, b) =>
+      b.rankGap - a.rankGap ||
+      Math.abs(b.match.hg - b.match.ag) - Math.abs(a.match.hg - a.match.ag)
+  );
+  thrillers.sort(
+    (a, b) =>
+      b.totalGoals - a.totalGoals ||
+      a.margin - b.margin ||
+      (b.match.pens ? 1 : 0) - (a.match.pens ? 1 : 0)
+  );
+  heists.sort((a, b) => b.xgGap - a.xgGap || (b.match.hg + b.match.ag) - (a.match.hg + a.match.ag));
+  perfCandidates.sort(
+    (a, b) => b.rating - a.rating || b.goals + b.assists - (a.goals + a.assists)
+  );
+
+  return {
+    totalMatches: allMatches.length,
+    biggestUpsets: upsets.slice(0, 4),
+    highestScoring: thrillers.slice(0, 4),
+    xgHeists: heists.slice(0, 4),
+    bestPerformances: perfCandidates.slice(0, 5),
+  };
+}
+
+export interface ClubDynastyRow {
+  club: string;
+  league: string;
+  leagueTitles: number;
+  tier2Titles: number;
+  championsCups: number;
+  secondChCups: number;
+  cwcTitles: number;
+  customCups: number;
+  totalMajor: number;
+  doubles: number;
+  trebles: number;
+  longestLeagueStreak: number;
+  longestStreakRange: string;
+  bestFiveYearTrophies: number;
+  bestFiveYearRange: string;
+  bdorWinners: number;
+}
+
+export interface NationDynastyRow {
+  nation: string;
+  worldCups: number;
+  worldCupFinals: number;
+  enlTitles: number;
+  awlTitles: number;
+  totalTitles: number;
+  yearsWon: number[];
+}
+
+export interface EraTimelineRow {
+  year: number;
+  championsCup: string | null;
+  championsRunnerUp: string | null;
+  cwc: string | null;
+  ballonDor: string | null;
+  ballonDorClub: string | null;
+  worldCup: string | null;
+  enl: string | null;
+  awl: string | null;
+  topLeagueChampsCount: number;
+}
+
+export interface DynastyErasReport {
+  clubDynasties: ClubDynastyRow[];
+  nationDynasties: NationDynastyRow[];
+  eraTimeline: EraTimelineRow[];
+}
+
+export function computeDynastyEras(state: StateFile): DynastyErasReport {
+  const hist = [...(state.history || [])].sort((a, b) => a.year - b.year);
+
+  const clubPrimaryLeague = new Map<string, string>();
+  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+    for (const cname of Object.keys(lgInfo.clubs || {})) {
+      clubPrimaryLeague.set(cname, lgCode);
+    }
+  }
+
+  interface ClubAcc {
+    league: string;
+    leagueTitles: number;
+    tier2Titles: number;
+    championsCups: number;
+    secondChCups: number;
+    cwcTitles: number;
+    customCups: number;
+    doubles: number;
+    trebles: number;
+    leagueYears: number[];
+    trophiesByYear: Map<number, number>;
+    bdorWinners: number;
+  }
+
+  const clubsMap = new Map<string, ClubAcc>();
+  const ensureClub = (name: string, lgHint?: string): ClubAcc => {
+    let acc = clubsMap.get(name);
+    if (!acc) {
+      acc = {
+        league: lgHint || clubPrimaryLeague.get(name) || '',
+        leagueTitles: 0,
+        tier2Titles: 0,
+        championsCups: 0,
+        secondChCups: 0,
+        cwcTitles: 0,
+        customCups: 0,
+        doubles: 0,
+        trebles: 0,
+        leagueYears: [],
+        trophiesByYear: new Map(),
+        bdorWinners: 0,
+      };
+      clubsMap.set(name, acc);
+    } else if (lgHint && !acc.league) {
+      acc.league = lgHint;
+    }
+    return acc;
+  };
+
+  interface NationAcc {
+    worldCups: number;
+    worldCupFinals: number;
+    enlTitles: number;
+    awlTitles: number;
+    yearsWon: number[];
+  }
+  const nationsMap = new Map<string, NationAcc>();
+  const ensureNation = (name: string): NationAcc => {
+    let acc = nationsMap.get(name);
+    if (!acc) {
+      acc = { worldCups: 0, worldCupFinals: 0, enlTitles: 0, awlTitles: 0, yearsWon: [] };
+      nationsMap.set(name, acc);
+    }
+    return acc;
+  };
+
+  const eraTimeline: EraTimelineRow[] = [];
+
+  for (const h of hist) {
+    const wonLeagueThisYear = new Set<string>();
+    const wonContThisYear = new Set<string>();
+    const wonCwcThisYear = new Set<string>();
+
+    for (const [lgCode, champ] of Object.entries(h.league_champions || {})) {
+      if (!champ) continue;
+      const tier = getLeagueTier(lgCode, state.players?.[lgCode]);
+      const acc = ensureClub(champ, lgCode);
+      if (tier === 2) {
+        acc.tier2Titles++;
+      } else {
+        acc.leagueTitles++;
+        acc.leagueYears.push(h.year);
+        wonLeagueThisYear.add(champ);
+      }
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+    }
+
+    if (h.champions_cup_champion) {
+      const acc = ensureClub(h.champions_cup_champion);
+      acc.championsCups++;
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+      wonContThisYear.add(h.champions_cup_champion);
+    }
+    if (h.second_champions_cup_champion) {
+      const acc = ensureClub(h.second_champions_cup_champion);
+      acc.secondChCups++;
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+    }
+    if (h.cup_champion) {
+      const acc = ensureClub(h.cup_champion);
+      acc.cwcTitles++;
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+      wonCwcThisYear.add(h.cup_champion);
+    }
+    for (const ccClub of Object.values(h.custom_cup_champions || {})) {
+      if (!ccClub) continue;
+      const acc = ensureClub(ccClub);
+      acc.customCups++;
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+    }
+
+    for (const c of wonLeagueThisYear) {
+      if (wonContThisYear.has(c)) {
+        const acc = ensureClub(c);
+        if (wonCwcThisYear.has(c)) acc.trebles++;
+        else acc.doubles++;
+      }
+    }
+
+    const bdorWinnerEntry = h.award_winners?.ballon_dor_podium?.[0];
+    if (bdorWinnerEntry?.club) {
+      ensureClub(bdorWinnerEntry.club, bdorWinnerEntry.league).bdorWinners++;
+    }
+
+    if (h.world_cup_champion) {
+      const nAcc = ensureNation(h.world_cup_champion);
+      nAcc.worldCups++;
+      nAcc.worldCupFinals++;
+      nAcc.yearsWon.push(h.year);
+    }
+    if (h.world_cup_runner_up) {
+      ensureNation(h.world_cup_runner_up).worldCupFinals++;
+    }
+    if (h.nations_league_champion) {
+      const nAcc = ensureNation(h.nations_league_champion);
+      nAcc.enlTitles++;
+      nAcc.yearsWon.push(h.year);
+    }
+    if (h.allover_league_champion) {
+      const nAcc = ensureNation(h.allover_league_champion);
+      nAcc.awlTitles++;
+      nAcc.yearsWon.push(h.year);
+    }
+
+    eraTimeline.push({
+      year: h.year,
+      championsCup: h.champions_cup_champion || null,
+      championsRunnerUp: h.champions_cup_runner_up || null,
+      cwc: h.cup_champion || null,
+      ballonDor: h.ballon_dor || null,
+      ballonDorClub: bdorWinnerEntry?.club || null,
+      worldCup: h.world_cup_champion || null,
+      enl: h.nations_league_champion || null,
+      awl: h.allover_league_champion || null,
+      topLeagueChampsCount: Object.keys(h.league_champions || {}).length,
+    });
+  }
+
+  const clubDynasties: ClubDynastyRow[] = [];
+  for (const [clubName, acc] of clubsMap.entries()) {
+    const totalMajor =
+      acc.leagueTitles +
+      acc.tier2Titles +
+      acc.championsCups +
+      acc.secondChCups +
+      acc.cwcTitles +
+      acc.customCups;
+    if (totalMajor === 0 && acc.bdorWinners === 0) continue;
+
+    // Longest consecutive T1 league title streak
+    const yrs = [...new Set(acc.leagueYears)].sort((a, b) => a - b);
+    let bestStreak = yrs.length > 0 ? 1 : 0;
+    let bestStart = yrs[0] || 0;
+    let bestEnd = yrs[0] || 0;
+    let curStreak = yrs.length > 0 ? 1 : 0;
+    let curStart = yrs[0] || 0;
+    for (let i = 1; i < yrs.length; i++) {
+      if (yrs[i] === yrs[i - 1] + 1) {
+        curStreak++;
+        if (curStreak > bestStreak) {
+          bestStreak = curStreak;
+          bestStart = curStart;
+          bestEnd = yrs[i];
+        }
+      } else {
+        curStreak = 1;
+        curStart = yrs[i];
+      }
+    }
+
+    // Best 5-season rolling trophy window
+    let bestWinCount = 0;
+    let bestWinStart = 0;
+    let bestWinEnd = 0;
+    const trophyYears = [...acc.trophiesByYear.keys()].sort((a, b) => a - b);
+    for (const startY of trophyYears) {
+      let sum = 0;
+      let maxY = startY;
+      for (const [y, cnt] of acc.trophiesByYear.entries()) {
+        if (y >= startY && y <= startY + 4) {
+          sum += cnt;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (sum > bestWinCount) {
+        bestWinCount = sum;
+        bestWinStart = startY;
+        bestWinEnd = Math.min(startY + 4, Math.max(maxY, startY));
+      }
+    }
+
+    clubDynasties.push({
+      club: clubName,
+      league: acc.league,
+      leagueTitles: acc.leagueTitles,
+      tier2Titles: acc.tier2Titles,
+      championsCups: acc.championsCups,
+      secondChCups: acc.secondChCups,
+      cwcTitles: acc.cwcTitles,
+      customCups: acc.customCups,
+      totalMajor,
+      doubles: acc.doubles,
+      trebles: acc.trebles,
+      longestLeagueStreak: bestStreak,
+      longestStreakRange:
+        bestStreak >= 2 ? `${bestStart}–${bestEnd}` : bestStreak === 1 ? `${bestStart}` : '—',
+      bestFiveYearTrophies: bestWinCount,
+      bestFiveYearRange:
+        bestWinCount > 0
+          ? bestWinStart === bestWinEnd
+            ? `${bestWinStart}`
+            : `${bestWinStart}–${bestWinEnd}`
+          : '—',
+      bdorWinners: acc.bdorWinners,
+    });
+  }
+
+  clubDynasties.sort(
+    (a, b) =>
+      b.totalMajor - a.totalMajor ||
+      b.championsCups - a.championsCups ||
+      b.leagueTitles - a.leagueTitles ||
+      b.bestFiveYearTrophies - a.bestFiveYearTrophies
+  );
+
+  const nationDynasties: NationDynastyRow[] = [];
+  for (const [nation, acc] of nationsMap.entries()) {
+    const totalTitles = acc.worldCups + acc.enlTitles + acc.awlTitles;
+    if (totalTitles === 0 && acc.worldCupFinals === 0) continue;
+    nationDynasties.push({
+      nation,
+      worldCups: acc.worldCups,
+      worldCupFinals: acc.worldCupFinals,
+      enlTitles: acc.enlTitles,
+      awlTitles: acc.awlTitles,
+      totalTitles,
+      yearsWon: [...new Set(acc.yearsWon)].sort((a, b) => b - a),
+    });
+  }
+  nationDynasties.sort(
+    (a, b) =>
+      b.worldCups - a.worldCups ||
+      b.totalTitles - a.totalTitles ||
+      b.worldCupFinals - a.worldCupFinals
+  );
+
+  eraTimeline.reverse();
+
+  return { clubDynasties, nationDynasties, eraTimeline };
+}
+
+

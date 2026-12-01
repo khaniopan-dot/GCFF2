@@ -41,6 +41,11 @@ export interface PlayerAttributes {
   Crossing: number;
   Passing: number;
   Tempo: number;
+  Positioning: number;
+  Workrate: number;
+  Off_the_Ball: number;
+  Reflexes: number;
+  Moral: number;
   [key: string]: number;
 }
 
@@ -178,6 +183,11 @@ export interface CareerStats {
   second_champions_cup_wins?: number;
   xg: number;
   ballon_dor_wins: number;
+  ballon_dor_runner_ups?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+  injuries?: number;
+  injured_weeks?: number;
   goal_types?: Partial<Record<GoalType, number>>;
   season_history?: PlayerSeasonSnapshot[];
 }
@@ -271,6 +281,18 @@ export interface Player {
   preferred_foot: string;
   attributes: PlayerAttributes;
   traits: string[];
+  backup_position?: string | null;
+  backup_skill?: number; // 0-100 secondary position instinct
+  club_trained_position?: string | null; // Optional coach-drilled role (most players have none)
+  club_trained_skill?: number; // 0-100 club-trained positional instinct
+  position_apps?: {
+    native: number;
+    backup: number;
+    club_trained: number;
+    season_native?: number;
+    season_backup?: number;
+    season_club_trained?: number;
+  };
   contract_years_remaining: number;
   weekly_wage?: number; // $K per week
   release_clause?: number | null; // $M (null if none)
@@ -430,11 +452,11 @@ export type BoardCulture =
   | 'BALANCED_AMBITION';
 
 export interface ClubFacilities {
-  academy: number; // 0-100
-  scouting: number; // 0-100
-  training_complex: number; // 0-100
-  medical_center: number; // 0-100
-  stadium_tier: number; // 1-5
+  academy: number; // Uncapped perpetual rating (baseline 0-100+, advancing vs tech obsolescence)
+  scouting: number; // Uncapped perpetual rating
+  training_complex: number; // Uncapped perpetual rating
+  medical_center: number; // Uncapped perpetual rating
+  stadium_tier: number; // 1-8+ uncapped expanding stadium tiers
 }
 
 export interface ClubCoach {
@@ -493,6 +515,7 @@ export interface Club {
   manager: ClubManager;
   academy_rating: number;
   facilities?: ClubFacilities;
+  abandoned_facilities?: Partial<Record<keyof ClubFacilities, boolean>>;
   coaches?: ClubCoach[]; // max 5
   medical_staff?: ClubMedicalStaff[]; // max 5
   board?: ClubBoard;
@@ -713,6 +736,7 @@ export interface StateFile {
     sim_version?: string;
     economy_version?: number;
     facilities_version?: number;
+    tech_base_year?: number;
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;
@@ -1179,6 +1203,16 @@ export interface YearbookDigest {
     costM: number;
     culture: BoardCulture;
   }>;
+  facilityDowngrades?: Array<{
+    club: string;
+    league: string;
+    facility: string;
+    from: number;
+    to: number;
+    savedUpkeepM: number;
+    reason: string;
+  }>;
+  abandonedFacilitiesCount?: number;
   boardActions?: Array<{
     club: string;
     league: string;
@@ -1306,6 +1340,10 @@ export interface CustomPlayerTemplate {
   release_clause?: number | null;
   market_value: number;
   traits: string[];
+  backup_position?: string | null;
+  backup_skill?: number;
+  club_trained_position?: string | null;
+  club_trained_skill?: number;
   attributes: PlayerAttributes;
 }
 

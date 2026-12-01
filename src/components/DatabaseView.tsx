@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, RotateCcw, Search, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, RotateCcw, Search, Upload, X } from 'lucide-react';
 import {
   ALL_32_NATION_NAMES,
   FORMATIONS,
@@ -22,6 +22,7 @@ import {
   resolveNationalTeamState,
 } from '../utils/nationHelpers';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import {
   computeGlobalClubRankings,
   computePositionalRankings,
@@ -158,6 +159,10 @@ interface FlatPlayerRow {
   intlGoals: number;
   intlRetired: boolean;
   traits: string[];
+  backupPosition?: string | null;
+  clubTrainedPosition?: string | null;
+  contractYears?: number;
+  hasCareerInjury?: boolean;
   rawActive?: Player;
   rawRetired?: RetiredPlayer;
 }
@@ -188,6 +193,7 @@ interface FlatClubRow {
   transferSpend: number;
   trophiesTotal: number;
   leaguePos: number;
+  hasAbandonedFacility?: boolean;
   colors: { primary: string; secondary: string };
 }
 
@@ -327,6 +333,9 @@ export function DatabaseView({
   const [nationalityFilter, setNationalityFilter] = useState<string>('ALL');
   const [minOvr, setMinOvr] = useState<string>('');
   const [maxAge, setMaxAge] = useState<string>('');
+  const [playerLens, setPlayerLens] = useState<
+    'ALL' | 'wonderkids' | 'generational' | 'club_trained' | 'expiring' | 'career_injury'
+  >('ALL');
   const [sortKey, setSortKey] = useState<PlayerSortKey>('overall');
   const [sortAsc, setSortAsc] = useState(false);
 
@@ -336,6 +345,9 @@ export function DatabaseView({
   const [minRep, setMinRep] = useState<string>('ALL');
   const [minClubOvr, setMinClubOvr] = useState<string>('');
   const [minClubMorale, setMinClubMorale] = useState<string>('');
+  const [clubHealthFilter, setClubHealthFilter] = useState<
+    'ALL' | 'abandoned' | 'deficit' | 'debt' | 'elite_academy'
+  >('ALL');
   const [clubSortKey, setClubSortKey] = useState<ClubSortKey>('reputation');
   const [clubSortAsc, setClubSortAsc] = useState(false);
 
@@ -432,6 +444,10 @@ export function DatabaseView({
             intlGoals: p.internationalStats?.goals || 0,
             intlRetired: Boolean(p.internationalRetired),
             traits: p.traits || [],
+            backupPosition: p.backup_position ?? null,
+            clubTrainedPosition: p.club_trained_position ?? null,
+            contractYears: p.contract_years_remaining,
+            hasCareerInjury: Boolean(p.career_ending_injury),
             rawActive: p,
           });
         }
@@ -493,12 +509,32 @@ export function DatabaseView({
       if (nationalityFilter !== 'ALL' && p.nationality !== nationalityFilter) return false;
       if (minO !== null && !Number.isNaN(minO) && p.overall < minO) return false;
       if (maxA !== null && !Number.isNaN(maxA) && p.age > maxA) return false;
+      if (playerLens === 'wonderkids' && (p.status !== 'active' || p.age > 21 || p.potential < 86)) {
+        return false;
+      }
+      if (playerLens === 'generational' && (p.status !== 'active' || p.potential < 94)) {
+        return false;
+      }
+      if (playerLens === 'club_trained' && !p.clubTrainedPosition) {
+        return false;
+      }
+      if (
+        playerLens === 'expiring' &&
+        (p.status !== 'active' || p.contractYears === undefined || p.contractYears > 1)
+      ) {
+        return false;
+      }
+      if (playerLens === 'career_injury' && !p.hasCareerInjury) {
+        return false;
+      }
       if (q) {
         const hit =
           p.name.toLowerCase().includes(q) ||
           p.club.toLowerCase().includes(q) ||
           p.id.toLowerCase().includes(q) ||
           p.nationality.toLowerCase().includes(q) ||
+          (p.backupPosition && p.backupPosition.toLowerCase().includes(q)) ||
+          (p.clubTrainedPosition && p.clubTrainedPosition.toLowerCase().includes(q)) ||
           p.traits.some((t) => t.toLowerCase().includes(q));
         if (!hit) return false;
       }
@@ -560,6 +596,7 @@ export function DatabaseView({
     nationalityFilter,
     minOvr,
     maxAge,
+    playerLens,
     sortKey,
     sortAsc,
   ]);
@@ -632,6 +669,10 @@ export function DatabaseView({
           transferSpend,
           trophiesTotal,
           leaguePos: posLookup[`${lgCode}::${cname}`] ?? 99,
+          hasAbandonedFacility: Boolean(
+            club.abandoned_facilities &&
+              Object.values(club.abandoned_facilities).some(Boolean)
+          ),
           colors: club.colors,
         });
       }
@@ -659,6 +700,10 @@ export function DatabaseView({
       if (minR !== null && !Number.isNaN(minR) && c.reputation < minR) return false;
       if (minO !== null && !Number.isNaN(minO) && c.avgOvr < minO) return false;
       if (minM !== null && !Number.isNaN(minM) && c.morale < minM) return false;
+      if (clubHealthFilter === 'abandoned' && !c.hasAbandonedFacility) return false;
+      if (clubHealthFilter === 'deficit' && c.netProfitLoss >= 0) return false;
+      if (clubHealthFilter === 'debt' && c.balance >= 0) return false;
+      if (clubHealthFilter === 'elite_academy' && c.academy < 85) return false;
       if (q) {
         const hit =
           c.name.toLowerCase().includes(q) ||
@@ -720,6 +765,7 @@ export function DatabaseView({
     minRep,
     minClubOvr,
     minClubMorale,
+    clubHealthFilter,
     clubSortKey,
     clubSortAsc,
   ]);
@@ -1329,11 +1375,13 @@ export function DatabaseView({
     setNationalityFilter('ALL');
     setMinOvr('');
     setMaxAge('');
+    setPlayerLens('ALL');
     setStyleFilter('ALL');
     setFormationFilter('ALL');
     setMinRep('ALL');
     setMinClubOvr('');
     setMinClubMorale('');
+    setClubHealthFilter('ALL');
     setConfedFilter('ALL');
     setMatchCompFilter('ALL');
     setMatchStageFilter('ALL');
@@ -1719,6 +1767,22 @@ export function DatabaseView({
                 }}
                 className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
               />
+              <select
+                value={playerLens}
+                onChange={(e) => {
+                  setPlayerLens(e.target.value as typeof playerLens);
+                  setPage(1);
+                }}
+                aria-label="Filter by scouting lens"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-amber-300 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">Scout Lens: All</option>
+                <option value="wonderkids">Wonderkids (≤21 · 86+ POT)</option>
+                <option value="generational">Generational (94+ POT)</option>
+                <option value="club_trained">Club-Trained Hybrids</option>
+                <option value="expiring">Expiring (≤1y Bosman)</option>
+                <option value="career_injury">Career-Ending Injured</option>
+              </select>
             </>
           )}
 
@@ -1792,6 +1856,21 @@ export function DatabaseView({
                 }}
                 className="w-28 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
               />
+              <select
+                value={clubHealthFilter}
+                onChange={(e) => {
+                  setClubHealthFilter(e.target.value as typeof clubHealthFilter);
+                  setPage(1);
+                }}
+                aria-label="Filter by club health"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-sky-300 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">Club Lens: All</option>
+                <option value="abandoned">Abandoned Facilities</option>
+                <option value="deficit">In Season Deficit</option>
+                <option value="debt">Negative Balance (Debt)</option>
+                <option value="elite_academy">Elite Academy (85+)</option>
+              </select>
             </>
           )}
 
@@ -2029,7 +2108,12 @@ export function DatabaseView({
                               }`}
                               title={shortlist.includes(p.id || p.name) ? 'Remove from shortlist' : 'Add to shortlist'}
                             >
-                              📌
+                              <StudioIcon
+                                name="shortlist"
+                                size="xs"
+                                muted={!shortlist.includes(p.id || p.name)}
+                                alt={shortlist.includes(p.id || p.name) ? 'Shortlisted' : 'Add to shortlist'}
+                              />
                             </button>
                           )}
                           {p.status === 'retired' && (
@@ -2078,19 +2162,30 @@ export function DatabaseView({
                         </button>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
-                        <span className="font-mono font-semibold text-slate-100">{p.position}</span>
-                        <span className="mx-1 text-slate-600">·</span>
-                        <span
-                          className={
-                            p.role === 'Generational'
-                              ? 'text-amber-400 font-semibold'
-                              : p.role === 'Star'
-                              ? 'text-sky-400'
-                              : 'text-slate-400'
-                          }
-                        >
-                          {p.role}
-                        </span>
+                        <div>
+                          <span className="font-mono font-semibold text-slate-100">{p.position}</span>
+                          <span className="mx-1 text-slate-600">·</span>
+                          <span
+                            className={
+                              p.role === 'Generational'
+                                ? 'text-amber-400 font-semibold'
+                                : p.role === 'Star'
+                                ? 'text-sky-400'
+                                : 'text-slate-400'
+                            }
+                          >
+                            {p.role}
+                          </span>
+                        </div>
+                        {(p.backupPosition || p.clubTrainedPosition) && (
+                          <div className="font-mono text-[10px] text-slate-500">
+                            {p.backupPosition ? `2nd ${p.backupPosition}` : ''}
+                            {p.backupPosition && p.clubTrainedPosition ? ' · ' : ''}
+                            {p.clubTrainedPosition ? (
+                              <span className="text-emerald-400/90">CT {p.clubTrainedPosition}</span>
+                            ) : null}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                         {p.age}
@@ -2246,7 +2341,12 @@ export function DatabaseView({
                                   }`}
                                   title={bookmarks.some((b) => b.type === 'club' && b.id === c.name) ? 'Remove bookmark' : 'Bookmark club'}
                                 >
-                                  ★
+                                  <StudioIcon
+                                    name="star"
+                                    size="xs"
+                                    muted={!bookmarks.some((b) => b.type === 'club' && b.id === c.name)}
+                                    alt={bookmarks.some((b) => b.type === 'club' && b.id === c.name) ? 'Bookmarked' : 'Bookmark club'}
+                                  />
                                 </button>
                               )}
                             </div>
@@ -2277,7 +2377,12 @@ export function DatabaseView({
                                   <NationFlag nation={getLeagueNationName(c.league)!} size="xs" />
                                 </button>
                               )}
-                              <span>· {c.squadCount} players · {c.stadium}</span>
+                              <span>
+                                · {c.squadCount} players · {c.stadium}
+                                {c.hasAbandonedFacility && (
+                                  <span className="text-rose-400"> · Abandoned fac.</span>
+                                )}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -3100,7 +3205,10 @@ export function DatabaseView({
       {mode === 'bookmarks_shortlist' && (
         <div className="space-y-6">
           <div className="rounded-xl border border-white/10 bg-[#121824] p-6 shadow-xl">
-            <h3 className="font-display text-base font-semibold text-slate-100">Saved Bookmarks</h3>
+            <h3 className="flex items-center gap-2 font-display text-base font-semibold text-slate-100">
+              <StudioIcon name="star" size="sm" alt="Saved Bookmarks" />
+              <span>Saved Bookmarks</span>
+            </h3>
             <p className="mt-1 text-xs text-slate-400">Quick-access bookmarks for your favorite clubs, leagues, nations, and players.</p>
             {(!bookmarks || bookmarks.length === 0) ? (
               <div className="mt-4 rounded-lg border border-dashed border-white/10 p-8 text-center text-xs text-slate-400">
@@ -3134,7 +3242,7 @@ export function DatabaseView({
                         className="rounded p-1 text-slate-400 hover:text-red-400"
                         title="Remove bookmark"
                       >
-                        ✕
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -3144,7 +3252,10 @@ export function DatabaseView({
           </div>
 
           <div className="rounded-xl border border-white/10 bg-[#121824] p-6 shadow-xl">
-            <h3 className="font-display text-base font-semibold text-slate-100">Transfer Shortlist</h3>
+            <h3 className="flex items-center gap-2 font-display text-base font-semibold text-slate-100">
+              <StudioIcon name="shortlist" size="sm" alt="Transfer Shortlist" />
+              <span>Transfer Shortlist</span>
+            </h3>
             <p className="mt-1 text-xs text-slate-400">Players you are actively tracking across the season.</p>
             {(!shortlist || shortlist.length === 0) ? (
               <div className="mt-4 rounded-lg border border-dashed border-white/10 p-8 text-center text-xs text-slate-400">

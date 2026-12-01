@@ -317,7 +317,7 @@ export function AiChatSection({
               Hide
             </button>
           </div>
-          <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+          <div className="scroll-surface max-h-36 overflow-y-auto space-y-1 pr-1">
             {userQuestions.map((q, idx) => (
               <button
                 key={q.id}
@@ -369,7 +369,7 @@ export function AiChatSection({
         <div
           ref={scrollContainerRef}
           onScroll={handleContainerScroll}
-          className="h-full overflow-y-auto p-5 space-y-4"
+          className="scroll-surface h-full overflow-y-auto p-5 space-y-4"
         >
           {messages.map((m) => {
             const isUser = m.role === 'user';

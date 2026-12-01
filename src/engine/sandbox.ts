@@ -39,6 +39,7 @@ import {
   createInitialNationsMap,
   marketValue,
   pickNameWithNationality,
+  rollBackupPosition,
 } from './generator';
 import { RNG } from './rng';
 import type {
@@ -613,21 +614,25 @@ export function calculatePlayerAttributes(
   const attrs: Record<string, number> = {};
   for (const attr of REQUIRED_ATTRS) {
     let val = base + rng.randint(-3, 3);
-    if (isGk) {
-      if (['Goalkeeping', 'Punching_Tendency', 'Rushing_Out_Tendency'].includes(attr)) {
-        val = base + rng.randint(0, 5);
+    if (attr === 'Moral') {
+      val = clamp(Math.round(rng.gauss(66, 12)), 25, 95);
+    } else if (isGk) {
+      if (['Goalkeeping', 'Reflexes', 'Punching_Tendency', 'Rushing_Out_Tendency', 'Positioning'].includes(attr)) {
+        val = attr === 'Positioning' ? base + rng.randint(-2, 4) : base + rng.randint(0, 5);
       } else {
         val = Math.max(20, base - 35 + rng.randint(-5, 5));
       }
     } else {
-      if (['Goalkeeping', 'Punching_Tendency', 'Rushing_Out_Tendency'].includes(attr)) {
+      if (['Goalkeeping', 'Reflexes', 'Punching_Tendency', 'Rushing_Out_Tendency'].includes(attr)) {
         val = rng.randint(15, 28);
-      } else if (isAtt && ['Finishing', 'Longshots', 'Dribbling', 'Technique'].includes(attr)) {
+      } else if (isAtt && ['Finishing', 'Longshots', 'Dribbling', 'Technique', 'Off_the_Ball'].includes(attr)) {
         val = base + rng.randint(2, 7);
-      } else if (isDef && ['Tackling', 'Aggression', 'Heading', 'Jumping_Reach'].includes(attr)) {
+      } else if (isDef && ['Tackling', 'Positioning', 'Aggression', 'Heading', 'Jumping_Reach'].includes(attr)) {
         val = base + rng.randint(2, 7);
-      } else if (isWing && ['Pace', 'Acceleration', 'Crossing', 'Dribbling'].includes(attr)) {
+      } else if (isWing && ['Pace', 'Acceleration', 'Crossing', 'Dribbling', 'Off_the_Ball'].includes(attr)) {
         val = base + rng.randint(3, 8);
+      } else if (['CM', 'CDM', 'CAM'].includes(position) && ['Workrate', 'Positioning', 'Passing', 'Vision'].includes(attr)) {
+        val = base + rng.randint(2, 6);
       }
     }
     attrs[attr] = clamp(val, 20, 99);
@@ -687,12 +692,17 @@ export function autoFillClubRoster(
     const traits = pos === 'GK' ? [rng.choice(GK_TRAITS)] : [rng.choice(OUTFIELD_TRAITS)];
 
     const mVal = marketValue(baseOvr, baseOvr + potBonus, age, role);
+    const backup = rollBackupPosition(pos, rng);
     club.players.push({
       id,
       name,
       shortName: name.split(' ').pop(),
       nationality: nat,
       position: pos,
+      backup_position: backup.backup_position,
+      backup_skill: backup.backup_skill,
+      club_trained_position: null,
+      club_trained_skill: 0,
       squad_role: role,
       overall: baseOvr,
       potential: Math.min(leagueTier === 2 ? 86 : 99, baseOvr + potBonus),
@@ -811,11 +821,25 @@ export function generateWorldFromDatabase(
         const role = p.squad_role || 'Squad';
         const age = p.age || 24;
         const mVal = p.market_value || marketValue(ovr, p.potential || 79, age, role);
+        const natPos = p.position || 'CM';
+        const fallbackBackup =
+          p.backup_position === undefined ? rollBackupPosition(natPos, rng) : null;
         return {
           id: p.id || `${clubCopy.id}_P${String(idx + 1).padStart(2, '0')}`,
           name: p.name,
           nationality: resolvedNat,
-          position: p.position || 'CM',
+          position: natPos,
+          backup_position:
+            p.backup_position !== undefined
+              ? p.backup_position
+              : fallbackBackup?.backup_position ?? null,
+          backup_skill:
+            p.backup_skill !== undefined
+              ? p.backup_skill
+              : fallbackBackup?.backup_skill ?? 0,
+          club_trained_position: p.club_trained_position ?? null,
+          club_trained_skill: p.club_trained_skill ?? 0,
+          position_apps: { native: 0, backup: 0, club_trained: 0 },
           squad_role: role,
           overall: ovr,
           peak_overall: ovr,
@@ -825,7 +849,7 @@ export function generateWorldFromDatabase(
           age,
           height_cm: p.height_cm || 182,
           preferred_foot: p.preferred_foot || 'Right',
-          attributes: p.attributes || calculatePlayerAttributes(ovr, p.position || 'CM'),
+          attributes: p.attributes || calculatePlayerAttributes(ovr, natPos),
           traits: p.traits || [],
           contract_years_remaining: p.contract_years_remaining || 3,
           weekly_wage: p.weekly_wage ?? calculateWeeklyWage(ovr, role, age, clubRep, wealthTier),
@@ -923,7 +947,8 @@ export function generateWorldFromDatabase(
       year: season,
       generated: new Date().toISOString(),
       economy_version: 3,
-      facilities_version: 1,
+      facilities_version: 2,
+      tech_base_year: season,
     },
     players: playersDb,
     records: {},

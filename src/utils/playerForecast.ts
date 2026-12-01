@@ -1,5 +1,5 @@
-import { GEN_STYLE_MODS, GK_ATTRS, PHYSICAL_ATTRS } from '../engine/constants';
-import { getClubDevelopmentProfile, type ClubDevelopmentProfile } from '../engine/facilities';
+import { GEN_STYLE_MODS, GK_ATTRS, NON_DEV_ATTRS, PHYSICAL_ATTRS } from '../engine/constants';
+import { DEFAULT_TECH_BASE_YEAR, getClubDevelopmentProfile, type ClubDevelopmentProfile } from '../engine/facilities';
 import { clamp } from '../engine/generator';
 import type { Club, Player } from '../types/gcff';
 
@@ -49,12 +49,12 @@ function baseCurveForAge(age: number, position?: string): number {
   if (age <= 23) return 2;
   if (age <= 25) return 1;
   if (age <= 27) return 0;
-  if (age <= 29) return -1;
-  if (age <= 31) return -2;
-  if (age <= 33) return -3;
-  if (age === 34) return -4;
-  if (age === 35) return -6;
-  if (position === 'GK') return age <= 37 ? -4 : -5;
+  if (age <= 29) return position === 'GK' ? 1 : -1;
+  if (age <= 31) return position === 'GK' ? 0 : -2;
+  if (age <= 33) return position === 'GK' ? 0 : -3;
+  if (age === 34) return position === 'GK' ? 0 : -4;
+  if (age === 35) return position === 'GK' ? -1 : -6;
+  if (position === 'GK') return age <= 38 ? -2 : -4;
   return age <= 37 ? -7 : -8;
 }
 
@@ -151,7 +151,7 @@ function stepProjection(
   const reachedPeak = cur >= initialPot - 2;
   const isAgeDeclining = nextAge >= 27 && nextOvr < cur;
   let nextPot = initialPot;
-  if (nextAge >= 31) {
+  if (nextAge >= (position === 'GK' ? 34 : 31)) {
     nextPot = nextOvr;
   } else if (isAgeDeclining && (reachedPeak || nextAge >= 29)) {
     const drop = cur - nextOvr;
@@ -184,14 +184,15 @@ export function computePlayerOvrForecast(
       >
     >,
   currentYear: number,
-  club?: Club
+  club?: Club,
+  techBaseYear = DEFAULT_TECH_BASE_YEAR
 ): PlayerOvrForecast {
   const curOvr = player.overall;
   const curPot = Math.max(curOvr, player.potential ?? curOvr);
   const curAge = player.age;
   const headroom = Math.max(0, curPot - curOvr);
   const hasCareerEndingInjury = Boolean(player.career_ending_injury);
-  const dev = club ? getClubDevelopmentProfile(club, player.position) : undefined;
+  const dev = club ? getClubDevelopmentProfile(club, player.position, currentYear, techBaseYear) : undefined;
   const clubCeilingCap = dev ? Math.max(curOvr, Math.min(curPot, dev.clubPotentialCeiling)) : curPot;
   const potentialBlockedByAcademy = Boolean(dev && curAge <= 25 && curPot > dev.clubPotentialCeiling);
 
@@ -395,8 +396,8 @@ export function computePlayerStrengths(player: Pick<Player, 'position' | 'attrib
 } {
   const isGk = player.position === 'GK';
   const relevantKeys = isGk
-    ? ['Goalkeeping', 'Punching_Tendency', 'Rushing_Out_Tendency', 'Jumping_Reach', 'Composure', 'Passing', 'Vision']
-    : Object.keys(player.attributes || {}).filter((k) => !GK_ATTRS.has(k));
+    ? ['Goalkeeping', 'Reflexes', 'Positioning', 'Punching_Tendency', 'Rushing_Out_Tendency', 'Jumping_Reach', 'Composure', 'Passing', 'Vision']
+    : Object.keys(player.attributes || {}).filter((k) => !GK_ATTRS.has(k) && !NON_DEV_ATTRS.has(k));
 
   const ranked = relevantKeys
     .map((k) => ({ label: k.replace(/_/g, ' '), val: player.attributes?.[k] ?? 50 }))

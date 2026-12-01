@@ -42,7 +42,7 @@ export function ImportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <div className="w-full max-w-lg rounded-lg border border-white/15 bg-[#121824] p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <h2 className="font-display text-lg font-semibold text-slate-100">

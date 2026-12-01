@@ -1,8 +1,10 @@
 import {
   ALL_32_NATION_NAMES,
+  GK_ATTRS,
   LEAGUE_NATION_MAP,
   NATIONAL_TEAMS_32,
   NATIONAL_TEAM_BY_NAME,
+  NON_DEV_ATTRS,
   STYLE_FORMS,
   computeDeterministicAdaptability,
   deriveManagerTacticalDNA,
@@ -354,6 +356,8 @@ function generateReserveForNation(
     reserve.overall = cap;
     reserve.peak_overall = cap;
     for (const k of Object.keys(reserve.attributes)) {
+      if (NON_DEV_ATTRS.has(k)) continue;
+      if (reserve.position !== 'GK' && GK_ATTRS.has(k)) continue;
       reserve.attributes[k] = Math.max(25, Math.min(92, reserve.attributes[k] + delta));
     }
   }

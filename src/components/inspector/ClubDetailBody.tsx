@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, Landmark, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Landmark, TrendingDown, TrendingUp, Wallet, Wrench } from 'lucide-react';
 import {
   getLeagueTier,
   getLeagueWealthTier,
@@ -16,6 +16,7 @@ import {
   playerAvgRating,
   posSuffix,
 } from '../../engine/generator';
+import { StudioIcon } from '../common/StudioIcon';
 import {
   BOARD_CULTURE_LABELS,
   MAX_COACHES_PER_CLUB,
@@ -24,6 +25,9 @@ import {
   computeStaffWeeklyWageBillK,
   getClubDevelopmentProfile,
   getClubMedicalProfile,
+  getEffectiveFacilityLevel,
+  getTechObsolescenceDrift,
+  isFacilityAbandoned,
   stadiumTierFromCapacity,
 } from '../../engine/facilities';
 import { getLeagueNationName, getNationCode } from '../../utils/nationHelpers';
@@ -54,6 +58,7 @@ interface ClubDetailBodyProps {
   digest?: YearbookDigest | null;
   onInspect: (t: InspectorTarget) => void;
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
+  onUpdateState?: (newState: StateFile) => void;
 }
 
 type ClubTab = 'overview' | 'squad' | 'facilities' | 'finances' | 'results' | 'history';
@@ -104,12 +109,17 @@ export function ClubDetailBody({
   digest,
   onInspect,
   onCompareH2H,
+  onUpdateState,
 }: ClubDetailBodyProps) {
   const [tab, setTab] = useState<ClubTab>('overview');
   const [posGroup, setPosGroup] = useState<PosGroup>('ALL');
   const [sortBy, setSortBy] = useState<SquadSort>('ovr');
   const [formationPhase, setFormationPhase] = useState<'in' | 'out'>('in');
   const [compFilter, setCompFilter] = useState<CompFilter>('ALL');
+  const [showAllDivHistory, setShowAllDivHistory] = useState(false);
+  const [showAllTransfers, setShowAllTransfers] = useState(false);
+  const [actionMessage, setActionMessage] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const [selectedFacToUpgrade, setSelectedFacToUpgrade] = useState<'academy' | 'training_complex' | 'scouting' | 'medical_center'>('academy');
 
   const roster = useMemo(() => club.players || [], [club.players]);
 
@@ -157,7 +167,7 @@ export function ClubDetailBody({
       const bucket = posBucket(p.position);
       unitGroups[bucket].ovrs.push(p.overall);
 
-      const fc = computePlayerOvrForecast(p, currentYear, club);
+      const fc = computePlayerOvrForecast(p, currentYear, club, state.meta?.tech_base_year);
       forecastMap.set(p.id || p.name, fc);
       if (fc.status === 'Rising') risingCount++;
       else if (fc.status === 'Declining' || fc.status === 'Steep Decline') decliningCount++;
@@ -231,6 +241,215 @@ export function ClubDetailBody({
       getLeagueTier(league, leagueEntry)
     );
   }, [club.finances, club.reputation, club.stadium?.capacity, club.academy_rating, roster, league, leagueEntry]);
+
+  const handleUpgradeFacility = (facKey: 'academy' | 'scouting' | 'training_complex' | 'medical_center') => {
+    if (!onUpdateState) return;
+    const costM = 12.0;
+    const currentBalance = club.finances?.balance ?? resolvedFinances.balance;
+    if (currentBalance < costM) {
+      setActionMessage({ text: `Insufficient treasury! Upgrade costs $${costM.toFixed(1)}M (Current: $${currentBalance.toFixed(1)}M).`, tone: 'error' });
+      return;
+    }
+
+    const newState: StateFile = JSON.parse(JSON.stringify(state));
+    const targetLeague = newState.players?.[league];
+    if (!targetLeague?.clubs?.[name]) return;
+    const targetClub = targetLeague.clubs[name];
+
+    if (!targetClub.facilities) {
+      targetClub.facilities = {
+        academy: 75,
+        scouting: 70,
+        training_complex: 75,
+        medical_center: 70,
+        stadium_tier: 3,
+      };
+    }
+
+    const oldVal = targetClub.facilities[facKey] || 70;
+    const newVal = oldVal + 5;
+    targetClub.facilities[facKey] = newVal;
+
+    if (!targetClub.finances) {
+      targetClub.finances = { ...resolvedFinances };
+    }
+    targetClub.finances.balance = Math.max(0, (targetClub.finances.balance || 50) - costM);
+    if (targetClub.finances.transfer_budget) {
+      targetClub.finances.transfer_budget = Math.max(0, targetClub.finances.transfer_budget - (costM * 0.5));
+    }
+
+    const facLabels: Record<string, string> = {
+      academy: 'Youth Academy',
+      scouting: 'Scouting Network',
+      training_complex: 'Training Complex',
+      medical_center: 'Medical Center',
+    };
+    const facLabel = facLabels[facKey] || facKey;
+
+    const board = targetClub.board ?? {
+      culture: 'BALANCED_AMBITION' as const,
+      ambition: 7,
+      fiscal_prudence: 6,
+      patience: 6,
+      last_upgrade_year: currentYear,
+      recent_actions: [],
+    };
+    targetClub.board = board;
+    board.last_upgrade_year = currentYear;
+    board.recent_actions.unshift({
+      year: currentYear,
+      category: 'FACILITY',
+      summary: `Board approved $${costM.toFixed(1)}M capital project upgrading ${facLabel} to Level ${newVal} (+5 pts).`,
+    });
+
+    onUpdateState(newState);
+    setActionMessage({ text: `Modernized ${facLabel} to Level ${newVal} (+5 pts) · Treasury -$${costM.toFixed(1)}M`, tone: 'success' });
+  };
+
+  const handleDeAbandonFacility = (facKey: 'academy' | 'scouting' | 'training_complex' | 'medical_center' | 'stadium_tier') => {
+    if (!onUpdateState) return;
+    const costM = 5.0;
+    const currentBalance = club.finances?.balance ?? resolvedFinances.balance;
+    if (currentBalance < costM) {
+      setActionMessage({ text: `Insufficient treasury for emergency refurbishment! Requires $${costM.toFixed(1)}M.`, tone: 'error' });
+      return;
+    }
+
+    const newState: StateFile = JSON.parse(JSON.stringify(state));
+    const targetClub = newState.players?.[league]?.clubs?.[name];
+    if (!targetClub) return;
+
+    if (!targetClub.facilities) {
+      targetClub.facilities = {
+        academy: 75,
+        scouting: 70,
+        training_complex: 75,
+        medical_center: 70,
+        stadium_tier: 3,
+      };
+    }
+    if (targetClub.abandoned_facilities) {
+      const updated = { ...targetClub.abandoned_facilities };
+      delete updated[facKey];
+      targetClub.abandoned_facilities = updated;
+    }
+
+    if (!targetClub.finances) {
+      targetClub.finances = { ...resolvedFinances };
+    }
+    targetClub.finances.balance = Math.max(0, (targetClub.finances.balance || 50) - costM);
+
+    const facLabels: Record<string, string> = {
+      academy: 'Youth Academy',
+      scouting: 'Scouting Network',
+      training_complex: 'Training Complex',
+      medical_center: 'Medical Center',
+      stadium_tier: 'Stadium Complex',
+    };
+    const facLabel = facLabels[facKey] || facKey;
+
+    const board = targetClub.board ?? {
+      culture: 'BALANCED_AMBITION' as const,
+      ambition: 7,
+      fiscal_prudence: 6,
+      patience: 6,
+      last_upgrade_year: currentYear,
+      recent_actions: [],
+    };
+    targetClub.board = board;
+    board.recent_actions.unshift({
+      year: currentYear,
+      category: 'FACILITY',
+      summary: `Emergency $${costM.toFixed(1)}M refurbishment approved: restored ${facLabel} from abandoned status. Multipliers active.`,
+    });
+
+    onUpdateState(newState);
+    setActionMessage({ text: `Restored ${facLabel} from abandoned status! Multipliers operational · Treasury -$${costM.toFixed(1)}M`, tone: 'success' });
+  };
+
+  const handleDownsizeFacility = (facKey: 'academy' | 'scouting' | 'training_complex' | 'medical_center') => {
+    if (!onUpdateState) return;
+    const newState: StateFile = JSON.parse(JSON.stringify(state));
+    const targetClub = newState.players?.[league]?.clubs?.[name];
+    if (!targetClub) return;
+
+    if (!targetClub.facilities) {
+      targetClub.facilities = {
+        academy: 75,
+        scouting: 70,
+        training_complex: 75,
+        medical_center: 70,
+        stadium_tier: 3,
+      };
+    }
+    const oldVal = targetClub.facilities[facKey] || 70;
+    if (oldVal <= 35) {
+      setActionMessage({ text: `Facility already at minimum operational threshold (35).`, tone: 'error' });
+      return;
+    }
+    const newVal = Math.max(30, oldVal - 5);
+    targetClub.facilities[facKey] = newVal;
+
+    const facLabels: Record<string, string> = {
+      academy: 'Youth Academy',
+      scouting: 'Scouting Network',
+      training_complex: 'Training Complex',
+      medical_center: 'Medical Center',
+    };
+    const facLabel = facLabels[facKey] || facKey;
+
+    const board = targetClub.board ?? {
+      culture: 'BALANCED_AMBITION' as const,
+      ambition: 7,
+      fiscal_prudence: 6,
+      patience: 6,
+      last_upgrade_year: currentYear,
+      recent_actions: [],
+    };
+    targetClub.board = board;
+    board.recent_actions.unshift({
+      year: currentYear,
+      category: 'BUDGET',
+      summary: `Austerity directive: downsized ${facLabel} to Level ${newVal} (-5 pts) to reduce annual upkeep overhead.`,
+    });
+
+    onUpdateState(newState);
+    setActionMessage({ text: `Downsized ${facLabel} to Level ${newVal} (-5 pts). Annual upkeep overhead reduced.`, tone: 'success' });
+  };
+
+  const handleInjectBoardCapital = () => {
+    if (!onUpdateState) return;
+    const injectionM = 15.0;
+    const newState: StateFile = JSON.parse(JSON.stringify(state));
+    const targetClub = newState.players?.[league]?.clubs?.[name];
+    if (!targetClub) return;
+
+    if (!targetClub.finances) {
+      targetClub.finances = { ...resolvedFinances };
+    }
+    targetClub.finances.balance = (targetClub.finances.balance || 0) + injectionM;
+    if (targetClub.finances.transfer_budget !== undefined) {
+      targetClub.finances.transfer_budget += (injectionM * 0.4);
+    }
+
+    const board = targetClub.board ?? {
+      culture: 'BALANCED_AMBITION' as const,
+      ambition: 7,
+      fiscal_prudence: 6,
+      patience: 6,
+      last_upgrade_year: currentYear,
+      recent_actions: [],
+    };
+    targetClub.board = board;
+    board.recent_actions.unshift({
+      year: currentYear,
+      category: 'BUDGET',
+      summary: `Owner and board authorized emergency $${injectionM.toFixed(1)}M liquidity infusion to fortify club treasury.`,
+    });
+
+    onUpdateState(newState);
+    setActionMessage({ text: `Emergency capital injection approved! Treasury +$${injectionM.toFixed(1)}M added to reserves.`, tone: 'success' });
+  };
 
   const activeFormation =
     formationPhase === 'in'
@@ -786,7 +1005,7 @@ export function ClubDetailBody({
                 </>
               )}
               <span>
-                · Rep {club.reputation.toFixed(1)} · Academy {club.facilities?.academy ?? Math.round((club.academy_rating ?? 0.65) * 100)}/100 · Scouting {club.facilities?.scouting ?? Math.round((club.academy_rating ?? 0.65) * 100)}/100 · Morale{' '}
+                · Rep {club.reputation.toFixed(1)} · Academy {club.facilities?.academy ?? Math.round((club.academy_rating ?? 0.65) * 100)} · Scouting {club.facilities?.scouting ?? Math.round((club.academy_rating ?? 0.65) * 100)} · Morale{' '}
                 {(club.morale ?? 75).toFixed(1)}
               </span>
             </div>
@@ -892,8 +1111,9 @@ export function ClubDetailBody({
                 <div className="rounded border border-white/10 bg-[#121824] p-3">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400">Club Reputation · <span className="text-amber-300">{repLabel}</span></span>
-                    <span className="font-mono font-bold text-amber-400 tabular-nums">
-                      ★ {rep.toFixed(1)} / 5.0
+                    <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-400 tabular-nums">
+                      <StudioIcon name="star" size="xs" alt="Reputation" />
+                      <span>{rep.toFixed(1)} / 5.0</span>
                     </span>
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -913,6 +1133,68 @@ export function ClubDetailBody({
                       style={{ width: `${moraleVal}%` }}
                     />
                   </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Recent 5-Match Form Strip */}
+          {clubMatches.length > 0 && (() => {
+            const last5 = clubMatches.slice(-5);
+            const wins = last5.filter((m) => m.outcome === 'W').length;
+            const draws = last5.filter((m) => m.outcome === 'D').length;
+            const losses = last5.filter((m) => m.outcome === 'L').length;
+            return (
+              <div className="rounded-md border border-white/10 bg-[#121824] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <span className="font-display font-semibold text-slate-200">
+                    Recent Form (Last {last5.length} Matches)
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {wins}W · {draws}D · {losses}L
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                  {last5.map((m, i) => {
+                    const tone =
+                      m.outcome === 'W'
+                        ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                        : m.outcome === 'D'
+                        ? 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                        : 'border-rose-400/35 bg-rose-500/10 text-rose-300';
+                    return (
+                      <button
+                        key={`${m.comp}_${m.stage}_${i}`}
+                        type="button"
+                        onClick={() =>
+                          onInspect({
+                            kind: 'match',
+                            match: m.match,
+                            title: `${m.comp} · ${m.stage}`,
+                            subtitle: m.match.motm ? `MOTM: ${m.match.motm}` : undefined,
+                          })
+                        }
+                        className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#0B0F17]/70 px-2.5 py-2 text-left hover:border-amber-400/40 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-200">
+                            <span className="font-mono text-[10px] text-slate-500 mr-1">
+                              {m.isHome ? 'vs' : '@'}
+                            </span>
+                            {m.opponent}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400 tabular-nums truncate">
+                            {m.scoreFor}–{m.scoreAgainst} · {m.comp}
+                          </div>
+                        </div>
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border font-mono text-[11px] font-bold ${tone}`}
+                        >
+                          {m.outcome}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -1374,6 +1656,90 @@ export function ClubDetailBody({
             outFormation={club.out_of_possession_formation}
             state={state}
           />
+
+          {/* 8-Zone Positional Depth & Native/Backup/CT Coverage Matrix */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Positional Depth &amp; 3-Role Coverage Matrix
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Evaluates Native specialists plus viable Backup &amp; Club-Trained cover (skill ≥ 45) across all 8 tactical zones
+                </p>
+              </div>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {roster.length} total players
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {(
+                [
+                  { zone: 'GK', label: 'Goalkeeper', positions: ['GK'], minTarget: 2 },
+                  { zone: 'CB', label: 'Center Back', positions: ['CB'], minTarget: 3 },
+                  { zone: 'FB', label: 'Fullback / WB', positions: ['LB', 'RB', 'LWB', 'RWB'], minTarget: 2 },
+                  { zone: 'DM', label: 'Defensive Mid', positions: ['CDM'], minTarget: 1 },
+                  { zone: 'CM', label: 'Central Mid', positions: ['CM'], minTarget: 2 },
+                  { zone: 'AM', label: 'Attacking Mid', positions: ['CAM'], minTarget: 1 },
+                  { zone: 'W', label: 'Wingers / Wide', positions: ['LM', 'RM', 'LW', 'RW'], minTarget: 2 },
+                  { zone: 'ST', label: 'Striker', positions: ['ST'], minTarget: 2 },
+                ] as const
+              ).map((z) => {
+                const posSet = new Set<string>(z.positions);
+                const natives = roster.filter((p) => posSet.has(p.position)).sort((a, b) => b.overall - a.overall);
+                const coverPlayers = roster.filter(
+                  (p) =>
+                    !posSet.has(p.position) &&
+                    ((p.backup_position && posSet.has(p.backup_position) && (p.backup_skill ?? 50) >= 45) ||
+                      (p.club_trained_position && posSet.has(p.club_trained_position) && (p.club_trained_skill ?? 0) >= 45))
+                );
+                const bestOvr = natives[0]?.overall ?? (coverPlayers[0] ? Math.round(coverPlayers[0].overall * 0.9) : 0);
+                const expiringInZone = natives.filter((p) => (p.contract_years_remaining ?? 5) <= 1).length;
+                const avgZoneAge = natives.length
+                  ? natives.reduce((s, p) => s + p.age, 0) / natives.length
+                  : 0;
+                const effectiveCount = natives.length + coverPlayers.length * 0.6;
+                const status =
+                  natives.length === 0 && coverPlayers.length === 0
+                    ? { text: 'Gap', cls: 'text-rose-400' }
+                    : effectiveCount < z.minTarget
+                    ? { text: 'Thin', cls: 'text-amber-400' }
+                    : expiringInZone >= Math.max(1, natives.length)
+                    ? { text: 'Expiring', cls: 'text-orange-400' }
+                    : avgZoneAge >= 30
+                    ? { text: 'Aging', cls: 'text-yellow-300' }
+                    : { text: 'Covered', cls: 'text-emerald-400' };
+
+                return (
+                  <div key={z.zone} className="rounded border border-white/10 bg-[#0B0F17]/75 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-100">{z.zone}</span>
+                      <span className={`font-mono text-[11px] font-semibold ${status.cls}`}>
+                        {status.text}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">{z.label}</div>
+                    <div className="mt-2 flex items-baseline justify-between font-mono tabular-nums">
+                      <span className="text-slate-200">
+                        <strong className="text-amber-400">{natives.length}</strong> Nat
+                        {coverPlayers.length > 0 && (
+                          <span className="text-sky-400"> +{coverPlayers.length} Cov</span>
+                        )}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Top {bestOvr > 0 ? bestOvr : '—'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono text-slate-500 tabular-nums">
+                      <span>{natives.length > 0 ? `Avg ${avgZoneAge.toFixed(1)}y` : 'No specialist'}</span>
+                      {expiringInZone > 0 && <span className="text-rose-400">{expiringInZone} exp</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
       )}
 
@@ -1476,7 +1842,7 @@ export function ClubDetailBody({
                 </div>
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
-                    className={`h-full transition-all ${
+                    className={`h-full transition-[width] ${
                       wageUtilPct > 98
                         ? 'bg-red-500'
                         : wageUtilPct > 85
@@ -1684,7 +2050,7 @@ export function ClubDetailBody({
                   {squadMetrics.expiring} expiring ≤1y
                 </span>
               </div>
-              <div className="overflow-x-auto max-h-96 overflow-y-auto">
+              <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
@@ -1744,8 +2110,10 @@ export function ClubDetailBody({
       {/* SUB-PAGE: FACILITIES, STAFF & BOARD */}
       {tab === 'facilities' && (() => {
         const isTier2 = leagueTier === 2;
-        const dev = getClubDevelopmentProfile(club);
-        const med = getClubMedicalProfile(club);
+        const techBaseYear = state.meta?.tech_base_year ?? currentYear;
+        const techDrift = getTechObsolescenceDrift(currentYear, techBaseYear);
+        const dev = getClubDevelopmentProfile(club, undefined, currentYear, techBaseYear);
+        const med = getClubMedicalProfile(club, currentYear, techBaseYear);
         const fac = club.facilities ?? {
           academy: dev.academyRating,
           scouting: dev.scoutingRating,
@@ -1769,60 +2137,98 @@ export function ClubDetailBody({
         );
         const totalStaffWagesK = computeStaffWeeklyWageBillK(club);
         const recentActions = board?.recent_actions || [];
+        const annualUpkeepM =
+          (resolvedFinances.season_expenses.academy_operations || 0) +
+          (resolvedFinances.season_expenses.stadium_maintenance || 0);
 
         const facilityRows = [
           {
+            key: 'academy' as const,
             label: 'Youth Academy',
-            val: fac.academy,
-            detail: `Club Dev Cap: ${dev.clubPotentialCeiling} OVR · Growth Speed ×${dev.academySpeedMult.toFixed(2)}`,
+            rawVal: fac.academy,
+            effVal: getEffectiveFacilityLevel(club, 'academy', currentYear, techBaseYear),
+            abandoned: isFacilityAbandoned(club, 'academy'),
+            detail: isFacilityAbandoned(club, 'academy')
+              ? 'ABANDONED (Unupkept · 0× Multiplier) — Dev cap locked at 76 OVR until funded'
+              : `Club Dev Cap: ${dev.clubPotentialCeiling} OVR · Growth Speed ×${dev.academySpeedMult.toFixed(2)}`,
             barColor: 'bg-amber-400',
           },
           {
+            key: 'scouting' as const,
             label: 'Scouting Network',
-            val: fac.scouting,
-            detail: `Newcomer & Wonderkid Intake Quality (${fac.scouting}/100 · Max intake ≤82 OVR)`,
+            rawVal: fac.scouting,
+            effVal: getEffectiveFacilityLevel(club, 'scouting', currentYear, techBaseYear),
+            abandoned: isFacilityAbandoned(club, 'scouting'),
+            detail: isFacilityAbandoned(club, 'scouting')
+              ? 'ABANDONED (Unupkept · 0× Multiplier) — Intake falls back to bare minimum'
+              : `Eff ${dev.scoutingRating} · Newcomer & Wonderkid Quality (Max intake ≤82 OVR)`,
             barColor: 'bg-sky-400',
           },
           {
+            key: 'training_complex' as const,
             label: 'Training Complex',
-            val: fac.training_complex,
-            detail: `Training Speed ×${dev.trainingSpeedMult.toFixed(2)} · Decline Mitigation -${Math.round(dev.declineMitigation * 100)}%`,
+            rawVal: fac.training_complex,
+            effVal: getEffectiveFacilityLevel(club, 'training_complex', currentYear, techBaseYear),
+            abandoned: isFacilityAbandoned(club, 'training_complex'),
+            detail: isFacilityAbandoned(club, 'training_complex')
+              ? 'ABANDONED (Unupkept · 0× Multiplier) — Training boost neutralized (×1.00)'
+              : `Training Speed ×${dev.trainingSpeedMult.toFixed(2)} · Decline Mitigation -${Math.round(dev.declineMitigation * 100)}%`,
             barColor: 'bg-emerald-400',
           },
           {
+            key: 'medical_center' as const,
             label: 'Medical Center',
-            val: fac.medical_center,
-            detail: `Injury Risk ×${med.injuryRateMult.toFixed(2)} · Career-End Risk ×${med.careerEndingMult.toFixed(2)} · +1wk Heal ${Math.round(med.extraRecoveryChance * 100)}%`,
+            rawVal: fac.medical_center,
+            effVal: getEffectiveFacilityLevel(club, 'medical_center', currentYear, techBaseYear),
+            abandoned: isFacilityAbandoned(club, 'medical_center'),
+            detail: isFacilityAbandoned(club, 'medical_center')
+              ? 'ABANDONED (Unupkept · 0× Multiplier) — Only medical staff apply'
+              : `Injury Risk ×${med.injuryRateMult.toFixed(2)} · Career-End Risk ×${med.careerEndingMult.toFixed(2)} · +1wk Heal ${Math.round(med.extraRecoveryChance * 100)}%`,
             barColor: 'bg-indigo-400',
           },
         ];
+
+        const stadAbandoned = isFacilityAbandoned(club, 'stadium_tier');
 
         return (
           <div className="space-y-5">
             {/* Top Infrastructure & Stadium Demand */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                   <h3 className="font-display text-sm font-semibold text-slate-100">
-                    Club Infrastructure (0–100)
+                    Club Infrastructure (Uncapped · Tech Adjusted)
                   </h3>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                    Tier {leagueTier} Baseline
+                    Tech Drift -{techDrift.toFixed(1)} · Upkeep ${annualUpkeepM.toFixed(1)}M/yr
                   </span>
                 </div>
                 <div className="space-y-3 text-xs">
                   {facilityRows.map((row) => (
                     <div key={row.label}>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-slate-200">{row.label}</span>
-                        <span className="font-mono font-bold text-slate-100 tabular-nums">
-                          {row.val} / 100
+                        <span className="font-mono font-bold tabular-nums text-slate-100">
+                          {row.abandoned ? (
+                            <span className="text-rose-400">Abandoned · Raw {row.rawVal}</span>
+                          ) : (
+                            <>
+                              Raw {row.rawVal} <span className="text-slate-400 font-normal">· Eff {row.effVal.toFixed(1)}</span>
+                            </>
+                          )}
                         </span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                        <div className={`h-full ${row.barColor}`} style={{ width: `${row.val}%` }} />
+                        <div
+                          className={`h-full ${row.abandoned ? 'bg-rose-500/60' : row.barColor}`}
+                          style={{ width: `${Math.min(100, row.abandoned ? 100 : row.effVal)}%` }}
+                        />
                       </div>
-                      <div className="mt-1 text-[11px] text-slate-400 font-mono tabular-nums">
+                      <div
+                        className={`mt-1 text-[11px] font-mono tabular-nums ${
+                          row.abandoned ? 'text-rose-300' : 'text-slate-400'
+                        }`}
+                      >
                         {row.detail}
                       </div>
                     </div>
@@ -1837,8 +2243,8 @@ export function ClubDetailBody({
                     <h3 className="font-display text-sm font-semibold text-slate-100">
                       Stadium &amp; Matchday Demand
                     </h3>
-                    <span className="font-mono font-semibold text-amber-400 tabular-nums">
-                      Tier {fac.stadium_tier} / 5
+                    <span className={`font-mono font-semibold tabular-nums ${stadAbandoned ? 'text-rose-400' : 'text-amber-400'}`}>
+                      {stadAbandoned ? `Tier ${fac.stadium_tier} · Abandoned` : `Tier ${fac.stadium_tier}`}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 pt-1">
@@ -1899,7 +2305,7 @@ export function ClubDetailBody({
                             No major board interventions logged yet. Investments and audits run at season close.
                           </p>
                         ) : (
-                          <div className="max-h-32 overflow-y-auto divide-y divide-white/5">
+                          <div className="divide-y divide-white/5">
                             {recentActions.slice(0, 6).map((act, idx) => (
                               <div key={idx} className="py-1.5 text-[11px] text-slate-300">
                                 <span className="font-mono text-amber-400 mr-1.5 tabular-nums">[{act.year}]</span>
@@ -1919,6 +2325,260 @@ export function ClubDetailBody({
                 </section>
               </div>
             </div>
+
+            {/* 5-Year Technology Obsolescence & Cash Runway Forecast */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    5-Season Technology Obsolescence &amp; Upkeep Runway Forecast
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Projected effective facility ratings if un-upgraded (−1.45/yr tech drift) · Current cash ${resolvedFinances.balance.toFixed(1)}M vs ${annualUpkeepM.toFixed(1)}M/yr upkeep
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                  {annualUpkeepM > 0 && resolvedFinances.balance > 0
+                    ? `${Math.min(99, resolvedFinances.balance / annualUpkeepM).toFixed(1)}y upkeep reserve`
+                    : resolvedFinances.balance <= 0
+                    ? 'At risk of abandonment'
+                    : 'Healthy reserve'}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-2 px-2">Facility</th>
+                      <th className="py-2 px-2 text-right">Raw</th>
+                      <th className="py-2 px-2 text-right">{currentYear} (Now)</th>
+                      {[1, 2, 3, 4, 5].map((off) => (
+                        <th key={off} className="py-2 px-2 text-right">
+                          {currentYear + off}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                    {facilityRows.map((row) => (
+                      <tr key={row.key} className="hover:bg-white/[0.03]">
+                        <td className="py-2 px-2 font-sans font-medium text-slate-200">{row.label}</td>
+                        <td className="py-2 px-2 text-right text-slate-400">{row.rawVal}</td>
+                        <td className={`py-2 px-2 text-right font-bold ${row.abandoned ? 'text-rose-400' : 'text-amber-400'}`}>
+                          {row.abandoned ? '0 (Abnd)' : row.effVal.toFixed(1)}
+                        </td>
+                        {[1, 2, 3, 4, 5].map((off) => {
+                          const proj = row.abandoned
+                            ? 0
+                            : getEffectiveFacilityLevel(club, row.key, currentYear + off, techBaseYear);
+                          const color = row.abandoned
+                            ? 'text-rose-400'
+                            : proj < 45
+                            ? 'text-rose-300'
+                            : proj < 68
+                            ? 'text-amber-300'
+                            : 'text-emerald-400';
+                          return (
+                            <td key={off} className={`py-2 px-2 text-right ${color}`}>
+                              {row.abandoned ? '0.0' : proj.toFixed(1)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Interactive Board Infrastructure & Capital Management */}
+            <section className="rounded-lg border border-purple-500/30 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
+                    <span>Board Infrastructure Directives &amp; Capital Actions</span>
+                    <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] text-purple-300">
+                      Interactive Control
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Authorize real-time capital projects, refurbishment of abandoned assets, or emergency liquidity infusions
+                  </p>
+                </div>
+                <div className="font-mono text-xs text-slate-300 tabular-nums">
+                  Treasury Balance: <strong className="text-emerald-400">${(club.finances?.balance ?? resolvedFinances.balance).toFixed(1)}M</strong>
+                </div>
+              </div>
+
+              {actionMessage && (
+                <div
+                  className={`rounded-md border px-3 py-2 text-xs flex items-center justify-between ${
+                    actionMessage.tone === 'success'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {actionMessage.tone === 'success' ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                    )}
+                    <span>{actionMessage.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActionMessage(null)}
+                    className="text-slate-400 hover:text-white text-xs ml-2"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                {/* Modernize Capital Project */}
+                <div className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Modernize Facility (+5 Pts)</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-400 tabular-nums">
+                      $12.0M Capital Cost
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Invest treasury funds into cutting-edge technology to raise raw rating and offset obsolescence drift.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedFacToUpgrade}
+                      onChange={(e) => setSelectedFacToUpgrade(e.target.value as any)}
+                      className="flex-1 rounded border border-white/15 bg-[#121824] px-2.5 py-1 text-xs text-slate-200"
+                    >
+                      <option value="academy">Youth Academy (Raw {fac.academy})</option>
+                      <option value="training_complex">Training Complex (Raw {fac.training_complex})</option>
+                      <option value="scouting">Scouting Network (Raw {fac.scouting})</option>
+                      <option value="medical_center">Medical Center (Raw {fac.medical_center})</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleUpgradeFacility(selectedFacToUpgrade)}
+                      disabled={!onUpdateState}
+                      className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1 text-xs font-medium text-white transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                    >
+                      Upgrade +5
+                    </button>
+                  </div>
+                </div>
+
+                {/* Emergency Board Capital Injection */}
+                <div className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <Landmark className="h-3.5 w-3.5 text-purple-400" />
+                      <span>Owner Capital Injection</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
+                      +$15.0M Liquidity
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Board authorizes an emergency equity contribution from club owners to fortify treasury reserves and prevent default.
+                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] text-slate-500 font-mono">Instant board approval</span>
+                    <button
+                      type="button"
+                      onClick={handleInjectBoardCapital}
+                      disabled={!onUpdateState}
+                      className="rounded bg-purple-600 hover:bg-purple-500 px-3 py-1 text-xs font-medium text-white transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      Inject +$15.0M Cash
+                    </button>
+                  </div>
+                </div>
+
+                {/* Refurbish Abandoned Assets */}
+                <div className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <Wrench className="h-3.5 w-3.5 text-sky-400" />
+                      <span>Re-Fund &amp; De-Abandon Asset</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-400 tabular-nums">
+                      $5.0M Refurbishment
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Clear abandonment status on neglected facilities, restoring full development and training multipliers.
+                  </p>
+                  {(() => {
+                    const abandonedKeys = (['academy', 'training_complex', 'scouting', 'medical_center', 'stadium_tier'] as const).filter(
+                      (k) => club.abandoned_facilities?.[k]
+                    );
+                    return abandonedKeys.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {abandonedKeys.map((af) => (
+                          <button
+                            key={af}
+                            type="button"
+                            onClick={() => handleDeAbandonFacility(af)}
+                            className="rounded border border-rose-500/40 bg-rose-500/20 hover:bg-rose-500/30 px-2.5 py-1 text-xs text-rose-200 transition-colors cursor-pointer"
+                          >
+                            Restore {af.replace('_', ' ')} ($5M)
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500 italic pt-1">
+                        No facilities currently abandoned. All facilities operating normally.
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Austerity Downsize Option */}
+                <div className="rounded-md border border-white/10 bg-[#0B0F17]/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <TrendingDown className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Downsize Facility (-5 Pts)</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                      Cuts Upkeep ~$1.2M/yr
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Scale back overhead on a high-cost facility to protect the club from deficit and insolvency.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <select
+                      id="downsize-select"
+                      defaultValue="academy"
+                      className="flex-1 rounded border border-white/15 bg-[#121824] px-2.5 py-1 text-xs text-slate-200"
+                    >
+                      <option value="academy">Youth Academy (Raw {fac.academy})</option>
+                      <option value="training_complex">Training Complex (Raw {fac.training_complex})</option>
+                      <option value="scouting">Scouting Network (Raw {fac.scouting})</option>
+                      <option value="medical_center">Medical Center (Raw {fac.medical_center})</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = (document.getElementById('downsize-select') as HTMLSelectElement)?.value as any;
+                        if (sel) handleDownsizeFacility(sel);
+                      }}
+                      disabled={!onUpdateState}
+                      className="rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-1 text-xs font-medium text-rose-300 transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                    >
+                      Downsize -5
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
 
             {/* Coaching Staff Ledger (Max 5) */}
             <section className="rounded-lg border border-white/10 bg-[#121824] overflow-hidden">
@@ -2310,9 +2970,9 @@ export function ClubDetailBody({
                   </div>
                 )}
 
-                <div className="max-h-60 overflow-y-auto rounded border border-white/10 bg-[#0B0F17]/60">
+                <div className="overflow-x-auto rounded border border-white/10 bg-[#0B0F17]/60">
                   <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 bg-[#121824] text-slate-400">
+                    <thead className="bg-[#121824] text-slate-400">
                       <tr className="border-b border-white/10">
                         <th className="px-3 py-1.5">Year</th>
                         <th className="px-2 py-1.5">League</th>
@@ -2323,7 +2983,10 @@ export function ClubDetailBody({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5 font-mono tabular-nums">
-                      {[...clubSilverwareAndSummary.divisionHistory].reverse().map((d) => (
+                      {(() => {
+                        const rev = [...clubSilverwareAndSummary.divisionHistory].reverse();
+                        return showAllDivHistory ? rev : rev.slice(0, 12);
+                      })().map((d) => (
                         <tr key={d.year} className="hover:bg-white/[0.03]">
                           <td className="px-3 py-1.5 font-bold text-slate-200">{d.year}</td>
                           <td className="px-2 py-1.5 font-sans">
@@ -2364,6 +3027,19 @@ export function ClubDetailBody({
                       ))}
                     </tbody>
                   </table>
+                  {clubSilverwareAndSummary.divisionHistory.length > 12 && (
+                    <div className="border-t border-white/10 px-3 py-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllDivHistory((prev) => !prev)}
+                        className="text-xs font-medium text-amber-400 hover:text-amber-300"
+                      >
+                        {showAllDivHistory
+                          ? 'Show recent 12 seasons'
+                          : `Show all ${clubSilverwareAndSummary.divisionHistory.length} seasons`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -2382,8 +3058,8 @@ export function ClubDetailBody({
                 {block.rows.length === 0 ? (
                   <p className="mt-3 text-xs text-slate-500">No recorded transfers yet.</p>
                 ) : (
-                  <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-white/5 text-xs">
-                    {block.rows.map((tr, i) => {
+                  <div className="mt-2 divide-y divide-white/5 text-xs">
+                    {(showAllTransfers ? block.rows : block.rows.slice(0, 12)).map((tr, i) => {
                       const tierStep =
                         tr.fromTier && tr.toTier && tr.fromTier !== tr.toTier
                           ? tr.fromTier > tr.toTier
@@ -2437,6 +3113,17 @@ export function ClubDetailBody({
                         </div>
                       );
                     })}
+                    {block.rows.length > 12 && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setShowAllTransfers((prev) => !prev)}
+                          className="text-xs font-medium text-amber-400 hover:text-amber-300"
+                        >
+                          {showAllTransfers ? 'Show latest 12' : `Show all ${block.rows.length}`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </section>

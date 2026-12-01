@@ -1,4 +1,5 @@
 import {
+  BACKUP_POSITION_MAP,
   FIRST_NAMES,
   LAST_NAMES,
   LEAGUE_HOME_NAT,
@@ -6,6 +7,7 @@ import {
   NATIONAL_TEAMS_32,
   STYLE_MODS,
   getLeagueWealthTier,
+  resolveFormationSlots,
 } from './constants';
 import { RNG } from './rng';
 import type {
@@ -19,12 +21,13 @@ import type {
   CoachSpecialty,
   LeagueEntry,
   MedicalRole,
-  Player,
   StateFile,
 } from '../types/gcff';
 
 export const MAX_COACHES_PER_CLUB = 5;
 export const MAX_MEDICAL_STAFF_PER_CLUB = 5;
+export const DEFAULT_TECH_BASE_YEAR = 2026;
+export const ANNUAL_TECH_OBSOLESCENCE_DRIFT = 1.45;
 
 export const BOARD_CULTURE_LABELS: Record<BoardCulture, string> = {
   SCOUTING_FIRST: 'Scouting-First Pipeline',
@@ -49,6 +52,13 @@ export const COACH_SPECIALTIES: CoachSpecialty[] = [
   'Mental',
 ];
 
+export const COACH_ATTRIBUTE_FOCUS: Record<CoachSpecialty, string[]> = {
+  Defensive: ['Tackling', 'Positioning', 'Heading', 'Reflexes'],
+  Attacking: ['Finishing', 'Off_the_Ball', 'Dribbling', 'Longshots'],
+  Midfield: ['Passing', 'Vision', 'Workrate', 'Tempo'],
+  Mental: ['Composure', 'Positioning', 'Workrate', 'Off_the_Ball'],
+};
+
 export const MEDICAL_ROLES: MedicalRole[] = [
   'Head Physio',
   'Sports Scientist',
@@ -59,6 +69,10 @@ export const MEDICAL_ROLES: MedicalRole[] = [
 
 function clampNum(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, Math.round(v)));
+}
+
+function clampMin(v: number, lo = 0): number {
+  return Math.max(lo, Math.round(v));
 }
 
 function deterministicSeed(str: string): number {
@@ -98,11 +112,45 @@ function pickStaffNameAndNation(
   return [fallback, nat];
 }
 
+export function getTechObsolescenceDrift(season = DEFAULT_TECH_BASE_YEAR, baseYear = DEFAULT_TECH_BASE_YEAR): number {
+  const elapsed = Math.max(0, season - baseYear);
+  return Math.round(elapsed * ANNUAL_TECH_OBSOLESCENCE_DRIFT * 10) / 10;
+}
+
+export function isFacilityAbandoned(club: Club | undefined, key: keyof ClubFacilities): boolean {
+  return Boolean(club?.abandoned_facilities?.[key]);
+}
+
+export function getEffectiveFacilityLevel(
+  club: Club | undefined,
+  key: keyof ClubFacilities,
+  season = DEFAULT_TECH_BASE_YEAR,
+  baseYear = DEFAULT_TECH_BASE_YEAR
+): number {
+  if (!club) return key === 'stadium_tier' ? 2 : 55;
+  if (isFacilityAbandoned(club, key)) return 0;
+  const raw =
+    club.facilities?.[key] ??
+    (key === 'stadium_tier'
+      ? stadiumTierFromCapacity(club.stadium?.capacity || 28000, false)
+      : Math.round((club.academy_rating ?? 0.65) * 100));
+  if (key === 'stadium_tier') {
+    const driftTier = Math.floor(Math.max(0, season - baseYear) / 10) * 0.35;
+    return Math.max(1, raw - driftTier);
+  }
+  const drift = getTechObsolescenceDrift(season, baseYear);
+  return Math.max(0, Math.round((raw - drift) * 10) / 10);
+}
+
 export function stadiumTierFromCapacity(capacity: number, isTier2: boolean): number {
   if (isTier2) {
+    if (capacity >= 34000) return 3;
     if (capacity >= 21000) return 2;
     return 1;
   }
+  if (capacity >= 105000) return 8;
+  if (capacity >= 92000) return 7;
+  if (capacity >= 78000) return 6;
   if (capacity >= 62000) return 5;
   if (capacity >= 46000) return 4;
   if (capacity >= 32000) return 3;
@@ -112,9 +160,9 @@ export function stadiumTierFromCapacity(capacity: number, isTier2: boolean): num
 
 export function syncAcademyRating(club: Club): void {
   if (club.facilities) {
-    const clamped = clampNum(club.facilities.academy, 0, 100);
-    club.facilities.academy = clamped;
-    club.academy_rating = Math.round(Math.max(0.2, Math.min(1.0, clamped / 100)) * 100) / 100;
+    const floored = clampMin(club.facilities.academy, 0);
+    club.facilities.academy = floored;
+    club.academy_rating = Math.round(Math.max(0.2, Math.min(1.6, floored / 100)) * 100) / 100;
   }
 }
 
@@ -148,13 +196,11 @@ export function generateCoach(
   const wealthTier = getLeagueWealthTier(lgCode, { tier: isTier2 ? 2 : 1 });
   const [name, nationality] = pickStaffNameAndNation(rng, lgCode, usedNames);
 
-  // Strictly lower baseline ratings in Tier 2 vs Tier 1
   const baseMean = isTier2
     ? 36 + Math.max(0, rep - 1.5) * 9
     : 56 + Math.max(0, rep - 2.6) * 14;
   const rating = clampNum(rng.gauss(baseMean, isTier2 ? 6.5 : 7.5), isTier2 ? 22 : 46, isTier2 ? 64 : 96);
 
-  // Max 2 specialties per coach; most (~72%) have 1
   const primary: CoachSpecialty = preferredSpecialty ?? rng.choice(COACH_SPECIALTIES);
   const specialties: CoachSpecialty[] = [primary];
   if (rng.random() < (rating >= 75 ? 0.34 : 0.22)) {
@@ -235,8 +281,8 @@ export function generateMedicalStaff(
 }
 
 /**
- * Ensures every club has calibrated Facilities (strictly Tier 2 < Tier 1 baseline),
- * Coaching Staff (max 5), Medical Staff (max 5), and Smart Board profile.
+ * Ensures every club has uncapped Facilities (strictly Tier 2 < Tier 1 baseline initially),
+ * Coaching Staff (max 5), Medical Staff (max 5), abandoned tracking, and Smart Board profile.
  */
 export function ensureClubFacilitiesAndStaff(
   club: Club,
@@ -272,9 +318,11 @@ export function ensureClubFacilitiesAndStaff(
   }
 
   const culture = club.board.culture;
+  if (!club.abandoned_facilities) {
+    club.abandoned_facilities = {};
+  }
 
   if (!club.facilities) {
-    // Strictly keep Tier 2 facilities lower than Tier 1 baselines
     const tierBase = isTier2
       ? 24 + Math.max(0, rep - 1.5) * 14
       : 56 + Math.max(0, rep - 2.6) * 14.5;
@@ -316,15 +364,14 @@ export function ensureClubFacilitiesAndStaff(
     syncAcademyRating(club);
     changed = true;
   } else {
-    // Enforce Tier 2 vs Tier 1 sanity if legacy missing fields
-    club.facilities.academy = clampNum(club.facilities.academy ?? 55, 0, 100);
-    club.facilities.scouting = clampNum(club.facilities.scouting ?? 55, 0, 100);
-    club.facilities.training_complex = clampNum(club.facilities.training_complex ?? 55, 0, 100);
-    club.facilities.medical_center = clampNum(club.facilities.medical_center ?? 55, 0, 100);
-    club.facilities.stadium_tier = clampNum(
+    // Allow >100 perpetual facilities; only enforce sensible minimum floors
+    club.facilities.academy = clampMin(club.facilities.academy ?? 55, 0);
+    club.facilities.scouting = clampMin(club.facilities.scouting ?? 55, 0);
+    club.facilities.training_complex = clampMin(club.facilities.training_complex ?? 55, 0);
+    club.facilities.medical_center = clampMin(club.facilities.medical_center ?? 55, 0);
+    club.facilities.stadium_tier = clampMin(
       club.facilities.stadium_tier ?? stadiumTierFromCapacity(club.stadium?.capacity || 28000, isTier2),
-      1,
-      5
+      1
     );
     syncAcademyRating(club);
   }
@@ -380,30 +427,64 @@ export function coachMatchesPosition(specialty: CoachSpecialty, position?: strin
   return false;
 }
 
+/**
+ * Attribute-level coaching affinity multiplier: coaches accelerate growth on attributes matching
+ * their specialty (Defensive -> Tackling/Positioning/Reflexes, Attacking -> Finishing/Off_the_Ball,
+ * Midfield -> Workrate/Passing/Vision, Mental -> Composure/Positioning/Workrate/Off_the_Ball).
+ */
+export function getCoachAttributeGrowthMult(club: Club | undefined, attrKey: string): number {
+  const coaches = club?.coaches || [];
+  if (!coaches.length) return 1.0;
+  let bestFocus = 0;
+  let count = 0;
+  for (const c of coaches) {
+    for (const sp of c.specialties || []) {
+      if (COACH_ATTRIBUTE_FOCUS[sp]?.includes(attrKey)) {
+        count++;
+        bestFocus = Math.max(bestFocus, c.rating || 55);
+      }
+    }
+  }
+  if (count === 0) return 0.96;
+  return Math.min(1.38, 1.0 + Math.max(0, bestFocus - 48) * 0.0045 + Math.min(0.08, count * 0.03));
+}
+
 export interface ClubDevelopmentProfile {
-  academyRating: number; // 0-100
-  trainingRating: number; // 0-100
-  scoutingRating: number; // 0-100
-  avgCoachRating: number; // 0-100
-  matchedCoachRating: number; // 0-100
+  academyRating: number; // Tech-adjusted effective rating (0 if abandoned)
+  trainingRating: number; // Tech-adjusted effective rating (0 if abandoned)
+  scoutingRating: number; // Tech-adjusted effective rating (0 if abandoned)
+  academyAbandoned: boolean;
+  trainingAbandoned: boolean;
+  scoutingAbandoned: boolean;
+  avgCoachRating: number;
+  matchedCoachRating: number;
   coachMultiplier: number; // ~0.88..1.35
-  academySpeedMult: number; // ~0.72..1.25
-  trainingSpeedMult: number; // ~0.88..1.14
-  clubPotentialCeiling: number; // max OVR achievable while staying at this club
-  breakthroughPotChance: number; // chance a matched coach nudges young potential +1..+2
-  declineMitigation: number; // 0..0.28 reduction in decline pace (Training + Mental coaches)
+  academySpeedMult: number; // 1.00 neutral if abandoned; ~0.85..1.35 when active
+  trainingSpeedMult: number; // 1.00 neutral if abandoned; ~0.92..1.20 when active
+  clubPotentialCeiling: number; // max OVR achievable while staying at club
+  breakthroughPotChance: number;
+  declineMitigation: number;
   matchedCoachNames: string[];
 }
 
-export function getClubDevelopmentProfile(club?: Club, position?: string): ClubDevelopmentProfile {
-  const academyRating = club?.facilities?.academy ?? Math.round((club?.academy_rating ?? 0.65) * 100);
-  const trainingRating = club?.facilities?.training_complex ?? academyRating;
-  const scoutingRating = club?.facilities?.scouting ?? academyRating;
+export function getClubDevelopmentProfile(
+  club?: Club,
+  position?: string,
+  season = DEFAULT_TECH_BASE_YEAR,
+  baseYear = DEFAULT_TECH_BASE_YEAR
+): ClubDevelopmentProfile {
+  const academyAbandoned = isFacilityAbandoned(club, 'academy');
+  const trainingAbandoned = isFacilityAbandoned(club, 'training_complex');
+  const scoutingAbandoned = isFacilityAbandoned(club, 'scouting');
+
+  const academyRating = getEffectiveFacilityLevel(club, 'academy', season, baseYear);
+  const trainingRating = getEffectiveFacilityLevel(club, 'training_complex', season, baseYear);
+  const scoutingRating = getEffectiveFacilityLevel(club, 'scouting', season, baseYear);
   const coaches = club?.coaches || [];
 
   const avgCoachRating = coaches.length
     ? coaches.reduce((s, c) => s + (c.rating || 50), 0) / coaches.length
-    : academyRating * 0.9;
+    : Math.max(40, academyRating * 0.9);
 
   const matchedCoaches = coaches.filter((c) =>
     (c.specialties || []).some((sp) => coachMatchesPosition(sp, position))
@@ -418,37 +499,42 @@ export function getClubDevelopmentProfile(club?: Club, position?: string): ClubD
     ? Math.max(...mentalCoaches.map((c) => c.rating || 50)) / 100
     : 0.4;
 
-  // Academy determines whether a player can even reach their full potential while at the club
-  // At Academy >= 82 -> uncapped (99). Below 82 -> bottleneck unless upgraded or transferred.
+  // Tech-adjusted academy unlocks 99 potential ceiling only if kept up-to-date >= 82 effective
+  // Abandoned academy loses its development ceiling bonus (capped at basic 76)
   const facilitySupport = (trainingRating - 50) * 0.06 + (matchedCoachRating - 50) * 0.07;
-  const rawClubCeiling =
-    academyRating >= 82
-      ? 99
-      : 72 + (academyRating / 82) * 20 + Math.max(-2, facilitySupport);
+  const rawClubCeiling = academyAbandoned
+    ? 76
+    : academyRating >= 82
+    ? 99
+    : 71 + (academyRating / 82) * 21 + Math.max(-2, facilitySupport);
   const clubPotentialCeiling = clampNum(rawClubCeiling, 68, 99);
 
-  const academySpeedMult = 0.7 + (academyRating / 100) * 0.56;
-  const trainingSpeedMult = 0.88 + (trainingRating / 100) * 0.25;
+  // Neutral 1.0x multiplier when facility is abandoned (0x bonus effect)
+  // Effective rating capped gently above ~115 so tech progress doesn't cause exponential snowballing
+  const normAcad = Math.min(115, academyRating);
+  const normTrain = Math.min(115, trainingRating);
+  const academySpeedMult = academyAbandoned ? 1.0 : 0.78 + (normAcad / 100) * 0.5;
+  const trainingSpeedMult = trainingAbandoned ? 1.0 : 0.9 + (normTrain / 100) * 0.23;
   const coachMultiplier =
     0.88 +
     (matchedCoachRating / 100) * 0.34 +
     Math.min(0.12, matchedCoaches.length * 0.045);
 
-  // Positional coach breakthrough chance to raise potential slightly (+1..+2)
   const breakthroughPotChance =
-    matchedCoaches.length > 0 && matchedCoachRating >= 62
+    !academyAbandoned && matchedCoaches.length > 0 && matchedCoachRating >= 62
       ? Math.min(0.16, ((matchedCoachRating - 56) / 100) * 0.28 + matchedCoaches.length * 0.015)
       : 0;
 
-  const declineMitigation = Math.min(
-    0.28,
-    Math.max(0, (trainingRating - 45) / 360 + mentalBonus * 0.12)
-  );
+  const trainMitigation = trainingAbandoned ? 0 : Math.max(0, (normTrain - 45) / 360);
+  const declineMitigation = Math.min(0.28, trainMitigation + mentalBonus * 0.12);
 
   return {
-    academyRating,
-    trainingRating,
-    scoutingRating,
+    academyRating: Math.round(academyRating),
+    trainingRating: Math.round(trainingRating),
+    scoutingRating: Math.round(scoutingRating),
+    academyAbandoned,
+    trainingAbandoned,
+    scoutingAbandoned,
     avgCoachRating: Math.round(avgCoachRating),
     matchedCoachRating: Math.round(matchedCoachRating),
     coachMultiplier,
@@ -463,16 +549,22 @@ export function getClubDevelopmentProfile(club?: Club, position?: string): ClubD
 
 export interface ClubMedicalProfile {
   medicalCenter: number;
+  medicalAbandoned: boolean;
   avgMedRating: number;
   headMedRating: number;
   staffCount: number;
-  injuryRateMult: number; // ~0.62..1.24
-  careerEndingMult: number; // ~0.55..1.25
-  extraRecoveryChance: number; // 0..0.44 chance to heal +1 extra week each matchweek
+  injuryRateMult: number; // ~0.62..1.24 (neutral facility multiplier 1.0 if abandoned)
+  careerEndingMult: number;
+  extraRecoveryChance: number;
 }
 
-export function getClubMedicalProfile(club?: Club): ClubMedicalProfile {
-  const medicalCenter = club?.facilities?.medical_center ?? Math.round((club?.academy_rating ?? 0.65) * 100);
+export function getClubMedicalProfile(
+  club?: Club,
+  season = DEFAULT_TECH_BASE_YEAR,
+  baseYear = DEFAULT_TECH_BASE_YEAR
+): ClubMedicalProfile {
+  const medicalAbandoned = isFacilityAbandoned(club, 'medical_center');
+  const medicalCenter = getEffectiveFacilityLevel(club, 'medical_center', season, baseYear);
   const staff = club?.medical_staff || [];
   const staffCount = staff.length;
   const avgMedRating = staffCount
@@ -482,17 +574,25 @@ export function getClubMedicalProfile(club?: Club): ClubMedicalProfile {
     ? Math.max(...staff.map((m) => m.rating || 50))
     : avgMedRating;
 
-  const composite = medicalCenter * 0.48 + avgMedRating * 0.34 + headMedRating * 0.18;
-  const staffCoverageBonus = Math.min(8, staffCount * 1.8);
-  const effectiveMed = Math.max(15, Math.min(100, composite + staffCoverageBonus - 4));
+  // When Medical Center is abandoned/unupkept, its facility multiplier has NO effect (neutral 1.0x contribution; only staff apply)
+  const facContribution = medicalAbandoned ? 50 : Math.min(115, medicalCenter);
+  const composite = facContribution * 0.48 + avgMedRating * 0.34 + headMedRating * 0.18;
+  const staffCoverageBonus = medicalAbandoned ? Math.min(4, staffCount * 0.9) : Math.min(8, staffCount * 1.8);
+  const effectiveMed = Math.max(15, Math.min(105, composite + staffCoverageBonus - 4));
 
-  // Center around 65 -> 1.00x
-  const injuryRateMult = Math.max(0.62, Math.min(1.26, 1.28 - (effectiveMed / 100) * 0.62));
-  const careerEndingMult = Math.max(0.54, Math.min(1.25, 1.3 - (effectiveMed / 100) * 0.72));
-  const extraRecoveryChance = Math.max(0.02, Math.min(0.45, (effectiveMed - 22) / 185));
+  const injuryRateMult = medicalAbandoned
+    ? Math.max(0.88, Math.min(1.12, 1.08 - ((avgMedRating - 50) / 100) * 0.18))
+    : Math.max(0.62, Math.min(1.26, 1.28 - (effectiveMed / 100) * 0.62));
+  const careerEndingMult = medicalAbandoned
+    ? 1.0
+    : Math.max(0.54, Math.min(1.25, 1.3 - (effectiveMed / 100) * 0.72));
+  const extraRecoveryChance = medicalAbandoned
+    ? Math.max(0.02, Math.min(0.18, (avgMedRating - 30) / 260))
+    : Math.max(0.02, Math.min(0.45, (effectiveMed - 22) / 185));
 
   return {
-    medicalCenter,
+    medicalCenter: Math.round(medicalCenter),
+    medicalAbandoned,
     avgMedRating: Math.round(avgMedRating),
     headMedRating: Math.round(headMedRating),
     staffCount,
@@ -516,13 +616,17 @@ export function computeMatchdayDemandAndRevenue(
   wealthTier: number,
   isTier2: boolean
 ): MatchdayDemandResult {
-  const capacity = Math.max(6000, homeClub?.stadium?.capacity || 28000);
-  const stadiumTier = homeClub?.facilities?.stadium_tier ?? stadiumTierFromCapacity(capacity, isTier2);
+  const rawCapacity = Math.max(6000, homeClub?.stadium?.capacity || 28000);
+  const stadAbandoned = isFacilityAbandoned(homeClub, 'stadium_tier');
+  // Unupkept/abandoned stadium stands suffer safety closures (-35% capacity) & drop tier boost to 1
+  const capacity = stadAbandoned ? Math.round(rawCapacity * 0.65) : rawCapacity;
+  const stadiumTier = stadAbandoned
+    ? 1
+    : homeClub?.facilities?.stadium_tier ?? stadiumTierFromCapacity(rawCapacity, isTier2);
   const hRep = homeClub?.reputation ?? (isTier2 ? 2.3 : 3.5);
   const aRep = awayClub?.reputation ?? (isTier2 ? 2.3 : 3.5);
   const morale = homeClub?.morale ?? 75;
 
-  // Attendance demand depends on reputation, opponent draw, morale, and league position
   const posRatio =
     totalClubsInLeague > 1 ? 1 - (Math.max(1, homeLeaguePos) - 1) / (totalClubsInLeague - 1) : 0.5;
   const repDemand = isTier2 ? 0.36 + Math.max(0, hRep - 1.5) * 0.19 : 0.44 + Math.max(0, hRep - 2.3) * 0.16;
@@ -551,31 +655,39 @@ export function computeFacilityUpkeepWeeklyM(
   wealthTier: number,
   isTier2: boolean,
   weeks = 1
-): { stadiumCostM: number; academyCostM: number; staffAdminCostM: number } {
+): { stadiumCostM: number; academyCostM: number; staffAdminCostM: number; totalUpkeepM: number } {
   const rep = club.reputation ?? (isTier2 ? 2.3 : 3.5);
   const repAnchor = isTier2 ? 1.6 : 2.5;
   const cap = club.stadium?.capacity || 28000;
   const fac = club.facilities;
-  const stadiumTier = fac?.stadium_tier ?? stadiumTierFromCapacity(cap, isTier2);
-  const academy = fac?.academy ?? Math.round((club.academy_rating ?? 0.6) * 100);
-  const scouting = fac?.scouting ?? academy;
-  const training = fac?.training_complex ?? academy;
-  const medCenter = fac?.medical_center ?? academy;
+  const abandoned = club.abandoned_facilities || {};
 
-  // Tier 2 clubs run leaner non-player infrastructure proportional to Tier 2 revenue
+  const stadiumTier = fac?.stadium_tier ?? stadiumTierFromCapacity(cap, isTier2);
+  const academyRaw = fac?.academy ?? Math.round((club.academy_rating ?? 0.6) * 100);
+  const scoutingRaw = fac?.scouting ?? academyRaw;
+  const trainingRaw = fac?.training_complex ?? academyRaw;
+  const medCenterRaw = fac?.medical_center ?? academyRaw;
+
+  // High-tech facilities past 100 require progressively steeper maintenance
+  const scaleOver100 = (v: number) => (v <= 100 ? v : 100 + Math.pow(v - 100, 1.18) * 1.45);
+  const academy = abandoned.academy ? academyRaw * 0.1 : scaleOver100(academyRaw);
+  const training = abandoned.training_complex ? trainingRaw * 0.1 : scaleOver100(trainingRaw);
+  const scouting = abandoned.scouting ? scoutingRaw * 0.1 : scaleOver100(scoutingRaw);
+  const medCenter = abandoned.medical_center ? medCenterRaw * 0.1 : scaleOver100(medCenterRaw);
+
   const tierOpsScale = isTier2 ? 0.52 : 1.0;
 
-  // Stadium cost scales directly with stadium capacity & tier
   const capFactor = cap / 35000;
-  const stadiumCostM =
+  const stadiumBase =
     ((isTier2 ? 0.022 : 0.036) * capFactor + stadiumTier * (isTier2 ? 0.008 : 0.015)) *
     wealthTier *
     weeks *
     1.12 *
     tierOpsScale;
+  const stadiumCostM = abandoned.stadium_tier ? stadiumBase * 0.18 : stadiumBase;
 
   const academyCostM =
-    (0.022 + (academy / 100) * 0.115 + (training / 100) * 0.045) *
+    (0.018 + (academy / 100) * 0.115 + (training / 100) * 0.045) *
     wealthTier *
     weeks *
     1.1 *
@@ -583,30 +695,44 @@ export function computeFacilityUpkeepWeeklyM(
 
   const staffWagesM = (computeStaffWeeklyWageBillK(club) * weeks) / 1000;
   const adminOverheadM =
-    ((isTier2 ? 0.018 : 0.028) +
+    ((isTier2 ? 0.016 : 0.025) +
       Math.max(0, rep - repAnchor) * (isTier2 ? 0.018 : 0.025) +
-      ((scouting + medCenter) / 200) * 0.04) *
+      ((scouting + medCenter) / 200) * 0.042) *
     wealthTier *
     weeks *
     tierOpsScale;
   const staffAdminCostM = staffWagesM + adminOverheadM;
 
-  return { stadiumCostM, academyCostM, staffAdminCostM };
+  return {
+    stadiumCostM,
+    academyCostM,
+    staffAdminCostM,
+    totalUpkeepM: stadiumCostM + academyCostM + staffAdminCostM,
+  };
 }
 
-export function computeFacilityReputationDelta(club: Club, isTier2: boolean): number {
+export function computeFacilityReputationDelta(
+  club: Club,
+  isTier2: boolean,
+  season = DEFAULT_TECH_BASE_YEAR,
+  baseYear = DEFAULT_TECH_BASE_YEAR
+): number {
   const fac = club.facilities;
   if (!fac) return 0;
-  const stadScore = fac.stadium_tier * 20;
+  const stadEff = getEffectiveFacilityLevel(club, 'stadium_tier', season, baseYear) * 20;
+  const acadEff = getEffectiveFacilityLevel(club, 'academy', season, baseYear);
+  const scoutEff = getEffectiveFacilityLevel(club, 'scouting', season, baseYear);
+  const trainEff = getEffectiveFacilityLevel(club, 'training_complex', season, baseYear);
+  const medEff = getEffectiveFacilityLevel(club, 'medical_center', season, baseYear);
+
   const avgFac =
-    (fac.academy * 0.25 +
-      fac.scouting * 0.2 +
-      fac.training_complex * 0.22 +
-      fac.medical_center * 0.15 +
-      stadScore * 0.18);
+    acadEff * 0.25 +
+    scoutEff * 0.2 +
+    trainEff * 0.22 +
+    medEff * 0.15 +
+    stadEff * 0.18;
   const baseline = isTier2 ? 36 : 68;
-  // Subtle annual reputation effect alongside league position & cups
-  return Math.max(-0.025, Math.min(0.035, ((avgFac - baseline) / 100) * 0.07));
+  return Math.max(-0.028, Math.min(0.036, ((avgFac - baseline) / 100) * 0.07));
 }
 
 export function getBoardPriorityFacilities(culture: BoardCulture): Array<keyof ClubFacilities> {
@@ -635,6 +761,16 @@ export interface AnnualGovernanceSummary {
     costM: number;
     culture: BoardCulture;
   }>;
+  facilityDowngrades: Array<{
+    club: string;
+    league: string;
+    facility: string;
+    from: number;
+    to: number;
+    savedUpkeepM: number;
+    reason: string;
+  }>;
+  abandonedFacilitiesCount: number;
   boardActions: Array<{
     club: string;
     league: string;
@@ -679,7 +815,6 @@ function determineCoachNeed(club: Club): CoachSpecialty {
   for (const c of club.coaches || []) {
     for (const sp of c.specialties || []) counts[sp] += 1;
   }
-  // Weight slightly by club playing style & squad youth distribution
   const style = (club.playing_style || '').toLowerCase();
   if (style.includes('catenaccio') || style.includes('park') || style.includes('counter')) {
     counts.Defensive -= 0.4;
@@ -701,12 +836,86 @@ function determineCoachNeed(club: Club): CoachSpecialty {
 }
 
 /**
+ * Coaches occasionally drill versatile squad players into a Club-Trained secondary position
+ * (e.g. LW -> CAM, CDM -> CB, or very rarely ST <-> CB when both Attacking and Defensive coaches are prioritized).
+ * Most players remain without a club-trained position.
+ */
+function runCoachPositionTraining(club: Club, rng: RNG): void {
+  const coaches = club.coaches || [];
+  const players = (club.players || []).filter((p) => p.position !== 'GK' && !p.career_ending_injury);
+  if (!coaches.length || !players.length) return;
+
+  const avgAttCoach = coaches
+    .filter((c) => c.specialties.includes('Attacking'))
+    .reduce((mx, c) => Math.max(mx, c.rating || 0), 0);
+  const avgDefCoach = coaches
+    .filter((c) => c.specialties.includes('Defensive'))
+    .reduce((mx, c) => Math.max(mx, c.rating || 0), 0);
+  const avgMidCoach = coaches
+    .filter((c) => c.specialties.includes('Midfield'))
+    .reduce((mx, c) => Math.max(mx, c.rating || 0), 0);
+
+  const neededSlots = resolveFormationSlots(club.in_possession_formation || '4-3-3').filter((s) => s !== 'GK');
+  const slotTargetCounts: Record<string, number> = {};
+  for (const s of neededSlots) slotTargetCounts[s] = (slotTargetCounts[s] || 0) + 1;
+  const currentCounts: Record<string, number> = {};
+  for (const p of players) currentCounts[p.position] = (currentCounts[p.position] || 0) + 1;
+
+  const thinSlots = Object.keys(slotTargetCounts).filter(
+    (s) => (currentCounts[s] || 0) < slotTargetCounts[s] * 1.4
+  );
+  const targetPool = thinSlots.length ? thinSlots : neededSlots;
+
+  // Train only 1-2 players per club each year so ~75-85% of active players stay without club_trained_position
+  const maxAssign = coaches.length >= 4 && avgMidCoach + avgAttCoach + avgDefCoach > 140 ? 2 : 1;
+  let assigned = 0;
+
+  const candidates = [...players].filter((p) => (p.age ?? 25) <= 29);
+  rng.shuffle(candidates);
+
+  for (const p of candidates) {
+    if (assigned >= maxAssign) break;
+    if (p.club_trained_position) continue;
+    // ~20% global prevalence target: skip if club already has plenty of club-trained specialists
+    const existingTrainedCount = players.filter((x) => Boolean(x.club_trained_position)).length;
+    if (existingTrainedCount >= Math.max(3, Math.floor(players.length * 0.26))) break;
+    if (rng.random() > 0.34) continue;
+
+    // Very rare extreme conversion (ST <-> CB) ONLY if coaches prioritize BOTH Attacking & Defensive >= 68
+    const canExtremeConvert = avgAttCoach >= 68 && avgDefCoach >= 68;
+    let newTrained: string | null = null;
+    if (canExtremeConvert && (p.position === 'ST' || p.position === 'CB') && rng.random() < 0.05) {
+      newTrained = p.position === 'ST' ? 'CB' : 'ST';
+    } else {
+      const options = targetPool.filter(
+        (slot) => slot !== p.position && slot !== p.backup_position
+      );
+      if (!options.length) continue;
+      // Prefer nearby tactical conversion unless thin slot dictates otherwise
+      const backCandidates = BACKUP_POSITION_MAP[p.position] || [];
+      const nearbyUnassigned = options.filter((o) => backCandidates.includes(o));
+      newTrained = nearbyUnassigned.length && rng.random() < 0.55
+        ? rng.choice(nearbyUnassigned)
+        : rng.choice(options);
+    }
+
+    if (newTrained) {
+      p.club_trained_position = newTrained;
+      const isExtreme =
+        (p.position === 'ST' && newTrained === 'CB') ||
+        (p.position === 'CB' && newTrained === 'ST');
+      p.club_trained_skill = isExtreme ? rng.randint(44, 56) : rng.randint(52, 66);
+      assigned++;
+    }
+  }
+}
+
+/**
  * Smart End-of-Season Board Governance:
- * - Ages/retires coaches & medics
- * - Fires corrupted or unbeneficial staff
- * - Hires replacements up to cap (max 5 coaches, max 5 medical staff) aligned to need & style
- * - Evaluates financial surplus / underdog windfall & recent upgrade cooldown -> invests in Culture priorities + bare minimums
- * - Handles player issues (morale / contract disputes / bloated fringe cuts)
+ * - Ages/retires coaches & medics, fires corrupt/underperforming staff, hires replacements
+ * - Handles financial deficit downsizing & abandoned (unupkept) facilities when cash runs dry
+ * - Restores abandoned facilities and funds uncapped tech upgrades (>100) to offset obsolescence drift
+ * - Runs coach-led positional training for club-trained roles
  */
 export function runAnnualBoardGovernance(
   state: StateFile,
@@ -716,8 +925,12 @@ export function runAnnualBoardGovernance(
   rng: RNG
 ): AnnualGovernanceSummary {
   const facilityUpgrades: AnnualGovernanceSummary['facilityUpgrades'] = [];
+  const facilityDowngrades: AnnualGovernanceSummary['facilityDowngrades'] = [];
+  let abandonedFacilitiesCount = 0;
   const boardActions: AnnualGovernanceSummary['boardActions'] = [];
   const db: Record<string, LeagueEntry> = state.players || {};
+  const techBaseYear = state.meta?.tech_base_year ?? DEFAULT_TECH_BASE_YEAR;
+  const techDrift = getTechObsolescenceDrift(season, techBaseYear);
 
   const usedStaffNames = new Set<string>();
   for (const lg of Object.values(db)) {
@@ -740,20 +953,20 @@ export function runAnnualBoardGovernance(
       ensureClubFacilitiesAndStaff(club, lgCode, tier, season, rng);
       const board = club.board!;
       const fac = club.facilities!;
+      const abandoned = (club.abandoned_facilities = club.abandoned_facilities || {});
       const fin = club.finances;
       const actualPos = posByClub.get(cname) ?? Math.ceil((table.length || 16) / 2);
       const predPos = preds[cname] ?? actualPos;
-      const posDelta = predPos - actualPos; // positive = overachieved!
+      const posDelta = predPos - actualPos;
       const isUnderdogChamp = actualPos === 1 && posDelta >= 3;
 
-      // 1. Age, contract tick, retirement & corruption checks for Coaches
+      // 1. Coaches aging / retirement / audit
       const keptCoaches: ClubCoach[] = [];
       for (const coach of club.coaches || []) {
         coach.age += 1;
         coach.years_at_club = (coach.years_at_club || 0) + 1;
         coach.contract_years_remaining = Math.max(0, (coach.contract_years_remaining || 1) - 1);
 
-        // Occasional subtle corruption emergence or performance evaluation
         if (!coach.is_corrupt && rng.random() < 0.008) {
           coach.is_corrupt = true;
         }
@@ -765,7 +978,6 @@ export function runAnnualBoardGovernance(
           99
         );
 
-        // Natural coach retirement (60+)
         const retireProb =
           coach.age >= 71 ? 1.0 : coach.age >= 66 ? 0.42 : coach.age >= 62 ? 0.16 : coach.age >= 59 ? 0.04 : 0;
         if (rng.random() < retireProb) {
@@ -781,7 +993,6 @@ export function runAnnualBoardGovernance(
           continue;
         }
 
-        // Board oversight: fire corrupted or unbeneficial coach
         if (coach.is_corrupt && rng.random() < 0.88) {
           pushBoardLog(
             club,
@@ -812,7 +1023,6 @@ export function runAnnualBoardGovernance(
           continue;
         }
 
-        // Renew expiring coach if valued
         if (coach.contract_years_remaining <= 0) {
           coach.contract_years_remaining = rng.randint(2, 4);
         }
@@ -820,7 +1030,7 @@ export function runAnnualBoardGovernance(
       }
       club.coaches = keptCoaches;
 
-      // 2. Age, retirement & corruption checks for Medical Staff
+      // 2. Medical staff aging / audit
       const keptMedics: ClubMedicalStaff[] = [];
       for (const medic of club.medical_staff || []) {
         medic.age += 1;
@@ -888,7 +1098,7 @@ export function runAnnualBoardGovernance(
       }
       club.medical_staff = keptMedics;
 
-      // 3. Hire needed Coaches & Medical Staff (up to 5 each) based on Board need & budget
+      // 3. Hire Coaches & Medics up to cap (aligned to board budget)
       const desiredCoaches = isTier2
         ? clampNum(Math.round(2 + (club.reputation - 1.7) * 0.8), 2, 3)
         : clampNum(Math.round(3 + (club.reputation - 2.8) * 0.95 + (board.ambition >= 8 ? 0.5 : 0)), 3, MAX_COACHES_PER_CLUB);
@@ -937,50 +1147,167 @@ export function runAnnualBoardGovernance(
         );
       }
 
-      // 4. Smart Facility Upgrades & Bare-Minimum Floors
-      const yearsSinceUpgrade = season - (board.last_upgrade_year ?? season - 2);
+      // Run coach-driven positional versatility training
+      runCoachPositionTraining(club, rng);
+
+      // 4. Financial Distress: Unupkept / Abandoned Facilities & Board Facility Downsizing
       const cash = fin?.balance ?? 15;
       const netProfit = fin?.net_profit_loss ?? 0;
+      const deficitYears = fin?.consecutive_deficit_years || 0;
       const reserveFloor = (isTier2 ? 2.5 : 8.5) * wealthTier;
       const spareCash = cash - reserveFloor;
+      const nonStadiumKeys: Array<Exclude<keyof ClubFacilities, 'stadium_tier'>> = [
+        'scouting',
+        'training_complex',
+        'medical_center',
+        'academy',
+      ];
 
-      // Underdog/windfall triggers faster investment even if cooldown was recent
+      // 4a. Insolvent or severe deficit -> facilities left unupkept/abandoned (0x multiplier effect!)
+      const isInsolvent = Boolean(fin && (fin.balance < (isTier2 ? 0.25 : 0.9) || (fin.balance < (isTier2 ? 1.0 : 2.5) && netProfit < 0)));
+      if (isInsolvent) {
+        const activeNonStad = nonStadiumKeys.filter((k) => !abandoned[k]).sort((a, b) => fac[b] - fac[a]);
+        const targetAbandon = activeNonStad[0] || (!abandoned.stadium_tier ? 'stadium_tier' : null);
+        if (targetAbandon) {
+          abandoned[targetAbandon] = true;
+          pushBoardLog(
+            club,
+            lgCode,
+            cname,
+            season,
+            'FACILITY',
+            `Upkeep suspended: ${FACILITY_DISPLAY_NAME[targetAbandon]} became unupkept/abandoned (0x effect) due to cash shortfall ($${cash.toFixed(1)}M).`,
+            boardActions
+          );
+        }
+      }
+
+      // 4b. Active Deficit / Debt Downgrade -> Board permanently cuts facility level to lower recurring upkeep
+      const isDeficitStrained = Boolean(
+        fin &&
+          ((deficitYears >= 1 && netProfit < (isTier2 ? -0.35 : -1.2)) ||
+            (netProfit < (isTier2 ? -1.2 : -4.0) && cash < reserveFloor * 0.85))
+      );
+      if (isDeficitStrained) {
+        const beforeUpkeep = computeFacilityUpkeepWeeklyM(club, wealthTier, isTier2, 52).totalUpkeepM;
+        const reducibleKey = [...nonStadiumKeys]
+          .filter((k) => !abandoned[k] && fac[k] > (isTier2 ? 18 : 38))
+          .sort((a, b) => fac[b] - fac[a])[0];
+        if (reducibleKey) {
+          const oldVal = fac[reducibleKey];
+          const cut = Math.min(oldVal - (isTier2 ? 15 : 34), rng.randint(5, 10));
+          if (cut >= 3) {
+            fac[reducibleKey] = oldVal - cut;
+            if (reducibleKey === 'academy') syncAcademyRating(club);
+            const afterUpkeep = computeFacilityUpkeepWeeklyM(club, wealthTier, isTier2, 52).totalUpkeepM;
+            const saved = Math.max(0.05, Math.round((beforeUpkeep - afterUpkeep) * 100) / 100);
+            facilityDowngrades.push({
+              club: cname,
+              league: lgCode,
+              facility: FACILITY_DISPLAY_NAME[reducibleKey],
+              from: oldVal,
+              to: fac[reducibleKey],
+              savedUpkeepM: saved,
+              reason: deficitYears >= 2 ? 'Multi-year debt austerity' : 'Deficit cost reduction',
+            });
+            pushBoardLog(
+              club,
+              lgCode,
+              cname,
+              season,
+              'FACILITY',
+              `Board downsized ${FACILITY_DISPLAY_NAME[reducibleKey]} (${oldVal} → ${fac[reducibleKey]}) to save ~$${saved.toFixed(2)}M/yr upkeep.`,
+              boardActions
+            );
+          }
+        } else if (!abandoned.stadium_tier && fac.stadium_tier > 1) {
+          const oldTier = fac.stadium_tier;
+          fac.stadium_tier -= 1;
+          club.stadium.capacity = Math.max(8000, Math.round((club.stadium?.capacity || 20000) * 0.88));
+          const afterUpkeep = computeFacilityUpkeepWeeklyM(club, wealthTier, isTier2, 52).totalUpkeepM;
+          const saved = Math.max(0.1, Math.round((beforeUpkeep - afterUpkeep) * 100) / 100);
+          facilityDowngrades.push({
+            club: cname,
+            league: lgCode,
+            facility: 'Stadium Complex',
+            from: oldTier,
+            to: fac.stadium_tier,
+            savedUpkeepM: saved,
+            reason: 'Debt-driven stand closure',
+          });
+          pushBoardLog(
+            club,
+            lgCode,
+            cname,
+            season,
+            'FACILITY',
+            `Board closed upper stadium sections (Tier ${oldTier} → Tier ${fac.stadium_tier}) to trim ~$${saved.toFixed(2)}M/yr upkeep.`,
+            boardActions
+          );
+        }
+      }
+
+      // 4c. Healthy finances: Restore any abandoned facilities first, then pursue Uncapped Tech-Race Upgrades!
+      let restoredThisSeason = false;
+      const abandonedKeys = (Object.keys(FACILITY_DISPLAY_NAME) as Array<keyof ClubFacilities>).filter(
+        (k) => abandoned[k]
+      );
+      if (abandonedKeys.length && spareCash > (isTier2 ? 0.8 : 2.5) * wealthTier && netProfit >= -0.2) {
+        const keyToRestore = abandonedKeys[0];
+        const restoreCost = Math.round((isTier2 ? 0.75 : 2.4) * wealthTier * 10) / 10;
+        if (spareCash >= restoreCost) {
+          abandoned[keyToRestore] = false;
+          if (fin) fin.balance = Math.round((fin.balance - restoreCost) * 100) / 100;
+          restoredThisSeason = true;
+          pushBoardLog(
+            club,
+            lgCode,
+            cname,
+            season,
+            'FACILITY',
+            `Restored ${FACILITY_DISPLAY_NAME[keyToRestore]} to active upkeep for $${restoreCost}M.`,
+            boardActions
+          );
+        }
+      }
+
+      for (const k of Object.keys(FACILITY_DISPLAY_NAME) as Array<keyof ClubFacilities>) {
+        if (abandoned[k]) abandonedFacilitiesCount++;
+      }
+
+      const yearsSinceUpgrade = season - (board.last_upgrade_year ?? season - 2);
       const windfallTrigger =
         isUnderdogChamp ||
         (posDelta >= 4 && netProfit > 0) ||
         netProfit > (isTier2 ? 4.5 : 18) * wealthTier;
-      const cooldownOk = yearsSinceUpgrade >= 2 || (windfallTrigger && yearsSinceUpgrade >= 1);
+      const cooldownOk = !restoredThisSeason && (yearsSinceUpgrade >= 2 || (windfallTrigger && yearsSinceUpgrade >= 1));
 
-      if (cooldownOk && spareCash > (isTier2 ? 1.8 : 6.0) * wealthTier) {
-        // Bare minimum floor across ALL facilities first (even outside board culture)
+      if (!isInsolvent && !isDeficitStrained && cooldownOk && spareCash > (isTier2 ? 1.8 : 6.0) * wealthTier) {
+        // Minimum floors drift upward slightly over the years to stay relevant
         const minFloor = isTier2
-          ? clampNum(24 + (club.reputation - 1.6) * 10, 24, 48)
-          : clampNum(54 + (club.reputation - 2.6) * 8, 54, 72);
+          ? clampNum(24 + (club.reputation - 1.6) * 10 + techDrift * 0.45, 24, 90)
+          : clampNum(54 + (club.reputation - 2.6) * 8 + techDrift * 0.65, 54, 140);
 
-        const nonStadiumKeys: Array<Exclude<keyof ClubFacilities, 'stadium_tier'>> = [
-          'academy',
-          'scouting',
-          'training_complex',
-          'medical_center',
-        ];
         const laggingFloorKey = nonStadiumKeys
-          .filter((k) => fac[k] < minFloor)
+          .filter((k) => !abandoned[k] && fac[k] < minFloor)
           .sort((a, b) => fac[a] - fac[b])[0];
 
         let targetFacility: keyof ClubFacilities | null = laggingFloorKey ?? null;
         if (!targetFacility) {
           const priority = getBoardPriorityFacilities(board.culture);
           for (const key of priority) {
+            if (abandoned[key]) continue;
             if (key === 'stadium_tier') {
-              const capMax = isTier2 ? 32000 : 88000;
-              const tierCap = isTier2 ? 3 : 5;
-              if (fac.stadium_tier < tierCap && (club.stadium?.capacity || 0) < capMax) {
+              const capSoftTarget = isTier2 ? 40000 : 112000;
+              const tierSoftTarget = isTier2 ? 4 : 8;
+              if (fac.stadium_tier < tierSoftTarget && (club.stadium?.capacity || 0) < capSoftTarget) {
                 targetFacility = 'stadium_tier';
                 break;
               }
             } else {
-              const facCap = isTier2 ? 68 : 98;
-              if (fac[key] < facCap) {
+              // Uncapped! Benchmark rises each year alongside tech obsolescence drift
+              const softBenchmark = (isTier2 ? 68 : 96) + techDrift * 1.15;
+              if (fac[key] < softBenchmark + 18) {
                 targetFacility = key;
                 break;
               }
@@ -992,11 +1319,11 @@ export function runAnnualBoardGovernance(
           if (targetFacility === 'stadium_tier') {
             const oldTier = fac.stadium_tier;
             const upgradeCost =
-              Math.round(((isTier2 ? 2.6 : 11.5) + oldTier * (isTier2 ? 1.4 : 4.8)) * wealthTier * 10) / 10;
-            if (spareCash >= upgradeCost && rng.random() < (windfallTrigger ? 0.85 : 0.52)) {
-              fac.stadium_tier = Math.min(isTier2 ? 3 : 5, oldTier + 1);
-              const seatAdd = isTier2 ? rng.randint(2500, 4500) : rng.randint(4500, 9000);
-              club.stadium.capacity = Math.min(isTier2 ? 34000 : 90000, (club.stadium?.capacity || 28000) + seatAdd);
+              Math.round(((isTier2 ? 2.6 : 11.5) + oldTier * (isTier2 ? 1.6 : 5.4)) * wealthTier * 10) / 10;
+            if (spareCash >= upgradeCost && rng.random() < (windfallTrigger ? 0.85 : 0.5)) {
+              fac.stadium_tier = oldTier + 1;
+              const seatAdd = isTier2 ? rng.randint(2500, 4800) : rng.randint(4500, 9500);
+              club.stadium.capacity = (club.stadium?.capacity || 28000) + seatAdd;
               if (fin) fin.balance = Math.round((fin.balance - upgradeCost) * 100) / 100;
               board.last_upgrade_year = season;
               facilityUpgrades.push({
@@ -1021,11 +1348,17 @@ export function runAnnualBoardGovernance(
           } else {
             const oldVal = fac[targetFacility];
             const gain = windfallTrigger ? rng.randint(5, 8) : rng.randint(3, 6);
-            const maxCap = isTier2 ? 68 : 98;
-            const newVal = Math.min(maxCap, oldVal + gain);
+            const newVal = oldVal + gain;
+            // Escalating cost as clubs push into modern/post-100 frontier
+            const over100Mult = oldVal >= 100 ? Math.pow(oldVal / 100, 1.45) : 1.0;
             const upgradeCost =
-              Math.round(((isTier2 ? 1.1 : 4.2) + (oldVal / 100) * (isTier2 ? 1.8 : 7.5)) * wealthTier * 10) / 10;
-            if (newVal > oldVal && spareCash >= upgradeCost && rng.random() < (windfallTrigger ? 0.88 : 0.62)) {
+              Math.round(
+                ((isTier2 ? 1.1 : 4.2) + (oldVal / 100) * (isTier2 ? 1.8 : 7.5)) *
+                  over100Mult *
+                  wealthTier *
+                  10
+              ) / 10;
+            if (spareCash >= upgradeCost && rng.random() < (windfallTrigger ? 0.86 : 0.6)) {
               fac[targetFacility] = newVal;
               if (targetFacility === 'academy') syncAcademyRating(club);
               if (fin) fin.balance = Math.round((fin.balance - upgradeCost) * 100) / 100;
@@ -1045,7 +1378,7 @@ export function runAnnualBoardGovernance(
                 cname,
                 season,
                 'FACILITY',
-                `Upgraded ${FACILITY_DISPLAY_NAME[targetFacility]} (${oldVal} → ${newVal}/100) for $${upgradeCost}M.`,
+                `Upgraded ${FACILITY_DISPLAY_NAME[targetFacility]} (${oldVal} → ${newVal}, eff ${Math.round(getEffectiveFacilityLevel(club, targetFacility, season, techBaseYear))}) for $${upgradeCost}M.`,
                 boardActions
               );
             }
@@ -1053,7 +1386,7 @@ export function runAnnualBoardGovernance(
         }
       }
 
-      // 5. Board handling of player morale / squad dressing-room issues
+      // 5. Board handling of squad morale & contract retention
       if ((club.morale ?? 75) < 58) {
         const recovery = 4 + Math.min(5, Math.round(board.ambition * 0.45));
         club.morale = Math.round(Math.min(78, (club.morale ?? 75) + recovery) * 10) / 10;
@@ -1067,7 +1400,6 @@ export function runAnnualBoardGovernance(
           boardActions
         );
       } else {
-        // Resolve occasional unsettled unhappy star / wage anomaly
         const players = club.players || [];
         const unhappyExpiringStar = players.find(
           (p) =>
@@ -1103,5 +1435,5 @@ export function runAnnualBoardGovernance(
     }
   }
 
-  return { facilityUpgrades, boardActions };
+  return { facilityUpgrades, facilityDowngrades, abandonedFacilitiesCount, boardActions };
 }

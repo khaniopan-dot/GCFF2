@@ -1,6 +1,7 @@
 import {
   AGE_BY_ROLE,
   ALL_LEAGUES_CLUBS,
+  BACKUP_POSITION_MAP,
   CLUB_COLORS,
   FORMATIONS,
   GEN_GK_ATTRS,
@@ -31,7 +32,7 @@ import {
   registerCustomTacticalStyle,
   resetCustomRegistries,
 } from './constants';
-import { ensureClubFacilitiesAndStaff } from './facilities';
+import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './facilities';
 import { RNG } from './rng';
 import type {
   BoardCulture,
@@ -142,6 +143,11 @@ export function blankCareerStats(): CareerStats {
     second_champions_cup_wins: 0,
     xg: 0.0,
     ballon_dor_wins: 0,
+    ballon_dor_runner_ups: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    injuries: 0,
+    injured_weeks: 0,
     goal_types: {},
     season_history: [],
   };
@@ -297,11 +303,26 @@ export function careerWithSeason(p: Player): CareerStats {
   c.motm = (c.motm || 0) + (s.motm || 0);
   c.clean_sheets = (c.clean_sheets || 0) + (s.clean_sheets || 0);
   c.saves = (c.saves || 0) + (s.saves || 0);
+  c.yellow_cards = (c.yellow_cards || 0) + (s.yellow_cards || 0);
+  c.red_cards = (c.red_cards || 0) + (s.red_cards || 0);
+  c.injuries = (c.injuries || 0) + (s.injuries || 0);
+  const seasonInjWeeks = (s.injury_log || []).reduce((sum, entry) => sum + (entry.weeks || 0), 0);
+  c.injured_weeks = (c.injured_weeks || 0) + seasonInjWeeks;
   c.xg = Math.round(((c.xg || 0) + (s.xg || 0)) * 100) / 100;
   c.seasons = (c.seasons || 0) + ((s.apps || 0) > 0 ? 1 : 0);
   c.champions_cup_apps = (c.champions_cup_apps || 0) + (s.champions?.apps || 0);
   c.second_champions_cup_apps = (c.second_champions_cup_apps || 0) + (s.second_champions?.apps || 0);
   return c;
+}
+
+export function rollBackupPosition(pos: string, rng: RNG): { backup_position: string | null; backup_skill: number } {
+  if (pos === 'GK') return { backup_position: null, backup_skill: 0 };
+  const options = BACKUP_POSITION_MAP[pos] || [];
+  if (!options.length) return { backup_position: null, backup_skill: 0 };
+  return {
+    backup_position: options[0] && rng.random() < 0.62 ? options[0] : rng.choice(options),
+    backup_skill: rng.randint(72, 88),
+  };
 }
 
 export function roleFor(
@@ -670,6 +691,11 @@ export function generatePlayer(
     Crossing: clamp(isGk ? rng.randint(12, 25) : ovr + (['LW', 'RW', 'LB', 'RB'].includes(pos) ? rng.randint(-2, 6) : rng.randint(-22, -4))),
     Passing: clamp(isGk ? rng.randint(35, 62) : ovr + (isMid ? rng.randint(-2, 6) : rng.randint(-12, 3))),
     Tempo: clamp(ovr + rng.randint(-5, 5)),
+    Positioning: clamp(isGk ? ovr + rng.randint(-4, 4) : ovr + (isDef ? rng.randint(-1, 6) : isMid ? rng.randint(-5, 4) : rng.randint(-14, 0))),
+    Workrate: clamp(isGk ? rng.randint(40, 62) : ovr + (isMid || pos === 'LB' || pos === 'RB' ? rng.randint(-1, 7) : rng.randint(-7, 5))),
+    Off_the_Ball: clamp(isGk ? rng.randint(14, 28) : ovr + (isAtt ? rng.randint(-1, 6) : isMid ? rng.randint(-6, 4) : rng.randint(-18, -2))),
+    Reflexes: clamp(isGk ? ovr + rng.randint(-2, 5) : rng.randint(10, 24)),
+    Moral: clamp(rng.randint(68, 86)),
   };
   applyStyle(attrs, style, isGk);
 
@@ -681,6 +707,7 @@ export function generatePlayer(
     if (!traits.includes(t)) traits.push(t);
   }
 
+  const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
   const mVal = marketValue(ovr, potential, age, effectiveRole);
   const weeklyWage = calculateWeeklyWage(ovr, effectiveRole, age, clubRep, wealthTier);
   const releaseClause = calculateReleaseClause(mVal, effectiveRole, ovr, slotIdx + ovr + age);
@@ -690,6 +717,18 @@ export function generatePlayer(
     name,
     nationality,
     position: pos,
+    backup_position,
+    backup_skill,
+    club_trained_position: null,
+    club_trained_skill: 0,
+    position_apps: {
+      native: 0,
+      backup: 0,
+      club_trained: 0,
+      season_native: 0,
+      season_backup: 0,
+      season_club_trained: 0,
+    },
     squad_role: effectiveRole,
     overall: ovr,
     peak_overall: ovr,
@@ -937,7 +976,8 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
       year: season,
       generated: new Date().toISOString(),
       economy_version: 3,
-      facilities_version: 1,
+      facilities_version: 2,
+      tech_base_year: season,
     },
     players: playerDb,
     records: {},
@@ -1134,6 +1174,46 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             changed = true;
           }
         }
+        if (p.attributes) {
+          const isGkP = p.position === 'GK';
+          const isAttP = p.position === 'ST' || p.position === 'LW' || p.position === 'RW' || p.position === 'CAM';
+          const isMidP = p.position === 'CM' || p.position === 'CDM' || p.position === 'CAM' || p.position === 'LM' || p.position === 'RM';
+          const isDefP = p.position === 'CB' || p.position === 'LB' || p.position === 'RB' || p.position === 'CDM';
+          const ovr = p.overall ?? 70;
+          if (p.attributes.Positioning === undefined) {
+            p.attributes.Positioning = clamp(isGkP ? ovr : ovr + (isDefP ? 2 : isMidP ? -1 : -8));
+            changed = true;
+          }
+          if (p.attributes.Workrate === undefined) {
+            p.attributes.Workrate = clamp(isGkP ? 52 : ovr + (isMidP || p.position === 'LB' || p.position === 'RB' ? 3 : -2));
+            changed = true;
+          }
+          if (p.attributes.Off_the_Ball === undefined) {
+            p.attributes.Off_the_Ball = clamp(isGkP ? 20 : ovr + (isAttP ? 2 : isMidP ? -1 : -10));
+            changed = true;
+          }
+          if (p.attributes.Reflexes === undefined) {
+            p.attributes.Reflexes = clamp(isGkP ? p.attributes.Goalkeeping ?? ovr : 16);
+            changed = true;
+          }
+          if (p.attributes.Moral === undefined) {
+            p.attributes.Moral = clamp(rng.randint(68, 84));
+            changed = true;
+          }
+        }
+        if (p.backup_position === undefined) {
+          const rolled = rollBackupPosition(p.position, rng);
+          p.backup_position = rolled.backup_position;
+          p.backup_skill = rolled.backup_skill;
+          changed = true;
+        }
+        if (p.club_trained_position === undefined) {
+          p.club_trained_position = null;
+          p.club_trained_skill = 0;
+        }
+        if (!p.position_apps) {
+          p.position_apps = { native: 0, backup: 0, club_trained: 0, season_native: 0, season_backup: 0, season_club_trained: 0 };
+        }
         if (!p.career_stats) {
           p.career_stats = blankCareerStats();
           changed = true;
@@ -1145,6 +1225,11 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.career_stats.second_champions_cup_wins = p.career_stats.second_champions_cup_wins ?? 0;
           p.career_stats.xg = p.career_stats.xg ?? 0.0;
           p.career_stats.ballon_dor_wins = p.career_stats.ballon_dor_wins ?? 0;
+          p.career_stats.ballon_dor_runner_ups = p.career_stats.ballon_dor_runner_ups ?? 0;
+          p.career_stats.yellow_cards = p.career_stats.yellow_cards ?? 0;
+          p.career_stats.red_cards = p.career_stats.red_cards ?? 0;
+          p.career_stats.injuries = p.career_stats.injuries ?? 0;
+          p.career_stats.injured_weeks = p.career_stats.injured_weeks ?? 0;
           p.career_stats.season_history = p.career_stats.season_history ?? [];
         }
         if (!p.season_stats) {
@@ -1245,11 +1330,15 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
       }
     }
   }
-  if (needsEconomyRebalance || state.meta?.facilities_version !== 1) {
+  const earliestYear = state.history?.length
+    ? Math.min(...state.history.map((h) => h.year)) - 1
+    : state.meta?.year || DEFAULT_TECH_BASE_YEAR;
+  if (needsEconomyRebalance || (state.meta?.facilities_version ?? 0) < 2 || !state.meta?.tech_base_year) {
     state.meta = {
-      ...(state.meta || { year: 2026, generated: new Date().toISOString() }),
+      ...(state.meta || { year: DEFAULT_TECH_BASE_YEAR, generated: new Date().toISOString() }),
       economy_version: 3,
-      facilities_version: 1,
+      facilities_version: 2,
+      tech_base_year: state.meta?.tech_base_year ?? Math.max(DEFAULT_TECH_BASE_YEAR, earliestYear),
     };
   }
 

@@ -2,6 +2,9 @@ import { useState, useEffect, type DragEvent } from 'react';
 import { Database, Play, Upload, FileJson, Sliders, ArrowLeft } from 'lucide-react';
 import type { CustomDatabase } from '../types/gcff';
 import { listDatabases } from '../storage/db';
+import { Gen9Logo } from './common/Gen9Logo';
+import { LeagueLogo } from './common/LeagueLogo';
+import { CompetitionLogo } from './common/CompetitionLogo';
 
 interface WelcomeViewProps {
   onCreateWorld: (saveName: string, season: number, seed: number | null, customDbId?: string | null) => void;
@@ -90,16 +93,58 @@ export function WelcomeView({
         </div>
       )}
 
-      <div className="mb-10 max-w-2xl">
-        <p className="text-xs font-medium text-amber-400">
-          Interactive Simulation Studio &amp; Sandbox Almanac
-        </p>
+      <div className="mb-10 max-w-3xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-medium text-amber-400">
+            Interactive Simulation Studio &amp; Sandbox Almanac
+          </p>
+          <Gen9Logo size="md" className="h-9" />
+        </div>
         <h1 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
           Simulate your football universe or explore any saved season state
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
           Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
         </p>
+
+        {/* Official Showcase Strip */}
+        <div className="mt-5 rounded-lg border border-white/10 bg-[#121824]/80 p-3.5 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2 text-[11px] text-slate-400">
+            <span className="font-semibold text-slate-300">Official Pyramid Divisions &amp; Honors</span>
+            <span className="font-mono text-purple-300">GEN-9 Football Studio Engine</span>
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider mr-1">Leagues:</span>
+              {(['rpl', 'epl', 'efl', 'gnl', 'fnl', 'sfd'] as const).map((code) => (
+                <div key={code} className="transition-transform hover:scale-110" title={code.toUpperCase()}>
+                  <LeagueLogo code={code} size="md" />
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider mr-1">Trophies:</span>
+              <div title="Champions Cup" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="champions_cup" size="md" />
+              </div>
+              <div title="Second Champions Cup" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="second_champions_cup" size="md" />
+              </div>
+              <div title="Club World Cup" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="club_world_cup" size="md" />
+              </div>
+              <div title="FIFA World Cup" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="fifa_world_cup" size="md" />
+              </div>
+              <div title="European Nations League" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="european_nations_league" size="md" />
+              </div>
+              <div title="Allover Nations League" className="transition-transform hover:scale-110">
+                <CompetitionLogo competition="allover_nations_league" size="md" />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {errorMsg && (

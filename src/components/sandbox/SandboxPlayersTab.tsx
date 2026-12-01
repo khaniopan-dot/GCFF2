@@ -63,6 +63,10 @@ export function SandboxPlayersTab({
   const [formLeague, setFormLeague] = useState(initialPlayer?.lgCode || Object.keys(database.leagues)[0] || '');
   const [formClub, setFormClub] = useState(initialPlayer?.clubName || '');
   const [formPos, setFormPos] = useState(initialPlayer?.player?.position || 'ST');
+  const [formBackupPos, setFormBackupPos] = useState<string>(initialPlayer?.player?.backup_position ?? '');
+  const [formBackupSkill, setFormBackupSkill] = useState<number>(initialPlayer?.player?.backup_skill ?? 65);
+  const [formTrainedPos, setFormTrainedPos] = useState<string>(initialPlayer?.player?.club_trained_position ?? '');
+  const [formTrainedSkill, setFormTrainedSkill] = useState<number>(initialPlayer?.player?.club_trained_skill ?? 45);
   const [formNat, setFormNat] = useState(
     initialPlayer?.player?.nationality
       ? normalizeNationality(initialPlayer.player.nationality, initialPlayer.lgCode)
@@ -142,6 +146,10 @@ export function SandboxPlayersTab({
     setFormLeague(firstLg);
     setFormClub(firstClub);
     setFormPos('ST');
+    setFormBackupPos('LW');
+    setFormBackupSkill(68);
+    setFormTrainedPos('');
+    setFormTrainedSkill(45);
     setFormNat('England');
     setFormRole('Starting');
     setFormAge(23);
@@ -168,6 +176,10 @@ export function SandboxPlayersTab({
     setFormLeague(lgCode);
     setFormClub(clubName);
     setFormPos(p.position);
+    setFormBackupPos(p.backup_position ?? '');
+    setFormBackupSkill(p.backup_skill ?? 65);
+    setFormTrainedPos(p.club_trained_position ?? '');
+    setFormTrainedSkill(p.club_trained_skill ?? 45);
     setFormNat(normalizeNationality(p.nationality, lgCode, p.id || p.name));
     setFormRole(p.squad_role);
     setFormAge(p.age);
@@ -223,6 +235,10 @@ export function SandboxPlayersTab({
       shortName: cleanName.split(' ').pop(),
       nationality: formNat,
       position: formPos,
+      backup_position: formBackupPos ? formBackupPos : null,
+      backup_skill: formBackupPos ? Math.max(0, Math.min(100, Number(formBackupSkill) || 65)) : 0,
+      club_trained_position: formTrainedPos ? formTrainedPos : null,
+      club_trained_skill: formTrainedPos ? Math.max(0, Math.min(100, Number(formTrainedSkill) || 45)) : 0,
       squad_role: formRole,
       overall: formOvr,
       potential: Math.max(formOvr, formPot),
@@ -425,7 +441,7 @@ export function SandboxPlayersTab({
 
       {/* Modal: Create / Edit Custom Player */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
           <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#121824] p-6 shadow-2xl my-8 max-h-[92vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
               <div>
@@ -451,7 +467,7 @@ export function SandboxPlayersTab({
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="mt-4 flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
+            <form onSubmit={handleSubmit} className="scroll-surface mt-4 flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
               {/* Bio & Club */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -466,11 +482,15 @@ export function SandboxPlayersTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-300">Position</label>
+                  <label className="block font-medium text-slate-300">Native Position</label>
                   <select
                     value={formPos}
                     onChange={(e) => {
                       setFormPos(e.target.value);
+                      if (e.target.value === 'GK') {
+                        setFormBackupPos('');
+                        setFormTrainedPos('');
+                      }
                       const fresh = calculatePlayerAttributes(formOvr, e.target.value, formRole);
                       setFormAttrs(fresh as unknown as Record<string, number>);
                     }}
@@ -482,6 +502,62 @@ export function SandboxPlayersTab({
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              {/* 3-Position Instincts: Backup & Club-Trained */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-white/10 bg-[#0B0F17] p-3">
+                <div>
+                  <label className="block text-slate-400 text-[11px]">Backup Pos</label>
+                  <select
+                    value={formBackupPos}
+                    disabled={formPos === 'GK'}
+                    onChange={(e) => setFormBackupPos(e.target.value)}
+                    className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2 py-1.5 text-xs text-slate-100 disabled:opacity-50"
+                  >
+                    <option value="">None</option>
+                    {POSITIONS.filter((p) => p !== 'GK' && p !== formPos).map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 text-[11px]">Backup Skill (0–100)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    disabled={!formBackupPos || formPos === 'GK'}
+                    value={formBackupSkill}
+                    onChange={(e) => setFormBackupSkill(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                    className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2 py-1.5 font-mono text-xs text-slate-100 disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 text-[11px]">Club-Trained Pos</label>
+                  <select
+                    value={formTrainedPos}
+                    disabled={formPos === 'GK'}
+                    onChange={(e) => setFormTrainedPos(e.target.value)}
+                    className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2 py-1.5 text-xs text-slate-100 disabled:opacity-50"
+                  >
+                    <option value="">None</option>
+                    {POSITIONS.filter((p) => p !== 'GK' && p !== formPos).map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 text-[11px]">Trained Skill (0–100)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    disabled={!formTrainedPos || formPos === 'GK'}
+                    value={formTrainedSkill}
+                    onChange={(e) => setFormTrainedSkill(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                    className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2 py-1.5 font-mono text-xs text-slate-100 disabled:opacity-50"
+                  />
                 </div>
               </div>
 

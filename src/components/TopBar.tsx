@@ -1,5 +1,6 @@
 import { History, Sparkles } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
+import { Gen9Logo } from './common/Gen9Logo';
 import type { AppSection } from '../types/gcff';
 
 interface TopBarProps {
@@ -37,7 +38,7 @@ export function TopBar({
   onSimulateWeek,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/[0.98]">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 sm:px-6 py-3">
         {/* Zone 1: Single-line brand wordmark */}
         <button
@@ -88,12 +89,12 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenUpdates}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-300 border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] hover:text-white rounded-md transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] hover:text-white rounded-md transition-colors whitespace-nowrap shrink-0"
               title={`Update Logs (${CURRENT_GENERATION})`}
             >
               <History className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Updates</span>
-              <span className="font-mono text-[11px] text-amber-400">{CURRENT_GENERATION}</span>
+              <Gen9Logo size="xs" className="h-5" />
             </button>
           )}
           {hasActiveWorld && onOpenAskAi && (
