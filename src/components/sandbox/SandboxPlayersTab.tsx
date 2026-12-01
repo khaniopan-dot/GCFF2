@@ -1,9 +1,13 @@
 import { useState } from 'react';
 import {
   Edit2,
+  Lock,
   Plus,
   Search,
+  Tag,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -23,10 +27,24 @@ import {
   calculateReleaseClause,
   calculateWeeklyWage,
   formatMarketValue,
+  getMarketValuationBreakdownFromParts,
   marketValue,
 } from '../../engine/generator';
 import { calculatePlayerAttributes } from '../../engine/sandbox';
+import { formatMultiplierPct } from '../../utils/valuationHelpers';
 import { NationFlag } from '../common/NationFlag';
+
+function meanRating(ratings?: number[]): number {
+  if (!ratings || ratings.length === 0) return 6.75;
+  const sum = ratings.reduce((acc, r) => acc + r, 0);
+  return Math.round((sum / ratings.length) * 100) / 100;
+}
+
+function buildRatingsForFormAvg(avg: number): number[] {
+  if (Math.abs(avg - 6.75) < 0.08) return [];
+  const clamped = Math.max(5.0, Math.min(9.5, Math.round(avg * 100) / 100));
+  return Array.from({ length: 10 }, () => clamped);
+}
 
 interface SandboxPlayersTabProps {
   database: CustomDatabase;
@@ -80,6 +98,10 @@ export function SandboxPlayersTab({
   const [formPot, setFormPot] = useState(initialPlayer?.player?.potential || 84);
   const [formValue, setFormValue] = useState(initialPlayer?.player?.market_value || 15000000);
   const [formContract, setFormContract] = useState(initialPlayer?.player?.contract_years_remaining || 3);
+  const [formRecentAvg, setFormRecentAvg] = useState<number>(() =>
+    meanRating(initialPlayer?.player?.recent_ratings)
+  );
+  const [autoSyncDynamic, setAutoSyncDynamic] = useState<boolean>(!initialPlayer?.player);
   const [formWage, setFormWage] = useState(
     initialPlayer?.player?.weekly_wage ??
       calculateWeeklyWage(
@@ -97,6 +119,40 @@ export function SandboxPlayersTab({
     return calculatePlayerAttributes(78, 'ST', 'Starting') as unknown as Record<string, number>;
   });
   const [formError, setFormError] = useState<string | null>(null);
+
+  const recalcDynamicValuation = (overrides?: {
+    ovr?: number;
+    pot?: number;
+    age?: number;
+    role?: string;
+    contract?: number;
+    pos?: string;
+    recentAvg?: number;
+    lgCode?: string;
+    clubName?: string;
+  }) => {
+    const ovr = overrides?.ovr ?? formOvr;
+    const pot = Math.max(ovr, overrides?.pot ?? formPot);
+    const age = overrides?.age ?? formAge;
+    const role = overrides?.role ?? formRole;
+    const contract = overrides?.contract ?? formContract;
+    const pos = overrides?.pos ?? formPos;
+    const recentAvg = overrides?.recentAvg ?? formRecentAvg;
+    const lgCode = overrides?.lgCode ?? formLeague;
+    const clubName = overrides?.clubName ?? formClub;
+    const clubRep = database.leagues[lgCode]?.clubs[clubName]?.reputation ?? 3.5;
+    const ratings = buildRatingsForFormAvg(recentAvg);
+    const mv = marketValue(ovr, pot, age, role, {
+      contractYearsRemaining: contract,
+      recentRatings: ratings,
+      position: pos,
+    });
+    const w = calculateWeeklyWage(ovr, role, age, clubRep, getLeagueWealthTier(lgCode));
+    const rc = calculateReleaseClause(mv, role, ovr, 1);
+    setFormValue(mv);
+    setFormWage(w);
+    setFormClause(rc ?? 0);
+  };
 
   // Collect all players across all leagues & clubs
   const allRows: Array<{
@@ -157,9 +213,15 @@ export function SandboxPlayersTab({
     setFormFoot('Right');
     setFormOvr(78);
     setFormPot(84);
-    const defaultVal = marketValue(78, 84, 23, 'Starting');
+    const defaultVal = marketValue(78, 84, 23, 'Starting', {
+      contractYearsRemaining: 3,
+      recentRatings: [],
+      position: 'ST',
+    });
     setFormValue(defaultVal);
     setFormContract(3);
+    setFormRecentAvg(6.75);
+    setAutoSyncDynamic(true);
     const clubRep = database.leagues[firstLg]?.clubs[firstClub]?.reputation ?? 3.5;
     setFormWage(calculateWeeklyWage(78, 'Starting', 23, clubRep, getLeagueWealthTier(firstLg)));
     setFormClause(calculateReleaseClause(defaultVal, 'Starting', 78, 1) ?? 0);
@@ -189,6 +251,8 @@ export function SandboxPlayersTab({
     setFormPot(p.potential);
     setFormValue(p.market_value);
     setFormContract(p.contract_years_remaining);
+    setFormRecentAvg(meanRating(p.recent_ratings));
+    setAutoSyncDynamic(false);
     const clubRep = database.leagues[lgCode]?.clubs[clubName]?.reputation ?? 3.5;
     setFormWage(
       p.weekly_wage ??
@@ -249,6 +313,7 @@ export function SandboxPlayersTab({
       weekly_wage: Math.max(1, Number(formWage) || 10),
       release_clause: formClause > 0 ? Number(formClause) : null,
       market_value: formValue,
+      recent_ratings: buildRatingsForFormAvg(formRecentAvg),
       traits: formTraits,
       attributes: formAttrs as unknown as PlayerAttributes,
     };
@@ -402,10 +467,52 @@ export function SandboxPlayersTab({
                   </td>
 
                   <td className="px-3 py-2.5 text-right font-mono text-slate-200 tabular-nums">
-                    <div>{formatMarketValue(player.market_value)}</div>
-                    <div className="text-[10px] text-slate-500">
-                      ${player.weekly_wage ?? calculateWeeklyWage(player.overall, player.squad_role, player.age)}K/wk · {player.contract_years_remaining}y
-                    </div>
+                    {(() => {
+                      const bd = getMarketValuationBreakdownFromParts(
+                        player.overall,
+                        player.potential,
+                        player.age,
+                        player.squad_role,
+                        {
+                          contractYearsRemaining: player.contract_years_remaining,
+                          recentRatings: player.recent_ratings,
+                          position: player.position,
+                        }
+                      );
+                      const isExp = bd.contractYears <= 1;
+                      const isHot = bd.formMultiplier >= 1.08;
+                      const isCold = bd.formMultiplier <= 0.92;
+                      const isLock = bd.contractYears >= 4;
+                      return (
+                        <div>
+                          <div>{formatMarketValue(player.market_value)}</div>
+                          <div className="text-[10px] text-slate-500">
+                            ${player.weekly_wage ?? calculateWeeklyWage(player.overall, player.squad_role, player.age)}K/wk · {player.contract_years_remaining}y
+                          </div>
+                          {isExp ? (
+                            <div className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-amber-300">
+                              <Tag className="h-2.5 w-2.5" />
+                              <span>Exp -42%</span>
+                            </div>
+                          ) : isHot ? (
+                            <div className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-400">
+                              <TrendingUp className="h-2.5 w-2.5" />
+                              <span>Form +{Math.round((bd.formMultiplier - 1) * 100)}%</span>
+                            </div>
+                          ) : isCold ? (
+                            <div className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-rose-400">
+                              <TrendingDown className="h-2.5 w-2.5" />
+                              <span>Dip {Math.round((bd.formMultiplier - 1) * 100)}%</span>
+                            </div>
+                          ) : isLock ? (
+                            <div className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-sky-400">
+                              <Lock className="h-2.5 w-2.5" />
+                              <span>{bd.contractYears}y +{Math.round((bd.contractMultiplier - 1) * 100)}%</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   <td className="px-3 py-2.5 text-right">
@@ -694,8 +801,10 @@ export function SandboxPlayersTab({
                       value={formOvr}
                       onChange={(e) => {
                         const v = Number(e.target.value);
+                        const nextPot = Math.max(formPot, v);
                         setFormOvr(v);
                         if (formPot < v) setFormPot(v);
+                        if (autoSyncDynamic) recalcDynamicValuation({ ovr: v, pot: nextPot });
                       }}
                       className="mt-1 w-full accent-emerald-400 cursor-pointer"
                     />
@@ -711,81 +820,161 @@ export function SandboxPlayersTab({
                       min={40}
                       max={99}
                       value={formPot}
-                      onChange={(e) => setFormPot(Math.max(formOvr, Number(e.target.value)))}
+                      onChange={(e) => {
+                        const v = Math.max(formOvr, Number(e.target.value));
+                        setFormPot(v);
+                        if (autoSyncDynamic) recalcDynamicValuation({ pot: v });
+                      }}
                       className="mt-1 w-full accent-amber-400 cursor-pointer"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Contract, Wage & Valuation */}
-              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">Contract &amp; Financials</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clubRep = database.leagues[formLeague]?.clubs[formClub]?.reputation ?? 3.5;
-                      const mv = marketValue(formOvr, formPot, formAge, formRole);
-                      const w = calculateWeeklyWage(formOvr, formRole, formAge, clubRep, getLeagueWealthTier(formLeague));
-                      const rc = calculateReleaseClause(mv, formRole, formOvr, 1);
-                      setFormValue(mv);
-                      setFormWage(w);
-                      setFormClause(rc ?? 0);
-                    }}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
-                  >
-                    <Wand2 className="h-3 w-3" />
-                    <span>Auto-calc Value, Wage &amp; Clause</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-slate-400 text-[11px]">Contract (Yrs)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={7}
-                      value={formContract}
-                      onChange={(e) => setFormContract(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
-                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                    />
+              {/* Contract, Wage & Dynamic Valuation */}
+              {(() => {
+                const previewBd = getMarketValuationBreakdownFromParts(
+                  formOvr,
+                  Math.max(formOvr, formPot),
+                  formAge,
+                  formRole,
+                  {
+                    contractYearsRemaining: formContract,
+                    recentRatings: buildRatingsForFormAvg(formRecentAvg),
+                    position: formPos,
+                  }
+                );
+                return (
+                  <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-200">Contract &amp; Dynamic Valuation</span>
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={autoSyncDynamic}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setAutoSyncDynamic(checked);
+                              if (checked) recalcDynamicValuation();
+                            }}
+                            className="rounded accent-sky-400 cursor-pointer"
+                          />
+                          <span>Auto-sync on change</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => recalcDynamicValuation()}
+                          className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20"
+                        >
+                          <Wand2 className="h-3 w-3" />
+                          <span>Recalc Dynamic Value, Wage &amp; Clause</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-slate-400 text-[11px]">Contract (Yrs)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={7}
+                          value={formContract}
+                          onChange={(e) => {
+                            const nextYrs = Math.max(1, Math.min(7, Number(e.target.value) || 1));
+                            setFormContract(nextYrs);
+                            if (autoSyncDynamic) recalcDynamicValuation({ contract: nextYrs });
+                          }}
+                          className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 text-[11px]">Weekly Wage ($K)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={5}
+                          value={formWage}
+                          onChange={(e) => setFormWage(Math.max(1, Number(e.target.value) || 1))}
+                          className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 text-[11px]">Release Clause ($M, 0=None)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={formClause}
+                          onChange={(e) => setFormClause(Math.max(0, Number(e.target.value) || 0))}
+                          className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 text-[11px]">Market Value ($M)</label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          step={0.5}
+                          value={Math.round((formValue / 1_000_000) * 10) / 10}
+                          onChange={(e) => setFormValue(Math.max(500_000, Math.round((Number(e.target.value) || 1) * 1_000_000)))}
+                          className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Recent 10-Game Form & Live Dynamic Breakdown */}
+                    <div className="rounded border border-white/10 bg-[#121824] p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-300 font-medium">
+                          Recent 10-Game Form Preset:{' '}
+                          <span className="font-mono font-bold text-amber-300">
+                            {Math.abs(formRecentAvg - 6.75) < 0.08 ? 'Baseline (Neutral)' : `${formRecentAvg.toFixed(2)} avg`}
+                          </span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { label: 'Slump (5.9)', avg: 5.9 },
+                            { label: 'Baseline', avg: 6.75 },
+                            { label: 'Hot (7.7)', avg: 7.7 },
+                            { label: 'Red-Hot (8.3)', avg: 8.3 },
+                          ].map((preset) => {
+                            const active = Math.abs(formRecentAvg - preset.avg) < 0.08;
+                            return (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => {
+                                  setFormRecentAvg(preset.avg);
+                                  recalcDynamicValuation({ recentAvg: preset.avg });
+                                }}
+                                className={`rounded px-2 py-0.5 text-[10px] font-mono transition-colors ${
+                                  active
+                                    ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                        <span>
+                          Base {formatMarketValue(previewBd.baseValue)} → Dynamic{' '}
+                          <span className="font-bold text-slate-100">{formatMarketValue(previewBd.finalValue)}</span>
+                        </span>
+                        <span>
+                          Form {formatMultiplierPct(previewBd.formMultiplier)} · Contract{' '}
+                          {formatMultiplierPct(previewBd.contractMultiplier)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-slate-400 text-[11px]">Weekly Wage ($K)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      step={5}
-                      value={formWage}
-                      onChange={(e) => setFormWage(Math.max(1, Number(e.target.value) || 1))}
-                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 text-[11px]">Release Clause ($M, 0=None)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={formClause}
-                      onChange={(e) => setFormClause(Math.max(0, Number(e.target.value) || 0))}
-                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 text-[11px]">Market Value ($M)</label>
-                    <input
-                      type="number"
-                      min={0.5}
-                      step={0.5}
-                      value={Math.round((formValue / 1_000_000) * 10) / 10}
-                      onChange={(e) => setFormValue(Math.max(500_000, Math.round((Number(e.target.value) || 1) * 1_000_000)))}
-                      className="mt-1 w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Traits Multi-selector */}
               <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3">

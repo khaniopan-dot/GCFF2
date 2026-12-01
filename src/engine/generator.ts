@@ -15,6 +15,7 @@ import {
   NATIONAL_TEAMS_32,
   NATIONAL_TEAM_BY_NAME,
   OUTFIELD_TRAITS,
+  POSITION_COMPAT,
   POTENTIAL_GAP_BY_ROLE,
   ROLE_BASE_OVR,
   SQUAD_POSITIONS_20,
@@ -27,10 +28,13 @@ import {
   getLeagueTier,
   getLeagueWealthTier,
   getPairedLeague,
+  isAdjacentRoleEquivalent,
+  isNaturalWingEquivalent,
   normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
   resetCustomRegistries,
+  resolveFormationSlots,
 } from './constants';
 import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './facilities';
 import { RNG } from './rng';
@@ -360,7 +364,48 @@ export function competitionAvgRating(
   return count ? Math.round(((stats.rating_sum || 0) / count) * 100) / 100 : 0;
 }
 
-export function marketValue(ovr: number, potential: number, age: number, role: string): number {
+export interface DynamicValuationOptions {
+  contractYearsRemaining?: number;
+  recentRatings?: number[];
+  seasonStats?: SeasonStats;
+  position?: string;
+  previousOverall?: number;
+}
+
+export type ValuationDriverTag =
+  | 'form_surge'
+  | 'form_dip'
+  | 'expiring_discount'
+  | 'free_agent_discount'
+  | 'short_contract'
+  | 'contract_premium'
+  | 'momentum_surge'
+  | 'momentum_dip';
+
+export interface MarketValuationBreakdown {
+  baseValue: number;
+  finalValue: number;
+  recentFormAvg: number;
+  recentGamesCount: number;
+  expectedRating: number;
+  formMultiplier: number;
+  formLabel: string;
+  contractYears: number;
+  contractMultiplier: number;
+  contractLabel: string;
+  momentumMultiplier: number;
+  momentumLabel: string;
+  totalMultiplier: number;
+  netDeltaPct: number;
+  tags: ValuationDriverTag[];
+}
+
+export function calculateBaseMarketValue(
+  ovr: number,
+  potential: number,
+  age: number,
+  role: string
+): number {
   const ovrSpan = Math.max(0, ovr - 59);
   const base = Math.pow(ovrSpan, 2.62) * 7_200;
   const potGap = Math.max(0, potential - ovr);
@@ -376,6 +421,222 @@ export function marketValue(ovr: number, potential: number, age: number, role: s
   else if (role === 'Star') value *= 1.32;
   else if (role === 'Important') value *= 1.15;
   return Math.max(300_000, Math.round(value / 100_000) * 100_000);
+}
+
+export function getContractValuationMultiplier(contractYearsRemaining?: number): {
+  years: number;
+  multiplier: number;
+  label: string;
+} {
+  const years =
+    typeof contractYearsRemaining === 'number' && Number.isFinite(contractYearsRemaining)
+      ? Math.max(0, Math.round(contractYearsRemaining))
+      : 3;
+  if (years <= 0) {
+    return { years: 0, multiplier: 0.4, label: 'Expired / Bosman Clearance (-60%)' };
+  }
+  if (years === 1) {
+    return { years: 1, multiplier: 0.58, label: 'Final 12 Months Discount (-42%)' };
+  }
+  if (years === 2) {
+    return { years: 2, multiplier: 0.9, label: 'Short Contract Discount (-10%)' };
+  }
+  if (years === 3) {
+    return { years: 3, multiplier: 1.0, label: 'Neutral Contract Term (3y)' };
+  }
+  if (years === 4) {
+    return { years: 4, multiplier: 1.12, label: 'Long-Term Security (+12%)' };
+  }
+  return { years, multiplier: 1.22, label: `Locked Long-Term (${years}y, +22%)` };
+}
+
+export function getMarketValuationBreakdownFromParts(
+  ovr: number,
+  potential: number,
+  age: number,
+  role: string,
+  options: DynamicValuationOptions = {}
+): MarketValuationBreakdown {
+  const baseValue = calculateBaseMarketValue(ovr, potential, age, role);
+  const expectedRating = Math.round((6.55 + Math.max(0, ovr - 65) * 0.012) * 100) / 100;
+
+  const rawRecent = (options.recentRatings || []).filter((n) => typeof n === 'number' && Number.isFinite(n)).slice(-10);
+  const s = options.seasonStats;
+  let recentGamesCount = rawRecent.length;
+  let recentFormAvg = 0;
+
+  if (recentGamesCount > 0) {
+    recentFormAvg = Math.round((rawRecent.reduce((acc, r) => acc + r, 0) / recentGamesCount) * 100) / 100;
+  } else if (s && (s.rating_count || 0) > 0) {
+    recentGamesCount = Math.min(10, s.rating_count);
+    recentFormAvg = Math.round(((s.rating_sum || 0) / s.rating_count) * 100) / 100;
+  }
+
+  let formMultiplier = 1.0;
+  let formLabel = 'Baseline Form';
+  if (recentGamesCount > 0) {
+    const sampleConfidence = Math.min(1.0, recentGamesCount / 5);
+    const delta = recentFormAvg - expectedRating;
+    const rawForm =
+      delta >= 0 ? 1 + Math.min(0.35, delta * 0.28) : Math.max(0.76, 1 + delta * 0.24);
+    formMultiplier = Math.round(clampFloat(1 + (rawForm - 1) * sampleConfidence, 0.76, 1.35) * 1000) / 1000;
+    if (formMultiplier >= 1.16) formLabel = 'Red-Hot Form Surge';
+    else if (formMultiplier >= 1.06) formLabel = 'In-Form Climb';
+    else if (formMultiplier <= 0.88) formLabel = 'Cold Form Slump';
+    else if (formMultiplier <= 0.95) formLabel = 'Subpar Form Dip';
+    else formLabel = 'Steady Match Form';
+  }
+
+  const contractInfo = getContractValuationMultiplier(options.contractYearsRemaining);
+
+  // Seasonal momentum: production pace + season rating pace + OVR progression trajectory
+  let prodBoost = 0;
+  let seasonRatingBoost = 0;
+  let trajectoryBoost = 0;
+  const seasonApps = s?.apps || 0;
+  const pos = options.position || 'CM';
+
+  if (s && seasonApps >= 4) {
+    const isAtt = pos === 'ST' || pos === 'LW' || pos === 'RW' || pos === 'CAM';
+    const isDefOrGk = pos === 'GK' || pos === 'CB' || pos === 'LB' || pos === 'RB';
+    let pace = 0;
+    let baseline = 0.38;
+    if (isAtt) {
+      pace = ((s.goals || 0) + (s.assists || 0) * 0.75) / seasonApps;
+      baseline = 0.42 + Math.max(0, ovr - 75) * 0.014;
+    } else if (isDefOrGk) {
+      pace = ((s.clean_sheets || 0) + (s.assists || 0) * 0.55 + (s.motm || 0) * 0.75) / seasonApps;
+      baseline = 0.34;
+    } else {
+      pace =
+        ((s.goals || 0) * 0.85 +
+          (s.assists || 0) +
+          (s.key_passes || 0) * 0.18 +
+          (pos === 'CDM' ? (s.clean_sheets || 0) * 0.35 : 0)) /
+        seasonApps;
+      baseline = 0.4 + Math.max(0, ovr - 75) * 0.011;
+    }
+    const motmRate = (s.motm || 0) / seasonApps;
+    const confidence = Math.min(1.0, seasonApps / 12);
+    prodBoost = clampFloat(((pace - baseline) * 0.16 + motmRate * 0.14) * confidence, -0.08, 0.14);
+  }
+
+  if (s && (s.rating_count || 0) >= 5) {
+    const sAvg = (s.rating_sum || 0) / s.rating_count;
+    seasonRatingBoost = clampFloat((sAvg - expectedRating) * 0.06, -0.05, 0.08);
+  }
+
+  if (typeof options.previousOverall === 'number' && Number.isFinite(options.previousOverall)) {
+    const ovrDelta = ovr - options.previousOverall;
+    if (ovrDelta >= 2) trajectoryBoost += Math.min(0.08, ovrDelta * 0.025);
+    else if (ovrDelta <= -3) trajectoryBoost -= 0.05;
+  }
+  if (age <= 22 && recentGamesCount >= 4 && recentFormAvg >= 7.15) {
+    trajectoryBoost += 0.04;
+  }
+
+  const momentumMultiplier =
+    Math.round(clampFloat(1 + prodBoost + seasonRatingBoost + trajectoryBoost, 0.88, 1.22) * 1000) / 1000;
+  let momentumLabel = 'Steady Momentum';
+  if (momentumMultiplier >= 1.1) momentumLabel = 'Breakout Season Surge';
+  else if (momentumMultiplier >= 1.04) momentumLabel = 'Positive Momentum';
+  else if (momentumMultiplier <= 0.93) momentumLabel = 'Cooling Momentum';
+
+  const totalMultiplier =
+    Math.round(clampFloat(formMultiplier * contractInfo.multiplier * momentumMultiplier, 0.32, 1.85) * 1000) / 1000;
+  const finalValue = Math.max(300_000, Math.round((baseValue * totalMultiplier) / 100_000) * 100_000);
+  const netDeltaPct = Math.round(((finalValue - baseValue) / Math.max(1, baseValue)) * 100);
+
+  const tags: ValuationDriverTag[] = [];
+  if (contractInfo.years <= 0) tags.push('free_agent_discount');
+  else if (contractInfo.years === 1) tags.push('expiring_discount');
+  else if (contractInfo.years === 2) tags.push('short_contract');
+  else if (contractInfo.years >= 4) tags.push('contract_premium');
+
+  if (formMultiplier >= 1.08) tags.push('form_surge');
+  else if (formMultiplier <= 0.93) tags.push('form_dip');
+
+  if (momentumMultiplier >= 1.06) tags.push('momentum_surge');
+  else if (momentumMultiplier <= 0.94) tags.push('momentum_dip');
+
+  return {
+    baseValue,
+    finalValue,
+    recentFormAvg,
+    recentGamesCount,
+    expectedRating,
+    formMultiplier,
+    formLabel,
+    contractYears: contractInfo.years,
+    contractMultiplier: contractInfo.multiplier,
+    contractLabel: contractInfo.label,
+    momentumMultiplier,
+    momentumLabel,
+    totalMultiplier,
+    netDeltaPct,
+    tags,
+  };
+}
+
+export function getMarketValuationBreakdown(
+  p: Pick<
+    Player,
+    | 'overall'
+    | 'potential'
+    | 'age'
+    | 'squad_role'
+    | 'contract_years_remaining'
+    | 'recent_ratings'
+    | 'season_stats'
+    | 'position'
+    | 'previous_season_overall'
+    | 'career_stats'
+  >,
+  overridePrevStats?: SeasonStats,
+  overridePrevOvr?: number
+): MarketValuationBreakdown {
+  const histPrevOvr =
+    overridePrevOvr ??
+    p.previous_season_overall ??
+    p.career_stats?.season_history?.[p.career_stats.season_history.length - 1]?.overall;
+  const activeStats =
+    p.season_stats && (p.season_stats.apps || 0) > 0 ? p.season_stats : overridePrevStats;
+  return getMarketValuationBreakdownFromParts(
+    p.overall,
+    p.potential ?? p.overall,
+    p.age,
+    p.squad_role || 'Squad',
+    {
+      contractYearsRemaining: p.contract_years_remaining,
+      recentRatings: p.recent_ratings,
+      seasonStats: activeStats,
+      position: p.position,
+      previousOverall: histPrevOvr,
+    }
+  );
+}
+
+export function marketValue(
+  ovr: number,
+  potential: number,
+  age: number,
+  role: string,
+  options?: DynamicValuationOptions
+): number {
+  if (!options) {
+    return calculateBaseMarketValue(ovr, potential, age, role);
+  }
+  return getMarketValuationBreakdownFromParts(ovr, potential, age, role, options).finalValue;
+}
+
+export function recalculatePlayerMarketValue(
+  p: Player,
+  prevSeasonStats?: SeasonStats,
+  prevSeasonOvr?: number
+): number {
+  const val = getMarketValuationBreakdown(p, prevSeasonStats, prevSeasonOvr).finalValue;
+  p.market_value = val;
+  return val;
 }
 
 export function emptySeasonRevenue(): ClubSeasonRevenue {
@@ -708,7 +969,11 @@ export function generatePlayer(
   }
 
   const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
-  const mVal = marketValue(ovr, potential, age, effectiveRole);
+  const contractYears = rng.randint(1, 5);
+  const mVal = marketValue(ovr, potential, age, effectiveRole, {
+    contractYearsRemaining: contractYears,
+    position: pos,
+  });
   const weeklyWage = calculateWeeklyWage(ovr, effectiveRole, age, clubRep, wealthTier);
   const releaseClause = calculateReleaseClause(mVal, effectiveRole, ovr, slotIdx + ovr + age);
 
@@ -740,12 +1005,16 @@ export function generatePlayer(
     preferred_foot: foot,
     attributes: attrs,
     traits,
-    contract_years_remaining: rng.randint(1, 5),
+    contract_years_remaining: contractYears,
     weekly_wage: weeklyWage,
     release_clause: releaseClause,
     market_value: mVal,
+    recent_ratings: [],
+    previous_season_overall: ovr,
     career_stats: blankCareerStats(),
     season_stats: blankSeasonStats(),
+    condition: 100,
+    sharpness: 75,
     internationalStats: blankCareerInternationalStats(),
     seasonInternationalStats: blankSeasonInternationalStats(),
     internationalRetired: false,
@@ -1122,12 +1391,24 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.peak_overall = existingHistMax;
           changed = true;
         }
+        const hadRecentRatings = Array.isArray(p.recent_ratings);
+        if (!hadRecentRatings) {
+          p.recent_ratings = [];
+          changed = true;
+        } else if (p.recent_ratings!.length > 10) {
+          p.recent_ratings = p.recent_ratings!.slice(-10);
+          changed = true;
+        }
+        if (p.previous_season_overall === undefined) {
+          const hist = p.career_stats?.season_history;
+          p.previous_season_overall = hist?.length ? hist[hist.length - 1].overall : p.overall;
+        }
         if (p.age >= 30 && p.potential > p.overall) {
           p.potential =
             p.age >= 31
               ? p.overall
               : Math.max(p.overall, Math.round((p.overall + p.potential) / 2));
-          p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+          p.market_value = recalculatePlayerMarketValue(p);
           changed = true;
         }
         const normalizedNat = normalizeNationality(p.nationality, lgCode, p.id || p.name);
@@ -1153,8 +1434,8 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.contract_years_remaining = rng.randint(1, 5);
           changed = true;
         }
-        if (p.market_value === undefined || needsEconomyRebalance) {
-          const updatedVal = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+        if (p.market_value === undefined || needsEconomyRebalance || !hadRecentRatings) {
+          const updatedVal = getMarketValuationBreakdown(p).finalValue;
           if (p.market_value !== updatedVal) {
             p.market_value = updatedVal;
             changed = true;
@@ -1201,6 +1482,14 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             changed = true;
           }
         }
+        if (p.condition === undefined || p.condition === null) {
+          p.condition = 100;
+          changed = true;
+        }
+        if (p.sharpness === undefined || p.sharpness === null) {
+          p.sharpness = 75;
+          changed = true;
+        }
         if (p.backup_position === undefined) {
           const rolled = rollBackupPosition(p.position, rng);
           p.backup_position = rolled.backup_position;
@@ -1212,7 +1501,17 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.club_trained_skill = 0;
         }
         if (!p.position_apps) {
-          p.position_apps = { native: 0, backup: 0, club_trained: 0, season_native: 0, season_backup: 0, season_club_trained: 0 };
+          p.position_apps = { native: 0, backup: 0, club_trained: 0, compat: 0, season_native: 0, season_backup: 0, season_club_trained: 0, season_compat: 0 };
+          changed = true;
+        } else {
+          p.position_apps.native = p.position_apps.native ?? 0;
+          p.position_apps.backup = p.position_apps.backup ?? 0;
+          p.position_apps.club_trained = p.position_apps.club_trained ?? 0;
+          p.position_apps.compat = p.position_apps.compat ?? 0;
+          p.position_apps.season_native = p.position_apps.season_native ?? 0;
+          p.position_apps.season_backup = p.position_apps.season_backup ?? 0;
+          p.position_apps.season_club_trained = p.position_apps.season_club_trained ?? 0;
+          p.position_apps.season_compat = p.position_apps.season_compat ?? 0;
         }
         if (!p.career_stats) {
           p.career_stats = blankCareerStats();
@@ -1258,6 +1557,66 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
                 (p.season_stats as unknown as Record<string, unknown>)[k] = v;
                 changed = true;
               }
+            }
+          }
+        }
+        // Backfill position_apps for pre-fix saves where wingers (LW/RW) or other formation-shifted positions (CAM->CM, CDM->CM, LB->LM, etc.) logged 0 apps
+        {
+          const clubSlots = resolveFormationSlots(club.in_possession_formation || '4-3-3');
+          const matchedRole: 'native' | 'backup' | 'club_trained' | 'compat' | null =
+            clubSlots.some((s) => isNaturalWingEquivalent(p.position, s))
+              ? 'native'
+              : p.backup_position &&
+                clubSlots.some((s) => isNaturalWingEquivalent(p.backup_position, s) && isAdjacentRoleEquivalent(p.position, s))
+              ? 'backup'
+              : clubSlots.some((s) => isAdjacentRoleEquivalent(p.position, s))
+              ? 'native'
+              : p.backup_position && clubSlots.some((s) => isNaturalWingEquivalent(p.backup_position, s))
+              ? 'backup'
+              : p.club_trained_position && clubSlots.some((s) => isNaturalWingEquivalent(p.club_trained_position, s))
+              ? 'club_trained'
+              : p.backup_position && clubSlots.some((s) => isAdjacentRoleEquivalent(p.backup_position, s))
+              ? 'backup'
+              : p.club_trained_position && clubSlots.some((s) => isAdjacentRoleEquivalent(p.club_trained_position, s))
+              ? 'club_trained'
+              : clubSlots.some((s) => (POSITION_COMPAT[s] || [s]).includes(p.position))
+              ? 'compat'
+              : null;
+
+          if (matchedRole) {
+            const seasonApps = p.season_stats?.apps || 0;
+            const totalCareerApps = (p.career_stats?.apps || 0) + seasonApps;
+            const pa = p.position_apps;
+            const recordedSeason =
+              (pa.season_native || 0) +
+              (pa.season_backup || 0) +
+              (pa.season_club_trained || 0) +
+              (pa.season_compat || 0);
+            const recordedCareer =
+              (pa.native || 0) +
+              (pa.backup || 0) +
+              (pa.club_trained || 0) +
+              (pa.compat || 0);
+
+            if (seasonApps > 0 && recordedSeason === 0) {
+              const seasonKey =
+                matchedRole === 'native'
+                  ? 'season_native'
+                  : matchedRole === 'backup'
+                  ? 'season_backup'
+                  : matchedRole === 'club_trained'
+                  ? 'season_club_trained'
+                  : 'season_compat';
+              pa[seasonKey] = seasonApps;
+              if (recordedCareer === 0) {
+                pa[matchedRole] = totalCareerApps;
+              } else {
+                pa[matchedRole] = (pa[matchedRole] || 0) + Math.min(seasonApps, Math.max(0, totalCareerApps - recordedCareer));
+              }
+              changed = true;
+            } else if (totalCareerApps > 0 && recordedCareer === 0) {
+              pa[matchedRole] = totalCareerApps;
+              changed = true;
             }
           }
         }

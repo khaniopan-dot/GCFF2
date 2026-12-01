@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, RotateCcw, Search, Upload, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Lock, RotateCcw, Search, Tag, TrendingDown, TrendingUp, Upload, X } from 'lucide-react';
 import {
   ALL_32_NATION_NAMES,
   FORMATIONS,
@@ -21,6 +21,16 @@ import {
   isNationalTeamName,
   resolveNationalTeamState,
 } from '../utils/nationHelpers';
+import {
+  getConditionStatus,
+  getPlayerCondition,
+  getPlayerSharpness,
+  getSharpnessStatus,
+} from '../utils/fitnessHelpers';
+import {
+  getPlayerValuationSignal,
+  type MarketValueSignal,
+} from '../utils/valuationHelpers';
 import { NationFlag } from './common/NationFlag';
 import { StudioIcon } from './common/StudioIcon';
 import {
@@ -74,6 +84,8 @@ type PlayerSortKey =
   | 'potential'
   | 'age'
   | 'market_value'
+  | 'condition'
+  | 'sharpness'
   | 'season_goals'
   | 'season_assists'
   | 'season_cs'
@@ -142,6 +154,8 @@ interface FlatPlayerRow {
   peakOverall: number;
   potential: number;
   marketValue: number;
+  condition: number;
+  sharpness: number;
   seasonApps: number;
   seasonGoals: number;
   seasonAssists: number;
@@ -163,6 +177,7 @@ interface FlatPlayerRow {
   clubTrainedPosition?: string | null;
   contractYears?: number;
   hasCareerInjury?: boolean;
+  valuationSignal?: MarketValueSignal;
   rawActive?: Player;
   rawRetired?: RetiredPlayer;
 }
@@ -334,7 +349,18 @@ export function DatabaseView({
   const [minOvr, setMinOvr] = useState<string>('');
   const [maxAge, setMaxAge] = useState<string>('');
   const [playerLens, setPlayerLens] = useState<
-    'ALL' | 'wonderkids' | 'generational' | 'club_trained' | 'expiring' | 'career_injury'
+    | 'ALL'
+    | 'wonderkids'
+    | 'generational'
+    | 'club_trained'
+    | 'expiring'
+    | 'form_surge'
+    | 'form_slump'
+    | 'contract_locked'
+    | 'fatigued'
+    | 'critical_injury_risk'
+    | 'unsharp'
+    | 'career_injury'
   >('ALL');
   const [sortKey, setSortKey] = useState<PlayerSortKey>('overall');
   const [sortAsc, setSortAsc] = useState(false);
@@ -427,6 +453,8 @@ export function DatabaseView({
             peakOverall: p.peak_overall ?? p.overall,
             potential: p.potential ?? p.overall,
             marketValue: p.market_value ?? 0,
+            condition: getPlayerCondition(p),
+            sharpness: getPlayerSharpness(p),
             seasonApps: p.season_stats?.apps || 0,
             seasonGoals: p.season_stats?.goals || 0,
             seasonAssists: p.season_stats?.assists || 0,
@@ -448,6 +476,7 @@ export function DatabaseView({
             clubTrainedPosition: p.club_trained_position ?? null,
             contractYears: p.contract_years_remaining,
             hasCareerInjury: Boolean(p.career_ending_injury),
+            valuationSignal: getPlayerValuationSignal(p),
             rawActive: p,
           });
         }
@@ -472,6 +501,8 @@ export function DatabaseView({
         peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
         potential: rp.peak_overall ?? rp.overall_at_retirement,
         marketValue: 0,
+        condition: 0,
+        sharpness: 0,
         seasonApps: 0,
         seasonGoals: 0,
         seasonAssists: 0,
@@ -524,6 +555,27 @@ export function DatabaseView({
       ) {
         return false;
       }
+      if (playerLens === 'form_surge' && (p.status !== 'active' || !p.valuationSignal?.isFormSurge)) {
+        return false;
+      }
+      if (playerLens === 'form_slump' && (p.status !== 'active' || !p.valuationSignal?.isFormSlump)) {
+        return false;
+      }
+      if (
+        playerLens === 'contract_locked' &&
+        (p.status !== 'active' || !p.valuationSignal?.isContractLocked)
+      ) {
+        return false;
+      }
+      if (playerLens === 'fatigued' && (p.status !== 'active' || p.condition >= 70)) {
+        return false;
+      }
+      if (playerLens === 'critical_injury_risk' && (p.status !== 'active' || p.condition >= 50)) {
+        return false;
+      }
+      if (playerLens === 'unsharp' && (p.status !== 'active' || p.sharpness >= 60)) {
+        return false;
+      }
       if (playerLens === 'career_injury' && !p.hasCareerInjury) {
         return false;
       }
@@ -553,6 +605,10 @@ export function DatabaseView({
           return p.age;
         case 'market_value':
           return p.marketValue;
+        case 'condition':
+          return p.status === 'retired' ? -1 : p.condition;
+        case 'sharpness':
+          return p.status === 'retired' ? -1 : p.sharpness;
         case 'season_goals':
           return p.seasonGoals;
         case 'season_assists':
@@ -1780,7 +1836,13 @@ export function DatabaseView({
                 <option value="wonderkids">Wonderkids (≤21 · 86+ POT)</option>
                 <option value="generational">Generational (94+ POT)</option>
                 <option value="club_trained">Club-Trained Hybrids</option>
-                <option value="expiring">Expiring (≤1y Bosman)</option>
+                <option value="expiring">Expiring Bargains (≤1y · -42%)</option>
+                <option value="form_surge">In-Form Value Surge (10g Hot)</option>
+                <option value="form_slump">Value Dip (Cold 10g Form)</option>
+                <option value="contract_locked">Long-Term Contract Lock (4y+)</option>
+                <option value="fatigued">Fatigued (&lt;70% Fit · 1.6x Risk)</option>
+                <option value="critical_injury_risk">Exhausted (&lt;50% Fit · 2.8x Risk)</option>
+                <option value="unsharp">Unsharp / Rusty (&lt;60% Shp)</option>
                 <option value="career_injury">Career-Ending Injured</option>
               </select>
             </>
@@ -2038,6 +2100,8 @@ export function DatabaseView({
                   <SortHeader label="Peak" k="peak_overall" />
                   <SortHeader label="POT" k="potential" />
                   <SortHeader label="Value" k="market_value" />
+                  <SortHeader label="Fit" k="condition" />
+                  <SortHeader label="Shp" k="sharpness" />
                   {posFilter === 'GK' ? (
                     <>
                       <SortHeader label="CS (Ssn)" k="season_cs" />
@@ -2071,7 +2135,7 @@ export function DatabaseView({
               <tbody className="divide-y divide-white/5">
                 {pagedPlayers.length === 0 ? (
                   <tr>
-                    <td colSpan={15} className="px-4 py-10 text-center text-xs text-slate-400">
+                    <td colSpan={17} className="px-4 py-10 text-center text-xs text-slate-400">
                       No players matched the current filters. Try clearing Min OVR or search text.
                     </td>
                   </tr>
@@ -2199,8 +2263,84 @@ export function DatabaseView({
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-400">
                         {p.potential}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
-                        {p.status === 'retired' ? '—' : formatMarketValue(p.marketValue)}
+                      <td
+                        className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap"
+                        title={p.valuationSignal?.tooltip}
+                      >
+                        {p.status === 'retired' ? (
+                          '—'
+                        ) : (
+                          <div className="inline-flex flex-col items-end">
+                            <span>{formatMarketValue(p.marketValue)}</span>
+                            {p.valuationSignal?.shortTag && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[9px] font-semibold ${p.valuationSignal.textClass}`}
+                              >
+                                {p.valuationSignal.isExpiringBargain ? (
+                                  <Tag className="h-2.5 w-2.5 shrink-0" />
+                                ) : p.valuationSignal.isFormSurge ? (
+                                  <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                                ) : p.valuationSignal.isFormSlump ? (
+                                  <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                                ) : (
+                                  <Lock className="h-2.5 w-2.5 shrink-0" />
+                                )}
+                                <span>{p.valuationSignal.shortTag}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        {p.status === 'retired' ? (
+                          <span className="font-mono text-slate-600">—</span>
+                        ) : (() => {
+                          const condStatus = getConditionStatus(p.condition);
+                          return (
+                            <div title={`${condStatus.label} (${condStatus.value}%)`}>
+                              <div className="flex items-center gap-1.5">
+                                <div className="h-1.5 w-9 overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className={`h-full ${condStatus.barClass}`}
+                                    style={{ width: `${condStatus.value}%` }}
+                                  />
+                                </div>
+                                <span className={`font-mono font-semibold tabular-nums ${condStatus.textClass}`}>
+                                  {condStatus.value}%
+                                </span>
+                                {condStatus.value < 70 && (
+                                  <AlertTriangle
+                                    className={`h-3 w-3 shrink-0 ${
+                                      condStatus.value < 50 ? 'text-rose-400' : 'text-orange-400'
+                                    }`}
+                                  />
+                                )}
+                              </div>
+                              {condStatus.needsRotation && (
+                                <div className={`font-mono text-[9px] font-semibold ${condStatus.textClass}`}>
+                                  {condStatus.value < 50 ? '2.8x Risk' : condStatus.value < 70 ? '1.6x Risk' : 'Rotate'}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        {p.status === 'retired' ? (
+                          <span className="font-mono text-slate-600">—</span>
+                        ) : (() => {
+                          const sharpStatus = getSharpnessStatus(p.sharpness);
+                          return (
+                            <div title={`${sharpStatus.label} (${sharpStatus.value}%)`}>
+                              <span className={`font-mono font-semibold tabular-nums ${sharpStatus.textClass}`}>
+                                {sharpStatus.value}%
+                              </span>
+                              {sharpStatus.isRusty && (
+                                <div className="font-mono text-[9px] text-amber-300">Rusty</div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       {posFilter === 'GK' ? (
                         <>
@@ -3296,7 +3436,26 @@ export function DatabaseView({
                             <span className="font-bold text-amber-400">{foundRow.overall}</span>
                             <span className="text-slate-500"> / {foundRow.potential}</span>
                           </td>
-                          <td className="py-3 px-3 font-mono text-emerald-400">{formatMarketValue(foundRow.marketValue)}</td>
+                          <td
+                            className="py-3 px-3 font-mono tabular-nums text-emerald-400"
+                            title={foundRow.valuationSignal?.tooltip}
+                          >
+                            <div>{formatMarketValue(foundRow.marketValue)}</div>
+                            {foundRow.valuationSignal?.shortTag && (
+                              <div className={`inline-flex items-center gap-1 text-[10px] font-semibold ${foundRow.valuationSignal.textClass}`}>
+                                {foundRow.valuationSignal.isExpiringBargain ? (
+                                  <Tag className="h-2.5 w-2.5 shrink-0" />
+                                ) : foundRow.valuationSignal.isFormSurge ? (
+                                  <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                                ) : foundRow.valuationSignal.isFormSlump ? (
+                                  <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                                ) : (
+                                  <Lock className="h-2.5 w-2.5 shrink-0" />
+                                )}
+                                <span>{foundRow.valuationSignal.shortTag}</span>
+                              </div>
+                            )}
+                          </td>
                           <td className="py-3 px-3 font-mono text-slate-300">{foundRow.seasonGoals}G {foundRow.seasonAssists}A ({foundRow.seasonApps} apps)</td>
                           <td className="py-3 px-3 text-right">
                             <div className="inline-flex items-center gap-2">

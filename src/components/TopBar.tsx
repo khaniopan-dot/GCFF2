@@ -1,6 +1,6 @@
 import { History, Sparkles } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
-import { Gen9Logo } from './common/Gen9Logo';
+import { Gen10Logo } from './common/Gen10Logo';
 import type { AppSection } from '../types/gcff';
 
 interface TopBarProps {
@@ -94,7 +94,7 @@ export function TopBar({
             >
               <History className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Updates</span>
-              <Gen9Logo size="xs" className="h-5" />
+              <Gen10Logo size="xs" />
             </button>
           )}
           {hasActiveWorld && onOpenAskAi && (

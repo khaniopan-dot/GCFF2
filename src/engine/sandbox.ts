@@ -691,7 +691,11 @@ export function autoFillClubRoster(
     const attrs = calculatePlayerAttributes(baseOvr, pos, role, rng.randint(1, 999999));
     const traits = pos === 'GK' ? [rng.choice(GK_TRAITS)] : [rng.choice(OUTFIELD_TRAITS)];
 
-    const mVal = marketValue(baseOvr, baseOvr + potBonus, age, role);
+    const contractYears = rng.randint(1, 4);
+    const mVal = marketValue(baseOvr, baseOvr + potBonus, age, role, {
+      contractYearsRemaining: contractYears,
+      position: pos,
+    });
     const backup = rollBackupPosition(pos, rng);
     club.players.push({
       id,
@@ -709,10 +713,11 @@ export function autoFillClubRoster(
       age,
       height_cm: rng.randint(172, 192),
       preferred_foot: rng.choice(['Right', 'Left', 'Both']),
-      contract_years_remaining: rng.randint(1, 4),
+      contract_years_remaining: contractYears,
       weekly_wage: calculateWeeklyWage(baseOvr, role, age, club.reputation || (leagueTier === 2 ? 2.4 : 3.5), wealthTier),
       release_clause: calculateReleaseClause(mVal, role, baseOvr, i + baseOvr),
       market_value: mVal,
+      recent_ratings: [],
       traits,
       attributes: attrs,
     });
@@ -820,8 +825,16 @@ export function generateWorldFromDatabase(
         );
         const role = p.squad_role || 'Squad';
         const age = p.age || 24;
-        const mVal = p.market_value || marketValue(ovr, p.potential || 79, age, role);
+        const contractYears = p.contract_years_remaining ?? 3;
         const natPos = p.position || 'CM';
+        const recentRatings = Array.isArray(p.recent_ratings) ? p.recent_ratings.slice(-10) : [];
+        const mVal =
+          p.market_value ||
+          marketValue(ovr, p.potential || 79, age, role, {
+            contractYearsRemaining: contractYears,
+            recentRatings,
+            position: natPos,
+          });
         const fallbackBackup =
           p.backup_position === undefined ? rollBackupPosition(natPos, rng) : null;
         return {
@@ -851,15 +864,19 @@ export function generateWorldFromDatabase(
           preferred_foot: p.preferred_foot || 'Right',
           attributes: p.attributes || calculatePlayerAttributes(ovr, natPos),
           traits: p.traits || [],
-          contract_years_remaining: p.contract_years_remaining || 3,
+          contract_years_remaining: contractYears,
           weekly_wage: p.weekly_wage ?? calculateWeeklyWage(ovr, role, age, clubRep, wealthTier),
           release_clause:
             p.release_clause !== undefined
               ? p.release_clause
               : calculateReleaseClause(mVal, role, ovr, idx + ovr),
           market_value: mVal,
+          recent_ratings: recentRatings,
+          previous_season_overall: ovr,
           career_stats: blankCareerStats(),
           season_stats: blankSeasonStats(),
+          condition: 100,
+          sharpness: 75,
           internationalRetired: false,
           seasonInternationalStats: blankSeasonInternationalStats(),
           internationalStats: blankCareerInternationalStats(),

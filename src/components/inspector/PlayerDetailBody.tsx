@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, Award, Calendar, CheckCircle2, Flag, Globe, Shield, Trophy, TrendingUp, Zap } from 'lucide-react';
-import { ATTRIBUTE_GROUPS, getLeagueTier, normalizeNationality } from '../../engine/constants';
+import { Activity, AlertTriangle, ArrowLeftRight, Award, Calendar, CheckCircle2, DollarSign, Flag, Globe, Lock, Shield, Tag, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
+import { ADJACENT_ROLE_MAP, ATTRIBUTE_GROUPS, NATURAL_WING_PAIR, getLeagueTier, isNaturalWingEquivalent, normalizeNationality } from '../../engine/constants';
 import {
   careerWithSeason,
   competitionAvgRating,
@@ -8,6 +8,18 @@ import {
   playerAvgRating,
   posSuffix,
 } from '../../engine/generator';
+import {
+  getConditionStatus,
+  getInjuryRiskProfile,
+  getPlayerCondition,
+  getPlayerSharpness,
+  getSharpnessStatus,
+} from '../../utils/fitnessHelpers';
+import {
+  formatMultiplierPct,
+  getPlayerValuationSignal,
+  getTagDisplayMeta,
+} from '../../utils/valuationHelpers';
 import {
   getNationCode,
   scanSeasonInternationalMatches,
@@ -942,9 +954,10 @@ export function ActivePlayerDetailBody({
 
   const handleAssignClubTrainedPosition = (newPos: string) => {
     if (!onUpdateState) return;
-    if (newPos === player.position || newPos === player.backup_position) {
+    if (isNaturalWingEquivalent(player.position, newPos) || isNaturalWingEquivalent(player.backup_position, newPos)) {
+      const matchedKind = isNaturalWingEquivalent(player.position, newPos) ? 'native' : 'backup';
       setDrillMessage({
-        text: `Cannot assign ${newPos} as club-trained: it is already ${player.name}'s ${newPos === player.position ? 'native' : 'backup'} position.`,
+        text: `Cannot assign ${newPos} as club-trained: it is already covered by ${player.name}'s ${matchedKind} flank instinct.`,
         tone: 'error',
       });
       return;
@@ -1480,9 +1493,22 @@ export function ActivePlayerDetailBody({
               </span>
             </span>
             <span>·</span>
-            <span>
-              Value <span className="font-mono text-slate-200">{formatMarketValue(player.market_value)}</span>
-            </span>
+            {(() => {
+              const valSig = getPlayerValuationSignal(player);
+              return (
+                <span title={valSig.tooltip} className="inline-flex items-center gap-1.5">
+                  Value{' '}
+                  <span className="font-mono font-semibold text-slate-100">
+                    {formatMarketValue(player.market_value)}
+                  </span>
+                  {valSig.shortTag && (
+                    <span className={`font-mono text-[10px] font-semibold ${valSig.textClass}`}>
+                      ({valSig.shortTag})
+                    </span>
+                  )}
+                </span>
+              );
+            })()}
             {player.attributes?.Moral !== undefined && (
               <>
                 <span>·</span>
@@ -1659,6 +1685,307 @@ export function ActivePlayerDetailBody({
       {/* SUB-PAGE 1: OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-5">
+          {/* Match Fitness, Sharpness & Injury Risk */}
+          {(() => {
+            const cond = getConditionStatus(getPlayerCondition(player));
+            const sharp = getSharpnessStatus(getPlayerSharpness(player));
+            const risk = getInjuryRiskProfile(player);
+            const showAlert = cond.needsRotation || sharp.isRusty;
+            return (
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-emerald-400" />
+                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                      Physical Condition &amp; Match Sharpness
+                    </h3>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${risk.badgeClass}`}
+                    title={risk.detail}
+                  >
+                    {(risk.level === 'critical' || risk.level === 'elevated') && (
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                    )}
+                    <span>{risk.label}</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Physical Condition */}
+                  <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400">Match Condition</span>
+                      <span className={`font-mono font-bold tabular-nums ${cond.textClass}`}>
+                        {cond.value}% · {cond.label}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full transition-all ${cond.barClass}`}
+                        style={{ width: `${cond.value}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Floor 20% · Rest +25%/wk</span>
+                      <span className="font-mono">Stamina {player.attributes?.Stamina ?? 68}</span>
+                    </div>
+                  </div>
+
+                  {/* Match Sharpness */}
+                  <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400">Match Sharpness</span>
+                      <span className={`font-mono font-bold tabular-nums ${sharp.textClass}`}>
+                        {sharp.value}% · {sharp.label}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full transition-all ${sharp.barClass}`}
+                        style={{ width: `${sharp.value}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Start +5 · Sub +3 · Bench -3/wk</span>
+                      <span className="font-mono">{sharp.isRusty ? 'Below 60% penalty' : 'In rhythm'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {showAlert && (
+                  <div
+                    className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${
+                      cond.value < 50
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        : cond.value < 70
+                        ? 'border-orange-500/40 bg-orange-500/10 text-orange-200'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    }`}
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      {cond.value < 50 ? (
+                        <div>
+                          <span className="font-semibold">Exhaustion &amp; Critical Injury Risk (2.8x):</span>{' '}
+                          Condition is below 50%. CPU managers will rotate this player out and match ratings/xG suffer fatigue penalties until rested.
+                        </div>
+                      ) : cond.value < 70 ? (
+                        <div>
+                          <span className="font-semibold">Heavy Fatigue Warning (1.6x Injury Risk):</span>{' '}
+                          Condition is below 70%. High fixture congestion is draining match fitness—rotation is strongly advised.
+                        </div>
+                      ) : cond.needsRotation ? (
+                        <div>
+                          <span className="font-semibold">Rotation Threshold (&lt;72%):</span>{' '}
+                          Selection weight reduced so fresher squad players rotate into starting lineups.
+                        </div>
+                      ) : null}
+                      {sharp.isRusty && (
+                        <div>
+                          <span className="font-semibold">Match Rustiness (&lt;60% Sharpness):</span>{' '}
+                          Lack of recent minutes applies a finishing &amp; match-rating rhythm penalty until minutes are logged.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
+          {/* Dynamic Market Valuation & Drivers */}
+          {(() => {
+            const valSig = getPlayerValuationSignal(player);
+            const bd = valSig.breakdown;
+            const recentList = (player.recent_ratings || []).slice(-10);
+            const deltaSign = bd.netDeltaPct > 0 ? '+' : '';
+            const deltaClass =
+              bd.netDeltaPct >= 10
+                ? 'text-emerald-400'
+                : bd.netDeltaPct <= -15
+                ? 'text-amber-300'
+                : bd.netDeltaPct <= -5
+                ? 'text-rose-400'
+                : 'text-slate-300';
+            const ovrDelta =
+              player.previous_season_overall !== undefined
+                ? player.overall - player.previous_season_overall
+                : 0;
+
+            return (
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <DollarSign className="h-4 w-4 text-amber-400" />
+                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                      Dynamic Market Valuation &amp; Transfer Drivers
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {valSig.headlineBadge && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${valSig.badgeClass}`}
+                      >
+                        {valSig.isExpiringBargain ? (
+                          <Tag className="h-3 w-3 shrink-0" />
+                        ) : valSig.isFormSurge ? (
+                          <TrendingUp className="h-3 w-3 shrink-0" />
+                        ) : valSig.isFormSlump ? (
+                          <TrendingDown className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <Lock className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>{valSig.headlineBadge}</span>
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      Base {formatMarketValue(bd.baseValue)} →{' '}
+                      <span className="font-bold text-slate-100">
+                        {formatMarketValue(player.market_value ?? bd.finalValue)}
+                      </span>{' '}
+                      <span className={`font-semibold ${deltaClass}`}>
+                        ({deltaSign}
+                        {bd.netDeltaPct}%)
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {/* 10-Game Form Multiplier */}
+                  <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400">10-Game Form</span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          bd.formMultiplier >= 1.08
+                            ? 'text-emerald-400'
+                            : bd.formMultiplier <= 0.92
+                            ? 'text-rose-400'
+                            : 'text-slate-200'
+                        }`}
+                      >
+                        {formatMultiplierPct(bd.formMultiplier)}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between font-mono text-xs tabular-nums">
+                      <span className="text-slate-200">
+                        {bd.recentGamesCount > 0
+                          ? `${bd.recentFormAvg.toFixed(2)} avg (${bd.recentGamesCount}g)`
+                          : 'No recent games'}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Exp {bd.expectedRating.toFixed(2)}
+                      </span>
+                    </div>
+                    {recentList.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {recentList.map((r, idx) => (
+                          <span
+                            key={idx}
+                            className={`rounded px-1 py-0.5 font-mono text-[10px] tabular-nums ${
+                              r >= 7.5
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : r >= 6.8
+                                ? 'bg-sky-500/15 text-sky-300'
+                                : r < 6.1
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : 'bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {r.toFixed(1)}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500">{bd.formLabel}</div>
+                    )}
+                  </div>
+
+                  {/* Contract Length Multiplier */}
+                  <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400">Contract Length</span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          bd.contractMultiplier <= 0.65
+                            ? 'text-amber-300'
+                            : bd.contractMultiplier >= 1.1
+                            ? 'text-sky-400'
+                            : 'text-slate-200'
+                        }`}
+                      >
+                        {formatMultiplierPct(bd.contractMultiplier)}
+                      </span>
+                    </div>
+                    <div className="font-mono text-xs text-slate-200 tabular-nums">
+                      {bd.contractYears === 0
+                        ? 'Expired / Free Agent Window'
+                        : `${bd.contractYears} ${bd.contractYears === 1 ? 'year' : 'years'} remaining`}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {bd.contractLabel}
+                      {bd.contractYears <= 1
+                        ? ' · AI buyers prioritize discount deal'
+                        : bd.contractYears >= 4
+                        ? ' · Selling club holds fee leverage'
+                        : ''}
+                    </div>
+                  </div>
+
+                  {/* Seasonal Momentum Multiplier */}
+                  <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400">Seasonal Momentum</span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          bd.momentumMultiplier >= 1.06
+                            ? 'text-emerald-400'
+                            : bd.momentumMultiplier <= 0.94
+                            ? 'text-orange-400'
+                            : 'text-slate-200'
+                        }`}
+                      >
+                        {formatMultiplierPct(bd.momentumMultiplier)}
+                      </span>
+                    </div>
+                    <div className="font-mono text-xs text-slate-200 tabular-nums">
+                      {bd.momentumLabel}
+                    </div>
+                    <div className="text-[11px] text-slate-500 tabular-nums">
+                      {s?.apps
+                        ? `${s.apps} apps · ${
+                            role === 'GK' || ['CB', 'LB', 'RB', 'CDM'].includes(role)
+                              ? `${s.clean_sheets} CS`
+                              : `${s.goals}G ${s.assists}A`
+                          }${ovrDelta !== 0 ? ` · OVR ${ovrDelta > 0 ? `+${ovrDelta}` : ovrDelta}` : ''}`
+                        : ovrDelta !== 0
+                        ? `Season OVR trajectory ${ovrDelta > 0 ? `+${ovrDelta}` : ovrDelta}`
+                        : 'Neutral pre-season baseline'}
+                    </div>
+                  </div>
+                </div>
+
+                {bd.tags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {bd.tags.map((tag) => {
+                      const meta = getTagDisplayMeta(tag);
+                      return (
+                        <span
+                          key={tag}
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium ${meta.cls}`}
+                        >
+                          {meta.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
           {/* Season Stats + Split */}
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2072,30 +2399,78 @@ export function ActivePlayerDetailBody({
       {/* SUB-PAGE 2: ATTRIBUTES & RADAR */}
       {tab === 'attributes' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-            <div className="rounded-md border border-white/10 bg-[#121824] p-3">
-              <div className="text-[11px] text-slate-400">Native Role (100% Instinct)</div>
-              <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
-                {player.position} · {player.position_apps?.native ?? 0} apps
+          {(() => {
+            const pa = player.position_apps;
+            const compatApps = pa?.compat ?? 0;
+            const recordedPosApps = (pa?.native ?? 0) + (pa?.backup ?? 0) + (pa?.club_trained ?? 0) + compatApps;
+            const totalCareerApps = careerWithSeason(player).apps;
+            const emergencyApps = Math.max(0, totalCareerApps - recordedPosApps);
+            const nativeWingPair = NATURAL_WING_PAIR[player.position];
+            const nativeAdj = ADJACENT_ROLE_MAP[player.position] || [];
+            const nativeExtraLabels = Array.from(new Set([nativeWingPair, ...nativeAdj].filter(Boolean) as string[]));
+            const backupWingPair = player.backup_position ? NATURAL_WING_PAIR[player.backup_position] : undefined;
+            const backupAdj = player.backup_position ? ADJACENT_ROLE_MAP[player.backup_position] || [] : [];
+            const backupExtraLabels = Array.from(new Set([backupWingPair, ...backupAdj].filter(Boolean) as string[]));
+            const slotEntries = Object.entries(pa?.by_slot || {}).sort((a, b) => b[1] - a[1]);
+            return (
+              <div className="space-y-2">
+                <div className={`grid grid-cols-1 gap-3 text-xs ${compatApps > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+                  <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Native Role (100% Instinct){nativeExtraLabels.length > 0 ? ` · incl. ${nativeExtraLabels.join('/')}` : ''}
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums">
+                      {player.position} · {pa?.native ?? 0} apps
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Backup Role (Decays if unused){backupExtraLabels.length > 0 ? ` · incl. ${backupExtraLabels.join('/')}` : ''}
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-bold text-sky-300 tabular-nums">
+                      {player.backup_position
+                        ? `${player.backup_position} · Skill ${Math.round(player.backup_skill ?? 65)} · ${pa?.backup ?? 0} apps`
+                        : 'Unassigned'}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+                    <div className="text-[11px] text-slate-400">Club-Trained Role (Coach Drilled)</div>
+                    <div className="mt-1 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                      {player.club_trained_position
+                        ? `${player.club_trained_position} · Skill ${Math.round(player.club_trained_skill ?? 45)} · ${pa?.club_trained ?? 0} apps`
+                        : 'None'}
+                    </div>
+                  </div>
+                  {compatApps > 0 && (
+                    <div className="rounded-md border border-white/10 bg-[#121824] p-3">
+                      <div className="text-[11px] text-slate-400">Adapted / Compat Slots</div>
+                      <div className="mt-1 font-mono text-sm font-bold text-violet-300 tabular-nums">
+                        {compatApps} apps
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {(slotEntries.length > 0 || emergencyApps > 0) && (
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                    {slotEntries.length > 0 && (
+                      <span>
+                        Slots played:{' '}
+                        <span className="font-mono text-slate-200 tabular-nums">
+                          {slotEntries.map(([s, cnt]) => `${s} (${cnt})`).join(' · ')}
+                        </span>
+                      </span>
+                    )}
+                    {emergencyApps > 0 && (
+                      <span>
+                        Out-of-position / emergency appearances:{' '}
+                        <span className="font-mono text-slate-200 tabular-nums">{emergencyApps}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
-            <div className="rounded-md border border-white/10 bg-[#121824] p-3">
-              <div className="text-[11px] text-slate-400">Backup Role (Decays if unused)</div>
-              <div className="mt-1 font-mono text-sm font-bold text-sky-300 tabular-nums">
-                {player.backup_position
-                  ? `${player.backup_position} · Skill ${Math.round(player.backup_skill ?? 65)} · ${player.position_apps?.backup ?? 0} apps`
-                  : 'Unassigned'}
-              </div>
-            </div>
-            <div className="rounded-md border border-white/10 bg-[#121824] p-3">
-              <div className="text-[11px] text-slate-400">Club-Trained Role (Coach Drilled)</div>
-              <div className="mt-1 font-mono text-sm font-bold text-emerald-300 tabular-nums">
-                {player.club_trained_position
-                  ? `${player.club_trained_position} · Skill ${Math.round(player.club_trained_skill ?? 45)} · ${player.position_apps?.club_trained ?? 0} apps`
-                  : 'None'}
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
             <div className="lg:col-span-5">
@@ -2329,7 +2704,7 @@ export function ActivePlayerDetailBody({
                 <h3 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
                   <span>Club Retraining &amp; Intensive Drill Studio</span>
                   <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] text-purple-300">
-                    Gen-9 Training Studio
+                    Gen-10 Training Studio
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-400">
@@ -2736,6 +3111,23 @@ export function ActivePlayerDetailBody({
                 </div>
               ))}
             </div>
+            {(() => {
+              const bd = getPlayerValuationSignal(player).breakdown;
+              return (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded border border-white/10 bg-[#0B0F17] px-3 py-2 text-[11px] text-slate-400">
+                  <span>
+                    Dynamic Valuation Formula: Base{' '}
+                    <span className="font-mono font-semibold text-slate-200">
+                      {formatMarketValue(bd.baseValue)}
+                    </span>
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-300">
+                    Form {bd.formMultiplier.toFixed(2)}x · Contract {bd.contractMultiplier.toFixed(2)}x · Momentum{' '}
+                    {bd.momentumMultiplier.toFixed(2)}x
+                  </span>
+                </div>
+              );
+            })()}
           </section>
 
           {/* Career Transfer History */}

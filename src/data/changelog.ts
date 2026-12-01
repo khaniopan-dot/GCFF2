@@ -14,14 +14,75 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-9';
+export const CURRENT_GENERATION = 'Gen-10';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-9',
-    title: '9th Generation: Match Engine Realism, 3-Position Instincts & Dynamic Facilities',
+    generation: 'Gen-10',
+    title: '10th Generation: Fixture Congestion, Stamina & Match Sharpness Engine',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 10 introduces a complete physical fatigue, match sharpness, and fixture congestion engine across all domestic leagues, continental cups, custom tournaments, and international cycles—forcing smart AI squad rotation during dense two-games-a-week schedules while surfacing live physical readiness, rustiness, and injury-risk alerts across the studio UI.',
+    liveFeatures: [
+      {
+        area: 'Persistent Condition (20–100) & Match Sharpness (40–100)',
+        summary:
+          'Every active player tracks physical condition (default 100, drained per match by minutes/90 × (100 − Stamina × 0.45)) and match sharpness (default 75, +5 starters / +3 subs, decaying -3/round when unused while resting players recover +25 condition).',
+      },
+      {
+        area: 'CPU Rotation & Congestion Lineup Intelligence',
+        summary:
+          'selectStartingXi and in-match substitution pickers apply condition multipliers (0.65 + 0.35 × condition/100), <60 sharpness penalties, and an active <72% condition rotation weight penalty so AI managers rotate fresher squad depth during midweek cup & international congestion.',
+      },
+      {
+        area: 'In-Match Performance & Injury Probability Scaling',
+        summary:
+          'Exhausted or rusty players suffer direct unit-rating, goalkeeper, pace, stamina-map, and finishing xG/on-target penalties in simulator.ts and highlights.ts, while attemptInjury scales match injury probability by 1.6x below 70% condition and 2.8x below 50% condition.',
+      },
+      {
+        area: 'Multi-Competition & Weekly Recovery Sync',
+        summary:
+          'Round-by-round recovery and sharpness decay execute globally across domestic matchweeks, Champions Cup, Second Champions Cup, 192-club Club World Cup, Custom Cups, FIFA World Cup, European Nations League, Allover World League, and 1-Week manual simulations, with clean preseason resets at season rollover.',
+      },
+      {
+        area: 'Player, Club, Pitch, Nation & Database Fitness Telemetry',
+        summary:
+          'Live color-coded condition bars, sharpness indicators, and paired icon/text warning cues (Rotate <72%, 1.6x Fatigued <70%, 2.8x Exhausted <50%, Rusty <60%) appear in Player Inspector, Tactical Pitch nodes, Club Squad tables, Nation 25-man squads, Database scouting lenses, and the Gen-10 Live Editor.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Fixture Congestion Stamina Drain & Rest Recovery',
+        summary:
+          'Denser multi-match weeks drain match condition proportionally to minutes played and Stamina, while unused bench/squad players recover +25% condition per round.',
+      },
+      {
+        area: 'Match Sharpness Rhythm & Rustiness',
+        summary:
+          'Regular minutes build sharpness (+5 start / +3 sub up to 100%) while sidelined players drop -3% per round toward the 40% floor, penalizing ratings and finishing below 60%.',
+      },
+      {
+        area: 'AI Manager Squad Rotation (<72% Threshold)',
+        summary:
+          'Starting XI selection and bench substitution logic automatically balance raw OVR against physical freshness and match sharpness.',
+      },
+      {
+        area: 'Fatigue-Scaled Match Injuries (1.6x / 2.8x)',
+        summary:
+          'Pushing fatigued (<70%) or exhausted (<50%) players increases matchday injury frequency alongside medical center and Injury Prone modifiers.',
+      },
+      {
+        area: 'Full Studio Fitness UI & Scouting Lenses',
+        summary:
+          'Squad fitness summaries, sortable Fit/Shp columns, pitch node condition bars, and Fatigued/Exhausted/Unsharp scouting filters across the entire studio.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-9',
+    title: '9th Generation: Match Engine Realism, 3-Position Instincts & Dynamic Facilities',
+    releasedLabel: 'Completed Milestone',
     summary:
       'Generation 9 overhauls the match engine, player development, and club infrastructure: adding 5 functional match-engine attributes (Positioning, Workrate, Off the Ball, Reflexes, and independent Moral), a 3-position Native / Backup / Club-Trained instinct system with decay when neglected, position-aware development & decline curves (zero GK growth for outfielders, delayed GK decline, and accelerated age decline on physical pace/stamina/workrate traits), uncapped technology-obsolescent facilities with upkeep abandonment & deficit downsizing, and a 17-record Misc Awards archive.',
     liveFeatures: [

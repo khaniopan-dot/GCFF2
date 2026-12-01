@@ -1,5 +1,5 @@
 import { computeBallonDorFromState } from '../engine/ballonDor';
-import { marketValue, migrateState, playerAvgRating } from '../engine/generator';
+import { migrateState, playerAvgRating, recalculatePlayerMarketValue } from '../engine/generator';
 import type { AiChatMessage, CustomDatabase, PlayerSeasonSnapshot, SaveSlot, SeasonBundle } from '../types/gcff';
 
 const DB_NAME = 'gcff_studio_db';
@@ -377,7 +377,7 @@ export async function backfillBundleFromHistory(
             p.age >= 31
               ? p.overall
               : Math.max(p.overall, Math.round((p.overall + p.potential) / 2));
-          p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
+          recalculatePlayerMarketValue(p);
           changed = true;
         }
       }

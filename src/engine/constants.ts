@@ -989,19 +989,60 @@ export function resolveFormationSlots(formation: string): string[] {
   return FORMATIONS[formation] || TEN_MAN_FORMATIONS[formation] || FORMATIONS['4-3-3'];
 }
 
+export const NATURAL_WING_PAIR: Record<string, string> = {
+  LW: 'LM',
+  LM: 'LW',
+  RW: 'RM',
+  RM: 'RW',
+};
+
+/**
+ * Wide midfielders (LM/RM) and wingers (LW/RW) share the same natural flank
+ * role across formations (e.g. 4-4-2 lower wingers vs 4-3-3 high wingers).
+ */
+export function isNaturalWingEquivalent(
+  pos: string | null | undefined,
+  slot: string | null | undefined
+): boolean {
+  if (!pos || !slot) return false;
+  return pos === slot || NATURAL_WING_PAIR[pos] === slot;
+}
+
+export const ADJACENT_ROLE_MAP: Record<string, string[]> = {
+  CAM: ['CM'],
+  CM: ['CAM', 'CDM'],
+  CDM: ['CM'],
+  LB: ['LM'],
+  LM: ['LB'],
+  RB: ['RM'],
+  RM: ['RB'],
+};
+
+/**
+ * Natural adjacent tactical roles across formation shapes
+ * (e.g. CAM playing CM in 4-3-3/4-4-2, CDM playing CM, LB/RB playing LM/RM wingback).
+ */
+export function isAdjacentRoleEquivalent(
+  pos: string | null | undefined,
+  slot: string | null | undefined
+): boolean {
+  if (!pos || !slot) return false;
+  return pos === slot || Boolean(ADJACENT_ROLE_MAP[pos]?.includes(slot));
+}
+
 export const POSITION_COMPAT: Record<string, string[]> = {
   GK: ['GK'],
-  CB: ['CB', 'CDM'],
-  LB: ['LB', 'LW', 'CM'],
-  RB: ['RB', 'RW', 'CM'],
-  LM: ['LW', 'LB', 'CM'],
-  RM: ['RW', 'RB', 'CM'],
+  CB: ['CB', 'CDM', 'LB', 'RB'],
+  LB: ['LB', 'LM', 'LW', 'CM', 'CB'],
+  RB: ['RB', 'RM', 'RW', 'CM', 'CB'],
+  LM: ['LM', 'LW', 'LB', 'CM'],
+  RM: ['RM', 'RW', 'RB', 'CM'],
   CDM: ['CDM', 'CM', 'CB'],
-  CM: ['CM', 'CDM', 'CAM'],
-  CAM: ['CAM', 'CM', 'LW', 'RW'],
-  LW: ['LW', 'RW', 'CAM'],
-  RW: ['RW', 'LW', 'CAM'],
-  ST: ['ST', 'LW', 'RW', 'CAM'],
+  CM: ['CM', 'CDM', 'CAM', 'LM', 'RM'],
+  CAM: ['CAM', 'CM', 'LW', 'RW', 'ST'],
+  LW: ['LW', 'LM', 'RW', 'CAM', 'ST'],
+  RW: ['RW', 'RM', 'LW', 'CAM', 'ST'],
+  ST: ['ST', 'CAM', 'LW', 'RW'],
 };
 
 export const STYLE_FORMS: Record<string, { in: string; out: string }> = {

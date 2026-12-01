@@ -1,7 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Award, Calendar, Crown, Flag, GitCompare, Globe, Shield, Trophy, Users } from 'lucide-react';
+import { AlertTriangle, Award, Calendar, Crown, Flag, GitCompare, Globe, Shield, Trophy, Users } from 'lucide-react';
 import { normalizeNationality } from '../../engine/constants';
 import { getNationalTeamClubProxy } from '../../engine/international';
+import {
+  getConditionStatus,
+  getPlayerCondition,
+  getPlayerSharpness,
+  getSharpnessStatus,
+} from '../../utils/fitnessHelpers';
 import type {
   InspectorTarget,
   MatchesDatabase,
@@ -655,6 +661,7 @@ export function NationDetailBody({
                     <th className="py-2.5 px-3">Origin</th>
                     <th className="py-2.5 px-3 text-right">Age</th>
                     <th className="py-2.5 px-3 text-right">OVR</th>
+                    <th className="py-2.5 px-3">Fit / Shp</th>
                     <th className="py-2.5 px-3 text-right">Caps</th>
                     <th className="py-2.5 px-3 text-right">G / A</th>
                     <th className="py-2.5 px-3 text-right">Avg R</th>
@@ -663,6 +670,8 @@ export function NationDetailBody({
                 <tbody className="divide-y divide-white/5">
                   {squadView.calledUp.map((row) => {
                     const clubExists = Boolean(state.players?.[row.league]?.clubs?.[row.club]);
+                    const condStatus = getConditionStatus(getPlayerCondition(row.player));
+                    const sharpStatus = getSharpnessStatus(getPlayerSharpness(row.player));
                     return (
                       <tr key={row.player.id || row.player.name} className="hover:bg-white/[0.03]">
                         <td className="py-2 px-3 font-mono text-slate-400">{row.player.position}</td>
@@ -721,6 +730,26 @@ export function NationDetailBody({
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-semibold text-amber-400 tabular-nums">
                           {row.player.overall}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap" title={`${condStatus.label} (${condStatus.value}%) · ${sharpStatus.label} (${sharpStatus.value}%)`}>
+                          <div className="flex items-center gap-1.5">
+                            <div className="h-1.5 w-8 overflow-hidden rounded-full bg-white/10">
+                              <div className={`h-full ${condStatus.barClass}`} style={{ width: `${condStatus.value}%` }} />
+                            </div>
+                            <span className={`font-mono text-[11px] font-semibold tabular-nums ${condStatus.textClass}`}>
+                              {condStatus.value}%
+                            </span>
+                            <span className={`font-mono text-[10px] tabular-nums ${sharpStatus.textClass}`}>
+                              /{sharpStatus.value}%
+                            </span>
+                            {condStatus.value < 70 && (
+                              <AlertTriangle
+                                className={`h-3 w-3 shrink-0 ${
+                                  condStatus.value < 50 ? 'text-rose-400' : 'text-orange-400'
+                                }`}
+                              />
+                            )}
+                          </div>
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-slate-200 tabular-nums">
                           {row.caps}

@@ -7,6 +7,8 @@ import {
   NATIONAL_TEAMS_32,
   STYLE_MODS,
   getLeagueWealthTier,
+  isAdjacentRoleEquivalent,
+  isNaturalWingEquivalent,
   resolveFormationSlots,
 } from './constants';
 import { RNG } from './rng';
@@ -858,11 +860,11 @@ function runCoachPositionTraining(club: Club, rng: RNG): void {
   const neededSlots = resolveFormationSlots(club.in_possession_formation || '4-3-3').filter((s) => s !== 'GK');
   const slotTargetCounts: Record<string, number> = {};
   for (const s of neededSlots) slotTargetCounts[s] = (slotTargetCounts[s] || 0) + 1;
-  const currentCounts: Record<string, number> = {};
-  for (const p of players) currentCounts[p.position] = (currentCounts[p.position] || 0) + 1;
+  const countFitForSlot = (slot: string) =>
+    players.filter((p) => isNaturalWingEquivalent(p.position, slot) || isAdjacentRoleEquivalent(p.position, slot)).length;
 
   const thinSlots = Object.keys(slotTargetCounts).filter(
-    (s) => (currentCounts[s] || 0) < slotTargetCounts[s] * 1.4
+    (s) => countFitForSlot(s) < slotTargetCounts[s] * 1.4
   );
   const targetPool = thinSlots.length ? thinSlots : neededSlots;
 
@@ -888,7 +890,7 @@ function runCoachPositionTraining(club: Club, rng: RNG): void {
       newTrained = p.position === 'ST' ? 'CB' : 'ST';
     } else {
       const options = targetPool.filter(
-        (slot) => slot !== p.position && slot !== p.backup_position
+        (slot) => !isNaturalWingEquivalent(p.position, slot) && !isNaturalWingEquivalent(p.backup_position, slot)
       );
       if (!options.length) continue;
       // Prefer nearby tactical conversion unless thin slot dictates otherwise

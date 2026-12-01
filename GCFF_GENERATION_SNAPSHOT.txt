@@ -1,11 +1,11 @@
 ================================================================================
-GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-9 · MATCH ENGINE, 3-POSITION INSTINCTS & FACILITIES OVERHAUL)
+GCFF STUDIO — ENGINE & ARCHITECTURE SNAPSHOT (CURRENT: GEN-10 · FIXTURE CONGESTION, STAMINA & MATCH SHARPNESS ENGINE)
 Purpose: Ground-truth technical handoff for any future AI engineer working on this codebase.
 ================================================================================
 
 1. CURRENT GENERATION & RELEASE LINEAGE
 --------------------------------------------------------------------------------
-Current Generation : Gen-9 (Match Engine Realism, 3-Position Instincts, Uncapped Tech-Drift Facilities & Misc Awards; Gen-8 Complete)
+Current Generation : Gen-10 (Fixture Congestion, Physical Condition, Match Sharpness & AI Rotation Engine; Gen-9 Complete)
 Runtime Stack      : React 19 + TypeScript 7 + Vite 8 + Tailwind CSS v4 + Express 4 (server.ts)
 AI Integration     : @google/genai (^2.32.0) server-side via /api/season-talk and /api/universe-chat
 Port & Build       : Dev & prod server run on port 3000 (`npm run dev` -> `tsx server.ts`;
@@ -33,7 +33,7 @@ Generation History:
   8) Coaching & Medical Departments (Max 5 each): Coaches hold 1-2 specialties (Defensive/Attacking/Midfield/Mental), multiplying matched positional growth and granting rare +1/+2 potential bumps. Medical staff cut injury rates, career-ending risk, and speed recovery.
   9) Smart Board Governance & Club Cultures: SCOUTING_FIRST, ACADEMY_FACTORY, INFRASTRUCTURE_FIRST, GALACTICO_SPENDERS, BALANCED_AMBITION. Boards age/retire/audit staff (firing corrupt or underperforming staff and hiring by need/style), invest surplus/windfall cash (underdog title wins) with cooldowns + bare-minimum floors, and intervene on morale/contract issues.
   10) High-Res League & Competition Crests: Replaced placeholder icons/badges with high-resolution league crests (RPL, EPL, EFL, GNL, FNL, SFD + T2 variants) and tournament trophies (Champions Cup, 2nd Champions Cup, Club World Cup, FIFA World Cup, European Nations League, Allover Nations League).
-- Gen-9 (CURRENT GENERATION — IMPLEMENTED):
+- Gen-9 (COMPLETED):
   1) Brand & Identity: GEN-9 Football Studio Engine logo (`Gen9Logo.tsx`) across TopBar, WelcomeView, UpdatesModal, LiveEditorModal, and changelog.
   2) 5 New Functional Attributes: `Positioning`, `Workrate`, `Off_the_Ball`, `Reflexes` (GK), and independent `Moral` (explicitly excluded from standard growth curves). Fully integrated across `simulator.ts`, `international.ts`, `highlights.ts`, `facilities.ts` coach specialties, `playerForecast.ts`, `PlayerDetailBody.tsx` radar/cards, `SandboxPlayersTab.tsx`, and `LiveEditorModal.tsx`.
   3) 3-Position System & Instinct Decay: Players hold Native (`position`), Backup (`backup_position`, `backup_skill`), and optional coach-drilled Club-Trained (`club_trained_position`, `club_trained_skill`, mostly null, including rare `ST`<->`CB` cross-training). Lineup assignment (`TacticalPitch.tsx`, `simulator.ts`) uses Native -> Backup -> Club-Trained priority; neglecting Backup/Club-Trained roles causes annual skill decay (`position_apps` tracking).
@@ -41,6 +41,18 @@ Generation History:
   5) Uncapped Facilities, Tech Obsolescence & Insolvency Controls (`facilities_version: 2`): Removed 100-point and Tier-5 caps across academy, scouting, training, medical, and stadium. Annual tech drift (`1.45/yr` from `meta.tech_base_year`) reduces effective ratings if clubs stop upgrading; unpaid upkeep marks facilities in `abandoned_facilities` (`0` effective / `1.0x` neutral multiplier until re-funded); boards actively downsize facilities during deficits/debt.
   6) Misc Awards Archive: Added `Misc Awards` tab (`computeMiscAwards()` in `worldAnalytics.ts`, rendered in `AwardsView.tsx`) tracking 17 all-time minor & historical records (Oldest player ever, Oldest & Youngest retirees, Most red card player ever, Most Ballon d'Or runner-up finishes, plus 12 more).
   7) Matchday Superlatives, Dual-Radar Comparator, Squad Depth Matrix & Dynasties: Added `computeSeasonMatchSuperlatives()` Showcase (`OverviewView.tsx`: Giant-Killings, Thrillers, xG Heists, Peak Ratings), Dual Overlaid 25-Attribute Scouting Radar & 3-Role Comparison (`H2HExplorer.tsx`), 8-Zone Native/Backup/CT Squad Depth Matrix + 5-Season Tech-Drift Runway Forecast (`ClubDetailBody.tsx`), and `Dynasties & Eras` Multi-Season Dominance Tracker (`RecordsView.tsx` / `computeDynastyEras()`).
+- Gen-10 (CURRENT GENERATION — IMPLEMENTED):
+  1) Physical Condition & Match Sharpness Model (`src/types/gcff.ts`, `src/engine/generator.ts`): Added `condition` (0-100, default 100, in-season floor 20) and `sharpness` (0-100, default 75, in-season floor 40) on `Player`, initialized in `generatePlayer()`, `generateNewgen()`, `LiveEditorModal`, and backfilled safely in `migrateState()`, with preseason reset (`condition = 100, sharpness = 75`) at season start in `simulateSeason()`.
+  2) Post-Match Fatigue, Sharpness Gain & Rest Recovery (`src/engine/simulator.ts`, `cupSimulator.ts`, `international.ts`, `App.tsx`):
+     - Played minutes drain `condition` by `(minutesPlayed / 90) * (100 - attributes.Stamina * 0.45)` (clamped `[20, 100]`) and raise `sharpness` by `+5` for starters / `+3` for substitutes (clamped `[40, 100]`).
+     - Unused/benched players recover `+25` `condition` (max 100) and decay `-3` `sharpness` (min 40) after every round across domestic leagues, Champions Cup, Second Champions Cup, 192-club Club World Cup (MD-by-MD across groups + KO), Custom Cups (`onRoundComplete`), World Cup, European Nations League / Allover World League (`recoverInternationalRoundFitness()`), and manual 1-Week (`handleSimulateWeek`) simulations.
+  3) AI Rotation & In-Match Engine Scaling (`simulator.ts`, `highlights.ts`):
+     - `selectStartingXi` scores players via `effectiveRating = overall * (0.65 + 0.35 * (condition / 100))`, subtracts `(60 - sharpness) * 0.1` when unsharp, and reduces weight when `condition < 72` so fresher squad depth rotates in during heavy congestion.
+     - `unitRating`, `goalkeeperRating`, initial `staminaMap`, `pickBestFitBenchPlayer`, `pickFatiguedCandidate`, shot `xG`/`onTargetProb`, and `playerPaceFactor` apply penalties to exhausted/unsharp players.
+     - `attemptInjury` scales injury chance by `1.6x` when `condition < 70` and `2.8x` when `condition < 50`.
+  4) Full Studio Fitness & Injury-Risk UI (`src/utils/fitnessHelpers.ts` + Inspector/Pitch/Database/LiveEditor):
+     - Added color-coded condition bars, sharpness meters, and paired warning badges/icons (`Rotate <72%`, `Fatigued 1.6x <70%`, `Exhausted 2.8x <50%`, `Rusty <60%`) across `PlayerDetailBody.tsx`, `TacticalPitch.tsx`, `ClubDetailBody.tsx`, `NationDetailBody.tsx`, `DatabaseView.tsx` (sortable `Fit` & `Shp` columns + Fatigued/Exhausted/Unsharp scout lenses), and `LiveEditorModal.tsx`.
+     - Added `Gen10Logo.tsx` across TopBar, WelcomeView, and UpdatesModal while preserving `Gen9Logo.tsx` in archive history.
 
 
 2. COMPLETE FILE MAP
@@ -57,7 +69,7 @@ Core Data & Types:
                                             ClubFinances, TacticalProfile, StateFile,
                                             MatchesDatabase, CustomDatabase, CustomCupTemplate,
                                             TransferRecord, RejectedTransferLog, YearbookDigest).
-- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-9') & GENERATION_CHANGELOG.
+- src/data/changelog.ts                   : CURRENT_GENERATION ('Gen-10') & GENERATION_CHANGELOG.
 - src/storage/db.ts                       : IndexedDB ('gcff_studio_db') stores for saves,
                                             season bundles, custom_databases (filtering out
                                             any legacy default preset), plus localStorage
@@ -119,10 +131,10 @@ Frontend Views & Components (src/components/):
                                             on section/save changes, floating Top button.
 - src/components/TopBar.tsx               : Non-scrollable 3-zone header (Brand | Overview,
                                             Database, Competitions, Awards, Records, Sandbox |
-                                            Updates Gen-9 logo, Ask AI, Live Editor, Sim Week, Primary CTA).
-- src/components/UpdatesModal.tsx         : Generation changelog modal (Gen-9 roadmap + lineage).
+                                            Updates Gen-10 logo, Ask AI, Live Editor, Sim Week, Primary CTA).
+- src/components/UpdatesModal.tsx         : Generation changelog modal (Gen-10 features + Gen-1..9 lineage).
 - src/components/WelcomeView.tsx          : New World creator (Official 12-League 192-Club Pyramid
-                                            vs Custom Sandbox DB), Gen-9 showcase & Colab JSON importer.
+                                            vs Custom Sandbox DB), Gen-10 showcase & Colab JSON importer.
 - src/components/WorkspaceBar.tsx         : Save switcher, year switcher, exports, quick actions.
 - src/components/OverviewView.tsx         : Executive Yearbook, Quick Jump bar, KPI cards,
                                             Tier 1/2 League Champions, 2nd ChCup & Promo/Relegation
@@ -166,7 +178,8 @@ Frontend Views & Components (src/components/):
 - src/components/common/NationFlag.tsx    : Cross-platform crisp SVG flags for all 32 nations.
 - src/components/common/LeagueLogo.tsx    : High-res crests for all 6 Tier 1 & 6 Tier 2 divisions.
 - src/components/common/CompetitionLogo.tsx: High-res trophies/logos for Champions Cup, 2CC, CWC, WC, ENL, AWL.
-- src/components/common/Gen9Logo.tsx      : GEN-9 Football Studio Engine logo component.
+- src/components/common/Gen10Logo.tsx     : GEN-10 Football Studio Engine badge component.
+- src/components/common/Gen9Logo.tsx      : GEN-9 archive emblem component.
 - src/components/sandbox/                 : Pre-Game Sandbox Editor (isolated, zero presets):
   * SandboxEditorView.tsx                 : Empty Workspace state + inline Create/Clone modals.
   * SandboxOverviewHeader.tsx             : DB switcher, Save/Clone/New/Export/Import/Delete/Launch.
@@ -177,10 +190,11 @@ Frontend Views & Components (src/components/):
   * SandboxFormationsTab.tsx              : 11-slot interactive pitch formation designer.
   * SandboxTacticsTab.tsx                 : 7 tactical sliders + 11 instructions + att/mid/def mods.
   * SandboxValidationTab.tsx              : Pre-launch health check, Tier 1/2 pairing & 32-nation audit.
-  * LiveEditorModal.tsx                   : Mid-save Gen-7.5 live editor (Tier filter, morale, finances).
+  * LiveEditorModal.tsx                   : Mid-save Gen-10 live editor (Tier filter, morale, condition/sharpness, finances).
 
 Utilities (src/utils/):
-- nationHelpers.ts, worldAnalytics.ts (includes second_champions_cup, CWC R64, T2/2CC rankings),
+- fitnessHelpers.ts (Gen-10 condition/sharpness status & 1.6x/2.8x injury-risk profiles),
+  nationHelpers.ts, worldAnalytics.ts (includes second_champions_cup, CWC R64, T2/2CC rankings),
   playerForecast.ts, seasonScanner.ts (includes T2, 2CC, promos/relegs),
   universeContext.ts, universeTools.ts, exportFiles.ts.
 
@@ -193,7 +207,8 @@ Utilities (src/utils/):
      * Each Club tracks division_history, facilities (`facilities_version: 2`, uncapped ratings +
        `abandoned_facilities?: Partial<Record<FacilityKey, boolean>>`), staff, and board governance.
      * Each Player tracks 25 functional attributes (`Positioning`, `Workrate`, `Off_the_Ball`,
-       `Reflexes`, independent `Moral`, etc.), `backup_position`/`backup_skill`, optional
+       `Reflexes`, independent `Moral`, etc.), `condition` (20-100, default 100), `sharpness`
+       (40-100, default 75), `backup_position`/`backup_skill`, optional
        `club_trained_position`/`club_trained_skill`, and `position_apps`.
      * ClubTrophies includes tier2_titles & second_champions_cup_titles/_finals
    - cups?: Record<cupId, CustomCupTemplate>
@@ -261,7 +276,8 @@ Utilities (src/utils/):
 [ ] Always keep `<NationFlag />` SVG flags instead of OS Unicode emoji flags (`getNationFlag`).
 [ ] Keep all financial unit conversions consistent ($M vs $K/wk) in generator.ts,
     simulator.ts, cupSimulator.ts, and ClubDetailBody.tsx.
-[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-9.
+[ ] Keep `Player.condition` bounded `[20..100]` (default 100) and `Player.sharpness` bounded `[40..100]` (default 75) with round-by-round recovery across leagues, cups, and international matches.
+[ ] Update `src/data/changelog.ts` and this snapshot whenever advancing past Gen-10.
 [ ] Before completing any change, co-execute `compile_applet` and `lint_applet` (`tsc --noEmit`
     + `vite build`).
 ================================================================================

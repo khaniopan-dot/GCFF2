@@ -139,7 +139,8 @@ export function simulateCustomCup(
   simulateMatchFn: SimulateMatchFn,
   recoverInjuriesFn: (clubs: Record<string, Club>, teamNames?: string[]) => void,
   rng: RNG,
-  season: number
+  season: number,
+  onRoundComplete?: () => void
 ): DynamicCupData | null {
   if (cup.frequency === 'BIENNIAL' && season % 2 !== 0) return null;
   if (cup.frequency === 'QUADRENNIAL' && season % 4 !== 0) return null;
@@ -396,6 +397,7 @@ export function simulateCustomCup(
     roundsOut.Final = [tie.matchForDisplay];
     champion = tie.winner;
     runnerUp = tie.loser;
+    onRoundComplete?.();
   } else if (cup.formatType === 'ROUND_ROBIN_LEAGUE') {
     const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
     for (const c of qualified) table[c] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
@@ -431,6 +433,7 @@ export function simulateCustomCup(
           table[away].Pts += 1;
         }
       }
+      onRoundComplete?.();
     });
     const sorted = sortGroupTable(table, allGroupMatches, cup.tiebreaker || 'GD');
     groupsOut.League = sorted;
@@ -457,14 +460,26 @@ export function simulateCustomCup(
       const advancing: Array<{ club: string; pos: number; pts: number; gd: number }> = [];
       const advPerGroup = Math.max(1, cup.advancingPerGroup || 2);
 
-      for (const [letter, teams] of Object.entries(groups)) {
-        if (!teams.length) continue;
-        const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
-        for (const c of teams) table[c] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
-        const weeks = roundRobinMatches(teams, cup.groupLegs || 1);
-        const gMatches: MatchResult[] = [];
-        weeks.forEach((wk, wIdx) => {
-          recoverInjuriesFn(clubLookup, teams);
+      const groupStates = Object.entries(groups)
+        .filter(([, teams]) => teams.length > 0)
+        .map(([letter, teams]) => {
+          const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
+          for (const c of teams) table[c] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
+          return {
+            letter,
+            teams,
+            table,
+            weeks: roundRobinMatches(teams, cup.groupLegs || 1),
+            gMatches: [] as MatchResult[],
+          };
+        });
+
+      const maxGroupWeeks = groupStates.reduce((mx, gs) => Math.max(mx, gs.weeks.length), 0);
+      for (let wIdx = 0; wIdx < maxGroupWeeks; wIdx++) {
+        for (const gs of groupStates) {
+          const wk = gs.weeks[wIdx];
+          if (!wk) continue;
+          recoverInjuriesFn(clubLookup, gs.teams);
           for (const [home, away] of wk) {
             const m = simulateMatchFn(
               home,
@@ -474,36 +489,40 @@ export function simulateCustomCup(
               rng,
               false,
               'cup',
-              `${cup.shortName} Grp ${letter} MD${wIdx + 1}`,
+              `${cup.shortName} Grp ${gs.letter} MD${wIdx + 1}`,
               { ...baseOpts, neutralVenue: false }
             );
             recordMatchStats(m);
-            gMatches.push(m);
-            table[home].P += 1;
-            table[away].P += 1;
-            table[home].GF += m.hg;
-            table[home].GA += m.ag;
-            table[away].GF += m.ag;
-            table[away].GA += m.hg;
+            gs.gMatches.push(m);
+            gs.table[home].P += 1;
+            gs.table[away].P += 1;
+            gs.table[home].GF += m.hg;
+            gs.table[home].GA += m.ag;
+            gs.table[away].GF += m.ag;
+            gs.table[away].GA += m.hg;
             if (m.hg > m.ag) {
-              table[home].W += 1;
-              table[home].Pts += 3;
-              table[away].L += 1;
+              gs.table[home].W += 1;
+              gs.table[home].Pts += 3;
+              gs.table[away].L += 1;
             } else if (m.ag > m.hg) {
-              table[away].W += 1;
-              table[away].Pts += 3;
-              table[home].L += 1;
+              gs.table[away].W += 1;
+              gs.table[away].Pts += 3;
+              gs.table[home].L += 1;
             } else {
-              table[home].D += 1;
-              table[away].D += 1;
-              table[home].Pts += 1;
-              table[away].Pts += 1;
+              gs.table[home].D += 1;
+              gs.table[away].D += 1;
+              gs.table[home].Pts += 1;
+              gs.table[away].Pts += 1;
             }
           }
-        });
-        const sorted = sortGroupTable(table, gMatches, cup.tiebreaker || 'GD');
-        groupsOut[letter] = sorted;
-        groupResultsOut[letter] = gMatches;
+        }
+        onRoundComplete?.();
+      }
+
+      for (const gs of groupStates) {
+        const sorted = sortGroupTable(gs.table, gs.gMatches, cup.tiebreaker || 'GD');
+        groupsOut[gs.letter] = sorted;
+        groupResultsOut[gs.letter] = gs.gMatches;
         sorted.slice(0, advPerGroup).forEach((row) => {
           advancing.push({ club: row.club, pos: row.pos, pts: row.Pts, gd: row.GF - row.GA });
         });
@@ -537,6 +556,7 @@ export function simulateCustomCup(
         }
         roundsOut['Preliminary Round'] = prelimRes;
         active = [...byeTeams, ...prelimWinners];
+        onRoundComplete?.();
       }
 
       let sfLosers: string[] = [];
@@ -573,12 +593,14 @@ export function simulateCustomCup(
           }
         }
         active = nextRound;
+        onRoundComplete?.();
       }
 
       if (cup.hasThirdPlacePlayoff && sfLosers.length === 2) {
         const thirdTie = playTie(sfLosers[0], sfLosers[1], `${cup.shortName} 3rd Place`, true);
         roundsOut['3rd Place Play-off'] = [thirdTie.matchForDisplay];
         creditPrize(thirdTie.winner, runnerUpPrize * 0.15);
+        onRoundComplete?.();
       }
     }
   }

@@ -1,4 +1,4 @@
-import { POSITION_COMPAT, resolveFormationSlots } from './constants';
+import { POSITION_COMPAT, isAdjacentRoleEquivalent, isNaturalWingEquivalent, resolveFormationSlots } from './constants';
 import { getNationalTeamClubProxy } from './international';
 import { RNG } from './rng';
 import type { Club, GoalType, MatchEventTuple, MatchResult, Player, StateFile } from '../types/gcff';
@@ -24,6 +24,8 @@ export interface HighlightSlotPlayer {
   reflexes: number;
   goalkeeping: number;
   matchRating: number;
+  condition?: number;
+  sharpness?: number;
   baseX: number; // 0..100 horizontal (Home attacks right -> 100, Away attacks left -> 0)
   baseY: number; // 0..64
   outBaseX?: number; // Out-of-possession defensive anchor X
@@ -412,6 +414,14 @@ function attachOutOfPossessionCoords(
     if (exactSlot !== -1) return exactSlot;
     const exactPos = outSlots.findIndex((s, j) => !used.has(j) && s === p.position);
     if (exactPos !== -1) return exactPos;
+    const wingPos = outSlots.findIndex(
+      (s, j) => !used.has(j) && (isNaturalWingEquivalent(p.slotPos, s) || isNaturalWingEquivalent(p.position, s))
+    );
+    if (wingPos !== -1) return wingPos;
+    const adjPos = outSlots.findIndex(
+      (s, j) => !used.has(j) && (isAdjacentRoleEquivalent(p.slotPos, s) || isAdjacentRoleEquivalent(p.position, s))
+    );
+    if (adjPos !== -1) return adjPos;
     const compat = outSlots.findIndex((s, j) => {
       if (used.has(j)) return false;
       if (s === 'GK' || p.slotPos === 'GK') return false;
@@ -449,6 +459,16 @@ function remapSlotsToFormation(
       idx = targetSlots.findIndex((s, j) => !used.has(j) && s === 'GK');
     }
     if (idx === -1) idx = targetSlots.findIndex((s, j) => !used.has(j) && s === p.slotPos);
+    if (idx === -1) {
+      idx = targetSlots.findIndex(
+        (s, j) => !used.has(j) && (isNaturalWingEquivalent(p.slotPos, s) || isNaturalWingEquivalent(p.position, s))
+      );
+    }
+    if (idx === -1) {
+      idx = targetSlots.findIndex(
+        (s, j) => !used.has(j) && (isAdjacentRoleEquivalent(p.slotPos, s) || isAdjacentRoleEquivalent(p.position, s))
+      );
+    }
     if (idx === -1) {
       idx = targetSlots.findIndex((s, j) => {
         if (used.has(j) || s === 'GK' || p.slotPos === 'GK') return false;
@@ -492,6 +512,8 @@ function extractSlotAttributes(
   | 'reflexes'
   | 'goalkeeping'
   | 'matchRating'
+  | 'condition'
+  | 'sharpness'
 > {
   const ovr = p?.overall ?? 74;
   const a = p?.attributes;
@@ -512,6 +534,8 @@ function extractSlotAttributes(
     reflexes: a?.Reflexes ?? (slotPos === 'GK' ? a?.Goalkeeping ?? ovr : 16),
     goalkeeping: a?.Goalkeeping ?? (slotPos === 'GK' ? ovr : 30),
     matchRating: (p?.name ? ratingsMap[p.name] : undefined) ?? 6.8,
+    condition: p?.condition ?? 100,
+    sharpness: p?.sharpness ?? 75,
   };
 }
 
@@ -531,11 +555,19 @@ function assignRosterToSlots(
     const i = remaining.findIndex((p) => p.position === slot);
     if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
   });
+  // Pass 1b: Natural flank equivalent (LW<->LM, RW<->RM)
+  slots.forEach((slot, idx) => {
+    if (assigned[idx]) return;
+    const i = remaining.findIndex((p) => isNaturalWingEquivalent(p.position, slot));
+    if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
+  });
   // Pass 2: Backup position
   slots.forEach((slot, idx) => {
     if (assigned[idx]) return;
     const i = remaining.findIndex(
-      (p) => p.backup_position === slot && (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
+      (p) =>
+        isNaturalWingEquivalent(p.backup_position, slot) &&
+        (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
     );
     if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
   });
@@ -544,9 +576,17 @@ function assignRosterToSlots(
     if (assigned[idx]) return;
     const i = remaining.findIndex(
       (p) =>
-        p.club_trained_position === slot &&
+        isNaturalWingEquivalent(p.club_trained_position, slot) &&
         (p.club_trained_skill ?? 50) >= 35 &&
         (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
+    );
+    if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
+  });
+  // Pass 3b: Adjacent tactical roles (CAM<->CM, CDM<->CM, LB<->LM, RB<->RM)
+  slots.forEach((slot, idx) => {
+    if (assigned[idx]) return;
+    const i = remaining.findIndex(
+      (p) => isAdjacentRoleEquivalent(p.position, slot) && (slot === 'GK' ? p.position === 'GK' : p.position !== 'GK')
     );
     if (i !== -1) assigned[idx] = remaining.splice(i, 1)[0];
   });
@@ -607,17 +647,23 @@ function pickBestEleven(club: Club | null, formation: string): Player[] {
       const outfield = remaining.filter((p) => p.position !== 'GK');
       const nativeOrLearned = outfield.filter(
         (p) =>
-          p.position === slot ||
-          p.backup_position === slot ||
-          p.club_trained_position === slot ||
+          isNaturalWingEquivalent(p.position, slot) ||
+          isAdjacentRoleEquivalent(p.position, slot) ||
+          isNaturalWingEquivalent(p.backup_position, slot) ||
+          isAdjacentRoleEquivalent(p.backup_position, slot) ||
+          isNaturalWingEquivalent(p.club_trained_position, slot) ||
+          isAdjacentRoleEquivalent(p.club_trained_position, slot) ||
           compat.includes(p.position)
       );
       if (nativeOrLearned.length) {
         pool = [...nativeOrLearned].sort((a, b) => {
           const scoreFit = (pl: Player) => {
-            if (pl.position === slot) return pl.overall + 5;
-            if (pl.backup_position === slot) return pl.overall + 2.5 + ((pl.backup_skill ?? 75) - 70) * 0.05;
-            if (pl.club_trained_position === slot) return pl.overall + 1 + ((pl.club_trained_skill ?? 58) - 55) * 0.05;
+            if (pl.position === slot) return pl.overall + 5.2;
+            if (isNaturalWingEquivalent(pl.position, slot)) return pl.overall + 5.0;
+            if (isAdjacentRoleEquivalent(pl.position, slot)) return pl.overall + 4.3;
+            if (isNaturalWingEquivalent(pl.backup_position, slot)) return pl.overall + 2.5 + ((pl.backup_skill ?? 75) - 70) * 0.05;
+            if (isAdjacentRoleEquivalent(pl.backup_position, slot)) return pl.overall + 2.0 + ((pl.backup_skill ?? 75) - 70) * 0.05;
+            if (isNaturalWingEquivalent(pl.club_trained_position, slot)) return pl.overall + 1 + ((pl.club_trained_skill ?? 58) - 55) * 0.05;
             return pl.overall;
           };
           return scoreFit(b) - scoreFit(a);
@@ -639,7 +685,8 @@ function playerPaceFactor(p: HighlightSlotPlayer, minute: number): number {
   const rawPace = 0.6 * p.pace + 0.34 * p.acceleration + 0.06 * p.workrate;
   const effStam = p.stamina * 0.72 + p.workrate * 0.28;
   const fatigueDrop = minute > 62 ? ((100 - effStam) / 100) * ((minute - 62) / 58) * 0.22 : 0;
-  const eff = clamp(rawPace * (1 - fatigueDrop), 35, 99);
+  const condFactor = (p.condition ?? 100) < 75 ? 1 - (75 - (p.condition ?? 100)) * 0.0025 : 1;
+  const eff = clamp(rawPace * (1 - fatigueDrop) * condFactor, 35, 99);
   // Maps ~50 pace -> 0.78x speed, ~75 -> 1.04x, ~95 -> 1.32x
   return 0.65 + (eff / 100) * 0.68;
 }

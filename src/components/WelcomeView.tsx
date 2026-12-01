@@ -2,7 +2,7 @@ import { useState, useEffect, type DragEvent } from 'react';
 import { Database, Play, Upload, FileJson, Sliders, ArrowLeft } from 'lucide-react';
 import type { CustomDatabase } from '../types/gcff';
 import { listDatabases } from '../storage/db';
-import { Gen9Logo } from './common/Gen9Logo';
+import { Gen10Logo } from './common/Gen10Logo';
 import { LeagueLogo } from './common/LeagueLogo';
 import { CompetitionLogo } from './common/CompetitionLogo';
 
@@ -98,20 +98,20 @@ export function WelcomeView({
           <p className="text-xs font-medium text-amber-400">
             Interactive Simulation Studio &amp; Sandbox Almanac
           </p>
-          <Gen9Logo size="md" className="h-9" />
+          <Gen10Logo size="md" />
         </div>
         <h1 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
           Simulate your football universe or explore any saved season state
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
-          Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
+          Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with fixture congestion &amp; squad rotation, promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
         </p>
 
         {/* Official Showcase Strip */}
         <div className="mt-5 rounded-lg border border-white/10 bg-[#121824]/80 p-3.5 backdrop-blur-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2 text-[11px] text-slate-400">
             <span className="font-semibold text-slate-300">Official Pyramid Divisions &amp; Honors</span>
-            <span className="font-mono text-purple-300">GEN-9 Football Studio Engine</span>
+            <span className="font-mono text-emerald-400">GEN-10 Football Studio Engine</span>
           </div>
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">

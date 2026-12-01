@@ -14,6 +14,7 @@ import {
 import {
   blankCareerInternationalStats,
   blankSeasonInternationalStats,
+  clamp,
   createInitialNationsMap,
   generatePlayer,
   pickNameWithNationality,
@@ -184,6 +185,8 @@ export function progressAndRetireReserves(state: StateFile, season: number, rng:
       } else if (rp.age <= 24 && rp.overall < (rp.potential || rp.overall + 3)) {
         rp.overall = Math.min(rp.potential || 80, rp.overall + rng.randint(0, 2));
       }
+      rp.condition = 100;
+      rp.sharpness = 75;
       if (rp.age <= 32) {
         survivors.push(rp);
       }
@@ -517,6 +520,35 @@ function recoverInternationalSquadInjuries(squads: Record<string, Player[]>, nat
   }
 }
 
+function recoverInternationalRoundFitness(
+  squads: Record<string, Player[]>,
+  matches: MatchResult[],
+  nationNames?: string[]
+): void {
+  const playedNames = new Set<string>();
+  for (const m of matches) {
+    for (const pname of Object.keys(m.ratings || {})) playedNames.add(pname);
+    for (const ev of m.ev || []) {
+      if (ev[1] === 'S') {
+        playedNames.add(ev[3]);
+        playedNames.add(ev[4]);
+      } else if (ev[1] === 'G') {
+        playedNames.add(ev[3]);
+        if (ev[4]) playedNames.add(ev[4]);
+      }
+    }
+  }
+  const keys = nationNames || Object.keys(squads);
+  for (const name of keys) {
+    for (const p of squads[name] || []) {
+      if (!playedNames.has(p.name)) {
+        p.condition = clamp((p.condition ?? 100) + 25, 20, 100);
+        p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
+      }
+    }
+  }
+}
+
 function mapToKnockoutMatch(m: MatchResult): ChampionsKnockoutMatch {
   return {
     home: m.h,
@@ -744,14 +776,20 @@ export function simulateWorldCup(
   const groupResults: Record<string, MatchResult[][]> = {};
   const qMap: Record<string, string> = {};
 
-  for (const g of groupKeys) {
+  const wcGroupMeta = groupKeys.map((g) => {
     const teams = groups[g];
     const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
     for (const t of teams) table[t] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
-    const rounds = roundRobinPairs(teams, false);
-    const mdResults: MatchResult[][] = [];
-    rounds.forEach((pairs, rIdx) => {
-      recoverInternationalSquadInjuries(squads, teams);
+    return { g, teams, table, rounds: roundRobinPairs(teams, false), mdResults: [] as MatchResult[][] };
+  });
+
+  const maxWcMd = wcGroupMeta.reduce((mx, gm) => Math.max(mx, gm.rounds.length), 0);
+  for (let rIdx = 0; rIdx < maxWcMd; rIdx++) {
+    const roundMatches: MatchResult[] = [];
+    for (const gm of wcGroupMeta) {
+      const pairs = gm.rounds[rIdx];
+      if (!pairs) continue;
+      recoverInternationalSquadInjuries(squads, gm.teams);
       const wm: MatchResult[] = [];
       for (const [h, a] of pairs) {
         const m = runSingleInternationalMatch(
@@ -763,20 +801,25 @@ export function simulateWorldCup(
           deps,
           false,
           'world_cup',
-          `World Cup Group ${g} MD${rIdx + 1}`,
+          `World Cup Group ${gm.g} MD${rIdx + 1}`,
           45,
           true
         );
-        applyMatchToStandingsTable(table, m);
+        applyMatchToStandingsTable(gm.table, m);
         wm.push(m);
+        roundMatches.push(m);
       }
-      mdResults.push(wm);
-    });
-    const sorted = sortStandingsRows(table, nations);
-    groupStandings[g] = sorted;
-    groupResults[g] = mdResults;
-    qMap[`${g}1`] = sorted[0].club;
-    qMap[`${g}2`] = sorted[1].club;
+      gm.mdResults.push(wm);
+    }
+    recoverInternationalRoundFitness(squads, roundMatches);
+  }
+
+  for (const gm of wcGroupMeta) {
+    const sorted = sortStandingsRows(gm.table, nations);
+    groupStandings[gm.g] = sorted;
+    groupResults[gm.g] = gm.mdResults;
+    qMap[`${gm.g}1`] = sorted[0].club;
+    qMap[`${gm.g}2`] = sorted[1].club;
   }
 
   // Round of 16
@@ -795,8 +838,10 @@ export function simulateWorldCup(
     const matches: MatchResult[] = [];
     const winners: string[] = [];
     const losers: string[] = [];
+    const participants: string[] = [];
     for (const [h, a] of pairs) {
       recoverInternationalSquadInjuries(squads, [h, a]);
+      participants.push(h, a);
       const m = runSingleInternationalMatch(
         h,
         a,
@@ -816,6 +861,7 @@ export function simulateWorldCup(
       winners.push(w);
       losers.push(l);
     }
+    recoverInternationalRoundFitness(squads, matches, participants);
     return { matches, winners, losers };
   };
 
@@ -1408,6 +1454,7 @@ export function finalizeInternationalCycle(
   );
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlSf1, squads, new Set(Object.keys(enlSf1.ratings)));
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlSf2, squads, new Set(Object.keys(enlSf2.ratings)));
+  recoverInternationalRoundFitness(squads, [enlSf1, enlSf2], [a1Table[0].club, a2Table[1].club, a2Table[0].club, a1Table[1].club]);
 
   const sf1Loser = enlSf1.winner === enlSf1.h ? enlSf1.a : enlSf1.h;
   const sf2Loser = enlSf2.winner === enlSf2.h ? enlSf2.a : enlSf2.h;
@@ -1440,6 +1487,7 @@ export function finalizeInternationalCycle(
   );
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlThird, squads, new Set(Object.keys(enlThird.ratings)));
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlFinal, squads, new Set(Object.keys(enlFinal.ratings)));
+  recoverInternationalRoundFitness(squads, [enlThird, enlFinal], [sf1Loser, sf2Loser, enlSf1.winner!, enlSf2.winner!]);
 
   const enlChampion = enlFinal.winner!;
   const enlRunnerUp = enlChampion === enlFinal.h ? enlFinal.a : enlFinal.h;
@@ -1512,6 +1560,7 @@ export function finalizeInternationalCycle(
     alloverQf.push(m);
     alloverSfTeams.push(m.winner!);
   }
+  recoverInternationalRoundFitness(squads, alloverQf, alloverQfPairs.flat());
 
   const alloverSf: MatchResult[] = [];
   const alloverFinTeams: string[] = [];
@@ -1537,6 +1586,7 @@ export function finalizeInternationalCycle(
     alloverSf.push(m);
     alloverFinTeams.push(m.winner!);
   }
+  recoverInternationalRoundFitness(squads, alloverSf, alloverSfTeams);
 
   recoverInternationalSquadInjuries(squads, [alloverFinTeams[0], alloverFinTeams[1]]);
   const alloverFinal = runSingleInternationalMatch(
@@ -1553,6 +1603,7 @@ export function finalizeInternationalCycle(
     true
   );
   accumulateCyclePlayerStats(cycle.alloverLeague.playerStats, alloverFinal, squads, new Set(Object.keys(alloverFinal.ratings)));
+  recoverInternationalRoundFitness(squads, [alloverFinal], alloverFinTeams);
 
   const alloverChampion = alloverFinal.winner!;
   const alloverRunnerUp = alloverChampion === alloverFinal.h ? alloverFinal.a : alloverFinal.h;

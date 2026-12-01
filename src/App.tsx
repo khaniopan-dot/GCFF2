@@ -18,6 +18,7 @@ import { AskAiModal } from './components/AskAiModal';
 import { runBuildDigest, runGenerateWorld, runSimulateSeason } from './engine/workerClient';
 import { getLeagueWealthTier, isTier2League } from './engine/constants';
 import { computeFacilityUpkeepWeeklyM, getClubMedicalProfile } from './engine/facilities';
+import { clamp } from './engine/generator';
 import { generateWorldFromDatabase } from './engine/sandbox';
 import {
   backfillBundleFromHistory,
@@ -236,6 +237,8 @@ export default function App() {
             club.finances.season_expenses.staff_and_admin += staffAdminCostM;
           }
           for (const p of club.players || []) {
+            p.condition = clamp((p.condition ?? 100) + 25, 20, 100);
+            p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
             if (p.season_stats && (p.season_stats.injured_weeks || 0) > 0) {
               p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
               if (p.season_stats.injured_weeks > 0 && Math.random() < med.extraRecoveryChance) {
@@ -255,7 +258,7 @@ export default function App() {
       await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
       setBundle(updatedBundle);
       setProgressPct(100);
-      notify(`Advanced week ${nextWk} successfully! (Finances & injuries updated)`);
+      notify(`Advanced week ${nextWk} successfully! (Finances, injuries & fitness updated)`);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to simulate week');
     } finally {

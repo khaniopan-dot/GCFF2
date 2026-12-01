@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, CheckCircle2, Landmark, TrendingDown, TrendingUp, Wallet, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Landmark, Lock, Tag, TrendingDown, TrendingUp, Wallet, Wrench } from 'lucide-react';
 import {
   getLeagueTier,
   getLeagueWealthTier,
@@ -31,6 +31,13 @@ import {
   stadiumTierFromCapacity,
 } from '../../engine/facilities';
 import { getLeagueNationName, getNationCode } from '../../utils/nationHelpers';
+import {
+  getConditionStatus,
+  getPlayerCondition,
+  getPlayerSharpness,
+  getSharpnessStatus,
+} from '../../utils/fitnessHelpers';
+import { getPlayerValuationSignal } from '../../utils/valuationHelpers';
 import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
 import type {
@@ -63,7 +70,7 @@ interface ClubDetailBodyProps {
 
 type ClubTab = 'overview' | 'squad' | 'facilities' | 'finances' | 'results' | 'history';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
-type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg';
+type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg' | 'cond' | 'sharp';
 type CompFilter = 'ALL' | 'League' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
@@ -163,9 +170,25 @@ export function ClubDetailBody({
     let topProspects = 0;
     const forecastMap = new Map<string, ReturnType<typeof computePlayerOvrForecast>>();
 
+    let totalCondition = 0;
+    let totalSharpness = 0;
+    let rotationAlertCount = 0;
+    let fatiguedCount = 0;
+    let criticalRiskCount = 0;
+    let rustyCount = 0;
+
     for (const p of roster) {
       const bucket = posBucket(p.position);
       unitGroups[bucket].ovrs.push(p.overall);
+
+      const condVal = getPlayerCondition(p);
+      const sharpVal = getPlayerSharpness(p);
+      totalCondition += condVal;
+      totalSharpness += sharpVal;
+      if (condVal < 72) rotationAlertCount++;
+      if (condVal < 70) fatiguedCount++;
+      if (condVal < 50) criticalRiskCount++;
+      if (sharpVal < 60) rustyCount++;
 
       const fc = computePlayerOvrForecast(p, currentYear, club, state.meta?.tech_base_year);
       forecastMap.set(p.id || p.name, fc);
@@ -179,6 +202,9 @@ export function ClubDetailBody({
 
       if (p.age <= 21 && (p.potential ?? p.overall) >= 82) topProspects++;
     }
+
+    const avgCondition = roster.length ? totalCondition / roster.length : 100;
+    const avgSharpness = roster.length ? totalSharpness / roster.length : 75;
 
     const units = (['GK', 'DEF', 'MID', 'FWD'] as const).map((k) => {
       const sorted = [...unitGroups[k].ovrs].sort((a, b) => b - a);
@@ -196,6 +222,12 @@ export function ClubDetailBody({
       totalValue,
       expiring,
       injuredNow,
+      avgCondition,
+      avgSharpness,
+      rotationAlertCount,
+      fatiguedCount,
+      criticalRiskCount,
+      rustyCount,
       topScorer,
       topAssister,
       topRated,
@@ -466,6 +498,8 @@ export function ClubDetailBody({
       if (sortBy === 'val') return (b.market_value || 0) - (a.market_value || 0);
       if (sortBy === 'goals') return (b.season_stats?.goals || 0) - (a.season_stats?.goals || 0);
       if (sortBy === 'avg') return playerAvgRating(b) - playerAvgRating(a);
+      if (sortBy === 'cond') return getPlayerCondition(a) - getPlayerCondition(b) || b.overall - a.overall;
+      if (sortBy === 'sharp') return getPlayerSharpness(a) - getPlayerSharpness(b) || b.overall - a.overall;
       return b.overall - a.overall;
     });
     return base;
@@ -1470,20 +1504,64 @@ export function ClubDetailBody({
       {tab === 'squad' && (
         <div className="space-y-5">
           {/* Squad Health Metrics */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              ['Avg OVR', squadMetrics.avgOvr.toFixed(1)],
-              ['Top-11 OVR', squadMetrics.top11Ovr.toFixed(1)],
-              ['Avg Age', `${squadMetrics.avgAge.toFixed(1)}y`],
-              ['Total Value', formatMarketValue(squadMetrics.totalValue)],
-              ['Expiring (≤1y)', `${squadMetrics.expiring} · ${squadMetrics.injuredNow} Inj`],
-            ].map(([lbl, val]) => (
+              ['Avg OVR', squadMetrics.avgOvr.toFixed(1), 'text-slate-100'],
+              ['Top-11 OVR', squadMetrics.top11Ovr.toFixed(1), 'text-amber-400'],
+              ['Avg Age', `${squadMetrics.avgAge.toFixed(1)}y`, 'text-slate-100'],
+              ['Total Value', formatMarketValue(squadMetrics.totalValue), 'text-slate-100'],
+              [
+                'Squad Fitness',
+                `${Math.round(squadMetrics.avgCondition)}% · Shp ${Math.round(squadMetrics.avgSharpness)}%`,
+                getConditionStatus(squadMetrics.avgCondition).textClass,
+              ],
+              ['Expiring / Inj', `${squadMetrics.expiring} Exp · ${squadMetrics.injuredNow} Inj`, 'text-slate-100'],
+            ].map(([lbl, val, tone]) => (
               <div key={String(lbl)} className="rounded border border-white/10 bg-[#121824] p-2.5">
                 <div className="text-[11px] text-slate-400">{lbl}</div>
-                <div className="mt-0.5 font-mono text-xs font-bold text-slate-100 tabular-nums">{val}</div>
+                <div className={`mt-0.5 font-mono text-xs font-bold tabular-nums ${tone}`}>{val}</div>
               </div>
             ))}
           </div>
+
+          {(squadMetrics.rotationAlertCount > 0 || squadMetrics.rustyCount > 0) && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+                squadMetrics.criticalRiskCount > 0
+                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                  : squadMetrics.fatiguedCount > 0
+                  ? 'border-orange-500/40 bg-orange-500/10 text-orange-200'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  <strong className="font-semibold">Congestion &amp; Sharpness Watch:</strong>{' '}
+                  {squadMetrics.criticalRiskCount > 0
+                    ? `${squadMetrics.criticalRiskCount} exhausted (<50%, 2.8x inj)`
+                    : null}
+                  {squadMetrics.criticalRiskCount > 0 && squadMetrics.fatiguedCount > squadMetrics.criticalRiskCount ? ' · ' : null}
+                  {squadMetrics.fatiguedCount > squadMetrics.criticalRiskCount
+                    ? `${squadMetrics.fatiguedCount - squadMetrics.criticalRiskCount} fatigued (<70%, 1.6x inj)`
+                    : null}
+                  {squadMetrics.rotationAlertCount > squadMetrics.fatiguedCount
+                    ? `${squadMetrics.fatiguedCount > 0 ? ' · ' : ''}${squadMetrics.rotationAlertCount - squadMetrics.fatiguedCount} rotation advised (<72%)`
+                    : null}
+                  {squadMetrics.rustyCount > 0
+                    ? `${squadMetrics.rotationAlertCount > 0 ? ' · ' : ''}${squadMetrics.rustyCount} rusty (<60% sharpness)`
+                    : null}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSortBy('cond')}
+                className="rounded border border-white/20 bg-[#0B0F17]/70 px-2 py-0.5 text-[11px] font-semibold text-slate-100 hover:bg-white/10"
+              >
+                Sort by Lowest Fit
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
             {/* Best XI 2D Pitch (5 cols) */}
@@ -1551,6 +1629,8 @@ export function ClubDetailBody({
                 >
                   <option value="ovr">Sort: OVR</option>
                   <option value="pot">Sort: Potential</option>
+                  <option value="cond">Sort: Condition (Lowest)</option>
+                  <option value="sharp">Sort: Sharpness (Lowest)</option>
                   <option value="avg">Sort: Avg Rating</option>
                   <option value="goals">Sort: Goals</option>
                   <option value="val">Sort: Value</option>
@@ -1567,6 +1647,8 @@ export function ClubDetailBody({
                       <th className="px-2 py-2 text-right">Age</th>
                       <th className="px-2 py-2 text-right">OVR</th>
                       <th className="px-2 py-2 text-right">POT</th>
+                      <th className="px-2 py-2">Fit</th>
+                      <th className="px-2 py-2 text-right">Shp</th>
                       <th className="px-2 py-2 text-right">Trend</th>
                       <th className="px-2 py-2 text-right">G</th>
                       <th className="px-2 py-2 text-right">A</th>
@@ -1578,6 +1660,8 @@ export function ClubDetailBody({
                     {filteredRoster.map((p) => {
                       const avg = playerAvgRating(p);
                       const fc = squadMetrics.forecastMap.get(p.id || p.name);
+                      const condStatus = getConditionStatus(getPlayerCondition(p));
+                      const sharpStatus = getSharpnessStatus(getPlayerSharpness(p));
                       const trendColor =
                         fc?.status === 'Rising'
                           ? 'text-emerald-400'
@@ -1626,6 +1710,39 @@ export function ClubDetailBody({
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-400">
                             {p.potential}
                           </td>
+                          <td className="px-2 py-2 whitespace-nowrap" title={`${condStatus.label} (${condStatus.value}%)`}>
+                            <div className="flex items-center gap-1.5">
+                              <div className="h-1.5 w-10 overflow-hidden rounded-full bg-white/10">
+                                <div
+                                  className={`h-full ${condStatus.barClass}`}
+                                  style={{ width: `${condStatus.value}%` }}
+                                />
+                              </div>
+                              <span className={`font-mono text-[11px] font-semibold tabular-nums ${condStatus.textClass}`}>
+                                {condStatus.value}%
+                              </span>
+                              {condStatus.value < 70 && (
+                                <AlertTriangle
+                                  className={`h-3 w-3 shrink-0 ${
+                                    condStatus.value < 50 ? 'text-rose-400' : 'text-orange-400'
+                                  }`}
+                                />
+                              )}
+                            </div>
+                            {condStatus.needsRotation && (
+                              <div className={`font-mono text-[9px] font-semibold ${condStatus.textClass}`}>
+                                {condStatus.value < 50 ? '2.8x Inj' : condStatus.value < 70 ? '1.6x Inj' : 'Rotate'}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-right whitespace-nowrap" title={`${sharpStatus.label} (${sharpStatus.value}%)`}>
+                            <div className={`font-mono text-[11px] font-semibold tabular-nums ${sharpStatus.textClass}`}>
+                              {sharpStatus.value}%
+                            </div>
+                            {sharpStatus.isRusty && (
+                              <div className="font-mono text-[9px] text-amber-300">Rusty</div>
+                            )}
+                          </td>
                           <td className={`px-2 py-2 text-right font-mono text-[11px] font-semibold tabular-nums ${trendColor}`}>
                             {fc ? fc.shortLabel : '—'}
                           </td>
@@ -1638,8 +1755,34 @@ export function ClubDetailBody({
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-emerald-400">
                             {avg > 0 ? avg.toFixed(2) : '—'}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-300">
-                            {formatMarketValue(p.market_value)}
+                          <td
+                            className="px-3 py-2 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap"
+                            title={getPlayerValuationSignal(p).tooltip}
+                          >
+                            {(() => {
+                              const valSig = getPlayerValuationSignal(p);
+                              return (
+                                <div className="inline-flex flex-col items-end">
+                                  <span>{formatMarketValue(p.market_value)}</span>
+                                  {valSig.shortTag && (
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 text-[9px] font-semibold ${valSig.textClass}`}
+                                    >
+                                      {valSig.isExpiringBargain ? (
+                                        <Tag className="h-2.5 w-2.5 shrink-0" />
+                                      ) : valSig.isFormSurge ? (
+                                        <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                                      ) : valSig.isFormSlump ? (
+                                        <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                                      ) : (
+                                        <Lock className="h-2.5 w-2.5 shrink-0" />
+                                      )}
+                                      <span>{valSig.shortTag}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       );
@@ -2091,8 +2234,12 @@ export function ClubDetailBody({
                               ? 'text-amber-300'
                               : 'text-slate-300'
                           }`}
+                          title={getPlayerValuationSignal(p).tooltip}
                         >
-                          {p.contract_years_remaining}y
+                          <div>{p.contract_years_remaining}y</div>
+                          {p.contract_years_remaining <= 1 && (
+                            <div className="text-[9px] font-medium text-amber-300">-42% Val</div>
+                          )}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-slate-300 tabular-nums">
                           {clause ? `$${clause.toFixed(1)}M` : 'None'}

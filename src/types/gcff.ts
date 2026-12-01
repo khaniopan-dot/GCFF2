@@ -289,16 +289,23 @@ export interface Player {
     native: number;
     backup: number;
     club_trained: number;
+    compat?: number;
     season_native?: number;
     season_backup?: number;
     season_club_trained?: number;
+    season_compat?: number;
+    by_slot?: Record<string, number>;
   };
   contract_years_remaining: number;
   weekly_wage?: number; // $K per week
   release_clause?: number | null; // $M (null if none)
   market_value: number;
+  recent_ratings?: number[]; // Rolling last 10 match ratings (each 4.5-10.0)
+  previous_season_overall?: number; // Snapshot of prior season OVR for seasonal momentum
   career_stats: CareerStats;
   season_stats: SeasonStats;
+  condition?: number; // 0 to 100, defaults to 100
+  sharpness?: number; // 0 to 100, defaults to 75
   internationalRetired?: boolean;
   internationalRetiredYear?: number;
   seasonInternationalStats?: SeasonInternationalStats;
@@ -1339,6 +1346,7 @@ export interface CustomPlayerTemplate {
   weekly_wage?: number;
   release_clause?: number | null;
   market_value: number;
+  recent_ratings?: number[];
   traits: string[];
   backup_position?: string | null;
   backup_skill?: number;

@@ -52,6 +52,8 @@ import {
   getRedCardTenManFormation,
   getTacticalProfile,
   getUnderdogPreMatchShift,
+  isAdjacentRoleEquivalent,
+  isNaturalWingEquivalent,
   isTier2League,
   registerCustomFormation,
   registerCustomTacticalStyle,
@@ -89,10 +91,12 @@ import {
   createInitialClubFinances,
   emptySeasonExpenses,
   emptySeasonRevenue,
+  getMarketValuationBreakdown,
   marketValue,
   migrateState,
   pickNameWithNationality,
   playerAvgRating,
+  recalculatePlayerMarketValue,
   roleFor,
   rollBackupPosition,
 } from './generator';
@@ -479,9 +483,9 @@ function progressPlayer(
   p.position_apps.season_native = 0;
   p.position_apps.season_backup = 0;
   p.position_apps.season_club_trained = 0;
+  p.position_apps.season_compat = 0;
 
   p.squad_role = roleFor({ overall: p.overall, age: p.age, squad_role: p.squad_role, potential: p.potential });
-  p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
 
   // Contract countdown & wage-budget-aware renewals
   if (p.contract_years_remaining > 0) p.contract_years_remaining -= 1;
@@ -517,6 +521,7 @@ function progressPlayer(
     if (canAffordRenewal && clubWantsRenewal && rng.random() < Math.min(0.92, playerWantsToStay)) {
       p.contract_years_remaining = rng.randint(2, 4);
       p.weekly_wage = demandedWage;
+      recalculatePlayerMarketValue(p, prevSeasonStats, p.previous_season_overall);
       p.release_clause = calculateReleaseClause(p.market_value, p.squad_role || 'Squad', p.overall, season + p.overall);
       if (fin) {
         fin.weekly_wage_bill = Math.max(0, Math.round(fin.weekly_wage_bill + (demandedWage - curWage)));
@@ -526,6 +531,8 @@ function progressPlayer(
       p.contract_years_remaining = 0;
     }
   }
+
+  recalculatePlayerMarketValue(p, prevSeasonStats, p.previous_season_overall);
 }
 
 const CAREER_ENDING_DIAGNOSES = [
@@ -794,7 +801,11 @@ function generateNewgen(
   }
 
   const [name, nationality] = generateName(used, rng, LEAGUE_HOME_NAT[leagueCode] ?? null);
-  const mVal = marketValue(initial, potential, age, role);
+  const contractYears = rng.randint(3, 5);
+  const mVal = marketValue(initial, potential, age, role, {
+    contractYearsRemaining: contractYears,
+    position: pos,
+  });
   const wealthTier = getLeagueWealthTier(leagueCode, lgEntry);
   const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
 
@@ -826,12 +837,16 @@ function generateNewgen(
     preferred_foot: foot,
     attributes: attrs,
     traits: tr,
-    contract_years_remaining: rng.randint(3, 5),
+    contract_years_remaining: contractYears,
     weekly_wage: calculateWeeklyWage(initial, role, age, clubRep, wealthTier),
     release_clause: calculateReleaseClause(mVal, role, initial, newgenCounter + season),
     market_value: mVal,
+    recent_ratings: [],
+    previous_season_overall: initial,
     career_stats: blankCareerStats(),
     season_stats: blankSeasonStats(),
+    condition: 100,
+    sharpness: 75,
     internationalStats: blankCareerInternationalStats(),
     seasonInternationalStats: blankSeasonInternationalStats(),
     internationalRetired: false,
@@ -897,14 +912,21 @@ function evaluateTransferTerms(
   const contractLeft = target.contract_years_remaining ?? 2;
   const isFreeAgent = contractLeft <= 0;
 
-  const baseValM = Math.max(0.5, (target.market_value || 1_000_000) / 1_000_000);
-  let fairFeeM = isFreeAgent
-    ? 0
-    : contractLeft === 1
-    ? baseValM * 0.58
-    : contractLeft >= 4
-    ? baseValM * 1.15
-    : baseValM;
+  // Use dynamic valuation (already incorporates form, contract term & seasonal momentum)
+  const valBreakdown = getMarketValuationBreakdown(target);
+  const dynamicValM = Math.max(0.4, (target.market_value || valBreakdown.finalValue) / 1_000_000);
+  const isExpiringBargain = !isFreeAgent && contractLeft === 1;
+  const isSurgingTalent =
+    valBreakdown.formMultiplier >= 1.12 || valBreakdown.momentumMultiplier >= 1.08;
+
+  let fairFeeM = isFreeAgent ? 0 : dynamicValM;
+  if (isExpiringBargain) {
+    // Sellers facing Bosman risk soften asking price unless untouchable rival
+    fairFeeM *= 0.92;
+  } else if (!isFreeAgent && isSurgingTalent && kind !== 'surplus') {
+    // Sellers demand a hot-form premium for surging in-form players
+    fairFeeM *= 1.08;
+  }
 
   const isDirectRival = sLg === bLg && (seller.reputation ?? 3.5) >= 4.0 && (buyer.reputation ?? 3.5) >= 4.0;
   if (!isFreeAgent && isDirectRival) {
@@ -915,9 +937,19 @@ function evaluateTransferTerms(
   }
   fairFeeM = Math.round(fairFeeM * 10) / 10;
 
-  let offeredFeeM = isFreeAgent ? 0 : Math.round(fairFeeM * rng.uniform(0.86, 1.14) * 10) / 10;
-  if (!isFreeAgent && kind === 'surplus') {
-    offeredFeeM = Math.round(fairFeeM * rng.uniform(0.75, 0.96) * 10) / 10;
+  let offeredFeeM = 0;
+  if (!isFreeAgent) {
+    if (kind === 'surplus') {
+      offeredFeeM = Math.round(fairFeeM * rng.uniform(0.75, 0.96) * 10) / 10;
+    } else if (isSurgingTalent) {
+      // AI buyers step up with premium fees for surging, in-form talent
+      offeredFeeM = Math.round(fairFeeM * rng.uniform(0.96, 1.22) * 10) / 10;
+    } else if (isExpiringBargain) {
+      // AI buyers actively pursue expiring contract bargains
+      offeredFeeM = Math.round(fairFeeM * rng.uniform(0.86, 1.08) * 10) / 10;
+    } else {
+      offeredFeeM = Math.round(fairFeeM * rng.uniform(0.86, 1.14) * 10) / 10;
+    }
   }
   if (!isFreeAgent && target.release_clause && offeredFeeM > target.release_clause) {
     offeredFeeM = target.release_clause;
@@ -925,7 +957,7 @@ function evaluateTransferTerms(
 
   const curWage = target.weekly_wage ?? calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, seller.reputation, sWealth);
   const destWage = calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, buyer.reputation, bWealth);
-  const wageBoost = isFreeAgent ? 1.18 : kind === 'ambition' ? 1.1 : 1.04;
+  const wageBoost = isFreeAgent ? 1.18 : isSurgingTalent ? 1.14 : kind === 'ambition' ? 1.1 : 1.04;
   const movingToLowerTier = (bTier === 2 && sTier === 1) || bWealth < sWealth * 0.78;
   const offeredWage = movingToLowerTier
     ? Math.max(bTier === 2 ? 2 : 3, Math.round(Math.min(Math.max(curWage * wageBoost, destWage), destWage * 1.25) * rng.uniform(0.95, 1.08)))
@@ -986,7 +1018,25 @@ function evaluateTransferTerms(
         rejectReason: target.release_clause ? 'Star Protected (Release Clause Not Met)' : 'Star Marked Untouchable',
       };
     }
-    if (kind !== 'surplus' && offeredFeeM < fairFeeM * 0.9) {
+    if (
+      sellerHealthy &&
+      isSurgingTalent &&
+      contractLeft >= 2 &&
+      kind !== 'surplus' &&
+      !clauseTriggered &&
+      offeredFeeM < fairFeeM * 1.04
+    ) {
+      return {
+        isFreeAgent,
+        fairFeeM,
+        offeredFeeM,
+        offeredWage,
+        canAfford: false,
+        rejectReason: 'In-Form Surge Premium Not Met',
+      };
+    }
+    const minAcceptRatio = isExpiringBargain ? 0.82 : 0.9;
+    if (kind !== 'surplus' && offeredFeeM < fairFeeM * minAcceptRatio) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Fee Below Valuation' };
     }
     if (isDirectRival && !clauseTriggered && offeredFeeM < fairFeeM * 1.1) {
@@ -1037,6 +1087,7 @@ function executeTransferMove(
   const prevS = target.season_stats || blankSeasonStats();
   const prevR =
     prevS.rating_count > 0 ? Math.round((prevS.rating_sum / prevS.rating_count) * 100) / 100 : 0.0;
+  const preTransferMarketValue = target.market_value;
   const cw = careerWithSeason(target);
 
   const idx = seller.players.indexOf(target);
@@ -1048,6 +1099,7 @@ function executeTransferMove(
 
   target.contract_years_remaining = rng.randint(3, 5);
   target.weekly_wage = resolved.offeredWage;
+  recalculatePlayerMarketValue(target);
   target.release_clause = calculateReleaseClause(
     target.market_value,
     target.squad_role || 'Squad',
@@ -1093,7 +1145,7 @@ function executeTransferMove(
     prev_rating: prevR,
     age_at_transfer: target.age,
     overall_at_transfer: target.overall,
-    market_value_at_transfer: target.market_value,
+    market_value_at_transfer: preTransferMarketValue,
     bdor_wins_at_transfer: target.career_stats.ballon_dor_wins || 0,
     career_goals_at_transfer: cw.goals || 0,
     career_apps_at_transfer: cw.apps || 0,
@@ -1109,6 +1161,14 @@ function runTransferWindow(
   maxMoves?: number,
   rejectedLog?: RejectedTransferRecord[]
 ): number {
+  // Ensure every player enters the window with fresh dynamic valuation (form, contract & momentum)
+  for (const lg of Object.values(db)) {
+    for (const c of Object.values(lg.clubs)) {
+      for (const p of c.players || []) {
+        recalculatePlayerMarketValue(p);
+      }
+    }
+  }
   let moved = 0;
   const isSummer = windowName === 'Summer';
   const minKeep = isSummer ? 18 : 19;
@@ -1255,7 +1315,9 @@ function runTransferWindow(
           if (gain >= 3) recordRejection(cand.p, cand.sName, bName, quote);
           continue;
         }
-        const score = gain * 2.0 + ((buyer.reputation ?? 3.5) - (cand.seller.reputation ?? 3.5)) * 1.5 + rng.uniform(-1, 1);
+        const valInfo = getMarketValuationBreakdown(cand.p);
+        const formBonus = (valInfo.formMultiplier - 1.0) * 4.5 + (valInfo.momentumMultiplier - 1.0) * 3.0;
+        const score = gain * 2.0 + formBonus + ((buyer.reputation ?? 3.5) - (cand.seller.reputation ?? 3.5)) * 1.5 + rng.uniform(-1, 1);
         if (!bestFreeDest || score > bestFreeDest.score) {
           bestFreeDest = { bLg, bName, buyer, score, quote };
         }
@@ -1314,15 +1376,22 @@ function runTransferWindow(
           const minOvrFloor = bTier === 2 ? Math.max(62, Math.round(currentNeedOvr + 2)) : Math.max(71, Math.round(currentNeedOvr + 2));
           if (p.overall < minOvrFloor) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
-          if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.5 && isSellerStarter) continue;
+          const valInfo = getMarketValuationBreakdown(p);
+          const isHotSurge = valInfo.formMultiplier >= 1.1 || valInfo.momentumMultiplier >= 1.07;
+          if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.5 && isSellerStarter && !isHotSurge) continue;
 
           const prevTransfers = p.career_stats?.transfers || [];
           const settledPenalty =
             prevTransfers.length > 0 && season - prevTransfers[prevTransfers.length - 1].season === 2 ? -2.0 : 0;
 
+          const bargainBoost = contractLeft <= 1 ? 3.2 : 0;
+          const surgeBoost = (valInfo.formMultiplier - 1.0) * 7.5 + (valInfo.momentumMultiplier - 1.0) * 5.0;
+
           const score =
             (p.overall - currentNeedOvr) * 2.0 +
             (4 - contractLeft) * 1.4 +
+            bargainBoost +
+            surgeBoost +
             (isSellerStarter ? 0 : 2.2) +
             repGap * 1.5 +
             (allowT2ToT1 ? 2.5 : 0) +
@@ -1396,7 +1465,10 @@ function runTransferWindow(
           continue;
         }
         const styleFit = buyer.playing_style === seller.playing_style ? 0.5 : 0;
-        const score = gain * 1.8 + (4 - contractLeft) + styleFit + rng.uniform(-2.0, 2.0);
+        const valInfo = getMarketValuationBreakdown(p);
+        const bargainBoost = contractLeft <= 1 ? 2.4 : 0;
+        const surgeBoost = (valInfo.formMultiplier - 1.0) * 5.0 + (valInfo.momentumMultiplier - 1.0) * 3.5;
+        const score = gain * 1.8 + (4 - contractLeft) + bargainBoost + surgeBoost + styleFit + rng.uniform(-2.0, 2.0);
         if (!bestPeer || score > bestPeer.score) {
           bestPeer = { sLg, sName, seller, p, score, quote };
         }
@@ -1440,7 +1512,10 @@ function runTransferWindow(
       if (gain < -1) continue;
       const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng, sTier, bTier);
       if (!quote.canAfford) continue;
-      const score = gain * 1.5 + (cand.p.potential - cand.p.overall) * 0.4 + rng.uniform(-1.5, 1.5);
+      const valInfo = getMarketValuationBreakdown(cand.p);
+      const bargainBoost = (cand.p.contract_years_remaining ?? 2) <= 1 ? 1.5 : 0;
+      const formBoost = (valInfo.formMultiplier - 1.0) * 4.0;
+      const score = gain * 1.5 + (cand.p.potential - cand.p.overall) * 0.4 + bargainBoost + formBoost + rng.uniform(-1.5, 1.5);
       if (!bestDest || score > bestDest.score) {
         bestDest = { bLg, bName, buyer, score, quote };
       }
@@ -1519,14 +1594,25 @@ function getPlayerSlotRole(
   player: Player,
   slot: string
 ): { role: 'native' | 'backup' | 'club_trained' | 'compat' | 'out'; penalty: number } {
-  if (player.position === slot) return { role: 'native', penalty: 0.0 };
-  if (player.backup_position && player.backup_position === slot) {
+  if (isNaturalWingEquivalent(player.position, slot)) return { role: 'native', penalty: 0.0 };
+  if (player.backup_position && isNaturalWingEquivalent(player.backup_position, slot)) {
     const sk = player.backup_skill ?? 70;
     return { role: 'backup', penalty: Math.max(0.2, (100 - sk) * 0.045) };
   }
-  if (player.club_trained_position && player.club_trained_position === slot) {
+  if (player.club_trained_position && isNaturalWingEquivalent(player.club_trained_position, slot)) {
     const sk = player.club_trained_skill ?? 55;
     return { role: 'club_trained', penalty: Math.max(0.7, 1.1 + (100 - sk) * 0.055) };
+  }
+  if (isAdjacentRoleEquivalent(player.position, slot)) {
+    return { role: 'native', penalty: 0.35 };
+  }
+  if (player.backup_position && isAdjacentRoleEquivalent(player.backup_position, slot)) {
+    const sk = player.backup_skill ?? 70;
+    return { role: 'backup', penalty: Math.max(0.45, (100 - sk) * 0.05) };
+  }
+  if (player.club_trained_position && isAdjacentRoleEquivalent(player.club_trained_position, slot)) {
+    const sk = player.club_trained_skill ?? 55;
+    return { role: 'club_trained', penalty: Math.max(0.9, 1.2 + (100 - sk) * 0.055) };
   }
   if ((POSITION_COMPAT[slot] || [slot]).includes(player.position)) {
     return { role: 'compat', penalty: 2.2 };
@@ -1577,7 +1663,9 @@ function selectStartingXi(
   const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
   const pairs: Array<[string, Player]> = [];
 
-  for (const slot of slots) {
+  for (let slotIdx = 0; slotIdx < slots.length; slotIdx++) {
+    const slot = slots[slotIdx];
+    const remainingSlots = slots.slice(slotIdx + 1);
     let candidates: Player[];
     if (slot === 'GK') {
       const fitKeepers = remaining.filter((p) => p.position === 'GK');
@@ -1602,9 +1690,13 @@ function selectStartingXi(
       const compat = POSITION_COMPAT[slot] || [slot];
       const roleCands = candidates.filter(
         (p) =>
+          isNaturalWingEquivalent(p.position, slot) ||
+          isAdjacentRoleEquivalent(p.position, slot) ||
           compat.includes(p.position) ||
-          p.backup_position === slot ||
-          p.club_trained_position === slot
+          isNaturalWingEquivalent(p.backup_position, slot) ||
+          isAdjacentRoleEquivalent(p.backup_position, slot) ||
+          isNaturalWingEquivalent(p.club_trained_position, slot) ||
+          isAdjacentRoleEquivalent(p.club_trained_position, slot)
       );
       if (roleCands.length) candidates = roleCands;
     }
@@ -1614,12 +1706,38 @@ function selectStartingXi(
     let bestScore = -Infinity;
     for (const p of candidates) {
       const pos = p.position;
-      let score = (p.overall ?? 60) + ((p.attributes?.Moral ?? 75) - 75) * 0.04;
-      if (pos === slot) score += 5.5;
-      else if (p.backup_position === slot) score += 1.8 + ((p.backup_skill ?? 65) - 50) * 0.06;
-      else if (p.club_trained_position === slot) score += 0.8 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
-      else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score += 1.6;
-      else score -= 7.2;
+      const cond = p.condition ?? 100;
+      const sharp = p.sharpness ?? 75;
+      const effectiveRating = (p.overall ?? 60) * (0.65 + 0.35 * (cond / 100)) - (sharp < 60 ? (60 - sharp) * 0.1 : 0);
+      let score = effectiveRating + ((p.attributes?.Moral ?? 75) - 75) * 0.04;
+      if (cond < 72) {
+        score -= (72 - cond) * 0.35;
+      }
+      const isNativeOrWing = isNaturalWingEquivalent(pos, slot);
+      const isAdjacentNat = isAdjacentRoleEquivalent(pos, slot);
+      if (pos === slot) score += 8.0;
+      else if (isNativeOrWing) score += 7.6;
+      else if (p.backup_position && isNaturalWingEquivalent(p.backup_position, slot)) {
+        score += 4.2 + ((p.backup_skill ?? 65) - 50) * 0.06;
+      } else if (isAdjacentNat) {
+        score += 6.2;
+      } else if (p.club_trained_position && isNaturalWingEquivalent(p.club_trained_position, slot)) {
+        score += 2.4 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
+      } else if (p.backup_position && isAdjacentRoleEquivalent(p.backup_position, slot)) {
+        score += 3.0 + ((p.backup_skill ?? 65) - 50) * 0.06;
+      } else if (p.club_trained_position && isAdjacentRoleEquivalent(p.club_trained_position, slot)) {
+        score += 1.4 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
+      } else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score -= 1.5;
+      else score -= 10.0;
+
+      // Avoid stealing a player out-of-position into an earlier slot when a later unfilled slot is their natural role
+      if (!isNativeOrWing && slot !== 'GK') {
+        const neededLaterForNative = remainingSlots.filter((s) => isNaturalWingEquivalent(pos, s)).length;
+        if (neededLaterForNative > 0) {
+          score -= 5.5;
+        }
+      }
+
       if (slot === 'GK' && pos !== 'GK') score -= 25.0;
       if ((p.season_stats?.injured_weeks || 0) > 0) score -= 6.0;
       score += rng.uniform(-2.0, 2.0);
@@ -1635,7 +1753,8 @@ function selectStartingXi(
     if (emIdx !== -1) emergency.splice(emIdx, 1);
   }
 
-  return [pairs, benchBalance(remaining)];
+  const optimalPairs = pairs.length === slots.length ? remapToSlots(pairs.map(([, p]) => p), formation) : pairs;
+  return [optimalPairs, benchBalance(remaining)];
 }
 
 function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player]> {
@@ -1659,7 +1778,7 @@ function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player
     if (result[i] !== null) return;
     for (const p of xi) {
       const k = playerKey(p);
-      if (!used.has(k) && p.backup_position === slot && (p.backup_skill ?? 60) >= 42) {
+      if (!used.has(k) && isNaturalWingEquivalent(p.position, slot)) {
         result[i] = p;
         used.add(k);
         break;
@@ -1670,7 +1789,40 @@ function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player
     if (result[i] !== null) return;
     for (const p of xi) {
       const k = playerKey(p);
-      if (!used.has(k) && p.club_trained_position === slot && (p.club_trained_skill ?? 45) >= 35) {
+      if (!used.has(k) && isNaturalWingEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && isNaturalWingEquivalent(p.club_trained_position, slot) && (p.club_trained_skill ?? 45) >= 35) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && isAdjacentRoleEquivalent(p.position, slot)) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && isAdjacentRoleEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
         result[i] = p;
         used.add(k);
         break;
@@ -1727,6 +1879,16 @@ function unitRating(
     if (staminaMap && staminaMap[p.name] !== undefined && staminaMap[p.name] < 48) {
       value -= (48 - staminaMap[p.name]) * 0.14;
     }
+    const cond = p.condition ?? 100;
+    const sharp = p.sharpness ?? 75;
+    if (cond < 75) {
+      value -= (75 - cond) * 0.12;
+    }
+    if (sharp < 60) {
+      value -= (60 - sharp) * 0.10;
+    } else if (sharp >= 85) {
+      value += (sharp - 85) * 0.04;
+    }
     total += value;
   }
   return total / pairs.length;
@@ -1746,6 +1908,11 @@ function goalkeeperRating(gk: Player | null | undefined): number {
   if (traits.includes('Commanding Presence')) val += 1.5;
   if (traits.includes('Sweeper Keeper')) val += 1.0;
   if ((gk.season_stats?.injured_weeks || 0) > 0) val -= 4.0;
+  const gkCond = gk.condition ?? 100;
+  const gkSharp = gk.sharpness ?? 75;
+  if (gkCond < 75) val -= (75 - gkCond) * 0.10;
+  if (gkSharp < 60) val -= (60 - gkSharp) * 0.08;
+  else if (gkSharp >= 85) val += (gkSharp - 85) * 0.03;
   return clampFloat(val, 20.0, 99.0);
 }
 
@@ -1826,6 +1993,9 @@ function attemptInjury(p: Player, rng: RNG, stamina = 80, club?: Club): InjuryOu
   if (isInjuryProne) base *= 3;
   if ((p.age ?? 25) >= 32) base *= 1.4;
   else if ((p.age ?? 25) <= 20) base *= 0.8;
+  const cond = p.condition ?? 100;
+  if (cond < 50) base *= 2.8;
+  else if (cond < 70) base *= 1.6;
   if (rng.random() >= base) return null;
 
   if (club?.medical_staff?.length) {
@@ -2213,7 +2383,11 @@ export function simulateMatch(
         assignedSlot,
       };
       playerSide[p.name] = side;
-      staminaMap[p.name] = assignedSlot ? Math.min(100, 88 + (p.attributes?.Stamina ?? 68) * 0.12) : 98;
+      const baseCondition = p.condition ?? 100;
+      const baseFresh = Math.min(100, 88 + (p.attributes?.Stamina ?? 68) * 0.12);
+      staminaMap[p.name] = assignedSlot
+        ? clampFloat(baseFresh * (0.42 + 0.58 * (baseCondition / 100)), 30, 100)
+        : clampFloat(75 + (baseCondition / 100) * 23, 55, 98);
       if (assignedSlot) onSince[p.name] = 0;
     }
   }
@@ -2692,15 +2866,21 @@ export function simulateMatch(
     let bestScore = -Infinity;
 
     for (const p of available) {
-      const direct = targetPositions.includes(p.position);
-      const isBackup = targetPositions.some((tp) => p.backup_position === tp);
-      const isClubTrained = targetPositions.some((tp) => p.club_trained_position === tp);
+      const direct = targetPositions.some((tp) => isNaturalWingEquivalent(p.position, tp));
+      const adjacentNat = targetPositions.some((tp) => isAdjacentRoleEquivalent(p.position, tp));
+      const isBackup = targetPositions.some((tp) => isNaturalWingEquivalent(p.backup_position, tp) || isAdjacentRoleEquivalent(p.backup_position, tp));
+      const isClubTrained = targetPositions.some((tp) => isNaturalWingEquivalent(p.club_trained_position, tp) || isAdjacentRoleEquivalent(p.club_trained_position, tp));
       const compat = targetPositions.some((tp) => (POSITION_COMPAT[tp] || [tp]).includes(p.position));
-      if (options?.requireDirectOrCompat && !direct && !isBackup && !isClubTrained && !compat) continue;
+      if (options?.requireDirectOrCompat && !direct && !adjacentNat && !isBackup && !isClubTrained && !compat) continue;
       if (!targetPositions.includes('GK') && p.position === 'GK') continue;
 
-      let score = (p.overall ?? 60) + (p.attributes?.Stamina ?? 60) * 0.04;
-      if (direct) score += 10;
+      const benchCond = p.condition ?? 100;
+      const benchSharp = p.sharpness ?? 75;
+      let score =
+        (p.overall ?? 60) * (0.72 + 0.28 * (benchCond / 100)) + (p.attributes?.Stamina ?? 60) * 0.04;
+      if (benchSharp < 60) score -= (60 - benchSharp) * 0.08;
+      if (direct) score += targetPositions.includes(p.position) ? 10 : 9.6;
+      else if (adjacentNat) score += 8.4;
       else if (isBackup) score += 6 + ((p.backup_skill ?? 65) - 50) * 0.06;
       else if (isClubTrained) score += 4 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
       else if (compat) score += 4;
@@ -2715,7 +2895,7 @@ export function simulateMatch(
       if (score > bestScore) {
         bestScore = score;
         chosen = p;
-        chosenCompat = direct || compat;
+        chosenCompat = direct || adjacentNat || isBackup || isClubTrained || compat;
       }
     }
 
@@ -2724,7 +2904,9 @@ export function simulateMatch(
       const pool = nonGk.length ? nonGk : available;
       chosen = pool[0] || null;
       if (chosen) {
-        chosenCompat = targetPositions.some((tp) => tp === chosen!.position || (POSITION_COMPAT[tp] || []).includes(chosen!.position));
+        chosenCompat = targetPositions.some(
+          (tp) => isNaturalWingEquivalent(chosen!.position, tp) || (POSITION_COMPAT[tp] || []).includes(chosen!.position)
+        );
       }
     }
 
@@ -2779,7 +2961,8 @@ export function simulateMatch(
     onField[side][incomingPlayer.name] = incomingPlayer;
     onSince[incomingPlayer.name] = minute;
     if (track[incomingPlayer.name]) {
-      track[incomingPlayer.name].assignedSlot = outgoingPlayer.position;
+      track[incomingPlayer.name].assignedSlot =
+        track[outgoingPlayer.name]?.assignedSlot || outgoingPlayer.position;
     }
     rawEvents.push({
       minute,
@@ -2802,7 +2985,8 @@ export function simulateMatch(
     let minScore = Infinity;
     for (const p of pool) {
       const staminaVal = staminaMap[p.name] ?? 70;
-      const val = staminaVal * 0.6 + (p.overall ?? 65) * 0.4 + rng.uniform(-2, 2);
+      const condVal = p.condition ?? 100;
+      const val = staminaVal * 0.48 + condVal * 0.22 + (p.overall ?? 65) * 0.30 + rng.uniform(-2, 2);
       if (val < minScore) {
         minScore = val;
         worst = p;
@@ -2849,16 +3033,17 @@ export function simulateMatch(
     });
 
     const st = tacState[side];
+    const outgoingSlot = track[outgoingName]?.assignedSlot || outgoing.position;
     let replacement: Player | null = null;
     let isCompatFit = false;
 
     if (subsUsed[side] < subLimit[side] && bench[side].length) {
-      const directAttempt = pickBestFitBenchPlayer(side, [outgoing.position], { requireDirectOrCompat: true });
+      const directAttempt = pickBestFitBenchPlayer(side, [outgoingSlot], { requireDirectOrCompat: true });
       if (directAttempt.player) {
         replacement = directAttempt.player;
         isCompatFit = true;
       } else {
-        const fallbackAttempt = pickBestFitBenchPlayer(side, [outgoing.position]);
+        const fallbackAttempt = pickBestFitBenchPlayer(side, [outgoingSlot]);
         replacement = fallbackAttempt.player;
         isCompatFit = fallbackAttempt.isDirectOrCompat;
       }
@@ -2868,7 +3053,7 @@ export function simulateMatch(
         subsUsed[side] += 1;
         onField[side][replacement.name] = replacement;
         onSince[replacement.name] = minute;
-        if (track[replacement.name]) track[replacement.name].assignedSlot = outgoing.position;
+        if (track[replacement.name]) track[replacement.name].assignedSlot = outgoingSlot;
         rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
       }
     }
@@ -2943,7 +3128,8 @@ export function simulateMatch(
     if (subsUsed[side] >= subLimit[side] || !bench[side].length) return false;
     const outgoing = pickFatiguedCandidate(side);
     if (!outgoing) return false;
-    const { player: replacement } = pickBestFitBenchPlayer(side, [outgoing.position]);
+    const outgoingSlot = track[outgoing.name]?.assignedSlot || outgoing.position;
+    const { player: replacement } = pickBestFitBenchPlayer(side, [outgoingSlot]);
     if (!replacement) return false;
     return executeTargetedSub(side, minute, outgoing, replacement);
   };
@@ -3165,6 +3351,8 @@ export function simulateMatch(
         if (homeEdge && side === 'H') shotXg *= HOME_XG_BOOST;
         if (ev.minute > MATCH_MINUTES) shotXg *= ET_XG_FATIGUE;
         if ((shooter.season_stats?.injured_weeks || 0) > 0) shotXg *= 0.82;
+        const shooterCond = shooter.condition ?? 100;
+        const shooterSharp = shooter.sharpness ?? 75;
         if ((staminaMap[shooterName] ?? 80) < 42 || (ev.minute >= 75 && (shooter.attributes?.Stamina ?? 65) < 60)) {
           shotXg *= 0.95;
         } else if (
@@ -3172,6 +3360,12 @@ export function simulateMatch(
           ((shooter.traits || []).includes('Big-Game Clutch') || (shooter.attributes?.Composure ?? 65) >= 85)
         ) {
           shotXg = Math.min(0.65, shotXg * 1.08);
+        }
+        if (shooterCond < 60) {
+          shotXg *= Math.max(0.86, 1.0 - (60 - shooterCond) * 0.003);
+        }
+        if (shooterSharp < 60) {
+          shotXg *= Math.max(0.90, 1.0 - (60 - shooterSharp) * 0.0025);
         }
         shotXg = Math.max(0.01, Math.min(0.65, shotXg));
         if (shotXg >= 0.24) {
@@ -3186,6 +3380,8 @@ export function simulateMatch(
         const tech = shooter.attributes?.Technique ?? 65;
         let onTargetProb = 0.4 + (tech - 65) * 0.0015 + (attProfile.workBallIntoBox ? 0.025 : 0) - (attProfile.shootOnSight ? 0.02 : 0);
         if (traits.includes('Clinical Finisher') || traits.includes('Finesse Shot')) onTargetProb += 0.04;
+        if (shooterSharp < 60) onTargetProb -= (60 - shooterSharp) * 0.0018;
+        else if (shooterSharp >= 85) onTargetProb += (shooterSharp - 85) * 0.001;
         onTargetProb = Math.max(0.25, Math.min(0.62, onTargetProb));
         const isGoal = rng.random() < shotXg;
         const isOnTarget = isGoal || rng.random() < onTargetProb;
@@ -3522,6 +3718,17 @@ export function simulateMatch(
     bucket === 'world_cup' || bucket === 'nations_league' || bucket === 'allover_league';
 
   for (const [pname, entry] of Object.entries(track)) {
+    if (entry.minutes > 0) {
+      const p = entry.player;
+      const minutesPlayed = entry.minutes;
+      const stamina = p.attributes?.Stamina ?? 65;
+      const fatigueLost = (minutesPlayed / 90) * (100 - stamina * 0.45);
+      p.condition = clamp((p.condition ?? 100) - fatigueLost, 20, 100);
+      const isStarter = entry.started;
+      const sharpnessGain = isStarter ? 5 : 3;
+      p.sharpness = clamp((p.sharpness ?? 75) + sharpnessGain, 40, 100);
+      currentMatchweekPlayedPlayers.add(p);
+    }
     if (entry.minutes <= 0) continue;
     const p = entry.player;
     const cleanSheet =
@@ -3551,6 +3758,8 @@ export function simulateMatch(
       if (rating !== undefined) {
         si.rating_sum += rating;
         si.rating_count += 1;
+        p.recent_ratings = [...(p.recent_ratings || []), rating].slice(-10);
+        recalculatePlayerMarketValue(p);
       }
       if (pname === motm) si.motm += 1;
 
@@ -3630,6 +3839,8 @@ export function simulateMatch(
     if (rating !== undefined) {
       s.rating_sum += rating;
       s.rating_count += 1;
+      p.recent_ratings = [...(p.recent_ratings || []), rating].slice(-10);
+      recalculatePlayerMarketValue(p);
     }
     if (pname === motm) s.motm += 1;
 
@@ -3664,25 +3875,48 @@ export function simulateMatch(
       p.career_stats.second_champions_cup_apps = (p.career_stats.second_champions_cup_apps || 0) + 1;
     }
 
-    // Track 3-position match usage (native / backup / club_trained) to feed offseason instinct progression/decay
+    // Track match positional usage (exact -> wing-pair -> adjacent natural -> compat) and per-slot counts
     if (entry.assignedSlot) {
       p.position_apps = p.position_apps || {
         native: 0,
         backup: 0,
         club_trained: 0,
+        compat: 0,
         season_native: 0,
         season_backup: 0,
         season_club_trained: 0,
+        season_compat: 0,
+        by_slot: {},
       };
-      if (entry.assignedSlot === p.position) {
+      p.position_apps.by_slot = p.position_apps.by_slot || {};
+      p.position_apps.by_slot[entry.assignedSlot] = (p.position_apps.by_slot[entry.assignedSlot] || 0) + 1;
+
+      const slotCompatList = POSITION_COMPAT[entry.assignedSlot] || [entry.assignedSlot];
+      if (isNaturalWingEquivalent(p.position, entry.assignedSlot)) {
         p.position_apps.native = (p.position_apps.native || 0) + 1;
         p.position_apps.season_native = (p.position_apps.season_native || 0) + 1;
-      } else if (p.backup_position && entry.assignedSlot === p.backup_position) {
+      } else if (p.backup_position && isNaturalWingEquivalent(p.backup_position, entry.assignedSlot)) {
         p.position_apps.backup = (p.position_apps.backup || 0) + 1;
         p.position_apps.season_backup = (p.position_apps.season_backup || 0) + 1;
-      } else if (p.club_trained_position && entry.assignedSlot === p.club_trained_position) {
+      } else if (p.club_trained_position && isNaturalWingEquivalent(p.club_trained_position, entry.assignedSlot)) {
         p.position_apps.club_trained = (p.position_apps.club_trained || 0) + 1;
         p.position_apps.season_club_trained = (p.position_apps.season_club_trained || 0) + 1;
+      } else if (isAdjacentRoleEquivalent(p.position, entry.assignedSlot)) {
+        p.position_apps.native = (p.position_apps.native || 0) + 1;
+        p.position_apps.season_native = (p.position_apps.season_native || 0) + 1;
+      } else if (p.backup_position && isAdjacentRoleEquivalent(p.backup_position, entry.assignedSlot)) {
+        p.position_apps.backup = (p.position_apps.backup || 0) + 1;
+        p.position_apps.season_backup = (p.position_apps.season_backup || 0) + 1;
+      } else if (p.club_trained_position && isAdjacentRoleEquivalent(p.club_trained_position, entry.assignedSlot)) {
+        p.position_apps.club_trained = (p.position_apps.club_trained || 0) + 1;
+        p.position_apps.season_club_trained = (p.position_apps.season_club_trained || 0) + 1;
+      } else if (
+        slotCompatList.includes(p.position) ||
+        (p.backup_position && slotCompatList.includes(p.backup_position)) ||
+        (p.club_trained_position && slotCompatList.includes(p.club_trained_position))
+      ) {
+        p.position_apps.compat = (p.position_apps.compat || 0) + 1;
+        p.position_apps.season_compat = (p.position_apps.season_compat || 0) + 1;
       }
     }
   }
@@ -3911,6 +4145,23 @@ function isStandardCwc(cup?: CustomCupTemplate): boolean {
   );
 }
 
+export const currentMatchweekPlayedPlayers = new Set<Player>();
+
+export function processMatchweekRecoveryAndDecay(db: Record<string, LeagueEntry>, playedSet: Set<Player>) {
+  for (const lg of Object.values(db)) {
+    for (const club of Object.values(lg.clubs)) {
+      for (const p of club.players || []) {
+        if (!playedSet.has(p)) {
+          p.condition = clamp((p.condition ?? 100) + 25, 20, 100);
+          p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
+        }
+      }
+    }
+  }
+  playedSet.clear();
+}
+
+
 export function simulateSeason(
   prevStateInput: StateFile,
   targetSeason?: number,
@@ -3954,6 +4205,8 @@ export function simulateSeason(
   const history = state.history;
   const retiredPlayers = state.retired_players;
   const clubHistories = state.club_histories;
+
+  currentMatchweekPlayedPlayers.clear();
 
   ensureNationsInitialized(state, season, rng);
   resetSeasonInternationalStatsForNewSeason(state);
@@ -4033,6 +4286,9 @@ export function simulateSeason(
         }
         p.career_stats = c;
         p.season_stats = blankSeasonStats();
+        p.previous_season_overall = prevSeasonByPlayer.get(p)?.ovr ?? p.overall;
+        p.condition = 100;
+        p.sharpness = 75;
       }
 
       const survivors: Player[] = [];
@@ -4183,6 +4439,7 @@ export function simulateSeason(
           p.weekly_wage = overBudget
             ? Math.max(isTier2Club ? 2 : 3, Math.round(baseMarket * 0.88))
             : baseMarket;
+          recalculatePlayerMarketValue(p);
           p.release_clause = calculateReleaseClause(p.market_value, p.squad_role || 'Squad', p.overall, season + p.overall);
           wageChanged = true;
         }
@@ -4345,6 +4602,8 @@ export function simulateSeason(
     if (breakWindow && state.international_cycle?.active) {
       runInternationalBreakWindow(state, season, breakWindow, rng, { simulateMatch });
     }
+
+    processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
     if (mwNum % 10 === 0 && maxMatchweeks > 0) {
       onProgress?.(`League Matchweek ${mwNum}/${maxMatchweeks}`, 25 + Math.round((mwNum / maxMatchweeks) * 30));
@@ -4518,6 +4777,17 @@ export function simulateSeason(
       const championsGroupResults: Record<string, MatchResult[]> = {};
       const championsGroupWinners: string[] = [];
 
+      currentMatchweekPlayedPlayers.clear();
+      const chGroupMeta: Record<
+        string,
+        {
+          teams: string[];
+          table: Record<string, Omit<StandingRow, 'pos' | 'club'>>;
+          pairs: Array<[string, string]>;
+          matchRecords: MatchResult[];
+        }
+      > = {};
+
       for (const letter of ['A', 'B', 'C', 'D']) {
         const teams = chGroups[letter].map((t) => t.club);
         const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
@@ -4528,9 +4798,14 @@ export function simulateSeason(
           [teams[0], teams[2]],
         ];
         rng.shuffle(pairs);
-        const matchRecords: MatchResult[] = [];
-        for (let [home, away] of pairs) {
-          recoverInjuries(clubLookup, teams);
+        chGroupMeta[letter] = { teams, table, pairs, matchRecords: [] };
+      }
+
+      for (let mdIdx = 0; mdIdx < 3; mdIdx++) {
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          const meta = chGroupMeta[letter];
+          recoverInjuries(clubLookup, meta.teams);
+          let [home, away] = meta.pairs[mdIdx];
           if (rng.random() < 0.5) [home, away] = [away, home];
           const m = simulateMatch(
             home,
@@ -4546,6 +4821,7 @@ export function simulateSeason(
           championsHattricks.push(...extractHattricks(m, `Champions Cup Group ${letter}`, null));
           allChMatches.push(m);
           const { hg, ag } = m;
+          const table = meta.table;
           table[home].P += 1;
           table[away].P += 1;
           table[home].GF += hg;
@@ -4570,9 +4846,14 @@ export function simulateSeason(
             creditChPrize(home, 0.5);
             creditChPrize(away, 0.5);
           }
-          matchRecords.push(m);
+          meta.matchRecords.push(m);
         }
-        const ranked = Object.entries(table).sort((a, b) => {
+        processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
+      }
+
+      for (const letter of ['A', 'B', 'C', 'D']) {
+        const meta = chGroupMeta[letter];
+        const ranked = Object.entries(meta.table).sort((a, b) => {
           if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
           const gdA = a[1].GF - a[1].GA;
           const gdB = b[1].GF - b[1].GA;
@@ -4580,7 +4861,7 @@ export function simulateSeason(
           return b[1].GF - a[1].GF;
         });
         championsGroupsStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
-        championsGroupResults[letter] = matchRecords;
+        championsGroupResults[letter] = meta.matchRecords;
         championsGroupWinners.push(ranked[0][0]);
       }
 
@@ -4612,6 +4893,7 @@ export function simulateSeason(
         knockoutMatchesForHealth.push(m);
         sfWinners.push(m.winner!);
       });
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
       let [sfHome, sfAway] = [sfWinners[0], sfWinners[1]];
       if (rng.random() < 0.5) [sfHome, sfAway] = [sfAway, sfHome];
@@ -4633,6 +4915,7 @@ export function simulateSeason(
       knockoutMatchesForHealth.push(championsFinal);
       championsWinner = championsFinal.winner!;
       championsRunnerUp = championsWinner === championsFinal.h ? championsFinal.a : championsFinal.h;
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
       creditChPrize(championsWinner, 14.0);
       creditChPrize(championsRunnerUp, 9.0);
@@ -4818,6 +5101,17 @@ export function simulateSeason(
       const scGroupResults: Record<string, MatchResult[]> = {};
       const scGroupWinners: string[] = [];
 
+      currentMatchweekPlayedPlayers.clear();
+      const scGroupMeta: Record<
+        string,
+        {
+          teams: string[];
+          table: Record<string, Omit<StandingRow, 'pos' | 'club'>>;
+          pairs: Array<[string, string]>;
+          matchRecords: MatchResult[];
+        }
+      > = {};
+
       for (const letter of ['A', 'B', 'C', 'D']) {
         const teams = scGroups[letter].map((t) => t.club);
         const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
@@ -4828,9 +5122,14 @@ export function simulateSeason(
           [teams[0], teams[2]],
         ];
         rng.shuffle(pairs);
-        const matchRecords: MatchResult[] = [];
-        for (let [home, away] of pairs) {
-          recoverInjuries(clubLookup, teams);
+        scGroupMeta[letter] = { teams, table, pairs, matchRecords: [] };
+      }
+
+      for (let mdIdx = 0; mdIdx < 3; mdIdx++) {
+        for (const letter of ['A', 'B', 'C', 'D']) {
+          const meta = scGroupMeta[letter];
+          recoverInjuries(clubLookup, meta.teams);
+          let [home, away] = meta.pairs[mdIdx];
           if (rng.random() < 0.5) [home, away] = [away, home];
           const m = simulateMatch(
             home,
@@ -4845,6 +5144,7 @@ export function simulateSeason(
           creditScGate(home, away, 1.0);
           secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup Group ${letter}`, null));
           const { hg, ag } = m;
+          const table = meta.table;
           table[home].P += 1;
           table[away].P += 1;
           table[home].GF += hg;
@@ -4869,9 +5169,14 @@ export function simulateSeason(
             creditScPrize(home, 0.22);
             creditScPrize(away, 0.22);
           }
-          matchRecords.push(m);
+          meta.matchRecords.push(m);
         }
-        const ranked = Object.entries(table).sort((a, b) => {
+        processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
+      }
+
+      for (const letter of ['A', 'B', 'C', 'D']) {
+        const meta = scGroupMeta[letter];
+        const ranked = Object.entries(meta.table).sort((a, b) => {
           if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
           const gdA = a[1].GF - a[1].GA;
           const gdB = b[1].GF - b[1].GA;
@@ -4879,7 +5184,7 @@ export function simulateSeason(
           return b[1].GF - a[1].GF;
         });
         scGroupsStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
-        scGroupResults[letter] = matchRecords;
+        scGroupResults[letter] = meta.matchRecords;
         scGroupWinners.push(ranked[0][0]);
       }
 
@@ -4910,6 +5215,7 @@ export function simulateSeason(
         knockoutMatchesForHealth.push(m);
         scSfWinners.push(m.winner!);
       });
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
       let [scSfHome, scSfAway] = [scSfWinners[0], scSfWinners[1]];
       if (rng.random() < 0.5) [scSfHome, scSfAway] = [scSfAway, scSfHome];
@@ -4930,6 +5236,7 @@ export function simulateSeason(
       knockoutMatchesForHealth.push(scFinal);
       secondChampionsWinner = scFinal.winner!;
       secondChampionsRunnerUp = secondChampionsWinner === scFinal.h ? scFinal.a : scFinal.h;
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
       creditScPrize(secondChampionsWinner, 5.0);
       creditScPrize(secondChampionsRunnerUp, 2.8);
@@ -5098,13 +5405,32 @@ export function simulateSeason(
     const groupStandings: Record<string, StandingRow[]> = {};
     const groupResults: Record<string, MatchResult[][]> = {};
 
+    currentMatchweekPlayedPlayers.clear();
+    const cwcGroupMeta: Record<
+      string,
+      {
+        teams: string[];
+        table: Record<string, Omit<StandingRow, 'pos' | 'club'>>;
+        weeks: Array<Array<[string, string]>>;
+        weekData: MatchResult[][];
+      }
+    > = {};
+    let cwcMaxWeeks = 0;
+
     for (const [letter, teams] of Object.entries(groupsCwc)) {
       const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
       for (const t of teams) table[t] = { P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, Pts: 0 };
       const weeks = roundRobinGroup(teams);
-      const weekData: MatchResult[][] = [];
-      for (const week of weeks) {
-        recoverInjuries(clubLookup, teams);
+      if (weeks.length > cwcMaxWeeks) cwcMaxWeeks = weeks.length;
+      cwcGroupMeta[letter] = { teams, table, weeks, weekData: [] };
+    }
+
+    for (let wIdx = 0; wIdx < cwcMaxWeeks; wIdx++) {
+      for (const letter of groupKeys) {
+        const meta = cwcGroupMeta[letter];
+        const week = meta.weeks[wIdx];
+        if (!week) continue;
+        recoverInjuries(clubLookup, meta.teams);
         const wm: MatchResult[] = [];
         for (const [home, away] of week) {
           const m = simulateMatch(
@@ -5120,6 +5446,7 @@ export function simulateSeason(
           creditCwcGate(home, away, 1.0);
           allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null));
           const { hg, ag } = m;
+          const table = meta.table;
           table[home].P += 1;
           table[away].P += 1;
           table[home].GF += hg;
@@ -5146,9 +5473,14 @@ export function simulateSeason(
           }
           wm.push(m);
         }
-        weekData.push(wm);
+        meta.weekData.push(wm);
       }
-      const ranked = Object.entries(table).sort((a, b) => {
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
+    }
+
+    for (const letter of groupKeys) {
+      const meta = cwcGroupMeta[letter];
+      const ranked = Object.entries(meta.table).sort((a, b) => {
         if (b[1].Pts !== a[1].Pts) return b[1].Pts - a[1].Pts;
         const gdA = a[1].GF - a[1].GA;
         const gdB = b[1].GF - b[1].GA;
@@ -5156,7 +5488,7 @@ export function simulateSeason(
         return b[1].GF - a[1].GF;
       });
       groupStandings[letter] = ranked.map(([c, st], idx) => ({ pos: idx + 1, club: c, ...st }));
-      groupResults[letter] = weekData;
+      groupResults[letter] = meta.weekData;
       ranked.slice(0, 2).forEach(([club, st], idx) => {
         qualifiers.push({ club, group: letter, pos: idx + 1, pts: st.Pts });
       });
@@ -5199,6 +5531,7 @@ export function simulateSeason(
       winners.push(m.winner!);
     }
     knockoutRounds[firstRoundName] = firstRoundRes;
+    processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
     const remainingRounds = isExpandedCwc ? ['R32', 'R16', 'QF', 'SF'] : ['R16', 'QF', 'SF'];
     const koBonuses: Record<string, number> = { R32: 1.5, R16: 2.5, QF: 4.0, SF: 6.5 };
@@ -5220,6 +5553,7 @@ export function simulateSeason(
         winners.push(m.winner!);
       }
       knockoutRounds[rname] = res;
+      processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
     }
 
     recoverInjuries(clubLookup, [winners[0], winners[1]]);
@@ -5242,6 +5576,7 @@ export function simulateSeason(
     creditCwcPrize(cupWinner, 14.0);
     creditCwcPrize(cupRunnerUp, 8.0);
     clubLookup[cupWinner].trophies.cwc_titles += 1;
+    processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
     const koFormatted: Record<string, ChampionsKnockoutMatch[]> = {};
     for (const [r, matches] of Object.entries(knockoutRounds)) {
@@ -5286,6 +5621,7 @@ export function simulateSeason(
       if (cupTemplate.id === 'champions_cup' && runBuiltinChampions) continue;
       if (cupTemplate.id === 'club_world_cup' && runBuiltinCwc) continue;
 
+      currentMatchweekPlayedPlayers.clear();
       const res = simulateCustomCup(
         cupTemplate,
         db,
@@ -5295,7 +5631,8 @@ export function simulateSeason(
         simulateMatch,
         recoverInjuries,
         rng,
-        season
+        season,
+        () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers)
       );
       if (res) {
         customCupsDb[cupTemplate.id] = res;
@@ -5380,6 +5717,7 @@ export function simulateSeason(
     }
   }
 
+  currentMatchweekPlayedPlayers.clear();
   recomputeWorldRanks(state.nations || {}, season);
 
   const cupRuns: Record<string, string> = {};
@@ -6013,6 +6351,15 @@ export function simulateSeason(
     nations_league: nationsLeagueData,
     allover_league: alloverLeagueData,
   };
+
+  // Final end-of-season dynamic market value sync before yearbook & archives
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs)) {
+      for (const p of club.players || []) {
+        recalculatePlayerMarketValue(p);
+      }
+    }
+  }
 
   const digest = buildYearbookDigest(
     {

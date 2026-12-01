@@ -1,5 +1,13 @@
-import { POSITION_COMPAT, resolveFormationSlots } from '../../engine/constants';
+import { AlertTriangle } from 'lucide-react';
+import { POSITION_COMPAT, isAdjacentRoleEquivalent, isNaturalWingEquivalent, resolveFormationSlots } from '../../engine/constants';
 import { playerAvgRating } from '../../engine/generator';
+import {
+  getConditionStatus,
+  getFitnessTooltip,
+  getPlayerCondition,
+  getPlayerSharpness,
+  getSharpnessStatus,
+} from '../../utils/fitnessHelpers';
 import type { InspectorTarget, MatchEventTuple, Player } from '../../types/gcff';
 
 export interface PitchNodeMeta {
@@ -132,25 +140,54 @@ export function assignPlayersToFormationSlots(players: Player[], formation: stri
     }
   });
 
-  // Pass 2: Backup position matches
+  // Pass 1b: Natural flank equivalents (LW<->LM, RW<->RM)
+  slots.forEach((slot, idx) => {
+    if (assigned[idx].player) return;
+    const wingIdx = remaining.findIndex((p) => isNaturalWingEquivalent(p.position, slot));
+    if (wingIdx !== -1) {
+      assigned[idx].player = remaining.splice(wingIdx, 1)[0];
+    }
+  });
+
+  // Pass 2: Backup position matches (including natural flank equivalents)
   slots.forEach((slot, idx) => {
     if (assigned[idx].player || slot === 'GK') return;
     const backupIdx = remaining.findIndex(
-      (p) => p.position !== 'GK' && p.backup_position === slot && (p.backup_skill ?? 65) >= 45
+      (p) => p.position !== 'GK' && isNaturalWingEquivalent(p.backup_position, slot) && (p.backup_skill ?? 65) >= 45
     );
     if (backupIdx !== -1) {
       assigned[idx].player = remaining.splice(backupIdx, 1)[0];
     }
   });
 
-  // Pass 3: Club-Trained position matches
+  // Pass 3: Club-Trained position matches (including natural flank equivalents)
   slots.forEach((slot, idx) => {
     if (assigned[idx].player || slot === 'GK') return;
     const trainedIdx = remaining.findIndex(
-      (p) => p.position !== 'GK' && p.club_trained_position === slot && (p.club_trained_skill ?? 0) >= 35
+      (p) => p.position !== 'GK' && isNaturalWingEquivalent(p.club_trained_position, slot) && (p.club_trained_skill ?? 0) >= 35
     );
     if (trainedIdx !== -1) {
       assigned[idx].player = remaining.splice(trainedIdx, 1)[0];
+    }
+  });
+
+  // Pass 3b: Adjacent natural roles (CAM<->CM, CDM<->CM, LB<->LM, RB<->RM)
+  slots.forEach((slot, idx) => {
+    if (assigned[idx].player || slot === 'GK') return;
+    const adjIdx = remaining.findIndex((p) => p.position !== 'GK' && isAdjacentRoleEquivalent(p.position, slot));
+    if (adjIdx !== -1) {
+      assigned[idx].player = remaining.splice(adjIdx, 1)[0];
+    }
+  });
+
+  // Pass 3c: Adjacent backup roles
+  slots.forEach((slot, idx) => {
+    if (assigned[idx].player || slot === 'GK') return;
+    const adjBkIdx = remaining.findIndex(
+      (p) => p.position !== 'GK' && isAdjacentRoleEquivalent(p.backup_position, slot) && (p.backup_skill ?? 65) >= 45
+    );
+    if (adjBkIdx !== -1) {
+      assigned[idx].player = remaining.splice(adjBkIdx, 1)[0];
     }
   });
 
@@ -190,9 +227,12 @@ export function selectBestXiForClub(roster: Player[], formation: string): { star
       const fitPool = remaining.filter(
         (p) =>
           p.position !== 'GK' &&
-          (p.position === slot ||
-            p.backup_position === slot ||
-            p.club_trained_position === slot ||
+          (isNaturalWingEquivalent(p.position, slot) ||
+            isAdjacentRoleEquivalent(p.position, slot) ||
+            isNaturalWingEquivalent(p.backup_position, slot) ||
+            isAdjacentRoleEquivalent(p.backup_position, slot) ||
+            isNaturalWingEquivalent(p.club_trained_position, slot) ||
+            isAdjacentRoleEquivalent(p.club_trained_position, slot) ||
             compat.includes(p.position))
       );
       if (fitPool.length > 0) pool = fitPool;
@@ -207,9 +247,13 @@ export function selectBestXiForClub(roster: Player[], formation: string): { star
     let bestScore = -Infinity;
     for (const p of pool) {
       let sc = p.overall;
-      if (p.position === slot) sc += 5;
-      else if (p.backup_position === slot) sc += 3.5 + Math.max(0, ((p.backup_skill ?? 70) - 55) / 25);
-      else if (p.club_trained_position === slot) sc += 2.2 + Math.max(0, ((p.club_trained_skill ?? 45) - 45) / 30);
+      if (p.position === slot) sc += 5.2;
+      else if (isNaturalWingEquivalent(p.position, slot)) sc += 5.0;
+      else if (isNaturalWingEquivalent(p.backup_position, slot)) sc += 3.5 + Math.max(0, ((p.backup_skill ?? 70) - 55) / 25);
+      else if (isAdjacentRoleEquivalent(p.position, slot)) sc += 4.3;
+      else if (isNaturalWingEquivalent(p.club_trained_position, slot)) sc += 2.2 + Math.max(0, ((p.club_trained_skill ?? 45) - 45) / 30);
+      else if (isAdjacentRoleEquivalent(p.backup_position, slot)) sc += 2.8 + Math.max(0, ((p.backup_skill ?? 70) - 55) / 25);
+      else if (isAdjacentRoleEquivalent(p.club_trained_position, slot)) sc += 1.8 + Math.max(0, ((p.club_trained_skill ?? 45) - 45) / 30);
       else if ((POSITION_COMPAT[slot] || []).includes(p.position)) sc += 1.5;
       if ((p.season_stats?.injured_weeks || 0) > 0) sc -= 4;
       if (sc > bestScore) {
@@ -443,6 +487,9 @@ export function TacticalPitch({
               : 'bg-slate-800 text-slate-200 border border-white/20';
 
           const isGk = node.slotPos === 'GK';
+          const condStatus = getConditionStatus(getPlayerCondition(node.player));
+          const sharpStatus = getSharpnessStatus(getPlayerSharpness(node.player));
+          const showFatigueBadge = condStatus.value < 72;
 
           return (
             <button
@@ -451,7 +498,7 @@ export function TacticalPitch({
               onClick={() => onInspectPlayer?.(node.player)}
               style={{ left: `${coord.x}%`, top: `${coord.y}%` }}
               className="group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center focus:outline-none z-10"
-              title={`${node.player.name} (${node.player.position}, OVR ${node.player.overall})`}
+              title={getFitnessTooltip(node.player)}
             >
               <div className="relative">
                 {/* Jersey / Tactical Disk */}
@@ -479,6 +526,21 @@ export function TacticalPitch({
                 ) : (
                   <span className="absolute -bottom-1.5 -right-2 rounded bg-[#0B0F17] border border-white/20 px-1 py-0 font-mono text-[9px] font-bold leading-tight text-amber-400 tabular-nums shadow">
                     {node.player.overall}
+                  </span>
+                )}
+
+                {/* Fatigue / Injury Risk Indicator */}
+                {showFatigueBadge && (
+                  <span
+                    className={`absolute -bottom-1.5 -left-2 rounded border px-1 py-0 font-mono text-[8px] font-bold leading-tight tabular-nums shadow ${
+                      condStatus.value < 50
+                        ? 'border-rose-400/70 bg-rose-950 text-rose-200'
+                        : condStatus.value < 70
+                        ? 'border-orange-400/70 bg-orange-950 text-orange-200'
+                        : 'border-amber-400/70 bg-amber-950 text-amber-200'
+                    }`}
+                  >
+                    {condStatus.value < 50 ? '2.8x' : condStatus.value < 70 ? '1.6x' : '!'}
                   </span>
                 )}
 
@@ -517,6 +579,30 @@ export function TacticalPitch({
                 {shortPlayerName(node.player.name)}
               </div>
 
+              {/* Condition Bar + Fatigue / Sharpness Cue */}
+              <div className="mt-0.5 flex items-center gap-1 rounded bg-[#0B0F17]/90 px-1 py-0.5 shadow">
+                <div className="h-1 w-7 overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className={`h-full ${condStatus.barClass}`}
+                    style={{ width: `${condStatus.value}%` }}
+                  />
+                </div>
+                <span className={`font-mono text-[8px] font-semibold leading-none tabular-nums ${condStatus.textClass}`}>
+                  {condStatus.value}%
+                </span>
+                {(condStatus.value < 70 || sharpStatus.isRusty) && (
+                  <AlertTriangle
+                    className={`h-2.5 w-2.5 shrink-0 ${
+                      condStatus.value < 50
+                        ? 'text-rose-400'
+                        : condStatus.value < 70
+                        ? 'text-orange-400'
+                        : 'text-amber-300'
+                    }`}
+                  />
+                )}
+              </div>
+
               {/* Sub badge if swapped */}
               {node.subbedOutMin !== undefined && (
                 <div className="mt-0.5 font-mono text-[9px] font-semibold text-red-300 bg-[#0B0F17]/80 px-1 rounded tabular-nums">
@@ -531,6 +617,32 @@ export function TacticalPitch({
             </button>
           );
         })}
+      </div>
+
+      {/* Fitness & Sharpness Legend */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-emerald-400" />
+            <span>Fit (≥72%)</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-amber-400" />
+            <span>Rotate (&lt;72%)</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-orange-400" />
+            <span>Fatigued (1.6x)</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-3 rounded-full bg-rose-500" />
+            <span>Exhausted (2.8x)</span>
+          </span>
+        </div>
+        <span className="inline-flex items-center gap-1 text-slate-500">
+          <AlertTriangle className="h-2.5 w-2.5 text-amber-300" />
+          <span>Fatigued / Unsharp (&lt;60%)</span>
+        </span>
       </div>
     </div>
   );

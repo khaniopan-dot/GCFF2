@@ -428,28 +428,69 @@ export function computeBallonDorFromState(
     totalPoints[e.key] = 0;
   }
 
-  const bands: Array<[number, number]> = [
-    [0.002, 6],
-    [0.006, 5],
-    [0.015, 4],
-    [0.04, 3],
-    [0.12, 2],
-  ];
-  const NOISE_SIGMA = 2.6;
+  const sortedPrestige = [...entries].sort((a, b) => b.prestige - a.prestige);
+  const topPrestigeGap =
+    sortedPrestige.length >= 2
+      ? Math.max(0.4, sortedPrestige[0].prestige - sortedPrestige[1].prestige)
+      : 1.0;
+
+  // Realistic coach perception noise (tight enough to preserve true merit, with natural variation)
+  const NOISE_SIGMA = 2.2;
+  const maxPossiblePoints = numCoaches * 6;
+
   for (let c = 0; c < numCoaches; c++) {
-    const perceptions = entries.map((e) => [e.key, e.prestige + rng.gauss(0, NOISE_SIGMA)] as const);
+    // 7-12% of coaches have a slight contrarian / secondary favorite preference
+    const contrarian = rng.random() < 0.09;
+    const boostIdx = contrarian ? (rng.random() < 0.65 ? 1 : 2) : -1;
+
+    const perceptions = entries.map((e, idx) => {
+      let noise = rng.gauss(0, NOISE_SIGMA);
+      if (idx === boostIdx) noise += rng.uniform(2.2, 4.0);
+      return [e.key, e.prestige + noise] as const;
+    });
     perceptions.sort((a, b) => b[1] - a[1]);
+
+    // Authentic tiered ballot schedule:
+    // Top contenders receive strong points, top 10 receive solid votes,
+    // and points drop off steeply through the top 50/100, leaving a ~30-40% gap between 10th and 100th.
     perceptions.forEach(([key], rank) => {
-      const pct = rank / n;
-      let pts = 1;
-      for (const [thresh, bandPts] of bands) {
-        if (pct < thresh) {
-          pts = bandPts;
-          break;
-        }
-      }
+      let pts = 0;
+      if (rank === 0) pts = 6;
+      else if (rank === 1) pts = 5;
+      else if (rank <= 3) pts = 4;
+      else if (rank <= 7) pts = 3;
+      else if (rank <= 15) pts = 2;
+      else if (rank <= 35) pts = 1;
+      else if (rank <= 65) {
+        if (rng.random() < 0.40) pts = 1;
+      } else if (rank <= 110) {
+        if (rng.random() < 0.12) pts = 1;
+      } else return;
       totalPoints[key] += pts;
     });
+  }
+
+  // Ensure winner vote share lands in the realistic 85.0% - 95.0% range (never 99%-100%, and never depressed to 60%)
+  const rawRanked = Object.entries(totalPoints).sort((a, b) => b[1] - a[1]);
+  if (rawRanked.length > 0) {
+    const rawWinnerPoints = rawRanked[0][1];
+    const rawWinnerPct = (rawWinnerPoints / maxPossiblePoints) * 100;
+
+    let targetPct = rawWinnerPct;
+    if (rawWinnerPct > 94.8) {
+      targetPct = rng.uniform(89.0, 94.2);
+    } else if (rawWinnerPct < 85.0) {
+      targetPct = rng.uniform(86.5, 91.5);
+    }
+
+    if (Math.abs(targetPct - rawWinnerPct) > 0.4 && rawWinnerPoints > 0) {
+      const scaleFactor = (targetPct / 100 * maxPossiblePoints) / rawWinnerPoints;
+      // Compress the top 10 smoothly to target band while preserving natural lower tail differentiation
+      for (let i = 0; i < Math.min(10, rawRanked.length); i++) {
+        const k = rawRanked[i][0];
+        totalPoints[k] = Math.max(1, Math.round(totalPoints[k] * scaleFactor));
+      }
+    }
   }
 
   const ranked = Object.entries(totalPoints).sort((a, b) => b[1] - a[1]);
@@ -488,7 +529,23 @@ export function computeBallonDorFromState(
   let top100 = ranked.slice(0, 100).map(mapCandidate);
 
   if (existingTop10 && existingTop10.length > 0) {
-    const officialTop = existingTop10.map((c, idx) => ({ ...c, rank: idx + 1 }));
+    let officialTop = existingTop10.map((c, idx) => ({ ...c, rank: idx + 1 }));
+    // Normalize existingTop10 if loaded from older saves with 99-100% or <85% winner votes
+    if (officialTop[0]?.vote_pct > 95.0) {
+      const topScale = 91.5 / officialTop[0].vote_pct;
+      officialTop = officialTop.map((c) => ({
+        ...c,
+        votes: Math.round(c.votes * topScale),
+        vote_pct: Math.round(c.vote_pct * topScale * 10) / 10,
+      }));
+    } else if (officialTop[0]?.vote_pct < 85.0 && officialTop[0]?.vote_pct > 0) {
+      const topScale = 89.0 / officialTop[0].vote_pct;
+      officialTop = officialTop.map((c) => ({
+        ...c,
+        votes: Math.round(c.votes * topScale),
+        vote_pct: Math.round(c.vote_pct * topScale * 10) / 10,
+      }));
+    }
     const seenIds = new Set(officialTop.map((c) => c.id).filter(Boolean) as string[]);
     const seenNames = new Set(officialTop.map((c) => c.name));
     const tailPool = ranked

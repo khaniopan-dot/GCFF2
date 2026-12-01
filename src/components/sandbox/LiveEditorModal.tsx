@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Edit3, PlusCircle, RefreshCw, UserPlus, X } from 'lucide-react';
-import type { BoardCulture, Club, Player, PlayerAttributes, StateFile } from '../../types/gcff';
+import { Edit3, PlusCircle, RefreshCw, UserPlus, Wand2, X } from 'lucide-react';
+import type { BoardCulture, Club, Player, PlayerAttributes, SeasonStats, StateFile } from '../../types/gcff';
 import { StudioIcon } from '../common/StudioIcon';
 import {
   ALL_32_NATION_NAMES,
@@ -20,6 +20,8 @@ import {
   calculateSquadWageBill,
   calculateWeeklyWage,
   createInitialClubFinances,
+  formatMarketValue,
+  getMarketValuationBreakdownFromParts,
   marketValue,
 } from '../../engine/generator';
 import {
@@ -29,7 +31,20 @@ import {
   stadiumTierFromCapacity,
   syncAcademyRating,
 } from '../../engine/facilities';
+import { formatMultiplierPct } from '../../utils/valuationHelpers';
 import { NationFlag } from '../common/NationFlag';
+
+function meanRecentRating(ratings?: number[]): number {
+  if (!ratings || ratings.length === 0) return 6.75;
+  const sum = ratings.reduce((acc, r) => acc + r, 0);
+  return Math.round((sum / ratings.length) * 100) / 100;
+}
+
+function buildRecentRatingsForAvg(avg: number): number[] {
+  if (Math.abs(avg - 6.75) < 0.08) return [];
+  const clamped = Math.max(5.0, Math.min(9.5, Math.round(avg * 100) / 100));
+  return Array.from({ length: 10 }, () => clamped);
+}
 
 interface LiveEditorModalProps {
   open: boolean;
@@ -81,6 +96,13 @@ export function LiveEditorModal({
   const [editContract, setEditContract] = useState(3);
   const [editWage, setEditWage] = useState(50);
   const [editClause, setEditClause] = useState(0);
+  const [editCondition, setEditCondition] = useState(100);
+  const [editSharpness, setEditSharpness] = useState(75);
+  const [editFormAvg, setEditFormAvg] = useState(6.75);
+  const [editPot, setEditPot] = useState(80);
+  const [editRole, setEditRole] = useState('Starting');
+  const [editPrevOvr, setEditPrevOvr] = useState<number | undefined>(undefined);
+  const [editSeasonStats, setEditSeasonStats] = useState<SeasonStats | undefined>(undefined);
 
   // Transfer Player State
   const [transferTargetClub, setTransferTargetClub] = useState('');
@@ -188,6 +210,13 @@ export function LiveEditorModal({
     const wealth = lgCode ? getLeagueWealthTier(lgCode, state.players?.[lgCode]) : 1.05;
     setEditWage(p.weekly_wage ?? calculateWeeklyWage(p.overall || 75, p.squad_role || 'Starting', p.age || 24, 3.5, wealth));
     setEditClause(p.release_clause ?? 0);
+    setEditCondition(Math.round(p.condition ?? 100));
+    setEditSharpness(Math.round(p.sharpness ?? 75));
+    setEditFormAvg(meanRecentRating(p.recent_ratings));
+    setEditPot(p.potential ?? p.overall ?? 75);
+    setEditRole(p.squad_role || 'Starting');
+    setEditPrevOvr(p.previous_season_overall);
+    setEditSeasonStats(p.season_stats);
     setTransferTargetClub(clubName);
   };
 
@@ -298,9 +327,12 @@ export function LiveEditorModal({
                 ? c.players[idx].internationalRetiredYear || state.meta.year
                 : undefined,
               market_value: Number(editVal),
+              recent_ratings: buildRecentRatingsForAvg(editFormAvg),
               contract_years_remaining: Math.max(1, Math.min(7, Number(editContract) || 3)),
               weekly_wage: Math.max(1, Number(editWage) || 10),
               release_clause: Number(editClause) > 0 ? Number(editClause) : null,
+              condition: Math.max(20, Math.min(100, Number(editCondition) || 100)),
+              sharpness: Math.max(40, Math.min(100, Number(editSharpness) || 75)),
               attributes: buildAttributes(
                 editPace,
                 editAcc,
@@ -403,7 +435,11 @@ export function LiveEditorModal({
     const calcOvr = Number(newOvr);
     const calcPot = Math.min(99, calcOvr + 4);
     const calcAge = Number(newAge);
-    const marketVal = marketValue(calcOvr, calcPot, calcAge, 'Squad');
+    const marketVal = marketValue(calcOvr, calcPot, calcAge, 'Squad', {
+      contractYearsRemaining: 4,
+      recentRatings: [],
+      position: newPos,
+    });
     const newPlayer: Player = {
       id: `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newName.trim(),
@@ -412,6 +448,7 @@ export function LiveEditorModal({
       squad_role: 'Squad',
       overall: calcOvr,
       potential: calcPot,
+      previous_season_overall: calcOvr,
       age: calcAge,
       height_cm: 182,
       preferred_foot: 'Right',
@@ -419,6 +456,9 @@ export function LiveEditorModal({
       weekly_wage: calculateWeeklyWage(calcOvr, 'Squad', calcAge),
       release_clause: calculateReleaseClause(marketVal, 'Squad', calcOvr, 1),
       market_value: marketVal,
+      recent_ratings: [],
+      condition: 100,
+      sharpness: 75,
       attributes: buildAttributes(
         newPace,
         newAcc,
@@ -559,7 +599,7 @@ export function LiveEditorModal({
             </span>
             <div>
               <h2 className="font-display text-base font-bold text-slate-100">
-                Gen-9 In-Game Live Editor
+                Gen-10 In-Game Live Editor
               </h2>
               <p className="text-[11px] text-slate-400">
                 Live database editing: Edit player profiles, move players between clubs, add custom players, and adjust club reputations.
@@ -782,7 +822,33 @@ export function LiveEditorModal({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-400 mb-1">Market Value ($)</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-slate-400">Market Value ($)</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const bd = getMarketValuationBreakdownFromParts(
+                              editOvr,
+                              Math.max(editOvr, editPot),
+                              editAge,
+                              editRole,
+                              {
+                                contractYearsRemaining: editContract,
+                                recentRatings: buildRecentRatingsForAvg(editFormAvg),
+                                seasonStats: editSeasonStats,
+                                position: editPos,
+                                previousOverall: editPrevOvr,
+                              }
+                            );
+                            setEditVal(bd.finalValue);
+                            setEditClause(calculateReleaseClause(bd.finalValue, editRole, editOvr, 1) ?? 0);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300"
+                        >
+                          <Wand2 className="h-2.5 w-2.5" />
+                          <span>Recalc Dynamic</span>
+                        </button>
+                      </div>
                       <input
                         type="number"
                         step={1000000}
@@ -798,7 +864,24 @@ export function LiveEditorModal({
                         min={1}
                         max={7}
                         value={editContract}
-                        onChange={(e) => setEditContract(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
+                        onChange={(e) => {
+                          const nextContract = Math.max(1, Math.min(7, Number(e.target.value) || 1));
+                          setEditContract(nextContract);
+                          const bd = getMarketValuationBreakdownFromParts(
+                            editOvr,
+                            Math.max(editOvr, editPot),
+                            editAge,
+                            editRole,
+                            {
+                              contractYearsRemaining: nextContract,
+                              recentRatings: buildRecentRatingsForAvg(editFormAvg),
+                              seasonStats: editSeasonStats,
+                              position: editPos,
+                              previousOverall: editPrevOvr,
+                            }
+                          );
+                          setEditVal(bd.finalValue);
+                        }}
                         className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                       />
                     </div>
@@ -825,6 +908,84 @@ export function LiveEditorModal({
                       />
                     </div>
                   </div>
+
+                  {/* Dynamic Market Valuation Form & Multiplier Panel */}
+                  {(() => {
+                    const liveBd = getMarketValuationBreakdownFromParts(
+                      editOvr,
+                      Math.max(editOvr, editPot),
+                      editAge,
+                      editRole,
+                      {
+                        contractYearsRemaining: editContract,
+                        recentRatings: buildRecentRatingsForAvg(editFormAvg),
+                        seasonStats: editSeasonStats,
+                        position: editPos,
+                        previousOverall: editPrevOvr,
+                      }
+                    );
+                    return (
+                      <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 text-xs space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-200">
+                            Dynamic Market Valuation Drivers (Form · Contract · Momentum)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {[
+                              { label: 'Slump (5.9)', avg: 5.9 },
+                              { label: 'Baseline', avg: 6.75 },
+                              { label: 'Hot (7.7)', avg: 7.7 },
+                              { label: 'Red-Hot (8.3)', avg: 8.3 },
+                            ].map((preset) => {
+                              const active = Math.abs(editFormAvg - preset.avg) < 0.08;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() => {
+                                    setEditFormAvg(preset.avg);
+                                    const bd = getMarketValuationBreakdownFromParts(
+                                      editOvr,
+                                      Math.max(editOvr, editPot),
+                                      editAge,
+                                      editRole,
+                                      {
+                                        contractYearsRemaining: editContract,
+                                        recentRatings: buildRecentRatingsForAvg(preset.avg),
+                                        seasonStats: editSeasonStats,
+                                        position: editPos,
+                                        previousOverall: editPrevOvr,
+                                      }
+                                    );
+                                    setEditVal(bd.finalValue);
+                                    setEditClause(calculateReleaseClause(bd.finalValue, editRole, editOvr, 1) ?? 0);
+                                  }}
+                                  className={`rounded px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                                    active
+                                      ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                                      : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-slate-400">
+                          <span>
+                            Base {formatMarketValue(liveBd.baseValue)} → Dynamic{' '}
+                            <span className="font-bold text-slate-100">{formatMarketValue(liveBd.finalValue)}</span>
+                          </span>
+                          <span>
+                            Form {formatMultiplierPct(liveBd.formMultiplier)} · Contract{' '}
+                            {formatMultiplierPct(liveBd.contractMultiplier)} · Momentum{' '}
+                            {formatMultiplierPct(liveBd.momentumMultiplier)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
                     <input
@@ -895,6 +1056,36 @@ export function LiveEditorModal({
                           value={editTrainedSkill}
                           onChange={(e) => setEditTrainedSkill(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
                           className="w-full rounded border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-slate-100 disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-white/10">
+                    <span className="text-xs font-semibold text-slate-300 block mb-2.5">
+                      Match Fitness &amp; Sharpness (Gen-10 Congestion Engine)
+                    </span>
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block text-slate-400 mb-1">Physical Condition (20–100%)</label>
+                        <input
+                          type="number"
+                          min={20}
+                          max={100}
+                          value={editCondition}
+                          onChange={(e) => setEditCondition(Math.max(20, Math.min(100, Number(e.target.value) || 20)))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-400 mb-1">Match Sharpness (40–100%)</label>
+                        <input
+                          type="number"
+                          min={40}
+                          max={100}
+                          value={editSharpness}
+                          onChange={(e) => setEditSharpness(Math.max(40, Math.min(100, Number(e.target.value) || 40)))}
+                          className="w-full rounded border border-white/10 bg-[#0B0F17] px-3 py-1.5 font-mono text-slate-100"
                         />
                       </div>
                     </div>
