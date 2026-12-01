@@ -11,6 +11,7 @@ import {
 import { NATIONAL_TEAMS_32 } from '../engine/constants';
 import { getLeagueNationName, resolveNationalTeamState } from '../utils/nationHelpers';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import type {
   InspectorTarget,
   MatchesDatabase,
@@ -384,10 +385,16 @@ export function WorkspaceBar({
               className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 transition-colors whitespace-nowrap shrink-0"
               title="View saved bookmarks and player shortlist"
             >
-              <span>★ Bookmarks</span>
+              <span className="inline-flex items-center gap-1">
+                <StudioIcon name="star" size="xs" alt="Bookmarks" />
+                <span>Bookmarks</span>
+              </span>
               <span className="font-mono text-[11px] text-amber-400">({bookmarksCount})</span>
               <span className="mx-0.5 text-amber-500/50">·</span>
-              <span>📌 Shortlist</span>
+              <span className="inline-flex items-center gap-1">
+                <StudioIcon name="shortlist" size="xs" alt="Shortlist" />
+                <span>Shortlist</span>
+              </span>
               <span className="font-mono text-[11px] text-emerald-400">({shortlistCount})</span>
             </button>
           )}

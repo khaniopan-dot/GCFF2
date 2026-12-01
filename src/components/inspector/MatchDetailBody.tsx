@@ -7,6 +7,7 @@ import {
 } from '../../utils/nationHelpers';
 import type { Club, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
 import { NationFlag } from '../common/NationFlag';
+import { StudioIcon } from '../common/StudioIcon';
 import { MatchHighlightsModal } from './MatchHighlightsModal';
 import {
   buildMatchPitchState,
@@ -626,7 +627,7 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                 {pitchData.unusedBench.length === 0 ? (
                   <p className="mt-3 text-xs text-slate-500">No unused squad members listed.</p>
                 ) : (
-                  <div className="mt-2 max-h-60 overflow-y-auto divide-y divide-white/5">
+                  <div className="mt-2 divide-y divide-white/5">
                     {pitchData.unusedBench.map((p) => (
                       <button
                         key={p.id || p.name}
@@ -703,11 +704,11 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                     </div>
                     <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                       <div
-                        className="h-full bg-amber-400 transition-all"
+                        className="h-full bg-amber-400 transition-[width]"
                         style={{ width: `${hPct}%` }}
                       />
                       <div
-                        className="h-full bg-sky-400 transition-all"
+                        className="h-full bg-sky-400 transition-[width]"
                         style={{ width: `${100 - hPct}%` }}
                       />
                     </div>
@@ -913,7 +914,11 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                         )}
                         {type === 'I' && (
                           <span className="text-red-400 truncate">
-                            Injury:{' '}
+                            {ev[5] ? (
+                              <span className="font-semibold text-red-300">Career-Ending Injury: </span>
+                            ) : (
+                              'Injury: '
+                            )}
                             <button
                               type="button"
                               onClick={() => onInspect({ kind: 'player', name: p1 })}
@@ -921,7 +926,9 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                             >
                               {p1}
                             </button>{' '}
-                            ({p2} wks)
+                            {ev[5]
+                              ? `(${ev[6] ? `${ev[6]} · ` : ''}career over)`
+                              : `(${p2} wks)`}
                           </span>
                         )}
                         {type === 'T' && (
@@ -972,12 +979,12 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="w-7 font-mono text-[11px] text-slate-400 text-left shrink-0">{r.pos}</span>
                           <span
-                            className={`truncate ${
+                            className={`inline-flex items-center gap-1 truncate ${
                               r.name === match.motm ? 'font-semibold text-amber-400' : 'text-slate-200'
                             }`}
                           >
-                            {r.name}
-                            {r.name === match.motm ? ' ★' : ''}
+                            <span className="truncate">{r.name}</span>
+                            {r.name === match.motm && <StudioIcon name="star" size="xs" alt="Man of the Match" />}
                           </span>
                           <span className="font-mono text-[10px] text-slate-500 shrink-0">{r.roleTag}</span>
                         </div>

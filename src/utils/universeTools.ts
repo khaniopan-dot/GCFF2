@@ -142,7 +142,11 @@ function formatEventTuple(ev: MatchEventTuple): string {
   if (ev[1] === 'Y') return `${min}' YELLOW [${side}]: ${ev[3]}`;
   if (ev[1] === 'R') return `${min}' RED [${side}]: ${ev[3]}`;
   if (ev[1] === 'S') return `${min}' SUB [${side}]: ${ev[3]} -> ${ev[4]}`;
-  if (ev[1] === 'I') return `${min}' INJURY [${side}]: ${ev[3]} (${ev[4]}w out)`;
+  if (ev[1] === 'I') {
+    return ev[5]
+      ? `${min}' CAREER-ENDING INJURY [${side}]: ${ev[3]} (${ev[6] || 'Medical retirement'})`
+      : `${min}' INJURY [${side}]: ${ev[3]} (${ev[4]}w out)`;
+  }
   if (ev[1] === 'T') {
     const reasonPart = ev[4] ? ` (${ev[4]})` : '';
     const formPart = ev[5] ? ` [${ev[5]}]` : '';
@@ -737,7 +741,7 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
   if (top.kind === 'active' && top.active) {
     const p = top.active;
     const clubObj = resolved.state.players?.[top.league]?.clubs?.[top.club];
-    const forecast = computePlayerOvrForecast(p, resolved.year);
+    const forecast = computePlayerOvrForecast(p, resolved.year, clubObj);
     const tacticalFit = clubObj ? computePlayerTacticalFit(p, clubObj.playing_style) : null;
     const strengths = computePlayerStrengths(p);
     const posRanks = getPlayerPositionalRanks(resolved.state, p.name, p.position, false);
@@ -789,6 +793,7 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
         ...p.season_stats,
         avgRating: playerAvgRating(p),
       },
+      careerEndingInjury: p.career_ending_injury || null,
       careerTotals,
       internationalRetired: Boolean(p.internationalRetired),
       internationalRetiredYear: p.internationalRetiredYear,
@@ -820,6 +825,8 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
     position: rp.position,
     ageAtRetirement: rp.age_at_retirement,
     retiredYear: rp.retired_year,
+    retirementReason: rp.retirement_reason,
+    retirementDetail: rp.retirement_detail,
     overallAtRetirement: rp.overall_at_retirement,
     peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
     peakOverallYear: rp.peak_overall_year,
@@ -926,7 +933,7 @@ async function execGetClubProfile(ctx: UniverseToolContext, args: Record<string,
   const squad = [...(club.players || [])]
     .sort((a, b) => b.overall - a.overall)
     .map((p) => {
-      const forecast = computePlayerOvrForecast(p, resolved.year);
+      const forecast = computePlayerOvrForecast(p, resolved.year, club);
       return {
         name: p.name,
         pos: p.position,
@@ -986,6 +993,25 @@ async function execGetClubProfile(ctx: UniverseToolContext, args: Record<string,
     reputation: club.reputation,
     morale: club.morale ?? 75,
     academyRating: club.academy_rating,
+    facilities: club.facilities || null,
+    coaches: (club.coaches || []).map((c) => ({
+      name: c.name,
+      age: c.age,
+      rating: c.rating,
+      specialties: c.specialties,
+      wageK: c.weekly_wage,
+      tacticalAffinity: c.tactical_affinity,
+      playersDeveloped: c.players_developed,
+    })),
+    medicalStaff: (club.medical_staff || []).map((m) => ({
+      name: m.name,
+      age: m.age,
+      role: m.role,
+      rating: m.rating,
+      wageK: m.weekly_wage,
+      injuriesTreated: m.injuries_treated,
+    })),
+    board: club.board || null,
     stadium: club.stadium,
     playingStyle: club.playing_style,
     inPossessionFormation: club.in_possession_formation,

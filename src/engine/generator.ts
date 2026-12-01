@@ -1,6 +1,7 @@
 import {
   AGE_BY_ROLE,
   ALL_LEAGUES_CLUBS,
+  BACKUP_POSITION_MAP,
   CLUB_COLORS,
   FORMATIONS,
   GEN_GK_ATTRS,
@@ -31,8 +32,10 @@ import {
   registerCustomTacticalStyle,
   resetCustomRegistries,
 } from './constants';
+import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './facilities';
 import { RNG } from './rng';
 import type {
+  BoardCulture,
   CareerInternationalStats,
   CareerStats,
   ClubFinances,
@@ -140,6 +143,11 @@ export function blankCareerStats(): CareerStats {
     second_champions_cup_wins: 0,
     xg: 0.0,
     ballon_dor_wins: 0,
+    ballon_dor_runner_ups: 0,
+    yellow_cards: 0,
+    red_cards: 0,
+    injuries: 0,
+    injured_weeks: 0,
     goal_types: {},
     season_history: [],
   };
@@ -295,6 +303,11 @@ export function careerWithSeason(p: Player): CareerStats {
   c.motm = (c.motm || 0) + (s.motm || 0);
   c.clean_sheets = (c.clean_sheets || 0) + (s.clean_sheets || 0);
   c.saves = (c.saves || 0) + (s.saves || 0);
+  c.yellow_cards = (c.yellow_cards || 0) + (s.yellow_cards || 0);
+  c.red_cards = (c.red_cards || 0) + (s.red_cards || 0);
+  c.injuries = (c.injuries || 0) + (s.injuries || 0);
+  const seasonInjWeeks = (s.injury_log || []).reduce((sum, entry) => sum + (entry.weeks || 0), 0);
+  c.injured_weeks = (c.injured_weeks || 0) + seasonInjWeeks;
   c.xg = Math.round(((c.xg || 0) + (s.xg || 0)) * 100) / 100;
   c.seasons = (c.seasons || 0) + ((s.apps || 0) > 0 ? 1 : 0);
   c.champions_cup_apps = (c.champions_cup_apps || 0) + (s.champions?.apps || 0);
@@ -302,10 +315,27 @@ export function careerWithSeason(p: Player): CareerStats {
   return c;
 }
 
-export function roleFor(p: Pick<Player, 'overall' | 'age' | 'squad_role'>): string {
+export function rollBackupPosition(pos: string, rng: RNG): { backup_position: string | null; backup_skill: number } {
+  if (pos === 'GK') return { backup_position: null, backup_skill: 0 };
+  const options = BACKUP_POSITION_MAP[pos] || [];
+  if (!options.length) return { backup_position: null, backup_skill: 0 };
+  return {
+    backup_position: options[0] && rng.random() < 0.62 ? options[0] : rng.choice(options),
+    backup_skill: rng.randint(72, 88),
+  };
+}
+
+export function roleFor(
+  p: Pick<Player, 'overall' | 'age' | 'squad_role'> & { potential?: number }
+): string {
   const ovr = p.overall;
   const age = p.age ?? 25;
-  if (p.squad_role === 'Generational' && (ovr >= 92 || age <= 23)) return 'Generational';
+  if (
+    p.squad_role === 'Generational' &&
+    (ovr >= 92 || (age <= 24 && (p.potential ?? ovr) >= 92))
+  ) {
+    return 'Generational';
+  }
   if (ovr >= 89) return 'Star';
   if (ovr >= 84) return 'Important';
   if (ovr >= 79) return 'Starting';
@@ -391,8 +421,12 @@ export function calculateWeeklyWage(
   const ageMult =
     age <= 19 ? 0.62 : age <= 22 ? 0.85 : age <= 29 ? 1.08 : age <= 32 ? 0.92 : 0.72;
   const repScale = 0.72 + Math.max(1.5, Math.min(5.0, clubRep)) * 0.11;
-  const tierScale = Math.pow(Math.max(0.35, wealthTier), 0.78);
-  return Math.max(3, Math.round(ovrFactor * roleMult * ageMult * repScale * tierScale));
+  const isLowWealth = wealthTier < 0.85;
+  const tierScale = isLowWealth
+    ? Math.pow(Math.max(0.32, wealthTier), 1.35) * 0.92
+    : Math.pow(Math.max(0.35, wealthTier), 0.78);
+  const floor = isLowWealth ? 2 : 3;
+  return Math.max(floor, Math.round(ovrFactor * roleMult * ageMult * repScale * tierScale));
 }
 
 export function calculateReleaseClause(
@@ -416,10 +450,15 @@ export function calculateReleaseClause(
   return Math.round(raw * 2) / 2;
 }
 
-export function calculateSquadWageBill(players: Pick<Player, 'weekly_wage' | 'overall' | 'squad_role' | 'age'>[]): number {
+export function calculateSquadWageBill(
+  players: Pick<Player, 'weekly_wage' | 'overall' | 'squad_role' | 'age'>[],
+  fallbackWealthTier = 1.05
+): number {
   let sum = 0;
   for (const p of players) {
-    sum += p.weekly_wage ?? calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age || 24);
+    sum +=
+      p.weekly_wage ??
+      calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age || 24, 3.5, fallbackWealthTier);
   }
   return Math.round(sum);
 }
@@ -428,25 +467,67 @@ export function computeDynamicBudgets(
   finances: ClubFinances,
   rep: number,
   wealthTier: number,
-  projectedAnnualRevMln = 0
+  projectedAnnualRevMln = 0,
+  boardCulture?: BoardCulture
 ): { transfer_budget: number; wage_budget: number } {
-  const wageBill = Math.max(40, finances.weekly_wage_bill || 140);
+  const isTier2 = wealthTier < 0.85;
+  const wageBill = Math.max(isTier2 ? 30 : 80, finances.weekly_wage_bill || (isTier2 ? 85 : 280));
   const deficits = finances.consecutive_deficit_years || 0;
-  const headroomMult = deficits >= 2 ? 1.06 : deficits === 1 ? 1.14 : 1.24;
-  const structuralWageCap = Math.round((215 + Math.pow(rep, 2.2) * 60) * wealthTier);
-  const wage_budget = Math.max(Math.round(wageBill * headroomMult), structuralWageCap);
+  const isStrained = deficits >= 1 || finances.balance < (isTier2 ? 1.5 : 4.0);
 
-  const safeRev = projectedAnnualRevMln > 0 ? projectedAnnualRevMln : (22 + Math.pow(rep, 2.2) * 4.2) * wealthTier;
-  const cashCap = safeRev * 0.75;
-  const cappedCash = Math.min(Math.max(0, finances.balance), cashCap);
-  const excessCash = Math.max(0, finances.balance - cashCap);
-  const balancePower = cappedCash * (deficits >= 2 ? 0.14 : 0.24) + excessCash * 0.06;
-  const revenueShare = safeRev * (deficits >= 2 ? 0.12 : 0.24);
-  const ffpScale = deficits >= 3 ? 0.55 : deficits === 2 ? 0.72 : deficits === 1 ? 0.88 : 1.0;
-  const ffpMax = safeRev * (deficits >= 2 ? 0.35 : 0.65);
-  const floor = Math.max(1.2, Math.round(rep * 1.5 * wealthTier * 10) / 10);
-  const rawBudget = (balancePower + revenueShare) * ffpScale;
-  const transfer_budget = Math.round(Math.max(floor, Math.min(ffpMax, rawBudget)) * 10) / 10;
+  const cultureWageMult =
+    boardCulture === 'GALACTICO_SPENDERS' ? 1.06 : boardCulture === 'INFRASTRUCTURE_FIRST' ? 0.96 : 1.0;
+
+  const structuralRev =
+    (isTier2 ? 16 + Math.pow(Math.max(1.4, rep), 2.0) * 3.0 : 22 + Math.pow(rep, 2.2) * 4.2) *
+    wealthTier;
+  // Strip out one-off player-sale spikes so one big sale doesn't permanently inflate wage commitments
+  const transferSales = finances.season_revenue?.player_sales || 0;
+  const recurringRev =
+    projectedAnnualRevMln > 0 ? Math.max(0, projectedAnnualRevMln - transferSales * 0.75) : 0;
+  const sustainableRev =
+    projectedAnnualRevMln > 0
+      ? Math.max(structuralRev * 0.78, recurringRev * 0.7 + structuralRev * 0.3)
+      : structuralRev;
+
+  const wageShare =
+    (isTier2 ? (isStrained ? 0.44 : 0.51) : isStrained ? 0.48 : 0.56) * cultureWageMult;
+  const revBasedWeeklyCap = Math.round(((sustainableRev * wageShare) / 52) * 1000);
+  const headroomMult = deficits >= 2 ? 1.04 : deficits === 1 ? 1.1 : 1.18;
+  const maxCeiling = Math.round(revBasedWeeklyCap * (isStrained ? 0.98 : 1.08));
+  const minFloor = isTier2 ? 65 : 220;
+  const desiredWageBudget = Math.max(revBasedWeeklyCap, Math.round(wageBill * headroomMult));
+  const wage_budget = Math.max(minFloor, Math.min(maxCeiling, desiredWageBudget));
+
+  const reserveFloor = isTier2 ? 2.5 : 8.0;
+  const cashCap = sustainableRev * 0.75;
+  const spendableCash = Math.max(0, finances.balance - reserveFloor);
+  const cappedCash = Math.min(spendableCash, cashCap);
+  const excessCash = Math.max(0, spendableCash - cashCap);
+  const balancePower =
+    cappedCash * (isTier2 ? (deficits >= 1 ? 0.14 : 0.24) : deficits >= 2 ? 0.14 : 0.24) +
+    excessCash * 0.06;
+  const revenueShare =
+    sustainableRev * (isTier2 ? (deficits >= 1 ? 0.06 : 0.12) : deficits >= 2 ? 0.12 : 0.22);
+  const ffpScale = deficits >= 3 ? 0.45 : deficits === 2 ? 0.65 : deficits === 1 ? 0.82 : 1.0;
+  const cultureBudgetMult =
+    boardCulture === 'GALACTICO_SPENDERS'
+      ? 1.12
+      : boardCulture === 'SCOUTING_FIRST'
+      ? 1.05
+      : boardCulture === 'INFRASTRUCTURE_FIRST' || boardCulture === 'ACADEMY_FACTORY'
+      ? 0.94
+      : 1.0;
+  const ffpMax = sustainableRev * (isTier2 ? (deficits >= 1 ? 0.22 : 0.36) : deficits >= 2 ? 0.35 : 0.65);
+  const floor =
+    finances.balance <= reserveFloor || deficits >= 2
+      ? 0
+      : Math.max(isTier2 ? 0.6 : 1.5, Math.round(rep * (isTier2 ? 0.8 : 1.5) * wealthTier * 10) / 10);
+  const rawBudget = (balancePower + revenueShare) * ffpScale * cultureBudgetMult;
+  const transfer_budget =
+    finances.balance <= (isTier2 ? 1.0 : 2.0)
+      ? 0
+      : Math.round(Math.max(floor, Math.min(ffpMax, rawBudget)) * 10) / 10;
 
   return { transfer_budget, wage_budget };
 }
@@ -460,11 +541,11 @@ export function createInitialClubFinances(
   leagueTier?: 1 | 2
 ): ClubFinances {
   const wealthTier = getLeagueWealthTier(lgCode, leagueTier ? { tier: leagueTier } : undefined);
-  const wageBill = calculateSquadWageBill(players);
+  const wageBill = calculateSquadWageBill(players, wealthTier);
   const baseBalance = (14 + Math.pow(Math.max(1.5, rep), 2.2) * 2.2) * wealthTier;
   const stadiumBonus = (stadiumCap / 80000) * 10 * wealthTier;
   const academyFactor = (academyRating - 0.5) * 4 * Math.min(1.0, wealthTier + 0.15);
-  const minBalance = wealthTier < 0.75 ? 4.0 : 12.0;
+  const minBalance = wealthTier < 0.75 ? 4.5 : 12.0;
   const balance = Math.round(Math.max(minBalance, baseBalance + stadiumBonus + academyFactor) * 10) / 10;
 
   const finances: ClubFinances = {
@@ -559,10 +640,12 @@ export function generatePlayer(
   leagueTier: 1 | 2 = 1
 ): Player {
   const [lo, hi] = ROLE_BASE_OVR[role] || [65, 72];
-  let ovr = rng.randint(lo, hi);
+  let ovr = role === 'Generational' ? rng.randint(76, 82) : rng.randint(lo, hi);
   if (leagueTier === 2) {
     const tierDrop = 8 + Math.max(0, Math.round((2.8 - clubRep) * 2.5));
     ovr = clamp(ovr - tierDrop + rng.randint(-1, 2), 54, 80);
+  } else if (age <= 19 && ovr > 82) {
+    ovr = 82;
   }
   const [gapLo, gapHi] = POTENTIAL_GAP_BY_ROLE[role] || [6, 15];
   let gap = rng.randint(gapLo, gapHi);
@@ -572,10 +655,10 @@ export function generatePlayer(
     // Exceptional Tier 2 gem (~2% chance) can reach 82-86 potential so Tier 1 clubs scout them
     const gemBump = age <= 22 && rng.random() < 0.03 ? rng.randint(5, 9) : 0;
     potential = clamp(Math.min(gemBump > 0 ? 86 : 82, ovr + gap + gemBump), ovr, 87);
-  } else if (role === 'Generational' && potential < 96) {
-    potential = Math.min(99, ovr + rng.randint(1, 4));
+  } else if (role === 'Generational') {
+    potential = rng.randint(94, 99);
   }
-  const effectiveRole = leagueTier === 2 ? roleFor({ overall: ovr, age, squad_role: role }) : role;
+  const effectiveRole = leagueTier === 2 ? roleFor({ overall: ovr, age, squad_role: role, potential }) : role;
 
   const [hLo, hHi] = HEIGHT_RANGE[pos] || [170, 185];
   const height = rng.randint(hLo, hHi);
@@ -608,6 +691,11 @@ export function generatePlayer(
     Crossing: clamp(isGk ? rng.randint(12, 25) : ovr + (['LW', 'RW', 'LB', 'RB'].includes(pos) ? rng.randint(-2, 6) : rng.randint(-22, -4))),
     Passing: clamp(isGk ? rng.randint(35, 62) : ovr + (isMid ? rng.randint(-2, 6) : rng.randint(-12, 3))),
     Tempo: clamp(ovr + rng.randint(-5, 5)),
+    Positioning: clamp(isGk ? ovr + rng.randint(-4, 4) : ovr + (isDef ? rng.randint(-1, 6) : isMid ? rng.randint(-5, 4) : rng.randint(-14, 0))),
+    Workrate: clamp(isGk ? rng.randint(40, 62) : ovr + (isMid || pos === 'LB' || pos === 'RB' ? rng.randint(-1, 7) : rng.randint(-7, 5))),
+    Off_the_Ball: clamp(isGk ? rng.randint(14, 28) : ovr + (isAtt ? rng.randint(-1, 6) : isMid ? rng.randint(-6, 4) : rng.randint(-18, -2))),
+    Reflexes: clamp(isGk ? ovr + rng.randint(-2, 5) : rng.randint(10, 24)),
+    Moral: clamp(rng.randint(68, 86)),
   };
   applyStyle(attrs, style, isGk);
 
@@ -619,6 +707,7 @@ export function generatePlayer(
     if (!traits.includes(t)) traits.push(t);
   }
 
+  const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
   const mVal = marketValue(ovr, potential, age, effectiveRole);
   const weeklyWage = calculateWeeklyWage(ovr, effectiveRole, age, clubRep, wealthTier);
   const releaseClause = calculateReleaseClause(mVal, effectiveRole, ovr, slotIdx + ovr + age);
@@ -628,6 +717,18 @@ export function generatePlayer(
     name,
     nationality,
     position: pos,
+    backup_position,
+    backup_skill,
+    club_trained_position: null,
+    club_trained_skill: 0,
+    position_apps: {
+      native: 0,
+      backup: 0,
+      club_trained: 0,
+      season_native: 0,
+      season_backup: 0,
+      season_club_trained: 0,
+    },
     squad_role: effectiveRole,
     overall: ovr,
     peak_overall: ovr,
@@ -842,9 +943,28 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
         );
       }
 
+      ensureClubFacilitiesAndStaff(cinfo, lgCode, tier, season, rng);
+      const clubFinances = createInitialClubFinances(
+        cinfo.reputation,
+        cinfo.stadium.capacity,
+        cinfo.academy_rating,
+        roster,
+        lgCode,
+        tier
+      );
+      const boardAdjusted = computeDynamicBudgets(
+        clubFinances,
+        cinfo.reputation,
+        clubFinances.league_wealth_tier,
+        0,
+        cinfo.board?.culture
+      );
+      clubFinances.transfer_budget = boardAdjusted.transfer_budget;
+      clubFinances.wage_budget = boardAdjusted.wage_budget;
+
       playerDb[lgCode].clubs[cname] = {
         ...cinfo,
-        finances: createInitialClubFinances(cinfo.reputation, cinfo.stadium.capacity, cinfo.academy_rating, roster, lgCode, tier),
+        finances: clubFinances,
         squad_size: squadSize,
         players: roster,
       };
@@ -855,7 +975,9 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     meta: {
       year: season,
       generated: new Date().toISOString(),
-      economy_version: 2,
+      economy_version: 3,
+      facilities_version: 2,
+      tech_base_year: season,
     },
     players: playerDb,
     records: {},
@@ -900,7 +1022,8 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
   }
 
   let migratedCount = 0;
-  const needsEconomyRebalance = state.meta?.economy_version !== 2;
+  const prevEcoVer = state.meta?.economy_version ?? 0;
+  const needsEconomyRebalance = prevEcoVer < 3;
   for (const [lgCode, lg] of Object.entries(state.players || {})) {
     const resolvedTier = getLeagueTier(lgCode, lg);
     if (lg.tier === undefined) {
@@ -1051,6 +1174,46 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             changed = true;
           }
         }
+        if (p.attributes) {
+          const isGkP = p.position === 'GK';
+          const isAttP = p.position === 'ST' || p.position === 'LW' || p.position === 'RW' || p.position === 'CAM';
+          const isMidP = p.position === 'CM' || p.position === 'CDM' || p.position === 'CAM' || p.position === 'LM' || p.position === 'RM';
+          const isDefP = p.position === 'CB' || p.position === 'LB' || p.position === 'RB' || p.position === 'CDM';
+          const ovr = p.overall ?? 70;
+          if (p.attributes.Positioning === undefined) {
+            p.attributes.Positioning = clamp(isGkP ? ovr : ovr + (isDefP ? 2 : isMidP ? -1 : -8));
+            changed = true;
+          }
+          if (p.attributes.Workrate === undefined) {
+            p.attributes.Workrate = clamp(isGkP ? 52 : ovr + (isMidP || p.position === 'LB' || p.position === 'RB' ? 3 : -2));
+            changed = true;
+          }
+          if (p.attributes.Off_the_Ball === undefined) {
+            p.attributes.Off_the_Ball = clamp(isGkP ? 20 : ovr + (isAttP ? 2 : isMidP ? -1 : -10));
+            changed = true;
+          }
+          if (p.attributes.Reflexes === undefined) {
+            p.attributes.Reflexes = clamp(isGkP ? p.attributes.Goalkeeping ?? ovr : 16);
+            changed = true;
+          }
+          if (p.attributes.Moral === undefined) {
+            p.attributes.Moral = clamp(rng.randint(68, 84));
+            changed = true;
+          }
+        }
+        if (p.backup_position === undefined) {
+          const rolled = rollBackupPosition(p.position, rng);
+          p.backup_position = rolled.backup_position;
+          p.backup_skill = rolled.backup_skill;
+          changed = true;
+        }
+        if (p.club_trained_position === undefined) {
+          p.club_trained_position = null;
+          p.club_trained_skill = 0;
+        }
+        if (!p.position_apps) {
+          p.position_apps = { native: 0, backup: 0, club_trained: 0, season_native: 0, season_backup: 0, season_club_trained: 0 };
+        }
         if (!p.career_stats) {
           p.career_stats = blankCareerStats();
           changed = true;
@@ -1062,6 +1225,11 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           p.career_stats.second_champions_cup_wins = p.career_stats.second_champions_cup_wins ?? 0;
           p.career_stats.xg = p.career_stats.xg ?? 0.0;
           p.career_stats.ballon_dor_wins = p.career_stats.ballon_dor_wins ?? 0;
+          p.career_stats.ballon_dor_runner_ups = p.career_stats.ballon_dor_runner_ups ?? 0;
+          p.career_stats.yellow_cards = p.career_stats.yellow_cards ?? 0;
+          p.career_stats.red_cards = p.career_stats.red_cards ?? 0;
+          p.career_stats.injuries = p.career_stats.injuries ?? 0;
+          p.career_stats.injured_weeks = p.career_stats.injured_weeks ?? 0;
           p.career_stats.season_history = p.career_stats.season_history ?? [];
         }
         if (!p.season_stats) {
@@ -1096,6 +1264,18 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         if (changed) migratedCount++;
       }
 
+      if (
+        ensureClubFacilitiesAndStaff(
+          club,
+          lgCode,
+          resolvedTier,
+          state.meta?.year || 2026,
+          rng
+        )
+      ) {
+        migratedCount++;
+      }
+
       if (!club.finances) {
         club.finances = createInitialClubFinances(
           club.reputation || 3.5,
@@ -1107,7 +1287,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         );
         migratedCount++;
       } else {
-        club.finances.weekly_wage_bill = calculateSquadWageBill(players);
+        club.finances.weekly_wage_bill = calculateSquadWageBill(players, wealthTier);
         club.finances.league_wealth_tier = club.finances.league_wealth_tier ?? wealthTier;
         club.finances.season_revenue = club.finances.season_revenue || emptySeasonRevenue();
         club.finances.season_expenses = club.finances.season_expenses || emptySeasonExpenses();
@@ -1115,6 +1295,20 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         club.finances.consecutive_deficit_years = club.finances.consecutive_deficit_years ?? 0;
         if (needsEconomyRebalance) {
           const rep = club.reputation || (resolvedTier === 2 ? 2.4 : 3.5);
+          if (resolvedTier === 2) {
+            // Rescale legacy inflated Tier 2 staff payrolls onto sustainable Tier 2 scale
+            for (const co of club.coaches || []) {
+              co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.56));
+            }
+            for (const me of club.medical_staff || []) {
+              me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.56));
+            }
+            // Rescue Tier 2 clubs pushed underwater by the pre-v3 over-inflated Tier 2 wage formula
+            if (club.finances.balance < 2.5) {
+              club.finances.balance = Math.round(Math.max(3.5, rep * 1.8) * wealthTier * 10) / 10;
+              club.finances.consecutive_deficit_years = 0;
+            }
+          }
           const targetCashCap = (18 + Math.pow(rep, 2.2) * 3.0) * wealthTier;
           if (club.finances.balance > targetCashCap) {
             club.finances.balance =
@@ -1122,7 +1316,13 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           }
           const lastRev =
             club.finances.financial_history[club.finances.financial_history.length - 1]?.total_revenue;
-          const recalibrated = computeDynamicBudgets(club.finances, rep, wealthTier, lastRev);
+          const recalibrated = computeDynamicBudgets(
+            club.finances,
+            rep,
+            wealthTier,
+            lastRev,
+            club.board?.culture
+          );
           club.finances.transfer_budget = recalibrated.transfer_budget;
           club.finances.wage_budget = recalibrated.wage_budget;
           migratedCount++;
@@ -1130,10 +1330,15 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
       }
     }
   }
-  if (needsEconomyRebalance) {
+  const earliestYear = state.history?.length
+    ? Math.min(...state.history.map((h) => h.year)) - 1
+    : state.meta?.year || DEFAULT_TECH_BASE_YEAR;
+  if (needsEconomyRebalance || (state.meta?.facilities_version ?? 0) < 2 || !state.meta?.tech_base_year) {
     state.meta = {
-      ...(state.meta || { year: 2026, generated: new Date().toISOString() }),
-      economy_version: 2,
+      ...(state.meta || { year: DEFAULT_TECH_BASE_YEAR, generated: new Date().toISOString() }),
+      economy_version: 3,
+      facilities_version: 2,
+      tech_base_year: state.meta?.tech_base_year ?? Math.max(DEFAULT_TECH_BASE_YEAR, earliestYear),
     };
   }
 

@@ -235,6 +235,8 @@ export function scanSeasonFilesForTalk(
       motm: r.career_stats?.motm || 0,
       ballon_dor_wins: r.career_stats?.ballon_dor_wins || 0,
       champions_cup_wins: r.career_stats?.champions_cup_wins || 0,
+      retirement_reason: r.retirement_reason,
+      retirement_detail: r.retirement_detail,
     }))
     .sort((a, b) => {
       const aScore = a.ballon_dor_wins * 50 + a.overall_at_retirement + a.champions_cup_wins * 8 + a.goals * 0.05;

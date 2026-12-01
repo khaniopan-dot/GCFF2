@@ -14,13 +14,20 @@ import {
   getLeagueWealthTier,
   normalizeNationality,
 } from '../../engine/constants';
+import { StudioIcon } from '../common/StudioIcon';
 import type {
+  BoardCulture,
   CustomClubTemplate,
   CustomDatabase,
   CustomPlayerTemplate,
   Player,
 } from '../../types/gcff';
 import { createInitialClubFinances } from '../../engine/generator';
+import {
+  BOARD_CULTURES,
+  BOARD_CULTURE_LABELS,
+  stadiumTierFromCapacity,
+} from '../../engine/facilities';
 import { autoFillClubRoster } from '../../engine/sandbox';
 import { getLeagueNationName } from '../../utils/nationHelpers';
 import { NationFlag } from '../common/NationFlag';
@@ -65,6 +72,11 @@ export function SandboxClubsTab({
   const [formPrimaryColor, setFormPrimaryColor] = useState('#1E293B');
   const [formSecondaryColor, setFormSecondaryColor] = useState('#F59E0B');
   const [formAcademyRating, setFormAcademyRating] = useState(0.7);
+  const [formScouting, setFormScouting] = useState(70);
+  const [formTraining, setFormTraining] = useState(70);
+  const [formMedical, setFormMedical] = useState(70);
+  const [formStadiumTier, setFormStadiumTier] = useState(3);
+  const [formBoardCulture, setFormBoardCulture] = useState<BoardCulture>('BALANCED_AMBITION');
   const [formBalance, setFormBalance] = useState(120);
   const [formTransferBudget, setFormTransferBudget] = useState(60);
   const [formWageBudget, setFormWageBudget] = useState(1400);
@@ -122,11 +134,16 @@ export function SandboxClubsTab({
     setFormStadiumCapacity(defTier === 2 ? 22000 : 40000);
     setFormPrimaryColor('#0F172A');
     setFormSecondaryColor('#F59E0B');
-    setFormAcademyRating(defTier === 2 ? 0.55 : 0.7);
+    setFormAcademyRating(defTier === 2 ? 0.42 : 0.7);
+    setFormScouting(defTier === 2 ? 38 : 70);
+    setFormTraining(defTier === 2 ? 40 : 70);
+    setFormMedical(defTier === 2 ? 38 : 70);
+    setFormStadiumTier(defTier === 2 ? 2 : 3);
+    setFormBoardCulture('BALANCED_AMBITION');
     const estFin = createInitialClubFinances(
       defRep,
       defTier === 2 ? 22000 : 40000,
-      defTier === 2 ? 0.55 : 0.7,
+      defTier === 2 ? 0.42 : 0.7,
       [],
       defLg,
       defTier
@@ -140,6 +157,9 @@ export function SandboxClubsTab({
   };
 
   const handleOpenEdit = (lgCode: string, club: CustomClubTemplate) => {
+    const tier = getLeagueTier(lgCode, database.leagues[lgCode]);
+    const isTier2 = tier === 2;
+    const baseAcad = club.facilities?.academy ?? Math.round((club.academy_rating ?? (isTier2 ? 0.42 : 0.7)) * 100);
     setEditingTarget({ lgCode, clubName: club.name });
     setFormName(club.name);
     setFormShortName(club.short_name);
@@ -155,7 +175,14 @@ export function SandboxClubsTab({
     setFormStadiumCapacity(club.stadium?.capacity || 40000);
     setFormPrimaryColor(club.colors?.primary || '#0F172A');
     setFormSecondaryColor(club.colors?.secondary || '#F59E0B');
-    setFormAcademyRating(club.academy_rating ?? 0.7);
+    setFormAcademyRating(Math.max(0.1, baseAcad / 100));
+    setFormScouting(club.facilities?.scouting ?? baseAcad);
+    setFormTraining(club.facilities?.training_complex ?? baseAcad);
+    setFormMedical(club.facilities?.medical_center ?? baseAcad);
+    setFormStadiumTier(
+      club.facilities?.stadium_tier ?? stadiumTierFromCapacity(club.stadium?.capacity || 40000, isTier2)
+    );
+    setFormBoardCulture(club.board?.culture ?? 'BALANCED_AMBITION');
     const fin =
       club.finances ||
       createInitialClubFinances(
@@ -164,7 +191,7 @@ export function SandboxClubsTab({
         club.academy_rating ?? 0.7,
         (club.players || []) as unknown as Player[],
         lgCode,
-        getLeagueTier(lgCode, database.leagues[lgCode])
+        tier
       );
     setFormBalance(Math.round(fin.balance * 10) / 10);
     setFormTransferBudget(Math.round(fin.transfer_budget * 10) / 10);
@@ -201,6 +228,7 @@ export function SandboxClubsTab({
           formLeague,
           getLeagueTier(formLeague, database.leagues[formLeague])
         );
+      const acadInt = Math.max(0, Math.round(formAcademyRating * 100));
       const updated: CustomClubTemplate = {
         ...origClub,
         name: cleanName,
@@ -218,7 +246,22 @@ export function SandboxClubsTab({
           tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
           adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
-        academy_rating: formAcademyRating,
+        academy_rating: Math.round(Math.max(0.2, Math.min(1.6, acadInt / 100)) * 100) / 100,
+        facilities: {
+          academy: acadInt,
+          scouting: Math.max(0, Math.round(formScouting)),
+          training_complex: Math.max(0, Math.round(formTraining)),
+          medical_center: Math.max(0, Math.round(formMedical)),
+          stadium_tier: Math.max(1, Math.round(formStadiumTier)),
+        },
+        board: {
+          culture: formBoardCulture,
+          ambition: origClub?.board?.ambition ?? 6,
+          fiscal_prudence: origClub?.board?.fiscal_prudence ?? 6,
+          patience: origClub?.board?.patience ?? 6,
+          last_upgrade_year: origClub?.board?.last_upgrade_year ?? 2025,
+          recent_actions: origClub?.board?.recent_actions ?? [],
+        },
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
         finances: {
           ...baseFin,
@@ -231,6 +274,7 @@ export function SandboxClubsTab({
       };
       onUpdateClub(editingTarget.lgCode, editingTarget.clubName, updated);
     } else {
+      const acadInt = Math.max(0, Math.round(formAcademyRating * 100));
       const initFin = createInitialClubFinances(
         formReputation,
         formStadiumCapacity,
@@ -256,7 +300,22 @@ export function SandboxClubsTab({
           tactical_dna: deriveManagerTacticalDNA(formPlayingStyle, formInFormation, formPlayingStyle),
           adaptability: Math.max(1, Math.min(20, Math.round(formManagerAdaptability))),
         },
-        academy_rating: formAcademyRating,
+        academy_rating: Math.round(Math.max(0.2, Math.min(1.6, acadInt / 100)) * 100) / 100,
+        facilities: {
+          academy: acadInt,
+          scouting: Math.max(0, Math.round(formScouting)),
+          training_complex: Math.max(0, Math.round(formTraining)),
+          medical_center: Math.max(0, Math.round(formMedical)),
+          stadium_tier: Math.max(1, Math.round(formStadiumTier)),
+        },
+        board: {
+          culture: formBoardCulture,
+          ambition: 6,
+          fiscal_prudence: 6,
+          patience: 6,
+          last_upgrade_year: 2025,
+          recent_actions: [],
+        },
         colors: { primary: formPrimaryColor, secondary: formSecondaryColor },
         finances: {
           ...initFin,
@@ -273,7 +332,14 @@ export function SandboxClubsTab({
         const lgCountry = database.leagues[formLeague]?.country;
         const homeNation =
           lgCountry && lgCountry !== 'International' ? lgCountry : LEAGUE_NATION_MAP[formLeague];
-        autoFillClubRoster(newClub, 20, undefined, homeNation);
+        autoFillClubRoster(
+          newClub,
+          20,
+          undefined,
+          homeNation,
+          getLeagueTier(formLeague, database.leagues[formLeague]),
+          getLeagueWealthTier(formLeague, database.leagues[formLeague])
+        );
       }
 
       onCreateClub(formLeague, newClub);
@@ -287,7 +353,14 @@ export function SandboxClubsTab({
     const lgCountry = database.leagues[lgCode]?.country;
     const homeNation =
       lgCountry && lgCountry !== 'International' ? lgCountry : LEAGUE_NATION_MAP[lgCode];
-    autoFillClubRoster(updated, 20, undefined, homeNation);
+    autoFillClubRoster(
+      updated,
+      20,
+      undefined,
+      homeNation,
+      getLeagueTier(lgCode, database.leagues[lgCode]),
+      getLeagueWealthTier(lgCode, database.leagues[lgCode])
+    );
     onUpdateClub(lgCode, club.name, updated);
     if (squadDrawerClub && squadDrawerClub.club.name === club.name) {
       setSquadDrawerClub({ lgCode, club: updated });
@@ -445,8 +518,9 @@ export function SandboxClubsTab({
                   <div className="mt-3.5 space-y-1.5 text-xs text-slate-300">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-400">Rep &amp; Morale</span>
-                      <span className="font-mono font-semibold text-amber-400 tabular-nums">
-                        ★ {(club.reputation || 3.5).toFixed(1)} · Morale {(club.morale ?? 75).toFixed(0)}
+                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-400 tabular-nums">
+                        <StudioIcon name="star" size="xs" alt="Reputation" />
+                        <span>{(club.reputation || 3.5).toFixed(1)} · Morale {(club.morale ?? 75).toFixed(0)}</span>
                       </span>
                     </div>
 
@@ -470,6 +544,13 @@ export function SandboxClubsTab({
                       <span className="text-slate-400">Stadium</span>
                       <span className="truncate max-w-[140px] text-right text-slate-300">
                         {club.stadium?.name} ({(club.stadium?.capacity || 0).toLocaleString()})
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Acad / Scout</span>
+                      <span className="font-mono text-right text-sky-300 tabular-nums">
+                        {club.facilities?.academy ?? Math.round((club.academy_rating ?? 0.65) * 100)} / {club.facilities?.scouting ?? Math.round((club.academy_rating ?? 0.65) * 100)}
                       </span>
                     </div>
 
@@ -521,7 +602,7 @@ export function SandboxClubsTab({
       {/* Squad Drawer / Modal */}
       {squadDrawerClub && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex justify-end bg-black/75"
           onClick={() => setSquadDrawerClub(null)}
         >
           <div
@@ -589,7 +670,7 @@ export function SandboxClubsTab({
             </div>
 
             {/* Players Table */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-[#0B0F17]">
+            <div className="scroll-surface flex-1 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-[#0B0F17]">
               {(!squadDrawerClub.club.players || squadDrawerClub.club.players.length === 0) ? (
                 <div className="p-8 text-center text-xs text-slate-500">
                   No players assigned yet. Click &quot;Create Custom Player&quot; or &quot;Auto-Fill to 20&quot;.
@@ -661,7 +742,7 @@ export function SandboxClubsTab({
 
       {/* Create / Edit Club Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
           <div className="w-full max-w-xl rounded-xl border border-white/15 bg-[#121824] p-6 shadow-2xl my-8">
             <h3 className="font-display text-base font-bold text-slate-100">
               {editingTarget ? `Edit Club: ${editingTarget.clubName}` : 'Create New Football Club'}
@@ -714,10 +795,14 @@ export function SandboxClubsTab({
                         const nextTier = getLeagueTier(nextLg, database.leagues[nextLg]);
                         const nextRep = nextTier === 2 ? 2.6 : 3.5;
                         const nextCap = nextTier === 2 ? 22000 : 40000;
-                        const nextAcad = nextTier === 2 ? 0.55 : 0.7;
+                        const nextAcad = nextTier === 2 ? 0.42 : 0.7;
                         setFormReputation(nextRep);
                         setFormStadiumCapacity(nextCap);
                         setFormAcademyRating(nextAcad);
+                        setFormScouting(nextTier === 2 ? 38 : 70);
+                        setFormTraining(nextTier === 2 ? 40 : 70);
+                        setFormMedical(nextTier === 2 ? 38 : 70);
+                        setFormStadiumTier(nextTier === 2 ? 2 : 3);
                         const fin = createInitialClubFinances(
                           nextRep,
                           nextCap,
@@ -744,8 +829,9 @@ export function SandboxClubsTab({
                 <div>
                   <div className="flex items-center justify-between">
                     <label className="font-medium text-slate-300">Reputation</label>
-                    <span className="font-mono text-amber-400 font-semibold tabular-nums">
-                      ★ {formReputation.toFixed(1)} / 5.0
+                    <span className="inline-flex items-center gap-1 font-mono text-amber-400 font-semibold tabular-nums">
+                      <StudioIcon name="star" size="xs" alt="Reputation" />
+                      <span>{formReputation.toFixed(1)} / 5.0</span>
                     </span>
                   </div>
                   <input
@@ -947,6 +1033,87 @@ export function SandboxClubsTab({
                       />
                       <span className="font-mono text-xs text-slate-300">{formSecondaryColor}</span>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Uncapped Facilities & Board Culture */}
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-200">Facilities (Uncapped) &amp; Board Culture</span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    Tier {formStadiumTier} Stadium
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-[11px]">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Youth Academy</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={Math.round(formAcademyRating * 100)}
+                      onChange={(e) => setFormAcademyRating(Math.max(0, Number(e.target.value) || 0) / 100)}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-amber-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Scouting Network</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formScouting}
+                      onChange={(e) => setFormScouting(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-sky-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Training Complex</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formTraining}
+                      onChange={(e) => setFormTraining(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-emerald-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Medical Center</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formMedical}
+                      onChange={(e) => setFormMedical(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-indigo-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Stadium Tier</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={formStadiumTier}
+                      onChange={(e) => setFormStadiumTier(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 font-mono text-xs text-amber-400 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Board Culture</label>
+                    <select
+                      value={formBoardCulture}
+                      onChange={(e) => setFormBoardCulture(e.target.value as BoardCulture)}
+                      className="w-full rounded border border-white/10 bg-[#121824] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    >
+                      {BOARD_CULTURES.map((bc) => (
+                        <option key={bc} value={bc}>
+                          {BOARD_CULTURE_LABELS[bc]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>

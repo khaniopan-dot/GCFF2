@@ -13,6 +13,8 @@ import type { InspectorTarget, StateFile, YearbookDigest } from '../../types/gcf
 import { getLeagueNationName } from '../../utils/nationHelpers';
 import { getLeaguePastWinners } from '../../utils/worldAnalytics';
 import { NationFlag } from '../common/NationFlag';
+import { LeagueLogo } from '../common/LeagueLogo';
+import { StudioIcon } from '../common/StudioIcon';
 
 interface LeagueDetailBodyProps {
   leagueCode: string;
@@ -150,58 +152,63 @@ export function LeagueDetailBody({
       {/* League Header Card */}
       <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 font-mono text-xs font-bold text-amber-400">
-                {leagueCode}
-              </span>
-              <span
-                className={`font-mono text-xs font-semibold ${
-                  leagueTier === 2 ? 'text-teal-400' : 'text-amber-300'
-                }`}
-              >
-                Tier {leagueTier} · {leagueTier === 2 ? 'Second Division' : 'Top Flight'}
-              </span>
-              <h2 className="font-display text-2xl font-bold text-slate-100">{lgInfo.name}</h2>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-              {assignedNation ? (
-                <button
-                  type="button"
-                  onClick={() => onInspect({ kind: 'nation', name: assignedNation })}
-                  className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
+          <div className="flex items-center gap-4">
+            <LeagueLogo code={leagueCode} size="xl" showTierBadge />
+            <div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="rounded border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 font-mono text-xs font-bold text-amber-400">
+                  {leagueCode}
+                </span>
+                <span
+                  className={`font-mono text-xs font-semibold ${
+                    leagueTier === 2 ? 'text-teal-400' : 'text-amber-300'
+                  }`}
                 >
-                  <NationFlag nation={assignedNation} size="sm" />
-                  <span>Home Nation: {assignedNation}</span>
-                  {state.nations?.[assignedNation]?.world_rank && (
-                    <span className="font-mono text-slate-400">
-                      (FIFA #{state.nations[assignedNation].world_rank})
-                    </span>
-                  )}
-                </button>
-              ) : (
-                <span>International / Custom Domestic League</span>
-              )}
-              <span>·</span>
-              <span className="font-mono tabular-nums">{summary.clubCount} clubs</span>
-              <span>·</span>
-              <span className="font-mono tabular-nums">{summary.totalPlayers} players</span>
-              <span>·</span>
-              <span className="font-mono tabular-nums text-slate-300">
-                Rep {getLeagueReputation(leagueCode, lgInfo).toFixed(1)}★ · Wealth {getLeagueWealthTier(leagueCode, lgInfo).toFixed(2)}x
-              </span>
-              {hasPairedLeague && pairedCode && (
-                <>
-                  <span>·</span>
+                  Tier {leagueTier} · {leagueTier === 2 ? 'Second Division' : 'Top Flight'}
+                </span>
+                <h2 className="font-display text-2xl font-bold text-slate-100">{lgInfo.name}</h2>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                {assignedNation ? (
                   <button
                     type="button"
-                    onClick={() => onInspect({ kind: 'league', code: pairedCode })}
-                    className="font-mono text-sky-400 hover:underline"
+                    onClick={() => onInspect({ kind: 'nation', name: assignedNation })}
+                    className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
                   >
-                    {leagueTier === 1 ? `Feeder: ${pairedCode}` : `Top Flight: ${pairedCode}`}
+                    <NationFlag nation={assignedNation} size="sm" />
+                    <span>Home Nation: {assignedNation}</span>
+                    {state.nations?.[assignedNation]?.world_rank && (
+                      <span className="font-mono text-slate-400">
+                        (FIFA #{state.nations[assignedNation].world_rank})
+                      </span>
+                    )}
                   </button>
-                </>
-              )}
+                ) : (
+                  <span>International / Custom Domestic League</span>
+                )}
+                <span>·</span>
+                <span className="font-mono tabular-nums">{summary.clubCount} clubs</span>
+                <span>·</span>
+                <span className="font-mono tabular-nums">{summary.totalPlayers} players</span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-300">
+                  <span>Rep {getLeagueReputation(leagueCode, lgInfo).toFixed(1)}</span>
+                  <StudioIcon name="star" size="xs" alt="Reputation" />
+                  <span>· Wealth {getLeagueWealthTier(leagueCode, lgInfo).toFixed(2)}x</span>
+                </span>
+                {hasPairedLeague && pairedCode && (
+                  <>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => onInspect({ kind: 'league', code: pairedCode })}
+                      className="font-mono text-sky-400 hover:underline"
+                    >
+                      {leagueTier === 1 ? `Feeder: ${pairedCode}` : `Top Flight: ${pairedCode}`}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -209,8 +216,9 @@ export function LeagueDetailBody({
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 px-3 py-2">
             <div className="text-[10px] uppercase tracking-wider text-slate-500">Avg Reputation</div>
-            <div className="mt-0.5 font-mono text-base font-bold text-amber-400 tabular-nums">
-              {summary.avgRep.toFixed(2)}★
+            <div className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-base font-bold text-amber-400 tabular-nums">
+              <span>{summary.avgRep.toFixed(2)}</span>
+              <StudioIcon name="star" size="xs" alt="Average Reputation" />
             </div>
           </div>
           <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 px-3 py-2">
@@ -516,7 +524,7 @@ export function LeagueDetailBody({
                     Wealth Multiplier: {wealthTier.toFixed(2)}x
                   </span>
                 </div>
-                <div className="overflow-x-auto max-h-64 overflow-y-auto">
+                <div className="overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">

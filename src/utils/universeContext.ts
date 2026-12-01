@@ -1,4 +1,4 @@
-import type { ClubTrophies, DivisionHistoryEntry, Player, PromotionRelegationSummary, RetiredPlayer, StateFile, YearbookDigest } from '../types/gcff';
+import type { BoardCulture, ClubFacilities, ClubTrophies, DivisionHistoryEntry, Player, PromotionRelegationSummary, RetiredPlayer, StateFile, YearbookDigest } from '../types/gcff';
 import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, playerAvgRating } from '../engine/generator';
 import {
@@ -791,6 +791,10 @@ export interface QueryEntityDossiers {
     stadium: string;
     capacity: number;
     academyRating: number;
+    facilities?: ClubFacilities;
+    coachesCount?: number;
+    medicalStaffCount?: number;
+    boardCulture?: BoardCulture;
     trophies: {
       leagueTitles: number;
       tier2Titles: number;
@@ -985,6 +989,8 @@ export function buildQueryEntityDossiers(
     peakOverall: rp.peak_overall ?? rp.overall_at_retirement,
     peakYear: rp.peak_overall_year,
     retiredYear: rp.retired_year,
+    retirementReason: rp.retirement_reason,
+    retirementDetail: rp.retirement_detail,
     internationalRetired: rp.internationalRetired,
     internationalRetiredYear: rp.internationalRetiredYear,
     internationalStats: rp.internationalStats
@@ -1045,6 +1051,10 @@ export function buildQueryEntityDossiers(
           stadium: club.stadium?.name || 'Unknown',
           capacity: club.stadium?.capacity || 0,
           academyRating: club.academy_rating,
+          facilities: club.facilities,
+          coachesCount: club.coaches?.length || 0,
+          medicalStaffCount: club.medical_staff?.length || 0,
+          boardCulture: club.board?.culture,
           trophies: {
             leagueTitles: club.trophies?.league_titles || 0,
             tier2Titles: club.trophies?.tier2_titles || 0,

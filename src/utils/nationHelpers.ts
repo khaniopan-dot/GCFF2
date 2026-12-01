@@ -19,48 +19,48 @@ import type {
 import { extractAllMatchesFromDb } from './worldAnalytics';
 
 export const NATION_FLAGS: Record<string, string> = {
-  France: '🇫🇷',
-  Spain: '🇪🇸',
-  England: '🏴󠁧󠁢󠁥󠁮󠁧󠁿',
-  Germany: '🇩🇪',
-  Italy: '🇮🇹',
-  Portugal: '🇵🇹',
-  Netherlands: '🇳🇱',
-  Belgium: '🇧🇪',
-  Croatia: '🇭🇷',
-  Denmark: '🇩🇰',
-  Switzerland: '🇨🇭',
-  Poland: '🇵🇱',
-  Serbia: '🇷🇸',
-  Scotland: '🏴󠁧󠁢󠁳󠁣󠁴󠁿',
-  Argentina: '🇦🇷',
-  Brazil: '🇧🇷',
-  Uruguay: '🇺🇾',
-  Colombia: '🇨🇴',
-  Ecuador: '🇪🇨',
-  Chile: '🇨🇱',
-  Morocco: '🇲🇦',
-  Senegal: '🇸🇳',
-  Nigeria: '🇳🇬',
-  Egypt: '🇪🇬',
-  'Ivory Coast': '🇨🇮',
-  Japan: '🇯🇵',
-  'South Korea': '🇰🇷',
-  Australia: '🇦🇺',
-  'Saudi Arabia': '🇸🇦',
-  USA: '🇺🇸',
-  Mexico: '🇲🇽',
-  Canada: '🇨🇦',
+  France: 'FRA',
+  Spain: 'ESP',
+  England: 'ENG',
+  Germany: 'GER',
+  Italy: 'ITA',
+  Portugal: 'POR',
+  Netherlands: 'NED',
+  Belgium: 'BEL',
+  Croatia: 'CRO',
+  Denmark: 'DEN',
+  Switzerland: 'SUI',
+  Poland: 'POL',
+  Serbia: 'SRB',
+  Scotland: 'SCO',
+  Argentina: 'ARG',
+  Brazil: 'BRA',
+  Uruguay: 'URU',
+  Colombia: 'COL',
+  Ecuador: 'ECU',
+  Chile: 'CHI',
+  Morocco: 'MAR',
+  Senegal: 'SEN',
+  Nigeria: 'NGA',
+  Egypt: 'EGY',
+  'Ivory Coast': 'CIV',
+  Japan: 'JPN',
+  'South Korea': 'KOR',
+  Australia: 'AUS',
+  'Saudi Arabia': 'KSA',
+  USA: 'USA',
+  Mexico: 'MEX',
+  Canada: 'CAN',
 };
 
 export function getNationFlag(rawNameOrCode?: string | null, leagueHint?: string | null): string {
-  if (!rawNameOrCode && !leagueHint) return '🌍';
+  if (!rawNameOrCode && !leagueHint) return 'INT';
   const trimmed = (rawNameOrCode || '').trim();
   if (trimmed && NATION_FLAGS[trimmed]) return NATION_FLAGS[trimmed];
   const byCode = NATIONAL_TEAM_BY_CODE[trimmed.toUpperCase()];
   if (byCode && NATION_FLAGS[byCode.name]) return NATION_FLAGS[byCode.name];
   const normalized = normalizeNationality(rawNameOrCode, leagueHint);
-  return NATION_FLAGS[normalized] || '🌍';
+  return NATION_FLAGS[normalized] || 'INT';
 }
 
 export type NationFlagLayout =

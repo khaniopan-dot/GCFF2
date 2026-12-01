@@ -3,14 +3,33 @@ import { computeBallonDorFromState } from '../engine/ballonDor';
 import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, posSuffix } from '../engine/generator';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import {
+  computeMiscAwards,
   getAlloverLeaguePastWinners,
   getAwardPastWinners,
   getNationsLeaguePastWinners,
   getSecondChampionsCupPastWinners,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
-import type { InspectorTarget, MatchesDatabase, StateFile, YearbookDigest } from '../types/gcff';
+import type { InspectorTarget, MatchesDatabase, RetirementReason, StateFile, YearbookDigest } from '../types/gcff';
+
+function getRetirementTag(reason?: RetirementReason): { label: string; cls: string } | null {
+  switch (reason) {
+    case 'CAREER_ENDING_INJURY':
+      return { label: 'Career-Ending Injury', cls: 'border-red-500/40 bg-red-500/15 text-red-300' };
+    case 'EARLY_PHYSICAL_DECLINE':
+      return { label: 'Early Decline', cls: 'border-orange-500/40 bg-orange-500/15 text-orange-300' };
+    case 'LACK_OF_PLAYING_TIME':
+      return { label: 'Lack of Playing Time', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300' };
+    case 'LOSS_OF_MOTIVATION':
+      return { label: 'Loss of Motivation', cls: 'border-violet-500/40 bg-violet-500/15 text-violet-300' };
+    case 'VETERAN_LONGEVITY':
+      return { label: 'Veteran Longevity', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' };
+    default:
+      return null;
+  }
+}
 
 interface AwardsViewProps {
   state: StateFile;
@@ -19,7 +38,7 @@ interface AwardsViewProps {
   onInspect: (target: InspectorTarget) => void;
 }
 
-type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners';
+type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners' | 'misc';
 
 const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 
@@ -55,6 +74,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
 
   const pastAwards = useMemo(() => getAwardPastWinners(state), [state]);
   const secCupPastWinners = useMemo(() => getSecondChampionsCupPastWinners(state), [state]);
+  const miscAwards = useMemo(() => computeMiscAwards(state), [state]);
 
   const bdorPool = useMemo(() => {
     const stored = digest.ballonDor?.top_100;
@@ -183,6 +203,15 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
           >
             Past Winners Archive
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('misc')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'misc' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Misc Awards ({miscAwards.filter((m) => Boolean(m.winner)).length})
+          </button>
         </div>
       </div>
 
@@ -192,8 +221,11 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
           <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
               <div>
-                <h2 className="font-display text-lg font-semibold text-slate-100">
-                  Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-slate-100">
+                  <StudioIcon name="trophy" size="md" alt="Ballon d'Or Trophy" />
+                  <span>
+                    Ballon d&apos;Or — Top {bdorPool.length || 10} ({digest.ballonDor?.num_coaches || 500} Head-Coach Vote)
+                  </span>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-400">
                   Prestige weighted by position rating, G/A, league tier &amp; finish, Champions Cup
@@ -1054,7 +1086,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                 Significant Injuries ({digest.significantInjuries.length})
               </h2>
               <p className="mt-0.5 text-xs text-slate-400">
-                Players sidelined 4+ weeks (82+ OVR or 6+ weeks regardless of rating)
+                Career-ending injuries or players sidelined 4+ weeks (82+ OVR or 6+ weeks regardless of rating)
               </p>
               {digest.significantInjuries.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500">No significant injuries this season.</p>
@@ -1067,18 +1099,25 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                       onClick={() =>
                         onInspect({ kind: 'player', name: inj.name, club: inj.club, league: inj.league })
                       }
-                      className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
                     >
-                      <div>
-                        <div className="font-semibold text-slate-100">
-                          {inj.name} <span className="text-slate-400 font-normal">({inj.overall} OVR)</span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                          <span>{inj.name}</span>
+                          <span className="text-slate-400 font-normal">({inj.overall} OVR)</span>
+                          {inj.career_ending && (
+                            <span className="rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                              CAREER-ENDING
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-400">
                           {inj.club} · {inj.league} · {inj.competition}
+                          {inj.diagnosis ? ` · ${inj.diagnosis}` : ''}
                         </div>
                       </div>
                       <span className="font-mono font-semibold text-red-400 tabular-nums shrink-0">
-                        {inj.weeks_out} wks
+                        {inj.career_ending ? 'Career Over' : `${inj.weeks_out} wks`}
                       </span>
                     </button>
                   ))}
@@ -1138,33 +1177,46 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                 <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
                   {[...digest.retiredThisYear]
                     .sort((a, b) => b.career_ballon_dor_wins - a.career_ballon_dor_wins || b.career_goals - a.career_goals)
-                    .map((r) => (
-                      <button
-                        key={r.name}
-                        type="button"
-                        onClick={() =>
-                          onInspect({ kind: 'player', name: r.name, club: r.club, league: r.league, retired: true })
-                        }
-                        className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-100">
-                            {r.name}{' '}
-                            {r.career_ballon_dor_wins > 0 && (
-                              <span className="ml-1 text-amber-400">
-                                ({r.career_ballon_dor_wins}× BdO)
-                              </span>
+                    .map((r) => {
+                      const tag = getRetirementTag(r.retirement_reason);
+                      return (
+                        <button
+                          key={r.name}
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: r.name, club: r.club, league: r.league, retired: true })
+                          }
+                          className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                              <span>{r.name}</span>
+                              {r.career_ballon_dor_wins > 0 && (
+                                <span className="text-amber-400">
+                                  ({r.career_ballon_dor_wins}× BdO)
+                                </span>
+                              )}
+                              {tag && (
+                                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${tag.cls}`}>
+                                  {tag.label}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {r.club} ({r.league}) · {r.position} · Age {r.age} · OVR {r.overall}
+                            </div>
+                            {r.retirement_detail && r.retirement_reason && r.retirement_reason !== 'NATURAL_AGE' && (
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {r.retirement_detail}
+                              </div>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {r.club} ({r.league}) · {r.position} · Age {r.age} · OVR {r.overall}
+                          <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums shrink-0">
+                            {r.career_apps} apps · {r.career_goals}G {r.career_assists}A
                           </div>
-                        </div>
-                        <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums">
-                          {r.career_apps} apps · {r.career_goals}G {r.career_assists}A
-                        </div>
-                      </button>
-                    ))}
+                        </button>
+                      );
+                    })}
                 </div>
               )}
             </section>
@@ -1939,6 +1991,133 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                 </div>
               </div>
             )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB: MISC AWARDS & HISTORICAL RECORDS */}
+      {tab === 'misc' && (
+        <div className="space-y-6">
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
+            <div className="border-b border-white/10 pb-3">
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-slate-100">
+                <StudioIcon name="boot" size="md" alt="Misc Awards Emblem" />
+                <span>Misc Awards &amp; Historical Oddities</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                All-time minor awards across active &amp; retired players — longevity extremes, red/yellow cards, Ballon d&apos;Or near-misses, transfer records &amp; tactical versatility.
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {miscAwards.map((aw) => (
+                <article
+                  key={aw.id}
+                  className="flex flex-col justify-between rounded-lg border border-white/10 bg-[#0B0F17]/75 p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                          {aw.category}
+                        </div>
+                        <h3 className="mt-0.5 text-sm font-semibold text-slate-100">{aw.title}</h3>
+                      </div>
+                      {aw.winner && (
+                        <span className="font-mono text-sm font-bold tabular-nums text-amber-400">
+                          {aw.winner.valueLabel}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">{aw.subtitle}</p>
+
+                    {aw.winner ? (
+                      <div className="mt-3 border-t border-white/10 pt-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: aw.winner!.name,
+                                club: aw.winner!.club,
+                                league: aw.winner!.league,
+                              })
+                            }
+                            className="text-left text-sm font-semibold text-white hover:text-amber-400 hover:underline"
+                          >
+                            {aw.winner.name}
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {aw.winner.position} · {aw.winner.status === 'retired' ? 'RET' : 'ACT'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-400">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'club',
+                                name: aw.winner!.club,
+                                league: aw.winner!.league,
+                              })
+                            }
+                            className="hover:text-sky-300 hover:underline"
+                          >
+                            {aw.winner.club}
+                          </button>{' '}
+                          <span className="text-slate-500">({aw.winner.league})</span>
+                        </div>
+                        <div className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
+                          {aw.winner.detail}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 border-t border-white/10 pt-3 text-xs text-slate-500">
+                        No qualifying players yet — simulate seasons to unlock this record.
+                      </div>
+                    )}
+                  </div>
+
+                  {aw.runnersUp.length > 0 && (
+                    <div className="mt-3 border-t border-white/5 pt-2">
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                        Contenders
+                      </div>
+                      <div className="mt-1 space-y-1">
+                        {aw.runnersUp.map((r, rIdx) => (
+                          <div
+                            key={`${aw.id}_${r.name}_${rIdx}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: r.name,
+                                  club: r.club,
+                                  league: r.league,
+                                })
+                              }
+                              className="truncate text-left text-slate-300 hover:text-amber-400 hover:underline"
+                            >
+                              {rIdx + 2}. {r.name}{' '}
+                              <span className="text-slate-500">
+                                ({r.club} · {r.position})
+                              </span>
+                            </button>
+                            <span className="shrink-0 font-mono tabular-nums text-slate-400">
+                              {r.valueLabel}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
           </section>
         </div>
       )}

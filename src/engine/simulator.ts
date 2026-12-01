@@ -4,6 +4,7 @@ import {
   ET_SHOT_SCALE,
   ET_XG_FATIGUE,
   EXTRA_TIME_MINUTES,
+  FAST_DECLINE_ATTRS,
   FORMATIONS,
   GK_ATTRS,
   GK_TRAITS,
@@ -24,6 +25,7 @@ import {
   NEWGEN_POT_REP,
   NEWGEN_POT_SIGMA,
   NEWGEN_WONDERKID_CHANCE,
+  NON_DEV_ATTRS,
   OUTFIELD_TRAITS,
   PHYSICAL_ATTRS,
   POSITION_COMPAT,
@@ -59,6 +61,18 @@ import { computeBallonDorFromState } from './ballonDor';
 import { simulateCustomCup } from './cupSimulator';
 import { buildYearbookDigest, computePreSeasonPredictions, renderYearbookText } from './digest';
 import {
+  DEFAULT_TECH_BASE_YEAR,
+  coachMatchesPosition,
+  computeFacilityReputationDelta,
+  computeFacilityUpkeepWeeklyM,
+  computeMatchdayDemandAndRevenue,
+  getClubDevelopmentProfile,
+  getClubMedicalProfile,
+  getCoachAttributeGrowthMult,
+  getEffectiveFacilityLevel,
+  runAnnualBoardGovernance,
+} from './facilities';
+import {
   blankCareerInternationalStats,
   blankCareerStats,
   blankCompetitionStats,
@@ -80,6 +94,7 @@ import {
   pickNameWithNationality,
   playerAvgRating,
   roleFor,
+  rollBackupPosition,
 } from './generator';
 import {
   buildYear1CycleSnapshots,
@@ -113,7 +128,9 @@ import type {
   PromotionRelegationSummary,
   RejectedTransferRecord,
   RepChangeEntry,
+  RetirementReason,
   SeasonAwardWinnersSummary,
+  SeasonStats,
   StandingRow,
   StateFile,
   TacticalProfile,
@@ -140,13 +157,21 @@ function adjustMorale(club: Club, delta: number) {
   club.morale = Math.round(clampFloat(cur + delta, 45.0, 100.0) * 10) / 10;
 }
 
-function computeShotXg(shooter: Player, gkAttr: number, defPressure = 0.0): number {
+function computeShotXg(
+  shooter: Player,
+  gkAttr: number,
+  defPressure = 0.0,
+  oppDefPositioning = 65,
+  oppGkReflexes = 65
+): number {
   const attrs = shooter.attributes;
   const traits = shooter.traits || [];
   const pos = shooter.position;
   const fin = attrs.Finishing ?? 65;
   const ls = attrs.Longshots ?? 65;
   const comp = attrs.Composure ?? 65;
+  const otb = attrs.Off_the_Ball ?? 65;
+  const moral = attrs.Moral ?? 75;
   const hdg = attrs.Heading ?? 60;
   const jmp = attrs.Jumping_Reach ?? 60;
 
@@ -165,9 +190,13 @@ function computeShotXg(shooter: Player, gkAttr: number, defPressure = 0.0): numb
 
   let base =
     0.065 +
-    (effectiveFin - 65) * 0.0022 +
-    (comp - 65) * 0.0008 -
-    (gkAttr - 65) * 0.0025 -
+    (effectiveFin - 65) * 0.002 +
+    (otb - 65) * 0.0011 +
+    (comp - 65) * 0.0007 +
+    (moral - 75) * 0.00045 -
+    (gkAttr - 65) * 0.0021 -
+    (oppGkReflexes - 65) * 0.0011 -
+    (oppDefPositioning - 65) * 0.0009 -
     defPressure;
   if (pos === 'CB') base += 0.012;
   if (traits.includes('Clinical Finisher')) base += 0.035;
@@ -191,14 +220,70 @@ function physCurve(age: number): number {
 }
 
 function gkCurve(age: number): number {
-  if (age <= 20) return 5;
-  if (age <= 24) return 3;
-  if (age <= 28) return 2;
-  if (age <= 31) return 1;
-  if (age <= 33) return 0;
-  if (age <= 35) return -1;
-  if (age <= 37) return -3;
-  return -5;
+  if (age <= 21) return 4;
+  if (age <= 25) return 3;
+  if (age <= 29) return 2;
+  if (age <= 32) return 1;
+  if (age <= 35) return 0; // Goalkeeper attributes decline significantly later than outfielders
+  if (age <= 37) return -1;
+  if (age <= 39) return -2;
+  return -4;
+}
+
+function positionGrowthWeight(pos: string, attr: string): number {
+  const isAtt = pos === 'ST' || pos === 'LW' || pos === 'RW';
+  const isCam = pos === 'CAM';
+  const isDef = pos === 'CB' || pos === 'LB' || pos === 'RB' || pos === 'CDM';
+  const isMid = pos === 'CM' || pos === 'LM' || pos === 'RM';
+  const isWide = pos === 'LW' || pos === 'RW' || pos === 'LB' || pos === 'RB' || pos === 'LM' || pos === 'RM';
+
+  if (attr === 'Tackling') {
+    if (isAtt) return 0.18;
+    if (isCam) return 0.34;
+    if (isMid) return 0.78;
+    if (isDef) return 1.24;
+    return 0.2;
+  }
+  if (attr === 'Positioning') {
+    if (isDef || pos === 'GK') return 1.22;
+    if (isMid || isCam) return 1.02;
+    return 0.82;
+  }
+  if (attr === 'Off_the_Ball') {
+    if (isAtt || isCam) return 1.25;
+    if (isMid) return 0.96;
+    if (pos === 'LB' || pos === 'RB') return 0.76;
+    if (pos === 'CB' || pos === 'CDM') return 0.42;
+    return 0.15;
+  }
+  if (attr === 'Workrate') {
+    if (pos === 'CDM' || pos === 'CM' || pos === 'LB' || pos === 'RB' || pos === 'LM' || pos === 'RM') return 1.2;
+    if (pos === 'GK') return 0.7;
+    return 0.96;
+  }
+  if (attr === 'Finishing' || attr === 'Longshots') {
+    if (isAtt || isCam) return 1.2;
+    if (isMid) return 0.9;
+    if (pos === 'CB') return 0.32;
+    if (isDef) return 0.58;
+    return 0.15;
+  }
+  if (attr === 'Heading') {
+    if (pos === 'CB' || pos === 'ST') return 1.2;
+    if (isDef) return 0.95;
+    return 0.7;
+  }
+  if (attr === 'Crossing') {
+    if (isWide) return 1.24;
+    if (pos === 'CB' || pos === 'ST') return 0.48;
+    return 0.82;
+  }
+  if (attr === 'Passing' || attr === 'Vision') {
+    if (isMid || isCam || pos === 'CDM') return 1.18;
+    if (isAtt) return 0.92;
+    return 0.84;
+  }
+  return 1.0;
 }
 
 function progressPlayer(
@@ -208,7 +293,9 @@ function progressPlayer(
   clubName: string,
   club?: Club,
   wealthTier = 1.05,
-  isTier2 = false
+  isTier2 = false,
+  prevSeasonStats?: SeasonStats,
+  techBaseYear = DEFAULT_TECH_BASE_YEAR
 ) {
   const cur = p.overall;
   if (cur > (p.peak_overall ?? 0)) {
@@ -221,6 +308,7 @@ function progressPlayer(
   const age = p.age;
   const initialPot = p.potential ?? cur;
   const gap = initialPot - cur;
+  const dev = getClubDevelopmentProfile(club, p.position, season, techBaseYear);
   let base: number;
   if (age <= 17) base = 6;
   else if (age <= 19) base = 4;
@@ -228,23 +316,51 @@ function progressPlayer(
   else if (age <= 23) base = 2;
   else if (age <= 25) base = 1;
   else if (age <= 27) base = 0;
-  else if (age <= 29) base = -1;
-  else if (age <= 31) base = -2;
-  else if (age <= 33) base = -3;
-  else if (age === 34) base = -4;
-  else if (age === 35) base = -6;
-  else base = -9;
+  else if (age <= 29) base = p.position === 'GK' ? 1 : -1;
+  else if (age <= 31) base = p.position === 'GK' ? 0 : -2;
+  else if (age <= 33) base = p.position === 'GK' ? 0 : -3;
+  else if (age === 34) base = p.position === 'GK' ? 0 : -4;
+  else if (age === 35) base = p.position === 'GK' ? -1 : -6;
+  else if (p.position === 'GK') base = age <= 38 ? -2 : -4;
+  else base = age <= 37 ? -7 : -8;
 
   if (base > 0) {
     if (gap <= 0) base = Math.max(0, Math.floor(base / 3));
     else if (gap <= 2) base = Math.max(1, Math.floor(base / 2));
+    // Scale positive youth development by Academy, Training Complex, and positional Coaches
+    const devSpeed = dev.academySpeedMult * dev.trainingSpeedMult * dev.coachMultiplier;
+    const scaled = base * devSpeed;
+    const floorVal = Math.floor(scaled);
+    base = floorVal + (rng.random() < scaled - floorVal ? 1 : 0);
+  } else if (base < 0 && age >= 27 && age <= 32) {
+    // Training complex + Mental coaches soften early physical decline slightly
+    base = Math.round(base * (1 - dev.declineMitigation));
   }
   if (cur >= 92 && base > 0) base = Math.max(0, base - 3);
   else if (cur >= 88 && base > 0) base = Math.max(0, base - 2);
 
+  // Rare positional coach potential breakthrough (+1..+2) without exceeding non-Generational ceiling or 99
+  if (
+    age <= 22 &&
+    dev.breakthroughPotChance > 0 &&
+    rng.random() < dev.breakthroughPotChance
+  ) {
+    const potCap = p.squad_role === 'Generational' ? 99 : 91;
+    if (initialPot < potCap) {
+      const bump = rng.random() < 0.2 ? 2 : 1;
+      p.potential = Math.min(potCap, initialPot + bump);
+      const matchedCoach = (club?.coaches || []).find((c) =>
+        (c.specialties || []).some((sp) => coachMatchesPosition(sp, p.position))
+      );
+      if (matchedCoach) matchedCoach.players_developed = (matchedCoach.players_developed || 0) + 1;
+    }
+  }
+
+  const effectivePotential = p.potential ?? initialPot;
+  const clubCeilingCap = Math.max(cur, Math.min(effectivePotential, dev.clubPotentialCeiling));
   const ovrD = base + rng.randint(-2, 2);
   p.overall = clamp(cur + ovrD, 55, 99);
-  if (p.overall > initialPot) p.overall = initialPot;
+  if (p.overall > clubCeilingCap) p.overall = clubCeilingCap;
 
   if (p.overall >= (p.peak_overall ?? 0)) {
     p.peak_overall = p.overall;
@@ -253,28 +369,118 @@ function progressPlayer(
   }
 
   // Potential decays once the player has reached/passed their peak ceiling and enters age decline
-  const reachedPeak = (p.peak_overall ?? cur) >= initialPot - 2 || cur >= initialPot - 2;
+  const reachedPeak = (p.peak_overall ?? cur) >= effectivePotential - 2 || cur >= effectivePotential - 2;
   const isAgeDeclining = age >= 27 && p.overall < cur;
-  let nextPot = initialPot;
-  if (age >= 31) {
+  let nextPot = effectivePotential;
+  if (age >= (p.position === 'GK' ? 34 : 31)) {
     nextPot = p.overall;
   } else if (isAgeDeclining && (reachedPeak || age >= 29)) {
     const drop = cur - p.overall;
-    nextPot = Math.max(p.overall, initialPot - Math.max(drop, Math.ceil((initialPot - p.overall) * 0.6)));
+    nextPot = Math.max(
+      p.overall,
+      effectivePotential - Math.max(drop, Math.ceil((effectivePotential - p.overall) * 0.6))
+    );
   }
   p.potential = clamp(Math.max(p.overall, nextPot), 55, 99);
 
   const phys = physCurve(age);
   const gk = gkCurve(age);
+  const isOutfielder = p.position !== 'GK';
   for (const [attr, val] of Object.entries(p.attributes)) {
+    // Hard rule: Moral is NOT tied to standard physical/OVR growth curves
+    if (NON_DEV_ATTRS.has(attr)) continue;
+
+    // Hard rule: Goalkeeper attributes NEVER grow for non-goalkeepers
+    if (isOutfielder && GK_ATTRS.has(attr)) {
+      const slightDecay = age >= 35 ? rng.randint(-2, 0) : 0;
+      p.attributes[attr] = clamp(Math.min(val, val + slightDecay), 5, 99);
+      continue;
+    }
+
     let d: number;
     if (GK_ATTRS.has(attr)) d = gk;
-    else if (PHYSICAL_ATTRS.has(attr)) d = phys;
+    else if (PHYSICAL_ATTRS.has(attr) || FAST_DECLINE_ATTRS.has(attr)) d = Math.round((phys + ovrD) * 0.55);
     else d = ovrD;
+
     d += rng.randint(-2, 2);
-    p.attributes[attr] = clamp(val + d, 20, 99);
+
+    if (d > 0) {
+      const posW = positionGrowthWeight(p.position, attr);
+      const coachW = getCoachAttributeGrowthMult(club, attr);
+      const scaledPos = d * posW * coachW;
+      d = Math.floor(scaledPos) + (rng.random() < scaledPos - Math.floor(scaledPos) ? 1 : 0);
+    } else if (d < 0 && FAST_DECLINE_ATTRS.has(attr) && age >= 28) {
+      // Stamina, Tempo, Pace, Acceleration, Dribbling, Workrate erode faster as age progresses
+      const accelMult = age >= 33 ? 1.75 : age >= 30 ? 1.55 : 1.35;
+      d = Math.round(d * accelMult);
+    }
+
+    if (GK_ATTRS.has(attr) && p.position === 'GK' && age <= 34 && d < 0) {
+      // Late GK decline: keep GK attributes insulated before age 35
+      d = rng.random() < 0.35 ? -1 : 0;
+    }
+
+    const minFloor = GK_ATTRS.has(attr) && isOutfielder ? 5 : 20;
+    p.attributes[attr] = clamp(val + d, minFloor, 99);
   }
-  p.squad_role = roleFor(p);
+
+  // Independent Player Moral update (minutes played, performance, club atmosphere, injuries, contract status)
+  const curMoral = p.attributes.Moral ?? 75;
+  const apps = prevSeasonStats?.apps ?? 0;
+  const avgR = prevSeasonStats && prevSeasonStats.rating_count > 0
+    ? prevSeasonStats.rating_sum / prevSeasonStats.rating_count
+    : 6.55;
+  let moralDelta = ((club?.morale ?? 75) - 75) * 0.28 + rng.randint(-4, 4);
+  if (apps >= 24) moralDelta += 3;
+  else if (apps >= 10) moralDelta += 1;
+  else if (apps <= 3 && ['Star', 'Important', 'Starting'].includes(p.squad_role)) moralDelta -= 6;
+  if (avgR >= 7.15) moralDelta += 3;
+  else if (avgR <= 6.2 && apps >= 10) moralDelta -= 3;
+  if ((prevSeasonStats?.injuries || 0) >= 2) moralDelta -= 3;
+  if ((p.contract_years_remaining ?? 2) <= 1 && (club?.morale ?? 75) < 70) moralDelta -= 2;
+  // Mean-revert gently toward 75 when idle
+  moralDelta += (75 - curMoral) * 0.18;
+  p.attributes.Moral = clamp(Math.round(curMoral + moralDelta), 28, 99);
+
+  // 3-Position Instinct Maintenance & Decay (Backup & Club-Trained weaken or disappear if rarely used)
+  p.position_apps = p.position_apps || {
+    native: 0,
+    backup: 0,
+    club_trained: 0,
+    season_native: 0,
+    season_backup: 0,
+    season_club_trained: 0,
+  };
+  const seasonBackupApps = p.position_apps.season_backup || 0;
+  const seasonTrainedApps = p.position_apps.season_club_trained || 0;
+
+  if (p.backup_position) {
+    let bSkill = p.backup_skill ?? 66;
+    if (seasonBackupApps >= 6) bSkill += rng.randint(2, 5);
+    else if (seasonBackupApps >= 2) bSkill += rng.randint(0, 2);
+    else if (seasonBackupApps === 1) bSkill -= rng.randint(0, 1);
+    else bSkill -= rng.randint(3, 6); // Not playing in backup position weakens instinct
+    p.backup_skill = clamp(bSkill, 30, 95);
+  }
+
+  if (p.club_trained_position) {
+    let cSkill = p.club_trained_skill ?? 54;
+    if (seasonTrainedApps >= 5) cSkill += rng.randint(3, 7);
+    else if (seasonTrainedApps >= 2) cSkill += rng.randint(0, 2);
+    else if (seasonTrainedApps === 1) cSkill -= rng.randint(1, 3);
+    else cSkill -= rng.randint(6, 10); // Club-trained instincts fade when unused
+    if (cSkill < 22) {
+      p.club_trained_position = null;
+      p.club_trained_skill = 0;
+    } else {
+      p.club_trained_skill = clamp(cSkill, 22, 92);
+    }
+  }
+  p.position_apps.season_native = 0;
+  p.position_apps.season_backup = 0;
+  p.position_apps.season_club_trained = 0;
+
+  p.squad_role = roleFor({ overall: p.overall, age: p.age, squad_role: p.squad_role, potential: p.potential });
   p.market_value = marketValue(p.overall, p.potential, p.age, p.squad_role || 'Squad');
 
   // Contract countdown & wage-budget-aware renewals
@@ -286,9 +492,23 @@ function progressPlayer(
 
   if (p.contract_years_remaining <= 1) {
     const marketWage = calculateWeeklyWage(p.overall, p.squad_role, p.age, rep, wealthTier);
-    const demandedWage = Math.max(curWage, Math.round(marketWage * rng.uniform(0.98, 1.15)));
     const fin = club?.finances;
-    const canAffordRenewal = !fin || fin.weekly_wage_bill + (demandedWage - curWage) <= fin.wage_budget * 1.04;
+    const isStrained =
+      Boolean(fin) &&
+      (fin!.weekly_wage_bill > fin!.wage_budget ||
+        fin!.balance < (isTier2 ? 1.5 : 4.0) ||
+        (fin!.consecutive_deficit_years || 0) >= 1);
+    const shouldNormalizeDown =
+      curWage > marketWage * 1.15 && (isTier2 || isStrained || p.age >= 29);
+    const demandedWage = shouldNormalizeDown
+      ? Math.max(isTier2 ? 2 : 3, Math.round(marketWage * rng.uniform(0.95, 1.08)))
+      : Math.max(curWage, Math.round(marketWage * rng.uniform(0.98, 1.14)));
+    const isPayCut = demandedWage <= curWage;
+    const canAffordRenewal =
+      !fin ||
+      (isPayCut
+        ? fin.weekly_wage_bill + (demandedWage - curWage) <= fin.wage_budget * 1.08
+        : !isStrained && fin.weekly_wage_bill + (demandedWage - curWage) <= fin.wage_budget * 1.02);
     const clubWantsRenewal =
       p.overall >= (isTier2 ? 64 : 74) || ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role);
     const playerWantsToStay =
@@ -308,12 +528,152 @@ function progressPlayer(
   }
 }
 
-function shouldRetire(p: Player, rng: RNG): boolean {
+const CAREER_ENDING_DIAGNOSES = [
+  'Catastrophic ACL & Multi-Ligament Rupture',
+  'Shattered Tibia & Fibula Fracture',
+  'Severe Achilles Tendon Rupture',
+  'Chronic Degenerative Knee Cartilage Collapse',
+  'Spinal Disc Nerve Compression Injury',
+  'Recurrent Concussion Medical Retirement',
+] as const;
+
+export interface RetirementVerdict {
+  retire: boolean;
+  reason?: RetirementReason;
+  detail?: string;
+}
+
+function evaluateRetirement(
+  p: Player,
+  rng: RNG,
+  prevSeasonStats?: SeasonStats,
+  prevOvr?: number
+): RetirementVerdict {
+  if (p.career_ending_injury) {
+    return {
+      retire: true,
+      reason: 'CAREER_ENDING_INJURY',
+      detail: `${p.career_ending_injury.diagnosis} (${p.career_ending_injury.competition})`,
+    };
+  }
+
   const a = p.age;
-  if (a < 33) return false;
-  if (a >= 38) return true;
-  const probs: Record<number, number> = { 33: 0.05, 34: 0.15, 35: 0.3, 36: 0.55, 37: 0.75 };
-  return rng.random() < (probs[a] ?? 0);
+  const isGk = p.position === 'GK';
+  const traits = p.traits || [];
+  const isInjuryProne = traits.includes('Injury Prone');
+  const prevApps = prevSeasonStats?.apps ?? 15;
+  const prevInjuries = prevSeasonStats?.injuries ?? 0;
+  const prevWeeksOut = (prevSeasonStats?.injury_log || []).reduce((sum, entry) => sum + (entry.weeks || 0), 0);
+  const peakDrop = Math.max(0, (p.peak_overall ?? p.overall) - p.overall);
+  const seasonDrop = prevOvr !== undefined ? Math.max(0, prevOvr - p.overall) : 0;
+
+  // 1) Rare early retirement before age 33 (physical breakdown, chronic injuries, lack of minutes, or loss of motivation)
+  if (a < 33) {
+    if (a < 21) return { retire: false };
+
+    let declineProb = 0;
+    if (a >= 24) {
+      if (isInjuryProne) declineProb += 0.0025;
+      if (prevInjuries >= 2) declineProb += 0.003;
+      if (prevWeeksOut >= 8) declineProb += 0.0045;
+      if (prevWeeksOut >= 14) declineProb += 0.007;
+      if (peakDrop >= 10) declineProb += 0.0035;
+      if (seasonDrop >= 6) declineProb += 0.003;
+      if (p.overall <= 63 && a >= 27) declineProb += 0.006;
+      if (a >= 30) declineProb *= 1.5;
+    }
+
+    let playTimeProb = 0;
+    const headroom = (p.potential ?? p.overall) - p.overall;
+    if (a >= 24 && prevSeasonStats && prevApps <= 2 && headroom <= 4) {
+      playTimeProb = a >= 29 ? 0.012 : a >= 27 ? 0.007 : 0.003;
+      if (prevApps === 0 && p.overall <= 72) playTimeProb *= 1.6;
+    }
+
+    let motivationProb = 0;
+    if (a >= 26) {
+      motivationProb = a >= 31 ? 0.0028 : a >= 29 ? 0.0014 : 0.0005;
+      const majorTrophies = (p.career_stats?.ballon_dor_wins || 0) + (p.career_stats?.champions_cup_wins || 0);
+      if (a >= 30 && majorTrophies > 0) motivationProb += 0.0018;
+      if (p.squad_role === 'Fringe' && a >= 29) motivationProb += 0.002;
+    }
+
+    // Natural early veteran wind-down right at 31-32
+    const earlyAgeBase = a === 32 ? 0.012 : a === 31 ? 0.004 : 0;
+
+    const totalEarlyProb = Math.min(0.18, earlyAgeBase + declineProb + playTimeProb + motivationProb);
+    if (totalEarlyProb > 0 && rng.random() < totalEarlyProb) {
+      const reasons: Array<[RetirementReason, number, string]> = [
+        ['EARLY_PHYSICAL_DECLINE', declineProb + earlyAgeBase * 0.45, prevWeeksOut >= 6 ? 'Persistent injury toll & physical decline' : 'Premature physical decline'],
+        ['LACK_OF_PLAYING_TIME', playTimeProb + earlyAgeBase * 0.25, 'Retired after prolonged spell out of matchday plans'],
+        ['LOSS_OF_MOTIVATION', motivationProb + earlyAgeBase * 0.3, 'Stepped away early on personal terms'],
+      ];
+      const weights = reasons.map((r) => Math.max(0.0001, r[1]));
+      const chosenIdx = rng.weightedChoice([0, 1, 2], weights);
+      const [, , detail] = reasons[chosenIdx];
+      return { retire: true, reason: reasons[chosenIdx][0], detail };
+    }
+    return { retire: false };
+  }
+
+  // 2) Classic twilight years (33..37) & rare longevity beyond 38 (up to 43)
+  if (a >= 43) {
+    return {
+      retire: true,
+      reason: 'VETERAN_LONGEVITY',
+      detail: `Concluded an extraordinary career at age ${a}`,
+    };
+  }
+
+  const baseProbs: Record<number, number> = {
+    33: 0.05,
+    34: 0.14,
+    35: 0.28,
+    36: 0.48,
+    37: 0.68,
+    38: 0.78,
+    39: 0.86,
+    40: 0.92,
+    41: 0.96,
+    42: 0.98,
+  };
+  let prob = baseProbs[a] ?? 0.98;
+
+  if (isGk) {
+    prob *= p.overall >= 76 ? 0.7 : 0.82;
+  } else if (p.overall >= 83) {
+    prob *= 0.72;
+  } else if (p.overall >= 78 && a <= 39) {
+    prob *= 0.86;
+  }
+
+  if (p.overall <= 67) prob = Math.min(0.99, prob * 1.25 + 0.06);
+  if (isInjuryProne || prevInjuries >= 2 || prevWeeksOut >= 8) {
+    prob = Math.min(0.99, prob * 1.2 + 0.05);
+  }
+  if (a >= 38) prob = Math.max(0.45, Math.min(0.99, prob));
+  else prob = Math.max(0.02, Math.min(0.94, prob));
+
+  if (rng.random() < prob) {
+    return {
+      retire: true,
+      reason: a >= 38 ? 'VETERAN_LONGEVITY' : 'NATURAL_AGE',
+      detail:
+        a >= 38
+          ? `Rare veteran longevity — hung up boots at age ${a}`
+          : undefined,
+    };
+  }
+  return { retire: false };
+}
+
+function shouldRetire(
+  p: Player,
+  rng: RNG,
+  prevSeasonStats?: SeasonStats,
+  prevOvr?: number
+): boolean {
+  return evaluateRetirement(p, rng, prevSeasonStats, prevOvr).retire;
 }
 
 function generateName(used: Set<string>, rng: RNG, homeNat?: string | null): [string, string] {
@@ -333,27 +693,50 @@ function generateNewgen(
   clubName: string,
   allowGenerational: boolean,
   isTier2 = false,
-  lgEntry?: LeagueEntry
+  lgEntry?: LeagueEntry,
+  clubObj?: Club,
+  techBaseYear = DEFAULT_TECH_BASE_YEAR
 ): Player {
   const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
   const age = rng.randint(16, 19);
 
   const canGenerational = allowGenerational && !isTier2;
-  // Calibrated Gaussian potential with global Generational cap
-  const meanPot = NEWGEN_POT_BASE + clubRep * NEWGEN_POT_REP + clubAcademy * NEWGEN_POT_ACADEMY;
+  // Effective tech-adjusted facilities (abandoned = 0 effective multiplier!)
+  const scoutingScore = clubObj
+    ? getEffectiveFacilityLevel(clubObj, 'scouting', season, techBaseYear)
+    : Math.round((clubAcademy || 0.6) * 100);
+  const academyScore = clubObj
+    ? getEffectiveFacilityLevel(clubObj, 'academy', season, techBaseYear)
+    : Math.round((clubAcademy || 0.6) * 100);
+  const scoutingOffset = (scoutingScore - 60) * 0.08;
+  const meanPot =
+    NEWGEN_POT_BASE +
+    clubRep * NEWGEN_POT_REP +
+    (academyScore / 100) * NEWGEN_POT_ACADEMY * 0.5 +
+    scoutingOffset;
+  const wonderkidProb = Math.max(
+    0.012,
+    Math.min(0.11, NEWGEN_WONDERKID_CHANCE + ((scoutingScore - 60) / 100) * 0.045)
+  );
   let rawPotential = rng.gauss(meanPot, NEWGEN_POT_SIGMA);
-  if (rng.random() < NEWGEN_WONDERKID_CHANCE) {
+  if (rng.random() < wonderkidProb) {
     rawPotential += rng.randint(5, 9);
   }
-  let potential = clamp(rawPotential, 55, canGenerational ? 96 : isTier2 ? 87 : 90);
+  let potential = clamp(rawPotential, 55, canGenerational ? 98 : isTier2 ? 86 : 90);
   if (!canGenerational && potential >= 92) {
     potential = 90;
   }
   const isGenerational = potential >= 92 && canGenerational;
-  const initial = Math.max(
-    45,
-    potential - (isGenerational ? rng.randint(8, 13) : rng.randint(10, 18))
-  );
+  if (isGenerational) {
+    // Ridiculous generational potential (93-98), but starting OVR capped <= 82
+    potential = Math.max(potential, rng.randint(93, 98));
+  }
+  const scoutInitialNudge = scoutingScore >= 78 ? 1 : scoutingScore <= 40 ? -1 : 0;
+  const rawInitial = isGenerational
+    ? rng.randint(71, 82)
+    : potential - rng.randint(11, 19) + scoutInitialNudge;
+  // Hard cap: EVERY newcomer (even Generational) spawns NO higher than 82 OVR
+  const initial = clamp(rawInitial, 45, 82);
 
   let role: string;
   if (isGenerational) role = 'Generational';
@@ -383,18 +766,23 @@ function generateNewgen(
     Composure: clamp(initial + rng.randint(-5, 6)),
     Aggression: clamp(rng.randint(45, 92)),
     Tackling: clamp(isGk ? rng.randint(12, 25) : initial + (isDef ? rng.randint(-2, 6) : rng.randint(-32, -10))),
+    Positioning: clamp(isGk ? initial + rng.randint(-4, 4) : initial + (isDef ? rng.randint(-2, 6) : rng.randint(-10, 4))),
+    Workrate: clamp(isGk ? rng.randint(45, 68) : initial + (isMid || pos === 'LB' || pos === 'RB' ? rng.randint(-2, 7) : rng.randint(-8, 4))),
+    Off_the_Ball: clamp(isGk ? rng.randint(12, 24) : initial + (isAtt ? rng.randint(-1, 7) : isDef ? rng.randint(-22, -6) : rng.randint(-8, 4))),
     Pace: clamp(isGk ? rng.randint(35, 58) : initial + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
     Acceleration: clamp(isGk ? rng.randint(38, 60) : initial + (['LW', 'RW', 'LB', 'RB', 'ST'].includes(pos) ? rng.randint(-3, 6) : rng.randint(-14, 2))),
     Stamina: clamp(isGk ? rng.randint(45, 68) : initial + rng.randint(-5, 6)),
-    Goalkeeping: clamp(isGk ? initial + rng.randint(-2, 4) : rng.randint(8, 22)),
-    Punching_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
-    Rushing_Out_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20)),
+    Goalkeeping: clamp(isGk ? initial + rng.randint(-2, 4) : rng.randint(8, 22), 5, 99),
+    Reflexes: clamp(isGk ? initial + rng.randint(-2, 5) : rng.randint(8, 24), 5, 99),
+    Punching_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20), 5, 99),
+    Rushing_Out_Tendency: clamp(isGk ? rng.randint(30, 92) : rng.randint(5, 20), 5, 99),
     Jumping_Reach: jump,
     Heading: clamp(isGk ? rng.randint(12, 28) : initial + (pos === 'CB' || pos === 'ST' ? rng.randint(-3, 6) : rng.randint(-18, 2))),
     Vision: clamp(isGk ? rng.randint(25, 50) : initial + (isMid ? rng.randint(-2, 6) : rng.randint(-16, 2))),
     Crossing: clamp(isGk ? rng.randint(12, 25) : initial + (['LW', 'RW', 'LB', 'RB'].includes(pos) ? rng.randint(-2, 6) : rng.randint(-22, -4))),
     Passing: clamp(isGk ? rng.randint(35, 62) : initial + (isMid ? rng.randint(-2, 6) : rng.randint(-12, 3))),
     Tempo: clamp(initial + rng.randint(-5, 5)),
+    Moral: clamp(rng.randint(68, 86)),
   };
 
   const pool = isGk ? GK_TRAITS : OUTFIELD_TRAITS;
@@ -408,12 +796,25 @@ function generateNewgen(
   const [name, nationality] = generateName(used, rng, LEAGUE_HOME_NAT[leagueCode] ?? null);
   const mVal = marketValue(initial, potential, age, role);
   const wealthTier = getLeagueWealthTier(leagueCode, lgEntry);
+  const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
 
   return {
     id: `${clubId}_Y${season}_${String(newgenCounter).padStart(4, '0')}`,
     name,
     nationality,
     position: pos,
+    backup_position,
+    backup_skill,
+    club_trained_position: null,
+    club_trained_skill: 0,
+    position_apps: {
+      native: 0,
+      backup: 0,
+      club_trained: 0,
+      season_native: 0,
+      season_backup: 0,
+      season_club_trained: 0,
+    },
     squad_role: role,
     overall: initial,
     peak_overall: initial,
@@ -524,8 +925,11 @@ function evaluateTransferTerms(
 
   const curWage = target.weekly_wage ?? calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, seller.reputation, sWealth);
   const destWage = calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, buyer.reputation, bWealth);
-  const wageBoost = isFreeAgent ? 1.22 : kind === 'ambition' ? 1.12 : 1.05;
-  const offeredWage = Math.max(3, Math.round(Math.max(curWage * wageBoost, destWage) * rng.uniform(0.95, 1.12)));
+  const wageBoost = isFreeAgent ? 1.18 : kind === 'ambition' ? 1.1 : 1.04;
+  const movingToLowerTier = (bTier === 2 && sTier === 1) || bWealth < sWealth * 0.78;
+  const offeredWage = movingToLowerTier
+    ? Math.max(bTier === 2 ? 2 : 3, Math.round(Math.min(Math.max(curWage * wageBoost, destWage), destWage * 1.25) * rng.uniform(0.95, 1.08)))
+    : Math.max(bTier === 2 ? 2 : 3, Math.round(Math.max(curWage * wageBoost, destWage) * rng.uniform(0.95, 1.12)));
 
   if (bTier === 2 && sTier === 1 && target.overall >= 78) {
     return {
@@ -538,14 +942,26 @@ function evaluateTransferTerms(
     };
   }
 
+  if (movingToLowerTier && curWage > destWage * 1.75 && kind !== 'surplus' && !isFreeAgent) {
+    return {
+      isFreeAgent,
+      fairFeeM,
+      offeredFeeM,
+      offeredWage,
+      canAfford: false,
+      rejectReason: 'Wage Demands Exceed Club Budget',
+    };
+  }
+
   const bFin = buyer.finances;
   const sFin = seller.finances;
 
   if (bFin) {
-    if (!isFreeAgent && offeredFeeM > bFin.transfer_budget) {
+    if (!isFreeAgent && (offeredFeeM > bFin.transfer_budget || bFin.balance - offeredFeeM < (bTier === 2 ? 1.5 : 3.0))) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Transfer Budget Insufficient' };
     }
-    if (bFin.weekly_wage_bill + offeredWage > bFin.wage_budget * 1.06) {
+    const maxAllowedFactor = (bFin.consecutive_deficit_years || 0) >= 1 ? 0.98 : 1.02;
+    if (bFin.weekly_wage_bill + offeredWage > bFin.wage_budget * maxAllowedFactor) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Wage Budget Cap Reached' };
     }
   }
@@ -646,7 +1062,7 @@ function executeTransferMove(
     buyer.finances.transfer_budget = Math.round(Math.max(0, buyer.finances.transfer_budget - feeM) * 100) / 100;
     buyer.finances.season_expenses.transfer_fees =
       Math.round((buyer.finances.season_expenses.transfer_fees + feeM) * 100) / 100;
-    buyer.finances.weekly_wage_bill = calculateSquadWageBill(buyer.players);
+    buyer.finances.weekly_wage_bill = calculateSquadWageBill(buyer.players, buyer.finances.league_wealth_tier);
   }
   if (seller.finances) {
     seller.finances.balance = Math.round((seller.finances.balance + feeM) * 100) / 100;
@@ -654,7 +1070,7 @@ function executeTransferMove(
       Math.round((seller.finances.transfer_budget + feeM * 0.55) * 100) / 100;
     seller.finances.season_revenue.player_sales =
       Math.round((seller.finances.season_revenue.player_sales + feeM) * 100) / 100;
-    seller.finances.weekly_wage_bill = calculateSquadWageBill(seller.players);
+    seller.finances.weekly_wage_bill = calculateSquadWageBill(seller.players, seller.finances.league_wealth_tier);
   }
 
   target.career_stats = target.career_stats || blankCareerStats();
@@ -756,6 +1172,7 @@ function runTransferWindow(
 
   const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
     if (movedKeys.has(playerKey(p))) return false;
+    if (p.career_ending_injury || (p.season_stats?.injured_weeks || 0) >= 20) return false;
     const isFree = (p.contract_years_remaining ?? 2) <= 0;
     const transfers = p.career_stats?.transfers || [];
     if (transfers.length > 0 && !isFree) {
@@ -1034,18 +1451,31 @@ function runTransferWindow(
     }
   }
 
-  // 4) Trickle-down surplus & veteran movement: clubs >= 20 players (or financially strained clubs needing sales)
-  const donors = allClubs.filter(([, , c]) => c.players.length >= 20 || (c.finances?.consecutive_deficit_years || 0) >= 2);
+  // 4) Trickle-down surplus & veteran movement: clubs >= 20 players (or financially strained / over-budget clubs needing sales)
+  const donors = allClubs.filter(
+    ([, , c]) =>
+      c.players.length >= 20 ||
+      (c.finances?.consecutive_deficit_years || 0) >= 1 ||
+      (c.finances ? c.finances.weekly_wage_bill > c.finances.wage_budget * 1.02 || c.finances.balance < 1.5 : false)
+  );
   rng.shuffle(donors);
   for (const [sLg, sName, seller] of donors) {
-    const outgoingPasses = isSummer && seller.players.length >= 22 ? 2 : 1;
+    const isOverBudget = Boolean(
+      seller.finances &&
+        (seller.finances.weekly_wage_bill > seller.finances.wage_budget * 1.02 ||
+          (seller.finances.consecutive_deficit_years || 0) >= 1 ||
+          seller.finances.balance < 1.5)
+    );
+    const outgoingPasses = isSummer && (seller.players.length >= 22 || isOverBudget) ? 2 : 1;
     const sTier = tierOf(sLg);
     for (let op = 0; op < outgoingPasses; op++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if (seller.players.length <= minKeep) break;
 
       const sellerStarters = buildStartersSet(seller);
-      const inFFP = (seller.finances?.consecutive_deficit_years || 0) >= 2;
+      const inFFP =
+        (seller.finances?.consecutive_deficit_years || 0) >= 1 ||
+        Boolean(seller.finances && seller.finances.weekly_wage_bill > seller.finances.wage_budget * 1.02);
       const cands = seller.players.filter((p) => {
         if (!canMoveOut(sName, seller, p)) return false;
         const isStarter = sellerStarters.has(playerKey(p));
@@ -1056,8 +1486,10 @@ function runTransferWindow(
       if (!cands.length) break;
 
       const expOrVet = cands.filter((p) => (p.contract_years_remaining ?? 1) <= 2 || p.age >= 30);
-      const pool = expOrVet.length ? expOrVet : cands;
-      const player = rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 3));
+      const pool = inFFP ? cands : expOrVet.length ? expOrVet : cands;
+      const player = inFFP
+        ? [...pool].sort((a, b) => (b.weekly_wage || 0) - (a.weekly_wage || 0))[0]
+        : rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 3));
 
       let best: { score: number; bLg: string; bName: string; b: Club; quote: TransferValuationQuote } | null = null;
       for (const [bLg, bName, b] of allClubs) {
@@ -1083,11 +1515,27 @@ function runTransferWindow(
   return moved;
 }
 
+function getPlayerSlotRole(
+  player: Player,
+  slot: string
+): { role: 'native' | 'backup' | 'club_trained' | 'compat' | 'out'; penalty: number } {
+  if (player.position === slot) return { role: 'native', penalty: 0.0 };
+  if (player.backup_position && player.backup_position === slot) {
+    const sk = player.backup_skill ?? 70;
+    return { role: 'backup', penalty: Math.max(0.2, (100 - sk) * 0.045) };
+  }
+  if (player.club_trained_position && player.club_trained_position === slot) {
+    const sk = player.club_trained_skill ?? 55;
+    return { role: 'club_trained', penalty: Math.max(0.7, 1.1 + (100 - sk) * 0.055) };
+  }
+  if ((POSITION_COMPAT[slot] || [slot]).includes(player.position)) {
+    return { role: 'compat', penalty: 2.2 };
+  }
+  return { role: 'out', penalty: 6.2 };
+}
+
 function slotFitPenalty(player: Player, slot: string): number {
-  const pos = player.position;
-  if (pos === slot) return 0.0;
-  if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) return 2.0;
-  return 6.0;
+  return getPlayerSlotRole(player, slot).penalty;
 }
 
 function benchBalance(poolInput: Player[]): Player[] {
@@ -1117,8 +1565,10 @@ function selectStartingXi(
   rng: RNG
 ): [Array<[string, Player]>, Player[]] {
   if (!roster.length) return [[], []];
-  const fit = roster.filter((p) => (p.season_stats?.injured_weeks || 0) <= 0);
-  const injured = roster
+  const activePool = roster.filter((p) => !p.career_ending_injury);
+  const effectiveRoster = activePool.length >= 11 ? activePool : roster;
+  const fit = effectiveRoster.filter((p) => (p.season_stats?.injured_weeks || 0) <= 0);
+  const injured = effectiveRoster
     .filter((p) => (p.season_stats?.injured_weeks || 0) > 0)
     .sort((a, b) => (a.season_stats.injured_weeks || 0) - (b.season_stats.injured_weeks || 0) || b.overall - a.overall);
 
@@ -1150,7 +1600,12 @@ function selectStartingXi(
         ? remaining
         : emergency;
       const compat = POSITION_COMPAT[slot] || [slot];
-      const roleCands = candidates.filter((p) => compat.includes(p.position));
+      const roleCands = candidates.filter(
+        (p) =>
+          compat.includes(p.position) ||
+          p.backup_position === slot ||
+          p.club_trained_position === slot
+      );
       if (roleCands.length) candidates = roleCands;
     }
     if (!candidates.length) continue;
@@ -1159,10 +1614,12 @@ function selectStartingXi(
     let bestScore = -Infinity;
     for (const p of candidates) {
       const pos = p.position;
-      let score = p.overall ?? 60;
-      if (pos === slot) score += 5.0;
-      else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score += 2.0;
-      else score -= 7.0;
+      let score = (p.overall ?? 60) + ((p.attributes?.Moral ?? 75) - 75) * 0.04;
+      if (pos === slot) score += 5.5;
+      else if (p.backup_position === slot) score += 1.8 + ((p.backup_skill ?? 65) - 50) * 0.06;
+      else if (p.club_trained_position === slot) score += 0.8 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
+      else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score += 1.6;
+      else score -= 7.2;
       if (slot === 'GK' && pos !== 'GK') score -= 25.0;
       if ((p.season_stats?.injured_weeks || 0) > 0) score -= 6.0;
       score += rng.uniform(-2.0, 2.0);
@@ -1192,6 +1649,28 @@ function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player
       const k = playerKey(p);
       if (used.has(k)) continue;
       if (p.position === slot) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && p.backup_position === slot && (p.backup_skill ?? 60) >= 42) {
+        result[i] = p;
+        used.add(k);
+        break;
+      }
+    }
+  });
+  slots.forEach((slot, i) => {
+    if (result[i] !== null) return;
+    for (const p of xi) {
+      const k = playerKey(p);
+      if (!used.has(k) && p.club_trained_position === slot && (p.club_trained_skill ?? 45) >= 35) {
         result[i] = p;
         used.add(k);
         break;
@@ -1242,6 +1721,7 @@ function unitRating(
     for (const [attr, w] of Object.entries(weights)) {
       value += (attrs[attr] ?? 60) * w;
     }
+    value += ((attrs.Moral ?? 75) - 75) * 0.04;
     value -= slotFitPenalty(p, slot);
     if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
     if (staminaMap && staminaMap[p.name] !== undefined && staminaMap[p.name] < 48) {
@@ -1256,9 +1736,11 @@ function goalkeeperRating(gk: Player | null | undefined): number {
   if (!gk) return 50.0;
   const attrs = gk.attributes || {};
   let val =
-    (attrs.Goalkeeping ?? 60) * 0.7 +
-    (attrs.Composure ?? 60) * 0.2 +
-    (attrs.Jumping_Reach ?? 60) * 0.1;
+    (attrs.Goalkeeping ?? 60) * 0.44 +
+    (attrs.Reflexes ?? attrs.Goalkeeping ?? 60) * 0.34 +
+    (attrs.Composure ?? 60) * 0.14 +
+    (attrs.Jumping_Reach ?? 60) * 0.08 +
+    ((attrs.Moral ?? 75) - 75) * 0.04;
   const traits = gk.traits || [];
   if (traits.includes('One-on-One Wall') || traits.includes('Reflex Cat')) val += 2.5;
   if (traits.includes('Commanding Presence')) val += 1.5;
@@ -1311,18 +1793,18 @@ function calcStrengths(
   const disciplineDefShift = cfDelta < 0 ? Math.abs(cfDelta) * 0.35 : cfDelta >= 2 ? -0.25 : 0;
 
   const att =
-    unitRating(attPairs, { Finishing: 0.45, Dribbling: 0.3, Pace: 0.25 }, staminaMap) +
+    unitRating(attPairs, { Finishing: 0.34, Off_the_Ball: 0.24, Dribbling: 0.22, Pace: 0.2 }, staminaMap) +
     mod.att +
     creativeAttShift +
     moraleShift +
     (attPairs.length - 3) * ATT_SLOT_COEF;
   const mid =
-    unitRating(midPairs, { Passing: 0.4, Vision: 0.35, Tempo: 0.25 }, staminaMap) +
+    unitRating(midPairs, { Passing: 0.31, Vision: 0.27, Workrate: 0.22, Tempo: 0.2 }, staminaMap) +
     mod.mid +
     moraleShift +
     (midPairs.length - 3) * MID_SLOT_COEF;
   const defense =
-    unitRating(defPairs, { Tackling: 0.5, Composure: 0.25, Heading: 0.25 }, staminaMap) +
+    unitRating(defPairs, { Tackling: 0.36, Positioning: 0.28, Composure: 0.18, Heading: 0.18 }, staminaMap) +
     mod.def +
     disciplineDefShift +
     moraleShift +
@@ -1330,15 +1812,46 @@ function calcStrengths(
   return [att, mid, defense, gkR];
 }
 
-function attemptInjury(p: Player, rng: RNG): number {
-  let base = 0.006;
-  if ((p.traits || []).includes('Injury Prone')) base *= 3;
+interface InjuryOutcome {
+  weeks: number;
+  careerEnding: boolean;
+  diagnosis?: string;
+}
+
+function attemptInjury(p: Player, rng: RNG, stamina = 80, club?: Club): InjuryOutcome | null {
+  if (p.career_ending_injury) return null;
+  const med = getClubMedicalProfile(club);
+  let base = 0.006 * med.injuryRateMult;
+  const isInjuryProne = (p.traits || []).includes('Injury Prone');
+  if (isInjuryProne) base *= 3;
   if ((p.age ?? 25) >= 32) base *= 1.4;
   else if ((p.age ?? 25) <= 20) base *= 0.8;
-  if (rng.random() < base) {
-    return rng.weightedChoice([1, 2, 3, 4, 5, 6], [30, 30, 20, 12, 5, 3]);
+  if (rng.random() >= base) return null;
+
+  if (club?.medical_staff?.length) {
+    const medic = club.medical_staff[Math.floor(rng.random() * club.medical_staff.length)];
+    if (medic) medic.injuries_treated = (medic.injuries_treated || 0) + 1;
   }
-  return 0;
+
+  // Rare catastrophic career-ending injury (~0.5% of match injuries, scaled by age, trait, fatigue & medical staff)
+  let ceProb = 0.005 * med.careerEndingMult;
+  if (isInjuryProne) ceProb *= 2.0;
+  if ((p.age ?? 25) >= 30) ceProb *= 1.5;
+  else if ((p.age ?? 25) <= 21) ceProb *= 0.55;
+  if (stamina < 30) ceProb *= 1.4;
+
+  if (rng.random() < ceProb) {
+    return {
+      weeks: 52,
+      careerEnding: true,
+      diagnosis: rng.choice([...CAREER_ENDING_DIAGNOSES]),
+    };
+  }
+
+  return {
+    weeks: rng.weightedChoice([1, 2, 3, 4, 5, 6, 8], [29, 29, 20, 12, 5, 3, 2]),
+    careerEnding: false,
+  };
 }
 
 function computeShotDist(xi: Player[], profile?: TacticalProfile): [Player[], number[]] {
@@ -1383,9 +1896,10 @@ function computeShotDist(xi: Player[], profile?: TacticalProfile): [Player[], nu
       (traits.includes('Clinical Finisher') || traits.includes('Long-Range Cannon') ? 1.18 : 1.0) *
       setPieceTraitBoost;
     const score =
-      ((attrs.Finishing ?? 60) * 1.05 +
+      ((attrs.Finishing ?? 60) * 0.92 +
+        (attrs.Off_the_Ball ?? 62) * 0.42 +
         (attrs.Longshots ?? 60) * longshotWeight +
-        (attrs.Composure ?? 60) * 0.28 +
+        (attrs.Composure ?? 60) * 0.24 +
         (attrs.Dribbling ?? 60) * dribbleWeight +
         aerialContribution) *
       mult *
@@ -1424,7 +1938,8 @@ function penaltyShootout(
     if (!takers.length) takers = [...players];
     if (!takers.length) return [0.75];
     const gkR = goalkeeperRating(oppGk);
-    const saveBonus = oppGk && (oppGk.traits || []).includes('Penalty Saver') ? 0.03 : 0.0;
+    const reflexEdge = ((oppGk?.attributes?.Reflexes ?? 65) - 68) * 0.0012;
+    const saveBonus = (oppGk && (oppGk.traits || []).includes('Penalty Saver') ? 0.03 : 0.0) + reflexEdge;
     return takers.map((p) => {
       let r = 0.76 + (penSkill(p) - 72) * 0.004 - (gkR - 72) * 0.0025 - saveBonus;
       if (p.position === 'GK') r -= 0.12;
@@ -1472,6 +1987,7 @@ interface MatchTrack {
   xg: number;
   goal_types: Partial<Record<GoalType, number>>;
   team_conceded?: number;
+  assignedSlot?: string;
 }
 
 function chooseGoalType(
@@ -1600,26 +2116,33 @@ function calculateRating(
   rating += t.goals * 1.0 + t.assists * 0.85;
   rating += Math.min(0.35, t.on_target * 0.08);
   rating += Math.min(0.9, t.key_passes * 0.12);
+  rating += ((attrs.Moral ?? 75) - 75) * 0.003 * mf;
   if (position === 'GK') {
     rating += Math.min(1.2, t.saves * 0.15);
+    rating += Math.min(0.28, Math.max(0, (attrs.Reflexes ?? 60) - 62) * 0.01) * mf;
     rating -= conceded * 0.2 * mf;
     if (conceded === 0) rating += 0.9 * mf;
   } else if (position === 'CB' || position === 'CDM') {
-    rating += Math.min(0.55, Math.max(0, (attrs.Tackling ?? 60) - 60) * 0.02) * mf;
+    rating += Math.min(0.45, Math.max(0, (attrs.Tackling ?? 60) - 60) * 0.016) * mf;
+    rating += Math.min(0.28, Math.max(0, (attrs.Positioning ?? 60) - 62) * 0.01) * mf;
     if (conceded === 0) rating += 0.6 * mf;
     rating += Math.min(0.3, t.key_passes * 0.06);
   } else if (position === 'LB' || position === 'RB') {
-    rating += Math.min(0.25, (attrs.Crossing ?? 60) * 0.004) * mf;
+    rating += Math.min(0.22, (attrs.Crossing ?? 60) * 0.0035) * mf;
+    rating += Math.min(0.22, Math.max(0, (attrs.Workrate ?? 60) - 62) * 0.008) * mf;
     if (conceded === 0) rating += 0.45 * mf;
   } else if (position === 'CM' || position === 'CAM') {
-    rating += Math.min(0.5, (attrs.Passing ?? 60) * 0.006) * mf;
+    rating += Math.min(0.42, (attrs.Passing ?? 60) * 0.005) * mf;
+    rating += Math.min(0.2, Math.max(0, ((position === 'CAM' ? attrs.Off_the_Ball : attrs.Workrate) ?? 60) - 62) * 0.008) * mf;
     rating += Math.min(0.35, t.key_passes * 0.08);
     if (conceded === 0) rating += 0.25 * mf;
   } else if (position === 'LW' || position === 'RW') {
-    rating += Math.min(0.3, (attrs.Dribbling ?? 60) * 0.004) * mf;
+    rating += Math.min(0.24, (attrs.Dribbling ?? 60) * 0.0032) * mf;
+    rating += Math.min(0.22, Math.max(0, (attrs.Off_the_Ball ?? 60) - 62) * 0.008) * mf;
   } else if (position === 'ST') {
     rating += t.goals * 0.15;
     rating += Math.min(0.2, t.on_target * 0.04);
+    rating += Math.min(0.24, Math.max(0, (attrs.Off_the_Ball ?? 60) - 62) * 0.009) * mf;
   }
   rating -= t.yellow * 0.15 + t.red * 1.0;
   return Math.round(Math.max(4.5, Math.min(10.0, rating)) * 100) / 100;
@@ -1663,14 +2186,15 @@ export function simulateMatch(
   const onSince: Record<string, number> = {};
   const staminaMap: Record<string, number> = {};
 
-  const hStarterSet = new Set(hXi);
-  const aStarterSet = new Set(aXi);
+  const hStarterSlotMap = new Map<Player, string>(hPairs.map(([slot, p]) => [p, slot]));
+  const aStarterSlotMap = new Map<Player, string>(aPairs.map(([slot, p]) => [p, slot]));
   for (const [side, starters, subs] of [
     ['H', hXi, hBench] as const,
     ['A', aXi, aBench] as const,
   ]) {
-    const starterSet = side === 'H' ? hStarterSet : aStarterSet;
+    const starterSlotMap = side === 'H' ? hStarterSlotMap : aStarterSlotMap;
     for (const p of [...starters, ...subs]) {
+      const assignedSlot = starterSlotMap.get(p);
       track[p.name] = {
         player: p,
         minutes: 0,
@@ -1683,13 +2207,14 @@ export function simulateMatch(
         red: 0,
         saves: 0,
         conceded: 0,
-        started: starterSet.has(p),
+        started: Boolean(assignedSlot),
         xg: 0.0,
         goal_types: {},
+        assignedSlot,
       };
       playerSide[p.name] = side;
-      staminaMap[p.name] = starterSet.has(p) ? Math.min(100, 88 + (p.attributes?.Stamina ?? 68) * 0.12) : 98;
-      if (starterSet.has(p)) onSince[p.name] = 0;
+      staminaMap[p.name] = assignedSlot ? Math.min(100, 88 + (p.attributes?.Stamina ?? 68) * 0.12) : 98;
+      if (assignedSlot) onSince[p.name] = 0;
     }
   }
 
@@ -2137,7 +2662,7 @@ export function simulateMatch(
   type CombinedEvent =
     | { kind: 'shot'; minute: number; side: 'H' | 'A' }
     | { kind: 'card'; minute: number; side: 'H' | 'A'; cardType: 'Y' | 'R' }
-    | { kind: 'injury'; minute: number; side: 'H' | 'A'; player: string; weeks: number }
+    | { kind: 'injury'; minute: number; side: 'H' | 'A'; player: string; weeks: number; careerEnding?: boolean; diagnosis?: string }
     | { kind: 'sub'; minute: number; side: 'H' | 'A' };
 
   const currentGk = (side: 'H' | 'A') =>
@@ -2168,12 +2693,16 @@ export function simulateMatch(
 
     for (const p of available) {
       const direct = targetPositions.includes(p.position);
+      const isBackup = targetPositions.some((tp) => p.backup_position === tp);
+      const isClubTrained = targetPositions.some((tp) => p.club_trained_position === tp);
       const compat = targetPositions.some((tp) => (POSITION_COMPAT[tp] || [tp]).includes(p.position));
-      if (options?.requireDirectOrCompat && !direct && !compat) continue;
+      if (options?.requireDirectOrCompat && !direct && !isBackup && !isClubTrained && !compat) continue;
       if (!targetPositions.includes('GK') && p.position === 'GK') continue;
 
       let score = (p.overall ?? 60) + (p.attributes?.Stamina ?? 60) * 0.04;
       if (direct) score += 10;
+      else if (isBackup) score += 6 + ((p.backup_skill ?? 65) - 50) * 0.06;
+      else if (isClubTrained) score += 4 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
       else if (compat) score += 4;
       else score -= 8;
 
@@ -2207,7 +2736,9 @@ export function simulateMatch(
     minute: number,
     outgoingPlayer: Player,
     incomingPlayer: Player,
-    injuryWeeks = 0
+    injuryWeeks = 0,
+    careerEnding = false,
+    diagnosis?: string
   ): boolean => {
     if (!onField[side][outgoingPlayer.name]) return false;
     const bIdx = bench[side].indexOf(incomingPlayer);
@@ -2220,14 +2751,36 @@ export function simulateMatch(
       outgoing.season_stats.injured_weeks = Math.max(outgoing.season_stats.injured_weeks || 0, injuryWeeks);
       outgoing.season_stats.injuries = (outgoing.season_stats.injuries || 0) + 1;
       outgoing.season_stats.injury_log = outgoing.season_stats.injury_log || [];
-      outgoing.season_stats.injury_log.push({ weeks: injuryWeeks, competition: matchLabel || bucket });
-      rawEvents.push({ minute, type: 'I', team: side, player: outgoingPlayer.name, weeks: injuryWeeks });
+      outgoing.season_stats.injury_log.push({
+        weeks: injuryWeeks,
+        competition: matchLabel || bucket,
+        ...(careerEnding ? { career_ending: true, diagnosis } : {}),
+      });
+      if (careerEnding) {
+        outgoing.career_ending_injury = {
+          competition: matchLabel || bucket,
+          diagnosis: diagnosis || 'Catastrophic career-ending injury',
+          age: outgoing.age,
+        };
+      }
+      rawEvents.push({
+        minute,
+        type: 'I',
+        team: side,
+        player: outgoingPlayer.name,
+        weeks: injuryWeeks,
+        careerEnding,
+        diagnosis,
+      });
     }
 
     bench[side].splice(bIdx, 1);
     subsUsed[side] += 1;
     onField[side][incomingPlayer.name] = incomingPlayer;
     onSince[incomingPlayer.name] = minute;
+    if (track[incomingPlayer.name]) {
+      track[incomingPlayer.name].assignedSlot = outgoingPlayer.position;
+    }
     rawEvents.push({
       minute,
       type: 'S',
@@ -2259,15 +2812,41 @@ export function simulateMatch(
   };
 
   // Reaction: Injury Tactical Reshape when bench lacks compatible replacement
-  const handleInjuryReaction = (side: 'H' | 'A', minute: number, outgoingName: string, injuryWeeks: number) => {
+  const handleInjuryReaction = (
+    side: 'H' | 'A',
+    minute: number,
+    outgoingName: string,
+    injuryWeeks: number,
+    careerEnding = false,
+    diagnosis?: string
+  ) => {
     const outgoing = removePlayer(side, outgoingName, minute);
     if (!outgoing) return;
     outgoing.season_stats = outgoing.season_stats || blankSeasonStats();
     outgoing.season_stats.injured_weeks = Math.max(outgoing.season_stats.injured_weeks || 0, injuryWeeks);
     outgoing.season_stats.injuries = (outgoing.season_stats.injuries || 0) + 1;
     outgoing.season_stats.injury_log = outgoing.season_stats.injury_log || [];
-    outgoing.season_stats.injury_log.push({ weeks: injuryWeeks, competition: matchLabel || bucket });
-    rawEvents.push({ minute, type: 'I', team: side, player: outgoingName, weeks: injuryWeeks });
+    outgoing.season_stats.injury_log.push({
+      weeks: injuryWeeks,
+      competition: matchLabel || bucket,
+      ...(careerEnding ? { career_ending: true, diagnosis } : {}),
+    });
+    if (careerEnding) {
+      outgoing.career_ending_injury = {
+        competition: matchLabel || bucket,
+        diagnosis: diagnosis || 'Catastrophic career-ending injury',
+        age: outgoing.age,
+      };
+    }
+    rawEvents.push({
+      minute,
+      type: 'I',
+      team: side,
+      player: outgoingName,
+      weeks: injuryWeeks,
+      careerEnding,
+      diagnosis,
+    });
 
     const st = tacState[side];
     let replacement: Player | null = null;
@@ -2289,6 +2868,7 @@ export function simulateMatch(
         subsUsed[side] += 1;
         onField[side][replacement.name] = replacement;
         onSince[replacement.name] = minute;
+        if (track[replacement.name]) track[replacement.name].assignedSlot = outgoing.position;
         rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
       }
     }
@@ -2492,16 +3072,19 @@ export function simulateMatch(
       rng.shuffle(activePlayers);
       const injWindowScale = (wLen / MATCH_MINUTES) * (st.pressing >= 80 || st.profile.counterPress ? 1.15 : 1.0);
       for (const p of activePlayers) {
-        const playerFatigueBoost = (staminaMap[p.name] ?? 80) < 35 ? 1.45 : 1.0;
+        const curStam = staminaMap[p.name] ?? 80;
+        const playerFatigueBoost = curStam < 35 ? 1.45 : 1.0;
         if (rng.random() < injWindowScale * playerFatigueBoost * 2.5) {
-          const weeks = attemptInjury(p, rng);
-          if (weeks) {
+          const outcome = attemptInjury(p, rng, curStam, side === 'H' ? hInfo : aInfo);
+          if (outcome) {
             windowEvents.push({
               kind: 'injury',
               minute: rng.randint(wStart, wEnd),
               side,
               player: p.name,
-              weeks,
+              weeks: outcome.weeks,
+              careerEnding: outcome.careerEnding,
+              diagnosis: outcome.diagnosis,
             });
             break;
           }
@@ -2519,7 +3102,10 @@ export function simulateMatch(
         if (!activeOutfield.length) continue;
         if (side === 'H') homeFouls += 1;
         else awayFouls += 1;
-        const weights = activeOutfield.map((p) => Math.max(1.0, (p.attributes?.Aggression ?? 60) ** 1.5));
+        const weights = activeOutfield.map((p) => {
+          const moralDiscipline = 1 + Math.max(0, 72 - (p.attributes?.Moral ?? 75)) * 0.012;
+          return Math.max(1.0, (p.attributes?.Aggression ?? 60) ** 1.48 * moralDiscipline);
+        });
         const booked = rng.weightedChoice(activeOutfield, weights);
         const name = booked.name;
         if (ev.cardType === 'Y') {
@@ -2538,7 +3124,7 @@ export function simulateMatch(
           if (sentOff) handleRedCardReaction(side, ev.minute, sentOff);
         }
       } else if (ev.kind === 'injury') {
-        handleInjuryReaction(side, ev.minute, ev.player, ev.weeks);
+        handleInjuryReaction(side, ev.minute, ev.player, ev.weeks, ev.careerEnding, ev.diagnosis);
       } else if (ev.kind === 'sub') {
         completeNaturalSub(side, ev.minute);
       } else if (ev.kind === 'shot') {
@@ -2551,6 +3137,11 @@ export function simulateMatch(
         const defSide: 'H' | 'A' = side === 'H' ? 'A' : 'H';
         const oppGk = currentGk(defSide);
         const oppGkRating = goalkeeperRating(oppGk);
+        const oppDefs = Object.values(onField[defSide]).filter((pl) => ['CB', 'LB', 'RB', 'CDM'].includes(pl.position));
+        const defPosAvg = oppDefs.length
+          ? oppDefs.reduce((s, pl) => s + (pl.attributes?.Positioning ?? 65), 0) / oppDefs.length
+          : 65;
+        const oppGkReflexes = oppGk?.attributes?.Reflexes ?? oppGk?.attributes?.Goalkeeping ?? 65;
         const attStyle = tacState[side].style;
         const defProfile = tacState[defSide].profile;
         const attMod = side === 'H' ? modH : modA;
@@ -2560,7 +3151,13 @@ export function simulateMatch(
         if (side === 'H') homeShotsTaken++;
         else awayShotsTaken++;
 
-        let shotXg = computeShotXg(shooter, oppGkRating, (teamDef[defSide] - 72.0) * XG_DEF_SLOPE);
+        let shotXg = computeShotXg(
+          shooter,
+          oppGkRating,
+          (teamDef[defSide] - 72.0) * XG_DEF_SLOPE,
+          defPosAvg,
+          oppGkReflexes
+        );
         shotXg *= attMod.xgMult * defMod.oppXgMult;
         const menDown = Math.max(0, 11 - Object.keys(onField[side]).length);
         const oppMenDown = Math.max(0, 11 - Object.keys(onField[defSide]).length);
@@ -2661,13 +3258,16 @@ export function simulateMatch(
       }
     }
 
-    // Drain stamina for all on-field players based on segment pressing & tactical drain multiplier
+    // Drain stamina for all on-field players based on segment pressing, Workrate & Stamina resistance
     for (const side of ['H', 'A'] as const) {
       const st = tacState[side];
       const mod = side === 'H' ? modH : modA;
       const pressFactor = 0.75 + (st.pressing / 100) * 0.5;
       for (const p of Object.values(onField[side])) {
-        const res = Math.max(0.65, (p.attributes?.Stamina ?? 68) / 70);
+        const res = Math.max(
+          0.65,
+          ((p.attributes?.Stamina ?? 68) * 0.68 + (p.attributes?.Workrate ?? 68) * 0.32) / 70
+        );
         const drain = (wLen / MATCH_MINUTES) * 38 * mod.staminaDrainMult * pressFactor / res;
         staminaMap[p.name] = Math.max(12, (staminaMap[p.name] ?? 85) - drain);
       }
@@ -3063,6 +3663,28 @@ export function simulateMatch(
       p.career_stats = p.career_stats || blankCareerStats();
       p.career_stats.second_champions_cup_apps = (p.career_stats.second_champions_cup_apps || 0) + 1;
     }
+
+    // Track 3-position match usage (native / backup / club_trained) to feed offseason instinct progression/decay
+    if (entry.assignedSlot) {
+      p.position_apps = p.position_apps || {
+        native: 0,
+        backup: 0,
+        club_trained: 0,
+        season_native: 0,
+        season_backup: 0,
+        season_club_trained: 0,
+      };
+      if (entry.assignedSlot === p.position) {
+        p.position_apps.native = (p.position_apps.native || 0) + 1;
+        p.position_apps.season_native = (p.position_apps.season_native || 0) + 1;
+      } else if (p.backup_position && entry.assignedSlot === p.backup_position) {
+        p.position_apps.backup = (p.position_apps.backup || 0) + 1;
+        p.position_apps.season_backup = (p.position_apps.season_backup || 0) + 1;
+      } else if (p.club_trained_position && entry.assignedSlot === p.club_trained_position) {
+        p.position_apps.club_trained = (p.position_apps.club_trained || 0) + 1;
+        p.position_apps.season_club_trained = (p.position_apps.season_club_trained || 0) + 1;
+      }
+    }
   }
 
   rawEvents.sort((a, b) => a.minute - b.minute);
@@ -3087,6 +3709,17 @@ export function simulateMatch(
         e.headline as string,
         (e.reason as string | null) ?? null,
         (e.formation as string | undefined) || undefined,
+      ];
+    }
+    if (e.careerEnding) {
+      return [
+        e.minute,
+        'I',
+        e.team,
+        e.player as string,
+        e.weeks as number,
+        true,
+        (e.diagnosis as string | undefined) || undefined,
       ];
     }
     return [e.minute, 'I', e.team, e.player as string, e.weeks as number];
@@ -3163,13 +3796,17 @@ export function simulateMatch(
   return result;
 }
 
-export function recoverInjuries(clubs: Record<string, Club>, teamNames?: string[]) {
+export function recoverInjuries(clubs: Record<string, Club>, teamNames?: string[], rng?: RNG) {
   const selected = teamNames ? teamNames.map((t) => clubs[t]).filter(Boolean) : Object.values(clubs);
   for (const club of selected) {
+    const med = getClubMedicalProfile(club);
     for (const p of club.players || []) {
       p.season_stats = p.season_stats || blankSeasonStats();
       if ((p.season_stats.injured_weeks || 0) > 0) {
-        p.season_stats.injured_weeks -= 1;
+        p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
+        if (p.season_stats.injured_weeks > 0 && rng && rng.random() < med.extraRecoveryChance) {
+          p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
+        }
       }
     }
   }
@@ -3308,6 +3945,8 @@ export function simulateSeason(
   }
 
   const season = targetSeason ?? state.meta.year + 1;
+  const techBaseYear = state.meta.tech_base_year ?? DEFAULT_TECH_BASE_YEAR;
+  state.meta.tech_base_year = techBaseYear;
   const isCupYear = season % 4 === 0;
   const isWorldCupYear = season % 4 === 2;
   const db = state.players;
@@ -3336,7 +3975,7 @@ export function simulateSeason(
       fin.league_wealth_tier = getLeagueWealthTier(lgCode, lg);
       fin.season_revenue = emptySeasonRevenue();
       fin.season_expenses = emptySeasonExpenses();
-      fin.weekly_wage_bill = calculateSquadWageBill(club.players || []);
+      fin.weekly_wage_bill = calculateSquadWageBill(club.players || [], fin.league_wealth_tier);
     }
   }
 
@@ -3360,9 +3999,12 @@ export function simulateSeason(
     const wealthTier = getLeagueWealthTier(lgCode, lg);
     const isTier2 = isTier2League(lgCode, lg);
     for (const [cname, club] of Object.entries(lg.clubs)) {
+      const prevSeasonByPlayer = new Map<Player, { stats: SeasonStats; ovr: number }>();
+
       // Roll up previous simulated season stats into career_stats before blanking for new season
       for (const p of club.players) {
         const s = p.season_stats || blankSeasonStats();
+        prevSeasonByPlayer.set(p, { stats: s, ovr: p.overall });
         const c = p.career_stats || blankCareerStats();
         if ((s.apps || 0) > 0) {
           c.apps += s.apps || 0;
@@ -3373,6 +4015,8 @@ export function simulateSeason(
           c.motm += s.motm || 0;
           c.clean_sheets += s.clean_sheets || 0;
           c.saves += s.saves || 0;
+          c.yellow_cards = (c.yellow_cards || 0) + (s.yellow_cards || 0);
+          c.red_cards = (c.red_cards || 0) + (s.red_cards || 0);
           c.seasons += 1;
           c.xg = Math.round(((c.xg || 0) + (s.xg || 0)) * 100) / 100;
           if (s.goal_types) {
@@ -3382,14 +4026,24 @@ export function simulateSeason(
             }
           }
         }
+        if ((s.injuries || 0) > 0) {
+          c.injuries = (c.injuries || 0) + (s.injuries || 0);
+          const loggedWeeks = (s.injury_log || []).reduce((sum, item) => sum + (item.weeks || 0), 0);
+          c.injured_weeks = (c.injured_weeks || 0) + Math.max(loggedWeeks, s.injured_weeks || 0);
+        }
         p.career_stats = c;
         p.season_stats = blankSeasonStats();
       }
 
       const survivors: Player[] = [];
       for (const p of club.players) {
-        progressPlayer(p, rng, season, cname, club, wealthTier, isTier2);
-        if (shouldRetire(p, rng)) {
+        const prevInfo = prevSeasonByPlayer.get(p);
+        // Players retiring via career-ending injury preserve their age/OVR at injury unless naturally progressing
+        if (!p.career_ending_injury) {
+          progressPlayer(p, rng, season, cname, club, wealthTier, isTier2, prevInfo?.stats, techBaseYear);
+        }
+        const verdict = evaluateRetirement(p, rng, prevInfo?.stats, prevInfo?.ovr);
+        if (verdict.retire) {
           const peakOvr = p.peak_overall ?? p.overall;
           retiredList.push({
             name: p.name,
@@ -3407,6 +4061,8 @@ export function simulateSeason(
             career_champions_cup_wins: p.career_stats.champions_cup_wins || 0,
             career_ballon_dor_wins: p.career_stats.ballon_dor_wins || 0,
             career_xg: p.career_stats.xg || 0.0,
+            retirement_reason: verdict.reason,
+            retirement_detail: verdict.detail,
           });
           retiredPlayers.push({
             id: p.id,
@@ -3422,6 +4078,8 @@ export function simulateSeason(
             nationality: p.nationality || 'England',
             career_stats: p.career_stats,
             retired_year: season,
+            retirement_reason: verdict.reason,
+            retirement_detail: verdict.detail,
             internationalRetired: p.internationalRetired,
             internationalRetiredYear: p.internationalRetiredYear,
             internationalStats: p.internationalStats,
@@ -3431,7 +4089,7 @@ export function simulateSeason(
         }
       }
       club.players = survivors;
-      if (club.finances) club.finances.weekly_wage_bill = calculateSquadWageBill(club.players);
+      if (club.finances) club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, wealthTier);
     }
   }
 
@@ -3483,7 +4141,9 @@ export function simulateSeason(
         cname,
         allowGenerational,
         isTier2Club,
-        db[lgCode]
+        db[lgCode],
+        club,
+        techBaseYear
       );
       if (ng.squad_role === 'Generational') {
         activeGenerationalCount++;
@@ -3493,7 +4153,7 @@ export function simulateSeason(
       if (idx !== -1) needed.splice(idx, 1);
       if (!needed.length) needed = ['CM', 'ST', 'CB', 'GK'];
     }
-    if (club.finances) club.finances.weekly_wage_bill = calculateSquadWageBill(club.players);
+    if (club.finances) club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, club.finances.league_wealth_tier);
   }
 
   onProgress?.('Summer Transfer Window', 16);
@@ -3503,24 +4163,32 @@ export function simulateSeason(
   // Any remaining expired free-agent (0 yrs) who was not poached signs a 1-year survival extension at their club
   for (const [lgCode, lg] of Object.entries(db)) {
     const wealthTier = getLeagueWealthTier(lgCode, lg);
+    const isTier2Club = isTier2League(lgCode, lg);
     for (const club of Object.values(lg.clubs)) {
       let wageChanged = false;
+      const overBudget = Boolean(
+        club.finances &&
+          (club.finances.weekly_wage_bill > club.finances.wage_budget || (club.finances.consecutive_deficit_years || 0) >= 1)
+      );
       for (const p of club.players) {
         if ((p.contract_years_remaining ?? 1) <= 0) {
           p.contract_years_remaining = 1;
-          p.weekly_wage = calculateWeeklyWage(
+          const baseMarket = calculateWeeklyWage(
             p.overall,
             p.squad_role || 'Squad',
             p.age,
             club.reputation ?? 3.5,
             wealthTier
           );
+          p.weekly_wage = overBudget
+            ? Math.max(isTier2Club ? 2 : 3, Math.round(baseMarket * 0.88))
+            : baseMarket;
           p.release_clause = calculateReleaseClause(p.market_value, p.squad_role || 'Squad', p.overall, season + p.overall);
           wageChanged = true;
         }
       }
       if (wageChanged && club.finances) {
-        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players);
+        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, wealthTier);
       }
     }
   }
@@ -3578,33 +4246,26 @@ export function simulateSeason(
     for (const [lgCode, lgInfo] of Object.entries(db)) {
       const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
       const isTier2 = isTier2League(lgCode, lgInfo);
-      const repAnchor = isTier2 ? 1.6 : 2.5;
       for (const club of Object.values(lgInfo.clubs)) {
         const fin = club.finances;
         if (!fin) continue;
-        fin.weekly_wage_bill = calculateSquadWageBill(club.players || []);
-        const rep = club.reputation ?? (isTier2 ? 2.4 : 3.5);
+        fin.weekly_wage_bill = calculateSquadWageBill(club.players || [], wealthTier);
         const wageCostM = (fin.weekly_wage_bill * weeksPerMw) / 1000;
-        const stadCostM =
-          ((isTier2 ? 0.03 : 0.045) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.04 : 0.055)) *
-          wealthTier *
-          weeksPerMw *
-          1.15;
-        const acadCostM = (0.03 + (club.academy_rating ?? 0.6) * 0.14) * wealthTier * weeksPerMw * 1.15;
-        const staffCostM =
-          ((isTier2 ? 0.025 : 0.035) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.03 : 0.04)) *
-          wealthTier *
-          weeksPerMw *
-          1.15;
+        const { stadiumCostM, academyCostM, staffAdminCostM } = computeFacilityUpkeepWeeklyM(
+          club,
+          wealthTier,
+          isTier2,
+          weeksPerMw
+        );
         fin.season_expenses.player_wages += wageCostM;
-        fin.season_expenses.stadium_maintenance += stadCostM;
-        fin.season_expenses.academy_operations += acadCostM;
-        fin.season_expenses.staff_and_admin += staffCostM;
-        fin.balance -= wageCostM + stadCostM + acadCostM + staffCostM;
+        fin.season_expenses.stadium_maintenance += stadiumCostM;
+        fin.season_expenses.academy_operations += academyCostM;
+        fin.season_expenses.staff_and_admin += staffAdminCostM;
+        fin.balance -= wageCostM + stadiumCostM + academyCostM + staffAdminCostM;
       }
     }
 
-    for (const lgInfo of Object.values(db)) recoverInjuries(lgInfo.clubs);
+    for (const lgInfo of Object.values(db)) recoverInjuries(lgInfo.clubs, undefined, rng);
 
     for (const [lgCode, lgInfo] of Object.entries(db)) {
       const fixtures = leagueFixtures[lgCode];
@@ -3613,6 +4274,10 @@ export function simulateSeason(
       const isTier2 = isTier2League(lgCode, lgInfo);
       const clubs = lgInfo.clubs;
       const table = leagueTables[lgCode];
+      const sortedClubsForPos = Object.entries(table)
+        .sort((a, b) => b[1].Pts - a[1].Pts || (b[1].GF - b[1].GA) - (a[1].GF - a[1].GA))
+        .map(([cn]) => cn);
+      const totalLeagueClubs = Math.max(2, sortedClubsForPos.length);
       const weekMatches: MatchResult[] = [];
       for (const [home, away] of fixtures[mwIdx]) {
         const match = simulateMatch(
@@ -3627,19 +4292,20 @@ export function simulateSeason(
         );
         allHattricks.push(...extractHattricks(match, `League MW${mwNum}`, lgCode));
 
-        // Home club earns league matchday ticket revenue scaled by venue rep, visitor draw, and league wealth
+        // Home club earns matchday ticket revenue based on stadium capacity + real demand
         const hFin = clubs[home]?.finances;
         if (hFin) {
-          const hRep = clubs[home].reputation ?? (isTier2 ? 2.4 : 3.5);
-          const aRep = clubs[away].reputation ?? (isTier2 ? 2.4 : 3.5);
-          const gateM =
-            (isTier2
-              ? 0.25 + Math.max(0, hRep - 1.5) * 0.45 + Math.max(0, aRep - 1.8) * 0.14
-              : 0.45 + Math.max(0, hRep - 2.4) * 0.82 + Math.max(0, aRep - 3.0) * 0.22) *
-            wealthTier *
-            0.85;
-          hFin.balance += gateM;
-          hFin.season_revenue.matchday_tickets += gateM;
+          const hRank = Math.max(1, sortedClubsForPos.indexOf(home) + 1);
+          const { revenueM } = computeMatchdayDemandAndRevenue(
+            clubs[home],
+            clubs[away],
+            hRank,
+            totalLeagueClubs,
+            wealthTier,
+            isTier2
+          );
+          hFin.balance += revenueM;
+          hFin.season_revenue.matchday_tickets += revenueM;
         }
 
         const { hg, ag } = match;
@@ -3707,19 +4373,22 @@ export function simulateSeason(
       const cObj = lgInfo.clubs[clubName];
       if (cObj?.finances) {
         const rep = cObj.reputation ?? (isTier2 ? 2.4 : 3.5);
-        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5) * (isTier2 ? 0.35 : 1.0) * wealthTier * 0.85;
+        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5) * (isTier2 ? 0.36 : 1.0) * wealthTier * 0.85;
+        const parachuteBonusM =
+          isTier2 && cObj.division_history?.[String(season - 1)]?.tier === 1
+            ? Math.round(9.5 * wealthTier * 100) / 100
+            : 0;
         const tvM =
           (isTier2
-            ? 10 + Math.max(0, nClubsLg - pos) * 0.7 + Math.max(0, rep - 1.8) * 2.2
-            : 18 + Math.max(0, nClubsLg - pos) * 1.6 + Math.max(0, rep - 3.0) * 6.5) *
-          wealthTier *
-          0.85;
+            ? (11.5 + Math.max(0, nClubsLg - pos) * 0.72 + Math.max(0, rep - 1.8) * 2.2) * wealthTier * 0.9 +
+              parachuteBonusM
+            : (18 + Math.max(0, nClubsLg - pos) * 1.6 + Math.max(0, rep - 3.0) * 6.5) * wealthTier * 0.85);
         const commM =
           (isTier2
-            ? 3.0 + Math.max(0, rep - 1.8) * 3.8 + (pos <= 3 ? 1.5 : 0)
+            ? 3.2 + Math.max(0, rep - 1.8) * 3.8 + (pos <= 3 ? 1.5 : 0)
             : 4.5 + Math.max(0, rep - 2.5) * 11.5 + (pos <= 4 ? 3.5 : 0)) *
           wealthTier *
-          0.80;
+          0.82;
         cObj.finances.season_revenue.prize_money += posPrizeM;
         cObj.finances.season_revenue.tv_broadcast += tvM;
         cObj.finances.season_revenue.commercial_sponsors += commM;
@@ -4792,7 +5461,7 @@ export function simulateSeason(
 
   const ballonDor = computeBallonDorFromState(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 2 },
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 3 },
       players: db,
       records: allTimeRecords,
       history,
@@ -4827,6 +5496,16 @@ export function simulateSeason(
       if (winnerEntry) {
         winnerEntry.player.career_stats.ballon_dor_wins =
           (winnerEntry.player.career_stats.ballon_dor_wins || 0) + 1;
+      }
+    }
+    const runnerCand = ballonDor.top_10[1];
+    if (runnerCand) {
+      const runnerEntry = allActive.find((e) =>
+        runnerCand.id ? playerKey(e.player) === runnerCand.id : e.player.name === runnerCand.name
+      );
+      if (runnerEntry) {
+        runnerEntry.player.career_stats.ballon_dor_runner_ups =
+          (runnerEntry.player.career_stats.ballon_dor_runner_ups || 0) + 1;
       }
     }
   }
@@ -5096,7 +5775,7 @@ export function simulateSeason(
     }
   }
 
-  // Bounded, mean-reverting Dynamic Club Reputation Drift
+  // Bounded, mean-reverting Dynamic Club Reputation Drift (league finish, cups & facilities prestige)
   const repChanges: RepChangeEntry[] = [];
   for (const [lgCode, data] of Object.entries(standingsSummary)) {
     const nClubs = data.table.length;
@@ -5122,6 +5801,7 @@ export function simulateSeason(
       if (scRun === 'WINNER') delta += 0.04;
       else if (scRun === 'RUNNER-UP') delta += 0.02;
       if (isCupYear && cupRuns[row.club] === 'CHAMPION') delta += 0.05;
+      delta += computeFacilityReputationDelta(club, lgTier === 2, season, techBaseYear);
       delta -= (old - targetRep) * 0.015;
       const updated = Math.round(Math.max(minRep, Math.min(maxRep, old + delta)) * 100) / 100;
       if (updated !== old) {
@@ -5176,7 +5856,7 @@ export function simulateSeason(
     for (const club of Object.values(lgInfo.clubs)) {
       const fin = club.finances;
       if (!fin) continue;
-      fin.weekly_wage_bill = calculateSquadWageBill(club.players || []);
+      fin.weekly_wage_bill = calculateSquadWageBill(club.players || [], fin.league_wealth_tier);
       const rev = fin.season_revenue;
       const exp = fin.season_expenses;
       rev.tv_broadcast = Math.round(rev.tv_broadcast * 100) / 100;
@@ -5213,9 +5893,45 @@ export function simulateSeason(
         });
       }
 
-      const nextBudgets = computeDynamicBudgets(fin, club.reputation, fin.league_wealth_tier, totalRev);
+      const nextBudgets = computeDynamicBudgets(
+        fin,
+        club.reputation,
+        fin.league_wealth_tier,
+        totalRev,
+        club.board?.culture
+      );
       fin.transfer_budget = nextBudgets.transfer_budget;
       fin.wage_budget = nextBudgets.wage_budget;
+    }
+  }
+
+  // Run Smart Board Governance (Staff Audit/Hiring/Firing, Facility Upgrades & Culture Investments)
+  state.players = db;
+  const governanceSummary = runAnnualBoardGovernance(
+    state,
+    standingsSummary,
+    preSeasonPredictions,
+    season,
+    rng
+  );
+  // Sync budgets & cash balances after board facility investments
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs)) {
+      const fin = club.finances;
+      if (!fin) continue;
+      const lastRev = fin.financial_history?.[fin.financial_history.length - 1]?.total_revenue || 0;
+      const refreshed = computeDynamicBudgets(
+        fin,
+        club.reputation,
+        fin.league_wealth_tier,
+        lastRev,
+        club.board?.culture
+      );
+      fin.transfer_budget = refreshed.transfer_budget;
+      fin.wage_budget = refreshed.wage_budget;
+      if (fin.financial_history?.length) {
+        fin.financial_history[fin.financial_history.length - 1].balance = Math.round(fin.balance * 100) / 100;
+      }
     }
   }
 
@@ -5300,7 +6016,15 @@ export function simulateSeason(
 
   const digest = buildYearbookDigest(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 2 },
+      meta: {
+        year: season,
+        generated: new Date().toISOString(),
+        seed: activeSeed,
+        sim_version: SIM_VERSION,
+        economy_version: 3,
+        facilities_version: 2,
+        tech_base_year: techBaseYear,
+      },
       players: db,
       records: allTimeRecords,
       history,
@@ -5333,6 +6057,10 @@ export function simulateSeason(
       worldHealth,
       repChanges,
       rejectedTransfers,
+      facilityUpgrades: governanceSummary.facilityUpgrades,
+      facilityDowngrades: governanceSummary.facilityDowngrades,
+      abandonedFacilitiesCount: governanceSummary.abandonedFacilitiesCount,
+      boardActions: governanceSummary.boardActions,
     }
   );
 
@@ -5408,7 +6136,9 @@ export function simulateSeason(
       generated: new Date().toISOString(),
       seed: activeSeed,
       sim_version: SIM_VERSION,
-      economy_version: 2,
+      economy_version: 3,
+      facilities_version: 2,
+      tech_base_year: techBaseYear,
     },
     players: db,
     records: allTimeRecords,
@@ -5462,10 +6192,35 @@ export function simulateSeason(
     for (const [cname, club] of Object.entries(relClubs)) {
       club.reputation = Math.round(clampFloat((club.reputation ?? 3.2) - 0.22, 1.4, 5.0) * 100) / 100;
       adjustMorale(club, -5.0);
+      const t2Wealth = getLeagueWealthTier(pr.tier2, t2Info);
+      // Standard relegation wage-drop clauses bring Tier 1 contracts down toward Tier 2 market reality
+      for (const p of club.players || []) {
+        const t2Market = calculateWeeklyWage(
+          p.overall,
+          p.squad_role || 'Squad',
+          p.age || 24,
+          club.reputation,
+          t2Wealth
+        );
+        const oldWage = p.weekly_wage ?? t2Market;
+        if (oldWage > t2Market * 1.15) {
+          p.weekly_wage = Math.max(
+            2,
+            Math.round(t2Market * 1.15 + Math.max(0, oldWage - t2Market) * 0.2)
+          );
+        }
+      }
+      for (const co of club.coaches || []) {
+        co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.58));
+      }
+      for (const me of club.medical_staff || []) {
+        me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.58));
+      }
       if (club.finances) {
-        club.finances.league_wealth_tier = getLeagueWealthTier(pr.tier2, t2Info);
+        club.finances.league_wealth_tier = t2Wealth;
+        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players || [], t2Wealth);
         const lastRev = club.finances.financial_history?.[club.finances.financial_history.length - 1]?.total_revenue;
-        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, club.finances.league_wealth_tier, lastRev);
+        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, t2Wealth, lastRev, club.board?.culture);
         club.finances.transfer_budget = nextBudgets.transfer_budget;
         club.finances.wage_budget = nextBudgets.wage_budget;
       }

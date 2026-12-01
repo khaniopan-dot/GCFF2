@@ -124,7 +124,7 @@ export function assignPlayersToFormationSlots(players: Player[], formation: stri
   const remaining = [...players];
   const assigned: Array<{ slotPos: string; player: Player | null }> = slots.map((s) => ({ slotPos: s, player: null }));
 
-  // Pass 1: exact GK + exact position matches
+  // Pass 1: exact Native position matches
   slots.forEach((slot, idx) => {
     const exactIdx = remaining.findIndex((p) => p.position === slot);
     if (exactIdx !== -1) {
@@ -132,7 +132,29 @@ export function assignPlayersToFormationSlots(players: Player[], formation: stri
     }
   });
 
-  // Pass 2: compatible positions
+  // Pass 2: Backup position matches
+  slots.forEach((slot, idx) => {
+    if (assigned[idx].player || slot === 'GK') return;
+    const backupIdx = remaining.findIndex(
+      (p) => p.position !== 'GK' && p.backup_position === slot && (p.backup_skill ?? 65) >= 45
+    );
+    if (backupIdx !== -1) {
+      assigned[idx].player = remaining.splice(backupIdx, 1)[0];
+    }
+  });
+
+  // Pass 3: Club-Trained position matches
+  slots.forEach((slot, idx) => {
+    if (assigned[idx].player || slot === 'GK') return;
+    const trainedIdx = remaining.findIndex(
+      (p) => p.position !== 'GK' && p.club_trained_position === slot && (p.club_trained_skill ?? 0) >= 35
+    );
+    if (trainedIdx !== -1) {
+      assigned[idx].player = remaining.splice(trainedIdx, 1)[0];
+    }
+  });
+
+  // Pass 4: compatible positions
   slots.forEach((slot, idx) => {
     if (assigned[idx].player) return;
     const compat = POSITION_COMPAT[slot] || [slot];
@@ -142,7 +164,7 @@ export function assignPlayersToFormationSlots(players: Player[], formation: stri
     }
   });
 
-  // Pass 3: any remaining player
+  // Pass 5: any remaining player
   slots.forEach((_slot, idx) => {
     if (assigned[idx].player) return;
     if (remaining.length > 0) {
@@ -165,8 +187,15 @@ export function selectBestXiForClub(roster: Player[], formation: string): { star
       if (gks.length > 0) pool = gks;
     } else {
       const compat = POSITION_COMPAT[slot] || [slot];
-      const compatPool = remaining.filter((p) => p.position !== 'GK' && compat.includes(p.position));
-      if (compatPool.length > 0) pool = compatPool;
+      const fitPool = remaining.filter(
+        (p) =>
+          p.position !== 'GK' &&
+          (p.position === slot ||
+            p.backup_position === slot ||
+            p.club_trained_position === slot ||
+            compat.includes(p.position))
+      );
+      if (fitPool.length > 0) pool = fitPool;
       else {
         const outfield = remaining.filter((p) => p.position !== 'GK');
         if (outfield.length > 0) pool = outfield;
@@ -179,7 +208,9 @@ export function selectBestXiForClub(roster: Player[], formation: string): { star
     for (const p of pool) {
       let sc = p.overall;
       if (p.position === slot) sc += 5;
-      else if ((POSITION_COMPAT[slot] || []).includes(p.position)) sc += 2;
+      else if (p.backup_position === slot) sc += 3.5 + Math.max(0, ((p.backup_skill ?? 70) - 55) / 25);
+      else if (p.club_trained_position === slot) sc += 2.2 + Math.max(0, ((p.club_trained_skill ?? 45) - 45) / 30);
+      else if ((POSITION_COMPAT[slot] || []).includes(p.position)) sc += 1.5;
       if ((p.season_stats?.injured_weeks || 0) > 0) sc -= 4;
       if (sc > bestScore) {
         bestScore = sc;

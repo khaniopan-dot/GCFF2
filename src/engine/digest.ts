@@ -18,6 +18,7 @@ import type {
   PromotionRelegationSummary,
   RejectedTransferRecord,
   RepChangeEntry,
+  RetirementReason,
   SeasonTransferEntry,
   SignificantInjuryEntry,
   StandingRow,
@@ -26,6 +27,24 @@ import type {
   WorldHealthStats,
   YearbookDigest,
 } from '../types/gcff';
+
+function formatRetirementReasonLabel(reason?: RetirementReason): string {
+  switch (reason) {
+    case 'CAREER_ENDING_INJURY':
+      return 'Career-Ending Injury';
+    case 'EARLY_PHYSICAL_DECLINE':
+      return 'Early Physical Decline';
+    case 'LACK_OF_PLAYING_TIME':
+      return 'Lack of Playing Time';
+    case 'LOSS_OF_MOTIVATION':
+      return 'Personal / Loss of Motivation';
+    case 'VETERAN_LONGEVITY':
+      return 'Veteran Longevity';
+    case 'NATURAL_AGE':
+    default:
+      return 'Natural Retirement';
+  }
+}
 
 export interface DigestExtraContext {
   retiredThisYear?: YearbookDigest['retiredThisYear'];
@@ -78,6 +97,10 @@ export interface DigestExtraContext {
     league: string | null;
     motm: string | null;
   }>;
+  facilityUpgrades?: YearbookDigest['facilityUpgrades'];
+  facilityDowngrades?: YearbookDigest['facilityDowngrades'];
+  abandonedFacilitiesCount?: YearbookDigest['abandonedFacilitiesCount'];
+  boardActions?: YearbookDigest['boardActions'];
 }
 
 function computeStandingsFromMatches(matchesDb: MatchesDatabase): Record<string, { name: string; table: StandingRow[] }> {
@@ -577,7 +600,7 @@ export function buildYearbookDigest(
       for (const p of cinfo.players || []) {
         for (const entry of p.season_stats?.injury_log || []) {
           const weeks = entry.weeks || 0;
-          if (weeks >= 4 && (p.overall >= 82 || weeks >= 6)) {
+          if (entry.career_ending || (weeks >= 4 && (p.overall >= 82 || weeks >= 6))) {
             significantInjuries.push({
               name: p.name,
               club: cname,
@@ -587,13 +610,19 @@ export function buildYearbookDigest(
               age: p.age,
               weeks_out: weeks,
               competition: entry.competition || '?',
+              ...(entry.career_ending ? { career_ending: true, diagnosis: entry.diagnosis } : {}),
             });
           }
         }
       }
     }
   }
-  significantInjuries.sort((a, b) => b.weeks_out - a.weeks_out || b.overall - a.overall);
+  significantInjuries.sort(
+    (a, b) =>
+      Number(Boolean(b.career_ending)) - Number(Boolean(a.career_ending)) ||
+      b.weeks_out - a.weeks_out ||
+      b.overall - a.overall
+  );
 
   // Trajectories
   const trajectoryClimbers: TrajectoryEntry[] = [];
@@ -948,7 +977,14 @@ export function buildYearbookDigest(
     }
     headlines.push(line);
   }
-  if (significantInjuries.length && significantInjuries[0].weeks_out >= 6) {
+  const careerEndingInjuries = significantInjuries.filter((inj) => inj.career_ending);
+  if (careerEndingInjuries.length) {
+    for (const cei of careerEndingInjuries.slice(0, 2)) {
+      headlines.push(
+        `CAREER OVER — ${cei.name} (${cei.club}, ${cei.age}yo, OVR ${cei.overall}) suffered a ${cei.diagnosis || 'catastrophic injury'} in ${cei.competition}, forcing retirement at the end of the season.`
+      );
+    }
+  } else if (significantInjuries.length && significantInjuries[0].weeks_out >= 6) {
     const wi = significantInjuries[0];
     headlines.push(
       `CROCKED — ${wi.name} (${wi.club}, OVR ${wi.overall}) was ruled out for ${wi.weeks_out} weeks with injury during the ${wi.competition}.`
@@ -985,6 +1021,26 @@ export function buildYearbookDigest(
     } else if (names.length >= 2) {
       headlines.push(
         `END OF AN ERA — ${retiredThisYear.length} players hung up the boots this season, led by ${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}.`
+      );
+    }
+    const shockEarly = retiredThisYear
+      .filter((r) => r.age < 33 && r.overall >= 74)
+      .sort((a, b) => b.overall - a.overall)[0];
+    if (shockEarly) {
+      const reasonTxt =
+        shockEarly.retirement_reason === 'CAREER_ENDING_INJURY'
+          ? `following a career-ending injury (${shockEarly.retirement_detail || 'medical retirement'})`
+          : `due to ${formatRetirementReasonLabel(shockEarly.retirement_reason).toLowerCase()}`;
+      headlines.push(
+        `SHOCK EXIT — ${shockEarly.name} (${shockEarly.club}) stunned football by retiring at just ${shockEarly.age} years old (${shockEarly.overall} OVR) ${reasonTxt}.`
+      );
+    }
+    const ironVet = retiredThisYear
+      .filter((r) => r.age >= 39)
+      .sort((a, b) => b.age - a.age || b.career_apps - a.career_apps)[0];
+    if (ironVet) {
+      headlines.push(
+        `AGELESS ICON — ${ironVet.name} (${ironVet.club}) finally retired at age ${ironVet.age} after ${ironVet.career_apps} career appearances.`
       );
     }
   }
@@ -1037,6 +1093,13 @@ export function buildYearbookDigest(
     );
   }
 
+  if (extra.facilityUpgrades?.length) {
+    const bigUpg = [...extra.facilityUpgrades].sort((a, b) => b.costM - a.costM)[0];
+    headlines.push(
+      `BOARD INVESTMENT — ${bigUpg.club} (${bigUpg.league}) unveiled a $${bigUpg.costM}M ${bigUpg.facility} upgrade, headline of ${extra.facilityUpgrades.length} club infrastructure projects this year.`
+    );
+  }
+
   return {
     year: season,
     isCupYear,
@@ -1081,6 +1144,10 @@ export function buildYearbookDigest(
     headlines,
     notableMatches,
     newRecords,
+    facilityUpgrades: extra.facilityUpgrades || [],
+    facilityDowngrades: extra.facilityDowngrades || [],
+    abandonedFacilitiesCount: extra.abandonedFacilitiesCount ?? 0,
+    boardActions: extra.boardActions || [],
   };
 }
 
@@ -1143,22 +1210,22 @@ export function renderYearbookText(
     for (const row of data.table) {
       const gd = row.GF - row.GA;
       const gdStr = gd >= 0 ? `+${gd}` : `${gd}`;
-      const marker = row.pos === 1 ? '🏆' : '  ';
-      const cupTag = row.pos <= 2 ? (lgTier === 2 ? ' ★' : ' ⭐') : '';
-      const moveTag = promotedSet.has(row.club) ? ' ↑PROM' : relegatedSet.has(row.club) ? ' ↓REL' : '';
+      const marker = row.pos === 1 ? 'C ' : '  ';
+      const cupTag = row.pos <= 2 ? (lgTier === 2 ? ' [2CC]' : ' [CC]') : '';
+      const moveTag = promotedSet.has(row.club) ? ' [PROM]' : relegatedSet.has(row.club) ? ' [REL]' : '';
       w(
         `  ${marker}${pad(row.pos, 2)} ${pad(row.club, 30)}${padL(row.P, 3)}${padL(row.W, 3)}${padL(row.D, 3)}${padL(row.L, 3)}${padL(row.GF, 4)}${padL(row.GA, 4)}${padL(gdStr, 5)}${padL(row.Pts, 5)}${cupTag}${moveTag}`
       );
     }
     w();
   }
-  w('  ⭐ = Champions Cup (Tier 1 top 2) · ★ = Second Champions Cup (Tier 2 top 2) · ↑PROM = Promoted · ↓REL = Relegated');
+  w('  C = Champion · [CC] = Champions Cup (T1 top 2) · [2CC] = Second Champions Cup (T2 top 2) · [PROM] = Promoted · [REL] = Relegated');
   w();
 
   if (matchesDb?.champions_cup) {
     const cc = matchesDb.champions_cup;
     bar();
-    w(`  🏆 CHAMPIONS CUP ${season} 🏆`);
+    w(`  CHAMPIONS CUP ${season}`);
     bar();
     w('  The 12 finest clubs in world football. Top 2 from every league.');
     w('  One trophy. One champion.');
@@ -1189,21 +1256,21 @@ export function renderYearbookText(
     w(`           [MOTM: ${cc.final.motm}]`);
     w();
     const trophyCount = clubLookup[cc.champion]?.trophies?.champions_cup_titles || 1;
-    w(`  🏆 CHAMPIONS: ${cc.champion} (${clubLeague[cc.champion] || '?'}) — ${trophyCount} title${trophyCount !== 1 ? 's' : ''}`);
+    w(`  CHAMPIONS: ${cc.champion} (${clubLeague[cc.champion] || '?'}) — ${trophyCount} title${trophyCount !== 1 ? 's' : ''}`);
     w();
     if (digest.championsAwards) {
       w('  CHAMPIONS CUP AWARDS:');
       if (digest.championsAwards.golden_boot) {
         const g = digest.championsAwards.golden_boot;
-        w(`    🥇 Champions Cup Golden Boot: ${g.name} (${g.club}) — ${g.g} goals`);
+        w(`    [Boot]  Champions Cup Golden Boot: ${g.name} (${g.club}) — ${g.g} goals`);
       }
       if (digest.championsAwards.mvp) {
         const m = digest.championsAwards.mvp;
-        w(`    ⭐ Champions Cup MVP: ${m.name} (${m.club}) — ${m.r} avg rating`);
+        w(`    [MVP]   Champions Cup MVP: ${m.name} (${m.club}) — ${m.r} avg rating`);
       }
       if (digest.championsAwards.golden_glove) {
         const g = digest.championsAwards.golden_glove;
-        w(`    🧤 Champions Cup Golden Glove: ${g.name} (${g.club}) — ${g.cs} clean sheets`);
+        w(`    [Glove] Champions Cup Golden Glove: ${g.name} (${g.club}) — ${g.cs} clean sheets`);
       }
       w();
     }
@@ -1212,7 +1279,7 @@ export function renderYearbookText(
   if (matchesDb?.second_champions_cup) {
     const scc = matchesDb.second_champions_cup;
     bar();
-    w(`  🏆 SECOND CHAMPIONS CUP ${season} 🏆`);
+    w(`  SECOND CHAMPIONS CUP ${season}`);
     bar();
     w('  The 12 top Tier 2 clubs across world football (Top 2 from every Tier 2 league).');
     w();
@@ -1234,29 +1301,29 @@ export function renderYearbookText(
     scc.semis.forEach((m, idx) => {
       const et = m.et ? ' a.e.t.' : '';
       const pens = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
-      w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away}${et}${pens}  →  ${m.winner}`);
+      w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away}${et}${pens}  ->  ${m.winner}`);
     });
     const fEt = scc.final.et ? ' a.e.t.' : '';
     const fPens = scc.final.pens ? ` (${scc.final.pens.H}-${scc.final.pens.A} pens)` : '';
-    w(`    FINAL: ${scc.final.home} ${scc.final.score} ${scc.final.away}${fEt}${fPens}  →  ${scc.champion}`);
+    w(`    FINAL: ${scc.final.home} ${scc.final.score} ${scc.final.away}${fEt}${fPens}  ->  ${scc.champion}`);
     w(`           [MOTM: ${scc.final.motm}]`);
     w();
     const sccCount = clubLookup[scc.champion]?.trophies?.second_champions_cup_titles || 1;
-    w(`  🏆 CHAMPIONS: ${scc.champion} (${clubLeague[scc.champion] || '?'}) — ${sccCount} title${sccCount !== 1 ? 's' : ''}`);
+    w(`  CHAMPIONS: ${scc.champion} (${clubLeague[scc.champion] || '?'}) — ${sccCount} title${sccCount !== 1 ? 's' : ''}`);
     w();
     if (digest.secondChampionsAwards) {
       w('  SECOND CHAMPIONS CUP AWARDS:');
       if (digest.secondChampionsAwards.golden_boot) {
         const g = digest.secondChampionsAwards.golden_boot;
-        w(`    🥇 Golden Boot:  ${g.name} (${g.club}) — ${g.g} goals`);
+        w(`    [Boot]  Golden Boot:  ${g.name} (${g.club}) — ${g.g} goals`);
       }
       if (digest.secondChampionsAwards.mvp) {
         const m = digest.secondChampionsAwards.mvp;
-        w(`    ⭐ MVP:          ${m.name} (${m.club}) — ${m.r} avg rating`);
+        w(`    [MVP]   MVP:          ${m.name} (${m.club}) — ${m.r} avg rating`);
       }
       if (digest.secondChampionsAwards.golden_glove) {
         const g = digest.secondChampionsAwards.golden_glove;
-        w(`    🧤 Golden Glove: ${g.name} (${g.club}) — ${g.cs} clean sheets`);
+        w(`    [Glove] Golden Glove: ${g.name} (${g.club}) — ${g.cs} clean sheets`);
       }
       w();
     }
@@ -1264,7 +1331,7 @@ export function renderYearbookText(
 
   if (digest.promotionsRelegations && Object.keys(digest.promotionsRelegations).length) {
     bar();
-    w(`  🔄 PROMOTION & RELEGATION — END OF ${season} 🔄`);
+    w(`  PROMOTION & RELEGATION — END OF ${season}`);
     bar();
     for (const pr of Object.values(digest.promotionsRelegations)) {
       const up = pr.promoted.map((p) => `${p.club} (${p.pos}${posSuffix(p.pos)}, ${p.pts}pts)`).join(', ');
@@ -1281,7 +1348,7 @@ export function renderYearbookText(
     bar();
     w(`  CLUB WORLD CUP ${season}`);
     bar();
-    w(`  🏆 CHAMPION: ${cup.champion}`);
+    w(`  CHAMPION: ${cup.champion}`);
     w();
     w('  Group stage qualifiers:');
     for (const letter of Object.keys(cup.groups).sort()) {
@@ -1299,13 +1366,13 @@ export function renderYearbookText(
       for (const m of matches) {
         const etStr = m.et ? ' a.e.t.' : '';
         const pensStr = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
-        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  →  ${m.winner}  [MOTM: ${m.motm}]`);
+        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  ->  ${m.winner}  [MOTM: ${m.motm}]`);
       }
     }
     w();
     if (digest.cupAwards) {
       w('  Cup Awards:');
-      w(`    🥇 CWC Golden Boot: ${digest.cupAwards.golden_boot.name} (${digest.cupAwards.golden_boot.club}) — ${digest.cupAwards.golden_boot.g} goals`);
+      w(`    [Boot] CWC Golden Boot: ${digest.cupAwards.golden_boot.name} (${digest.cupAwards.golden_boot.club}) — ${digest.cupAwards.golden_boot.g} goals`);
     }
     w();
   }
@@ -1313,14 +1380,14 @@ export function renderYearbookText(
   if (matchesDb?.custom_cups && Object.keys(matchesDb.custom_cups).length) {
     for (const cdata of Object.values(matchesDb.custom_cups)) {
       bar();
-      w(`  🏆 ${cdata.name.toUpperCase()} (${cdata.shortName}) ${season}`);
+      w(`  ${cdata.name.toUpperCase()} (${cdata.shortName}) ${season}`);
       bar();
-      w(`  🏆 CHAMPION: ${cdata.champion} (Runner-up: ${cdata.runner_up})`);
+      w(`  CHAMPION: ${cdata.champion} (Runner-up: ${cdata.runner_up})`);
       if (cdata.golden_boot) {
-        w(`  🥇 Golden Boot: ${cdata.golden_boot.name} (${cdata.golden_boot.club}) — ${cdata.golden_boot.g} goals`);
+        w(`  [Boot] Golden Boot: ${cdata.golden_boot.name} (${cdata.golden_boot.club}) — ${cdata.golden_boot.g} goals`);
       }
       if (cdata.mvp) {
-        w(`  ⭐ MVP: ${cdata.mvp.name} (${cdata.mvp.club}) — ${cdata.mvp.r} avg rating`);
+        w(`  [MVP] MVP: ${cdata.mvp.name} (${cdata.mvp.club}) — ${cdata.mvp.r} avg rating`);
       }
       w();
     }
@@ -1329,9 +1396,9 @@ export function renderYearbookText(
   if (matchesDb?.world_cup) {
     const wc = matchesDb.world_cup;
     bar();
-    w(`  🌍 FIFA WORLD CUP ${season} (32 NATIONS) 🌍`);
+    w(`  FIFA WORLD CUP ${season} (32 NATIONS)`);
     bar();
-    w(`  🏆 WORLD CHAMPIONS: ${wc.champion}  ·  🥈 Runner-up: ${wc.runner_up}  ·  🥉 3rd: ${wc.third_place} (4th: ${wc.fourth_place})`);
+    w(`  WORLD CHAMPIONS: ${wc.champion}  ·  Runner-up: ${wc.runner_up}  ·  3rd: ${wc.third_place} (4th: ${wc.fourth_place})`);
     w();
     w('  GROUP STAGE:');
     for (const letter of Object.keys(wc.groups).sort()) {
@@ -1347,26 +1414,26 @@ export function renderYearbookText(
       for (const m of ms) {
         const etStr = m.et ? ' a.e.t.' : '';
         const pensStr = m.pens ? ` (${m.pens.H}-${m.pens.A} pens)` : '';
-        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  →  ${m.winner}  [MOTM: ${m.motm}]`);
+        w(`      ${m.home} ${m.score} ${m.away}${etStr}${pensStr}  ->  ${m.winner}  [MOTM: ${m.motm}]`);
       }
     }
     w();
     w('  WORLD CUP AWARDS:');
     if (wc.awards.golden_ball) {
       const gb = wc.awards.golden_ball;
-      w(`    🥇 Golden Ball:       ${gb.name} (${gb.nation}) — ${gb.r} avg rating (${gb.g}G ${gb.a}A)`);
+      w(`    [Ball]  Golden Ball:       ${gb.name} (${gb.nation}) — ${gb.r} avg rating (${gb.g}G ${gb.a}A)`);
     }
     if (wc.awards.golden_boot) {
       const bt = wc.awards.golden_boot;
-      w(`    ⚽ Golden Boot:       ${bt.name} (${bt.nation}) — ${bt.g} goals, ${bt.a} assists`);
+      w(`    [Boot]  Golden Boot:       ${bt.name} (${bt.nation}) — ${bt.g} goals, ${bt.a} assists`);
     }
     if (wc.awards.golden_glove) {
       const gg = wc.awards.golden_glove;
-      w(`    🧤 Golden Glove:      ${gg.name} (${gg.nation}) — ${gg.cs} clean sheets (${gg.saves} saves)`);
+      w(`    [Glove] Golden Glove:      ${gg.name} (${gg.nation}) — ${gg.cs} clean sheets (${gg.saves} saves)`);
     }
     if (wc.awards.best_young_player) {
       const by = wc.awards.best_young_player;
-      w(`    🌱 Best Young Player: ${by.name} (${by.nation}, ${by.age}yo) — ${by.r} avg rating (${by.g}G)`);
+      w(`    [Young] Best Young Player: ${by.name} (${by.nation}, ${by.age}yo) — ${by.r} avg rating (${by.g}G)`);
     }
     w();
   }
@@ -1374,7 +1441,7 @@ export function renderYearbookText(
   if (matchesDb?.nations_league) {
     const nl = matchesDb.nations_league;
     bar();
-    w(`  🇪🇺 EUROPEAN NATIONS LEAGUE (${nl.cycleId} · ${nl.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
+    w(`  EUROPEAN NATIONS LEAGUE (${nl.cycleId} · ${nl.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
     bar();
     for (const [grp, data] of Object.entries(nl.leagueA)) {
       w(`  League A ${grp}: ${data.standings.map((r) => `${r.pos}.${r.club}(${r.Pts}pts)`).join(' · ')}`);
@@ -1386,21 +1453,21 @@ export function renderYearbookText(
       w();
       w('  FINAL FOUR:');
       nl.finalFour.semis.forEach((m, idx) => {
-        w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away} → ${m.winner}`);
+        w(`    SF${idx + 1}: ${m.home} ${m.score} ${m.away} -> ${m.winner}`);
       });
       if (nl.finalFour.third_place) {
         const tp = nl.finalFour.third_place;
-        w(`    3RD: ${tp.home} ${tp.score} ${tp.away} → ${tp.winner}`);
+        w(`    3RD: ${tp.home} ${tp.score} ${tp.away} -> ${tp.winner}`);
       }
       const fn = nl.finalFour.final;
-      w(`    FINAL: ${fn.home} ${fn.score} ${fn.away} → 🏆 ${nl.champion}`);
+      w(`    FINAL: ${fn.home} ${fn.score} ${fn.away} -> CHAMPION: ${nl.champion}`);
     }
     if (nl.promoted?.length || nl.relegated?.length) {
       w(`  Promotion to League A: ${(nl.promoted || []).join(', ')}  |  Relegation to League B: ${(nl.relegated || []).join(', ')}`);
     }
     if (nl.awards?.mvp || nl.awards?.top_scorer) {
-      if (nl.awards.mvp) w(`  ⭐ Tournament MVP: ${nl.awards.mvp.name} (${nl.awards.mvp.nation}) — ${nl.awards.mvp.r} avg`);
-      if (nl.awards.top_scorer) w(`  ⚽ Top Scorer: ${nl.awards.top_scorer.name} (${nl.awards.top_scorer.nation}) — ${nl.awards.top_scorer.g} goals`);
+      if (nl.awards.mvp) w(`  [MVP] Tournament MVP: ${nl.awards.mvp.name} (${nl.awards.mvp.nation}) — ${nl.awards.mvp.r} avg`);
+      if (nl.awards.top_scorer) w(`  [Boot] Top Scorer: ${nl.awards.top_scorer.name} (${nl.awards.top_scorer.nation}) — ${nl.awards.top_scorer.g} goals`);
     }
     w();
   }
@@ -1408,7 +1475,7 @@ export function renderYearbookText(
   if (matchesDb?.allover_league) {
     const al = matchesDb.allover_league;
     bar();
-    w(`  🌐 ALLOVER WORLD LEAGUE (${al.cycleId} · ${al.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
+    w(`  ALLOVER WORLD LEAGUE (${al.cycleId} · ${al.phase === 'YEAR_2_FINALS' ? 'Finals' : 'Year 1 Groups'})`);
     bar();
     for (const [grp, data] of Object.entries(al.groups)) {
       w(`  Group ${grp}: ${data.standings.map((r) => `${r.pos}.${r.club}(${r.Pts}pts)`).join(' · ')}`);
@@ -1418,20 +1485,20 @@ export function renderYearbookText(
       for (const rname of ['QF', 'SF', 'FINAL'] as const) {
         const ms = al.knockout[rname];
         if (!ms?.length) continue;
-        w(`  ${rname}: ${ms.map((m) => `${m.home} ${m.score} ${m.away} → ${m.winner}`).join(' | ')}`);
+        w(`  ${rname}: ${ms.map((m) => `${m.home} ${m.score} ${m.away} -> ${m.winner}`).join(' | ')}`);
       }
-      w(`  🏆 CHAMPION: ${al.champion} (Runner-up: ${al.runner_up})`);
+      w(`  CHAMPION: ${al.champion} (Runner-up: ${al.runner_up})`);
     }
     if (al.awards?.mvp || al.awards?.top_scorer) {
-      if (al.awards.mvp) w(`  ⭐ Tournament MVP: ${al.awards.mvp.name} (${al.awards.mvp.nation}) — ${al.awards.mvp.r} avg`);
-      if (al.awards.top_scorer) w(`  ⚽ Top Scorer: ${al.awards.top_scorer.name} (${al.awards.top_scorer.nation}) — ${al.awards.top_scorer.g} goals`);
+      if (al.awards.mvp) w(`  [MVP] Tournament MVP: ${al.awards.mvp.name} (${al.awards.mvp.nation}) — ${al.awards.mvp.r} avg`);
+      if (al.awards.top_scorer) w(`  [Boot] Top Scorer: ${al.awards.top_scorer.name} (${al.awards.top_scorer.nation}) — ${al.awards.top_scorer.g} goals`);
     }
     w();
   }
 
   if (digest.fifaRankings?.length) {
     bar();
-    w(`  🌐 FIFA WORLD RANKINGS — TOP 32 (${season}) 🌐`);
+    w(`  FIFA WORLD RANKINGS — TOP 32 (${season})`);
     bar();
     w(`  ${pad('#', 4)}${pad('Nation', 22)}${pad('Code', 6)}${pad('Confederation', 24)}${padL('Points', 8)}${padL('NL', 4)}${padL('WC', 4)}`);
     L.push('  ' + '-'.repeat(74));
@@ -1445,10 +1512,10 @@ export function renderYearbookText(
 
   if (digest.internationalRetirements?.length) {
     bar();
-    w(`  👋 INTERNATIONAL RETIREMENTS (REMAIN ACTIVE AT CLUBS) — ${season}`);
+    w(`  INTERNATIONAL RETIREMENTS (REMAIN ACTIVE AT CLUBS) — ${season}`);
     bar();
     for (const ir of digest.internationalRetirements.slice(0, 15)) {
-      w(`  • ${pad(ir.name, 24)} ${pad(ir.nation, 16)} Age ${ir.age} (OVR ${ir.overall}) — ${ir.caps} caps, ${ir.goals}G · ${ir.club}`);
+      w(`  - ${pad(ir.name, 24)} ${pad(ir.nation, 16)} Age ${ir.age} (OVR ${ir.overall}) — ${ir.caps} caps, ${ir.goals}G · ${ir.club}`);
     }
     w();
   }
@@ -1459,14 +1526,14 @@ export function renderYearbookText(
   for (const [lgCode, aw] of Object.entries(digest.leagueAwards)) {
     w();
     w(`  [${lgCode}] ${digest.standings[lgCode]?.name || lgCode}`);
-    w(`    🥇 Golden Boot:       ${aw.golden_boot.name} (${aw.golden_boot.club}) — ${aw.golden_boot.g} goals`);
+    w(`    [Boot]   Golden Boot:       ${aw.golden_boot.name} (${aw.golden_boot.club}) — ${aw.golden_boot.g} goals`);
     if (aw.golden_glove) {
-      w(`    🧤 Golden Glove:      ${aw.golden_glove.name} (${aw.golden_glove.club}) — ${aw.golden_glove.cs} clean sheets`);
+      w(`    [Glove]  Golden Glove:      ${aw.golden_glove.name} (${aw.golden_glove.club}) — ${aw.golden_glove.cs} clean sheets`);
     }
-    w(`    🎯 Playmaker:         ${aw.playmaker.name} (${aw.playmaker.club}) — ${aw.playmaker.a} assists`);
-    w(`    ⭐ Player of Season:  ${aw.player_of_season.name} (${aw.player_of_season.club}) — ${aw.player_of_season.r} avg rating`);
+    w(`    [Assist] Playmaker:         ${aw.playmaker.name} (${aw.playmaker.club}) — ${aw.playmaker.a} assists`);
+    w(`    [MVP]    Player of Season:  ${aw.player_of_season.name} (${aw.player_of_season.club}) — ${aw.player_of_season.r} avg rating`);
     if (aw.young_player) {
-      w(`    🌱 Young Player:      ${aw.young_player.name} (${aw.young_player.club}, ${aw.young_player.age}yo) — ${aw.young_player.r} avg rating`);
+      w(`    [Young]  Young Player:      ${aw.young_player.name} (${aw.young_player.club}, ${aw.young_player.age}yo) — ${aw.young_player.r} avg rating`);
     }
     if (aw.top5_contenders.length) {
       w();
@@ -1483,18 +1550,18 @@ export function renderYearbookText(
     bar();
     w('  GLOBAL AWARDS');
     bar();
-    w(`  🌍 World Golden Boot:      ${digest.globalBoot.name} (${digest.globalBoot.club}, ${digest.globalBoot.league}) — ${digest.globalBoot.goals} goals`);
+    w(`  [Boot] World Golden Boot:      ${digest.globalBoot.name} (${digest.globalBoot.club}, ${digest.globalBoot.league}) — ${digest.globalBoot.goals} goals`);
     if (digest.managerOfSeason) {
       const m = digest.managerOfSeason;
       const dStr = m.delta >= 0 ? `+${m.delta}` : `${m.delta}`;
-      w(`  👔 Manager of the Season:  ${m.manager} (${m.club}, ${m.league}) — ${dStr} places vs. prediction`);
+      w(`  [Mgr]  Manager of the Season:  ${m.manager} (${m.club}, ${m.league}) — ${dStr} places vs. prediction`);
     }
     w();
   }
 
   if (digest.ballonDor && digest.ballonDor.top_10.length) {
     bar();
-    w(`  🏅 BALLON D'OR — TOP 10 (${digest.ballonDor.num_coaches} head-coach vote) 🏅`);
+    w(`  BALLON D'OR — TOP 10 (${digest.ballonDor.num_coaches} head-coach vote)`);
     bar();
     w('  500 head coaches rated every eligible player 1-6. Highest total wins.');
     w('  Prestige factors: avg rating (position-weighted), goals/assists, LEAGUE FINISH,');
@@ -1502,7 +1569,7 @@ export function renderYearbookText(
     w('  Ghost rule: players under 40% of league games are excluded.');
     w();
     for (const p of digest.ballonDor.top_10) {
-      const medal = ({ 1: '🥇', 2: '🥈', 3: '🥉' } as Record<number, string>)[p.rank] || `${padL(p.rank, 2)}.`;
+      const medal = ({ 1: '1st.', 2: '2nd.', 3: '3rd.' } as Record<number, string>)[p.rank] || `${padL(p.rank, 2)}.`;
       const cupTag = p.cup_run ? ` · CWC ${p.cup_run}` : '';
       const champTag = p.champions_run ? ` · ChCup ${p.champions_run}` : '';
       const leagueTag = p.league_pos ? ` · League ${p.league_pos}${posSuffix(p.league_pos)}` : '';
@@ -1534,24 +1601,24 @@ export function renderYearbookText(
   }
 
   bar();
-  w(`  💀 GREED, MIND & SURVIVAL — ${season} 💀`);
+  w(`  GREED, MIND & SURVIVAL — ${season}`);
   bar();
   if (digest.moraleBoard.length) {
     const topM = digest.moraleBoard[0];
     const lowM = digest.moraleBoard[digest.moraleBoard.length - 1];
-    w(`  📈 Highest Morale / Hype:  ${topM.club} (${topM.league}) — ${topM.morale.toFixed(1)} morale`);
-    w(`  📉 Lowest Morale / Stress: ${lowM.club} (${lowM.league}) — ${lowM.morale.toFixed(1)} morale`);
+    w(`  [+] Highest Morale / Hype:  ${topM.club} (${topM.league}) — ${topM.morale.toFixed(1)} morale`);
+    w(`  [-] Lowest Morale / Stress: ${lowM.club} (${lowM.league}) — ${lowM.morale.toFixed(1)} morale`);
   }
   if (digest.richestMove) {
     const rm = digest.richestMove;
-    w(`  🤑 Biggest Money Move:     ${rm.player_name} (${rm.from} → ${rm.to}, val $${(rm.market_value_at_transfer || 0).toLocaleString()})`);
+    w(`  [$] Biggest Money Move:     ${rm.player_name} (${rm.from} -> ${rm.to}, val $${(rm.market_value_at_transfer || 0).toLocaleString()})`);
   }
   w();
 
   if (digest.worldHealth) {
     const wh = digest.worldHealth;
     bar();
-    w(`  🩺 WORLD HEALTH — ${season} 🩺`);
+    w(`  WORLD HEALTH — ${season}`);
     bar();
     w(`  Goals/game ${wh.goals_per_game} · home wins ${wh.home_win_pct}% · draws ${wh.draw_pct}% · mean OVR ${wh.mean_ovr} · mean age ${wh.mean_age}`);
     w(`  Players ${wh.players} · 90+ OVR: ${wh.players_90plus} · 95+ OVR: ${wh.players_95plus} · transfers ${wh.transfers}`);
@@ -1569,27 +1636,49 @@ export function renderYearbookText(
 
   if (digest.repChanges && digest.repChanges.length) {
     bar();
-    w('  📈 REPUTATION MOVERS 📈');
+    w('  REPUTATION MOVERS');
     bar();
     [...digest.repChanges]
       .sort((a, b) => b.delta - a.delta)
       .slice(0, 5)
       .forEach((rc) => {
         const dStr = rc.delta >= 0 ? `+${rc.delta.toFixed(2)}` : rc.delta.toFixed(2);
-        w(`  ▲ ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} → ${rc.new.toFixed(2)} (${dStr})`);
+        w(`  ^ ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} -> ${rc.new.toFixed(2)} (${dStr})`);
       });
     [...digest.repChanges]
       .sort((a, b) => a.delta - b.delta)
       .slice(0, 5)
       .forEach((rc) => {
         const dStr = rc.delta >= 0 ? `+${rc.delta.toFixed(2)}` : rc.delta.toFixed(2);
-        w(`  ▼ ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} → ${rc.new.toFixed(2)} (${dStr})`);
+        w(`  v ${rc.club} (${rc.league}): ${rc.old.toFixed(2)} -> ${rc.new.toFixed(2)} (${dStr})`);
       });
     w();
   }
 
+  if ((digest.facilityUpgrades && digest.facilityUpgrades.length) || (digest.facilityDowngrades && digest.facilityDowngrades.length) || (digest.abandonedFacilitiesCount || 0) > 0) {
+    bar();
+    w(
+      `  BOARD INFRASTRUCTURE — Upgrades: ${digest.facilityUpgrades?.length || 0} · Downgrades: ${digest.facilityDowngrades?.length || 0} · Unupkept/Abandoned: ${digest.abandonedFacilitiesCount || 0}`
+    );
+    bar();
+    if (digest.facilityUpgrades?.length) {
+      [...digest.facilityUpgrades]
+        .sort((a, b) => b.costM - a.costM)
+        .slice(0, 12)
+        .forEach((u) => {
+          w(`  ^ ${pad(u.club, 24)} (${u.league}) — ${u.facility}: ${u.from} -> ${u.to} ($${u.costM.toFixed(1)}M)`);
+        });
+    }
+    if (digest.facilityDowngrades?.length) {
+      digest.facilityDowngrades.slice(0, 10).forEach((d) => {
+        w(`  v ${pad(d.club, 24)} (${d.league}) — ${d.facility}: ${d.from} -> ${d.to} (${d.reason}; saved ~$${d.savedUpkeepM.toFixed(1)}M/yr)`);
+      });
+    }
+    w();
+  }
+
   bar();
-  w('  📜 ALL-TIME CAREER LEADERS 📜');
+  w('  ALL-TIME CAREER LEADERS');
   bar();
   w('  Historical records across all active and retired players in the save.');
   w();
@@ -1600,7 +1689,7 @@ export function renderYearbookText(
     isFloat = false,
     extraFn?: (p: CareerLeaderEntry) => string
   ) => {
-    w(`  ── ${title} ──`);
+    w(`  -- ${title} --`);
     if (!entries.length) {
       w('  No entries yet.');
       w();
@@ -1624,7 +1713,7 @@ export function renderYearbookText(
   renderLeaderboard("Most Ballon d'Or Wins", digest.leaderboards.ballon_dor, 'ballon_dor_wins');
 
   bar();
-  w(`  💰 TRANSFER ACTIVITY — ${season} 💰`);
+  w(`  TRANSFER ACTIVITY — ${season}`);
   bar();
   w(`  Total transfers completed: ${digest.thisSeasonTransfers.length}`);
   w();
@@ -1633,66 +1722,98 @@ export function renderYearbookText(
     const wageLabel = t.wage_agreed !== undefined ? `$${t.wage_agreed}K/wk` : '';
     const finSummary = [feeLabel, wageLabel].filter(Boolean).join(' · ');
     w(`    ${t.player_name} (${t.player_pos}, ${t.age_at_transfer}yo, OVR ${t.overall_at_transfer}) [${t.window || 'Summer'}]${finSummary ? ` — ${finSummary}` : ''}`);
-    w(`      ${t.from} (${t.from_lg}) → ${t.to} (${t.to_lg})`);
+    w(`      ${t.from} (${t.from_lg}) -> ${t.to} (${t.to_lg})`);
     w(`      Prev season: ${t.prev_goals}G ${t.prev_assists}A${t.prev_rating > 0 ? ` · ${t.prev_rating} avg` : ''}`);
-    w(`      Career: ${t.career_apps_at_transfer} apps · ${t.career_goals_at_transfer} goals${t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× Ballon d'Or winner` : ''}`);
+    w(`      Career: ${t.career_apps_at_transfer} apps · ${t.career_goals_at_transfer} goals${t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}x Ballon d'Or winner` : ''}`);
     w();
   };
   const bdorTransfers = digest.thisSeasonTransfers.filter((t) => t.bdor_wins_at_transfer > 0);
   if (bdorTransfers.length) {
-    w(`  👑 BALLON D'OR WINNERS ON THE MOVE (${bdorTransfers.length}):`);
+    w(`  BALLON D'OR WINNERS ON THE MOVE (${bdorTransfers.length}):`);
     bdorTransfers.forEach(renderTransferRow);
   }
   const informTransfers = digest.thisSeasonTransfers.filter(
     (t) => t.prev_goals >= 15 || (t.prev_rating >= 7.5 && t.prev_rating > 0)
   );
   if (informTransfers.length) {
-    w(`  🔥 IN-FORM MOVES (${informTransfers.length} total):`);
+    w(`  IN-FORM MOVES (${informTransfers.length} total):`);
     informTransfers.slice(0, 10).forEach(renderTransferRow);
   }
   if (digest.thisSeasonTransfers.length) {
-    w('  💎 HEADLINE SIGNINGS:');
+    w('  HEADLINE SIGNINGS:');
     [...digest.thisSeasonTransfers]
       .sort((a, b) => (b.fee_paid ?? b.overall_at_transfer) - (a.fee_paid ?? a.overall_at_transfer))
       .slice(0, 5)
       .forEach(renderTransferRow);
   }
   if (digest.rejectedTransfers && digest.rejectedTransfers.length) {
-    w(`  🚫 COLLAPSED / REJECTED BIDS (${digest.rejectedTransfers.length}):`);
+    w(`  COLLAPSED / REJECTED BIDS (${digest.rejectedTransfers.length}):`);
     digest.rejectedTransfers.slice(0, 10).forEach((r) => {
-      w(`    ${r.player_name} (OVR ${r.player_ovr}): ${r.from} ✕ ${r.to} [$${r.offered_fee}M bid vs $${r.valuation}M val] — ${r.reason}`);
+      w(`    ${r.player_name} (OVR ${r.player_ovr}): ${r.from} x ${r.to} [$${r.offered_fee}M bid vs $${r.valuation}M val] — ${r.reason}`);
     });
     w();
   }
 
   bar();
-  w(`  🚑 SIGNIFICANT INJURIES — ${season} 🚑`);
+  w(`  SIGNIFICANT INJURIES — ${season}`);
   bar();
   if (digest.significantInjuries.length) {
     w(`  Total significant injuries: ${digest.significantInjuries.length}`);
     w();
     digest.significantInjuries.slice(0, 30).forEach((inj) => {
-      w(`  🚑 ${inj.name} (${inj.club}, ${inj.league}, ${inj.age}yo, OVR ${inj.overall})`);
-      w(`      Out for ${inj.weeks_out} weeks · ${inj.competition}`);
+      const ceTag = inj.career_ending ? ' [CAREER-ENDING]' : '';
+      w(`  [INJ] ${inj.name} (${inj.club}, ${inj.league}, ${inj.age}yo, OVR ${inj.overall})${ceTag}`);
+      w(
+        `      ${
+          inj.career_ending
+            ? `${inj.diagnosis || 'Career-ending injury'} · Forced retirement (${inj.competition})`
+            : `Out for ${inj.weeks_out} weeks · ${inj.competition}`
+        }`
+      );
     });
   } else {
     w('  No significant injuries (4+ weeks) this season.');
   }
   w();
 
+  if (digest.retiredThisYear.length) {
+    bar();
+    w(`  RETIREMENTS & FAREWELLS — ${season}`);
+    bar();
+    const notableRetirees = [...digest.retiredThisYear]
+      .sort(
+        (a, b) =>
+          Number(b.retirement_reason === 'CAREER_ENDING_INJURY') - Number(a.retirement_reason === 'CAREER_ENDING_INJURY') ||
+          Number(b.age < 33 || b.age >= 39) - Number(a.age < 33 || a.age >= 39) ||
+          b.career_ballon_dor_wins - a.career_ballon_dor_wins ||
+          b.overall - a.overall
+      )
+      .slice(0, 25);
+    notableRetirees.forEach((r) => {
+      const reasonLbl = formatRetirementReasonLabel(r.retirement_reason);
+      w(
+        `  [RET] ${r.name} (${r.club}, ${r.league}, ${r.position}, ${r.age}yo, OVR ${r.overall}) — ${reasonLbl}${
+          r.retirement_detail ? ` [${r.retirement_detail}]` : ''
+        }`
+      );
+      w(`      Career: ${r.career_seasons} yrs · ${r.career_apps} apps · ${r.career_goals}G ${r.career_assists}A`);
+    });
+    w();
+  }
+
   bar();
-  w('  📊 CLUB TRAJECTORIES 📊');
+  w('  CLUB TRAJECTORIES');
   bar();
   if (digest.trajectoryClimbers.length || digest.trajectoryFallers.length) {
     if (digest.trajectoryClimbers.length) {
-      w('  📈 CLIMBERS:');
+      w('  [^] CLIMBERS:');
       digest.trajectoryClimbers.slice(0, 8).forEach((tc) => {
         w(`    ${tc.club} (${tc.league}) — finished ${tc.current}${posSuffix(tc.current)}`);
       });
       w();
     }
     if (digest.trajectoryFallers.length) {
-      w('  📉 FALLERS:');
+      w('  [v] FALLERS:');
       digest.trajectoryFallers.slice(0, 8).forEach((tf) => {
         w(`    ${tf.club} (${tf.league}) — finished ${tf.current}${posSuffix(tf.current)}`);
       });
@@ -1704,7 +1825,7 @@ export function renderYearbookText(
   }
 
   bar();
-  w('  🏆 TROPHY CABINET — ALL-TIME 🏆');
+  w('  TROPHY CABINET — ALL-TIME');
   bar();
   if (digest.trophyCabinet.length) {
     w(`  ${pad('#', 3)}${pad('Club', 26)}${pad('Lg', 6)}${padL('T1', 4)}${padL('T2', 4)}${padL('ChCup', 6)}${padL('ChFin', 6)}${padL('2CC', 5)}${padL('CWC', 5)}${padL('Cups', 6)}${padL('Total', 7)}`);
@@ -1749,18 +1870,18 @@ export function renderYearbookText(
       const lgStr = Object.entries(h.league_champions || {})
         .map(([lg, club]) => `${lg}: ${club}`)
         .join(' | ');
-      const chStr = h.champions_cup_champion ? ` | 🏆 CC: ${h.champions_cup_champion}` : '';
-      const sccStr = h.second_champions_cup_champion ? ` | 🏆 2CC: ${h.second_champions_cup_champion}` : '';
-      const cupStr = h.cup_champion ? ` | 🏆 CWC: ${h.cup_champion}` : '';
-      const wcStr = h.world_cup_champion ? ` | 🌍 WC: ${h.world_cup_champion}` : '';
-      const enlStr = h.nations_league_champion ? ` | 🇪🇺 ENL: ${h.nations_league_champion}` : '';
-      const allStr = h.allover_league_champion ? ` | 🌐 AWL: ${h.allover_league_champion}` : '';
+      const chStr = h.champions_cup_champion ? ` | CC: ${h.champions_cup_champion}` : '';
+      const sccStr = h.second_champions_cup_champion ? ` | 2CC: ${h.second_champions_cup_champion}` : '';
+      const cupStr = h.cup_champion ? ` | CWC: ${h.cup_champion}` : '';
+      const wcStr = h.world_cup_champion ? ` | WC: ${h.world_cup_champion}` : '';
+      const enlStr = h.nations_league_champion ? ` | ENL: ${h.nations_league_champion}` : '';
+      const allStr = h.allover_league_champion ? ` | AWL: ${h.allover_league_champion}` : '';
       const ccCustom = h.custom_cup_champions
         ? Object.entries(h.custom_cup_champions)
-            .map(([cname, champ]) => ` | 🏆 ${cname}: ${champ}`)
+            .map(([cname, champ]) => ` | ${cname}: ${champ}`)
             .join('')
         : '';
-      const bdStr = h.ballon_dor ? ` | 👑 ${h.ballon_dor}` : '';
+      const bdStr = h.ballon_dor ? ` | BdO: ${h.ballon_dor}` : '';
       w(`  ${h.year}: ${lgStr}${chStr}${sccStr}${cupStr}${wcStr}${enlStr}${allStr}${ccCustom}${bdStr}`);
     }
     w();

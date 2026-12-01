@@ -33,7 +33,7 @@ export function AskAiModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
     >
       <div className="relative flex w-full max-w-4xl flex-col rounded-xl border border-white/15 bg-[#0B0F17] shadow-2xl overflow-hidden max-h-[90vh]">
         {/* Header bar */}

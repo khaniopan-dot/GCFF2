@@ -1463,26 +1463,26 @@ export function resetCustomRegistries(): void {
 }
 
 export const GEN_STYLE_MODS: Record<string, Record<string, number>> = {
-  'Tiki-Taka': { Passing: 5, Technique: 5, Vision: 4, Tempo: 3, Dribbling: 2, Pace: -3 },
-  'Counter-Attack': { Pace: 5, Acceleration: 5, Finishing: 3, Composure: 2, Passing: -2, Vision: -3 },
-  'High Press': { Stamina: 5, Aggression: 5, Tackling: 2, Pace: 2, Composure: -2 },
-  Possession: { Passing: 4, Vision: 3, Technique: 3, Dribbling: 2, Tempo: 2 },
-  'Direct Football': { Longshots: 4, Heading: 3, Finishing: 3, Passing: -3, Technique: -3, Flair: -2 },
-  Gegenpress: { Stamina: 4, Aggression: 4, Tackling: 3, Pace: 2, Technique: -1 },
-  'Wing Play': { Crossing: 5, Pace: 3, Dribbling: 3, Heading: -2 },
-  'Total Football': { Passing: 2, Vision: 2, Technique: 2, Dribbling: 2, Pace: 2, Stamina: 2 },
-  'Park the Bus': { Tackling: 5, Composure: 3, Aggression: 2, Pace: -3, Finishing: -3, Flair: -3 },
-  'Long Ball': { Heading: 5, Jumping_Reach: 3, Longshots: 2, Passing: -3, Technique: -2 },
+  'Tiki-Taka': { Passing: 5, Technique: 5, Vision: 4, Tempo: 3, Dribbling: 2, Off_the_Ball: 3, Positioning: 2, Pace: -3 },
+  'Counter-Attack': { Pace: 5, Acceleration: 5, Finishing: 3, Composure: 2, Off_the_Ball: 4, Positioning: 2, Passing: -2, Vision: -3 },
+  'High Press': { Stamina: 5, Workrate: 5, Aggression: 5, Tackling: 2, Pace: 2, Composure: -2 },
+  Possession: { Passing: 4, Vision: 3, Technique: 3, Dribbling: 2, Tempo: 2, Off_the_Ball: 2, Positioning: 2 },
+  'Direct Football': { Longshots: 4, Heading: 3, Finishing: 3, Workrate: 2, Passing: -3, Technique: -3, Flair: -2 },
+  Gegenpress: { Stamina: 4, Workrate: 5, Aggression: 4, Tackling: 3, Pace: 2, Technique: -1 },
+  'Wing Play': { Crossing: 5, Pace: 3, Dribbling: 3, Off_the_Ball: 3, Heading: -2 },
+  'Total Football': { Passing: 2, Vision: 2, Technique: 2, Dribbling: 2, Pace: 2, Stamina: 2, Workrate: 3, Off_the_Ball: 2, Positioning: 2 },
+  'Park the Bus': { Tackling: 5, Positioning: 5, Composure: 3, Aggression: 2, Pace: -3, Finishing: -3, Flair: -3 },
+  'Long Ball': { Heading: 5, Jumping_Reach: 3, Longshots: 2, Positioning: 2, Passing: -3, Technique: -2 },
   Balanced: {},
-  Catenaccio: { Tackling: 4, Composure: 3, Heading: 2, Pace: -2, Flair: -2 },
-  'Route One': { Heading: 4, Jumping_Reach: 4, Finishing: 3, Technique: -3, Vision: -2 },
-  'Vertical Tiki-Taka': { Passing: 4, Vision: 3, Finishing: 3, Pace: 2 },
-  'Samba Football': { Dribbling: 5, Flair: 5, Technique: 4, Finishing: 2, Tackling: -3 },
-  'Fluid Counter': { Pace: 4, Acceleration: 4, Vision: 3, Passing: 2, Composure: 2 },
-  'Mid-Block Press': { Stamina: 4, Tackling: 3, Passing: 2, Composure: 2 },
-  'Positional Play': { Passing: 5, Vision: 5, Technique: 4, Composure: 3 },
-  'Low-Block Counter': { Tackling: 4, Composure: 3, Pace: 4, Heading: 2, Flair: -2 },
-  'Inverted Fullbacks': { Passing: 4, Technique: 3, Vision: 3, Stamina: 3, Crossing: -2 },
+  Catenaccio: { Tackling: 4, Positioning: 5, Composure: 3, Heading: 2, Pace: -2, Flair: -2 },
+  'Route One': { Heading: 4, Jumping_Reach: 4, Finishing: 3, Workrate: 2, Technique: -3, Vision: -2 },
+  'Vertical Tiki-Taka': { Passing: 4, Vision: 3, Finishing: 3, Pace: 2, Off_the_Ball: 4 },
+  'Samba Football': { Dribbling: 5, Flair: 5, Technique: 4, Finishing: 2, Off_the_Ball: 3, Tackling: -3 },
+  'Fluid Counter': { Pace: 4, Acceleration: 4, Vision: 3, Passing: 2, Composure: 2, Off_the_Ball: 3 },
+  'Mid-Block Press': { Stamina: 4, Workrate: 4, Tackling: 3, Positioning: 3, Passing: 2, Composure: 2 },
+  'Positional Play': { Passing: 5, Vision: 5, Technique: 4, Composure: 3, Positioning: 4, Off_the_Ball: 3 },
+  'Low-Block Counter': { Tackling: 4, Positioning: 4, Composure: 3, Pace: 4, Heading: 2, Flair: -2 },
+  'Inverted Fullbacks': { Passing: 4, Technique: 3, Vision: 3, Stamina: 3, Positioning: 3, Workrate: 2, Crossing: -2 },
 };
 
 export const SQUAD_POSITIONS = [
@@ -1497,16 +1497,45 @@ export const SQUAD_POSITIONS_20 = [
 export const SQUAD_POSITIONS_21 = [...SQUAD_POSITIONS_20, 'CB'];
 
 export const PHYSICAL_ATTRS = new Set(['Pace', 'Acceleration', 'Stamina', 'Jumping_Reach']);
-export const GK_ATTRS = new Set(['Goalkeeping', 'Punching_Tendency', 'Rushing_Out_Tendency']);
+export const FAST_DECLINE_ATTRS = new Set([
+  'Stamina',
+  'Tempo',
+  'Pace',
+  'Acceleration',
+  'Dribbling',
+  'Workrate',
+]);
+export const NON_DEV_ATTRS = new Set(['Moral']);
+export const GK_ATTRS = new Set([
+  'Goalkeeping',
+  'Punching_Tendency',
+  'Rushing_Out_Tendency',
+  'Reflexes',
+]);
 export const GEN_GK_ATTRS = new Set([
   'Goalkeeping',
   'Punching_Tendency',
   'Rushing_Out_Tendency',
+  'Reflexes',
   'Jumping_Reach',
   'Composure',
   'Aggression',
   'Stamina',
 ]);
+export const BACKUP_POSITION_MAP: Record<string, string[]> = {
+  GK: [],
+  CB: ['CDM', 'RB', 'LB'],
+  LB: ['LM', 'CB', 'RB'],
+  RB: ['RM', 'CB', 'LB'],
+  CDM: ['CM', 'CB'],
+  CM: ['CDM', 'CAM', 'LM', 'RM'],
+  CAM: ['CM', 'LW', 'RW', 'ST'],
+  LM: ['LW', 'CM', 'LB'],
+  RM: ['RW', 'CM', 'RB'],
+  LW: ['RW', 'LM', 'CAM', 'ST'],
+  RW: ['LW', 'RM', 'CAM', 'ST'],
+  ST: ['LW', 'RW', 'CAM'],
+};
 
 export const HEIGHT_RANGE: Record<string, [number, number]> = {
   GK: [188, 203],
@@ -1742,6 +1771,7 @@ export const REQUIRED_ATTRS = [
   'Finishing', 'Longshots', 'Dribbling', 'Technique', 'Flair', 'Composure', 'Aggression',
   'Tackling', 'Pace', 'Acceleration', 'Stamina', 'Goalkeeping', 'Punching_Tendency',
   'Rushing_Out_Tendency', 'Jumping_Reach', 'Heading', 'Vision', 'Crossing', 'Passing', 'Tempo',
+  'Positioning', 'Workrate', 'Off_the_Ball', 'Reflexes', 'Moral',
 ];
 
 export const ATTRIBUTE_GROUPS: Array<{ title: string; keys: Array<{ key: string; label: string }> }> = [
@@ -1749,6 +1779,7 @@ export const ATTRIBUTE_GROUPS: Array<{ title: string; keys: Array<{ key: string;
     title: 'Attacking & Finishing',
     keys: [
       { key: 'Finishing', label: 'Finishing' },
+      { key: 'Off_the_Ball', label: 'Off the Ball' },
       { key: 'Longshots', label: 'Longshots' },
       { key: 'Heading', label: 'Heading' },
       { key: 'Flair', label: 'Flair' },
@@ -1767,20 +1798,24 @@ export const ATTRIBUTE_GROUPS: Array<{ title: string; keys: Array<{ key: string;
     ],
   },
   {
-    title: 'Defending & Physical',
+    title: 'Defending, Physical & Mental',
     keys: [
       { key: 'Tackling', label: 'Tackling' },
+      { key: 'Positioning', label: 'Positioning' },
+      { key: 'Workrate', label: 'Workrate' },
       { key: 'Aggression', label: 'Aggression' },
       { key: 'Pace', label: 'Pace' },
       { key: 'Acceleration', label: 'Acceleration' },
       { key: 'Stamina', label: 'Stamina' },
       { key: 'Jumping_Reach', label: 'Jumping Reach' },
+      { key: 'Moral', label: 'Moral' },
     ],
   },
   {
     title: 'Goalkeeping',
     keys: [
       { key: 'Goalkeeping', label: 'Goalkeeping' },
+      { key: 'Reflexes', label: 'Reflexes' },
       { key: 'Punching_Tendency', label: 'Punching' },
       { key: 'Rushing_Out_Tendency', label: 'Rushing Out' },
     ],

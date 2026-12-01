@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import { posSuffix } from '../engine/generator';
 import { getLeagueTier } from '../engine/constants';
 import { NationFlag } from './common/NationFlag';
+import { StudioIcon } from './common/StudioIcon';
 import {
   computeAllTimeInternationalLeaders,
+  computeDynastyEras,
   computeWorldNationRankings,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
@@ -20,6 +22,7 @@ type RecordsTab =
   | 'international'
   | 'records'
   | 'trophies'
+  | 'dynasties'
   | 'trajectories'
   | 'chronicle'
   | 'world_health';
@@ -57,6 +60,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
   const intlLeaders = useMemo(() => computeAllTimeInternationalLeaders(state), [state]);
   const nationRankings = useMemo(() => computeWorldNationRankings(state), [state]);
   const wcPastWinners = useMemo(() => getWorldCupPastWinners(state), [state]);
+  const dynastyReport = useMemo(() => computeDynastyEras(state), [state]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -77,6 +81,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
               ['international', 'International Records'],
               ['records', 'Record Book'],
               ['trophies', 'Trophy Cabinet'],
+              ['dynasties', 'Dynasties & Eras'],
               ['trajectories', 'Club Trajectories'],
               ['chronicle', 'Season Chronicle'],
               ['world_health', 'World Health & Rep'],
@@ -525,8 +530,9 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
       {tab === 'trophies' && (
         <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
           <div className="border-b border-white/10 px-5 py-3.5">
-            <h2 className="font-display text-base font-semibold text-slate-100">
-              All-Time Club Trophy Cabinet
+            <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-100">
+              <StudioIcon name="trophy" size="sm" alt="Trophy Cabinet" />
+              <span>All-Time Club Trophy Cabinet</span>
             </h2>
           </div>
           {digest.trophyCabinet.length === 0 ? (
@@ -1094,6 +1100,237 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
           </div>
         </div>
       )}
+      {/* TAB 7: DYNASTIES & MULTI-SEASON ERAS */}
+      {tab === 'dynasties' && (() => {
+        const topClub = dynastyReport.clubDynasties[0];
+        const longestStreakClub = [...dynastyReport.clubDynasties].sort(
+          (a, b) => b.longestLeagueStreak - a.longestLeagueStreak || b.leagueTitles - a.leagueTitles
+        )[0];
+        const peakWindowClub = [...dynastyReport.clubDynasties].sort(
+          (a, b) => b.bestFiveYearTrophies - a.bestFiveYearTrophies || b.totalMajor - a.totalMajor
+        )[0];
+        const topNation = dynastyReport.nationDynasties[0];
+
+        return (
+          <div className="space-y-6">
+            {dynastyReport.clubDynasties.length === 0 ? (
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-10 text-center text-xs text-slate-400">
+                Simulate at least one season to track club dynasties, title streaks, trebles, and golden 5-year windows.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                    <div className="text-[11px] text-slate-400">Most Decorated Dynasty</div>
+                    {topClub && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: topClub.club, league: topClub.league || undefined })}
+                          className="mt-1 block truncate font-display text-base font-bold text-amber-400 hover:underline"
+                        >
+                          {topClub.club}
+                        </button>
+                        <div className="mt-0.5 font-mono text-xs text-slate-300 tabular-nums">
+                          {topClub.totalMajor} titles ({topClub.leagueTitles} Lg · {topClub.championsCups} ChCup)
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                    <div className="text-[11px] text-slate-400">Longest Tier 1 Title Streak</div>
+                    {longestStreakClub && longestStreakClub.longestLeagueStreak > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'club',
+                              name: longestStreakClub.club,
+                              league: longestStreakClub.league || undefined,
+                            })
+                          }
+                          className="mt-1 block truncate font-display text-base font-bold text-sky-400 hover:underline"
+                        >
+                          {longestStreakClub.club}
+                        </button>
+                        <div className="mt-0.5 font-mono text-xs text-slate-300 tabular-nums">
+                          {longestStreakClub.longestLeagueStreak} straight ({longestStreakClub.longestStreakRange})
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mt-2 text-xs text-slate-500">Pending Tier 1 history</div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                    <div className="text-[11px] text-slate-400">Greatest 5-Season Golden Era</div>
+                    {peakWindowClub && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'club',
+                              name: peakWindowClub.club,
+                              league: peakWindowClub.league || undefined,
+                            })
+                          }
+                          className="mt-1 block truncate font-display text-base font-bold text-emerald-400 hover:underline"
+                        >
+                          {peakWindowClub.club}
+                        </button>
+                        <div className="mt-0.5 font-mono text-xs text-slate-300 tabular-nums">
+                          {peakWindowClub.bestFiveYearTrophies} trophies ({peakWindowClub.bestFiveYearRange})
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                    <div className="text-[11px] text-slate-400">Top International Nation</div>
+                    {topNation ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'nation', name: topNation.nation })}
+                          className="mt-1 inline-flex items-center gap-1.5 font-display text-base font-bold text-amber-300 hover:underline"
+                        >
+                          <NationFlag nation={topNation.nation} size="xs" />
+                          <span>{topNation.nation}</span>
+                        </button>
+                        <div className="mt-0.5 font-mono text-xs text-slate-300 tabular-nums">
+                          {topNation.worldCups} WC · {topNation.enlTitles + topNation.awlTitles} Regional
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mt-2 text-xs text-slate-500">No international crowns yet</div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Club Dynasties Leaderboard */}
+                <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+                  <div className="border-b border-white/10 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-semibold text-slate-100">
+                      All-Time Club Dynasties, Streaks &amp; Golden Windows ({dynastyReport.clubDynasties.length} Clubs)
+                    </h2>
+                    <span className="text-xs text-slate-400">
+                      Doubles = League + ChCup · Trebles = League + ChCup + CWC
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                          <th className="px-4 py-2.5">#</th>
+                          <th className="px-3 py-2.5">Club · League</th>
+                          <th className="px-3 py-2.5 text-right text-amber-400">Total</th>
+                          <th className="px-3 py-2.5 text-right">Lg (T2)</th>
+                          <th className="px-3 py-2.5 text-right">ChCup</th>
+                          <th className="px-3 py-2.5 text-right">CWC</th>
+                          <th className="px-3 py-2.5 text-right">2x / 3x</th>
+                          <th className="px-3 py-2.5 text-right">Max Lg Streak</th>
+                          <th className="px-3 py-2.5 text-right">Best 5Y Span</th>
+                          <th className="px-4 py-2.5 text-right">BdO Players</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                        {dynastyReport.clubDynasties.slice(0, 40).map((cd, idx) => (
+                          <tr
+                            key={cd.club}
+                            onClick={() => onInspect({ kind: 'club', name: cd.club, league: cd.league || undefined })}
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="px-4 py-2.5 text-slate-400">{idx + 1}</td>
+                            <td className="px-3 py-2.5 font-sans">
+                              <span className="font-semibold text-slate-100">{cd.club}</span>
+                              {cd.league && <span className="ml-1.5 font-mono text-[11px] text-slate-500">({cd.league})</span>}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-amber-400">{cd.totalMajor}</td>
+                            <td className="px-3 py-2.5 text-right text-slate-200">
+                              {cd.leagueTitles}
+                              {cd.tier2Titles > 0 ? <span className="text-slate-500"> ({cd.tier2Titles})</span> : ''}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-sky-400">
+                              {cd.championsCups}
+                              {cd.secondChCups > 0 ? <span className="text-slate-500">/{cd.secondChCups}</span> : ''}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-emerald-400">{cd.cwcTitles}</td>
+                            <td className="px-3 py-2.5 text-right text-slate-300">
+                              {cd.doubles}D / {cd.trebles}T
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-slate-300">
+                              {cd.longestLeagueStreak > 0 ? `${cd.longestLeagueStreak} (${cd.longestStreakRange})` : '—'}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-emerald-300">
+                              {cd.bestFiveYearTrophies > 0 ? `${cd.bestFiveYearTrophies} (${cd.bestFiveYearRange})` : '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-amber-300">{cd.bdorWinners}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                {/* National Team Dynasties */}
+                {dynastyReport.nationDynasties.length > 0 && (
+                  <section className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+                    <div className="border-b border-white/10 px-5 py-3.5">
+                      <h2 className="font-display text-base font-semibold text-slate-100">
+                        International Tournament Dynasties ({dynastyReport.nationDynasties.length} Nations)
+                      </h2>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
+                            <th className="px-4 py-2.5">#</th>
+                            <th className="px-3 py-2.5">Nation</th>
+                            <th className="px-3 py-2.5 text-right text-amber-400">World Cups</th>
+                            <th className="px-3 py-2.5 text-right">WC Finals</th>
+                            <th className="px-3 py-2.5 text-right">ENL Titles</th>
+                            <th className="px-3 py-2.5 text-right">AWL Titles</th>
+                            <th className="px-3 py-2.5 text-right">Total</th>
+                            <th className="px-4 py-2.5">Winning Years</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                          {dynastyReport.nationDynasties.map((nd, idx) => (
+                            <tr
+                              key={nd.nation}
+                              onClick={() => onInspect({ kind: 'nation', name: nd.nation })}
+                              className="cursor-pointer hover:bg-white/[0.04]"
+                            >
+                              <td className="px-4 py-2.5 text-slate-400">{idx + 1}</td>
+                              <td className="px-3 py-2.5 font-sans">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
+                                  <NationFlag nation={nd.nation} size="xs" />
+                                  <span>{nd.nation}</span>
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-bold text-amber-400">{nd.worldCups}</td>
+                              <td className="px-3 py-2.5 text-right text-slate-300">{nd.worldCupFinals}</td>
+                              <td className="px-3 py-2.5 text-right text-sky-400">{nd.enlTitles}</td>
+                              <td className="px-3 py-2.5 text-right text-emerald-400">{nd.awlTitles}</td>
+                              <td className="px-3 py-2.5 text-right font-bold text-slate-100">{nd.totalTitles}</td>
+                              <td className="px-4 py-2.5 text-slate-400">
+                                {nd.yearsWon.length > 0 ? nd.yearsWon.join(', ') : 'Runner-Up only'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

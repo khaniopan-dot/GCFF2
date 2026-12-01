@@ -3,6 +3,7 @@ import { Edit2, Plus, Search, Trash2 } from 'lucide-react';
 import { ALL_32_NATION_NAMES, LEAGUE_NATION_MAP, getLeagueWealthTier } from '../../engine/constants';
 import type { CustomDatabase, CustomLeagueTemplate } from '../../types/gcff';
 import { NationFlag } from '../common/NationFlag';
+import { StudioIcon } from '../common/StudioIcon';
 
 interface SandboxLeaguesTabProps {
   database: CustomDatabase;
@@ -273,8 +274,9 @@ export function SandboxLeaguesTab({
                       <div className="text-[10px] text-slate-400">Players</div>
                     </div>
                     <div>
-                      <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
-                        ★ {(lg.reputation || 4.0).toFixed(1)}
+                      <div className="inline-flex items-center gap-1 font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                        <StudioIcon name="star" size="xs" alt="Reputation" />
+                        <span>{(lg.reputation || 4.0).toFixed(1)}</span>
                       </div>
                       <div className="text-[10px] text-slate-400">Rep</div>
                     </div>
@@ -425,8 +427,9 @@ export function SandboxLeaguesTab({
               <div>
                 <div className="flex items-center justify-between">
                   <label className="font-medium text-slate-300">Prestige &amp; Reputation</label>
-                  <span className="font-mono text-amber-400 font-semibold tabular-nums">
-                    ★ {formReputation.toFixed(1)} / 5.0
+                  <span className="inline-flex items-center gap-1 font-mono text-amber-400 font-semibold tabular-nums">
+                    <StudioIcon name="star" size="xs" alt="Reputation" />
+                    <span>{formReputation.toFixed(1)} / 5.0</span>
                   </span>
                 </div>
                 <input

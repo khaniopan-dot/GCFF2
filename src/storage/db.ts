@@ -204,7 +204,7 @@ export async function backfillBundleFromHistory(
 
   let changed = false;
   const working: SeasonBundle = structuredClone(bundle);
-  if (working.state.meta?.economy_version !== 2) {
+  if ((working.state.meta?.economy_version ?? 0) < 3) {
     const { state: migrated } = migrateState(working.state, working.state.meta?.seed);
     working.state = migrated;
     changed = true;

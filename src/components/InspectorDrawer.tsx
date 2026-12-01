@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUp, X } from 'lucide-react';
 import type {
   InspectorTarget,
   MatchesDatabase,
@@ -11,6 +11,7 @@ import { LeagueDetailBody } from './inspector/LeagueDetailBody';
 import { MatchDetailBody } from './inspector/MatchDetailBody';
 import { NationDetailBody } from './inspector/NationDetailBody';
 import { ActivePlayerDetailBody, RetiredPlayerDetailBody } from './inspector/PlayerDetailBody';
+import { StudioIcon } from './common/StudioIcon';
 
 interface InspectorDrawerProps {
   target: InspectorTarget | null;
@@ -24,6 +25,7 @@ interface InspectorDrawerProps {
   onClose: () => void;
   onInspect: (target: InspectorTarget) => void;
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
+  onUpdateState?: (newState: StateFile) => void;
 }
 
 export function InspectorDrawer({
@@ -38,6 +40,7 @@ export function InspectorDrawer({
   onClose,
   onInspect,
   onCompareH2H,
+  onUpdateState,
 }: InspectorDrawerProps) {
   const resolved = useMemo(() => {
     if (!target) return null;
@@ -123,8 +126,6 @@ export function InspectorDrawer({
   const playerIdOrName = resolved?.kind === 'active_player' ? (resolved.player.id || resolved.player.name) : null;
   const isShortlisted = playerIdOrName ? shortlist.includes(playerIdOrName) : false;
 
-  if (!target) return null;
-
   const resolvedKey =
     resolved?.kind === 'active_player'
       ? `ap-${resolved.player.id || resolved.player.name}`
@@ -140,50 +141,154 @@ export function InspectorDrawer({
       ? `match-${resolved.title}-${resolved.match.h}-${resolved.match.a}-${resolved.match.sc}`
       : 'missing';
 
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const [showDrawerTop, setShowDrawerTop] = useState(false);
+
+  // Inspector Back/Forward navigation stack
+  const [navHistory, setNavHistory] = useState<Array<{ key: string; target: InspectorTarget }>>([]);
+  const [navIndex, setNavIndex] = useState(-1);
+  const skipPushRef = useRef(false);
+
+  useEffect(() => {
+    if (!target) {
+      setNavHistory([]);
+      setNavIndex(-1);
+      skipPushRef.current = false;
+      return;
+    }
+    if (skipPushRef.current) {
+      skipPushRef.current = false;
+      return;
+    }
+    setNavHistory((prev) => {
+      const sliced = navIndex >= 0 ? prev.slice(0, navIndex + 1) : [];
+      if (sliced.length > 0 && sliced[sliced.length - 1].key === resolvedKey) {
+        return sliced;
+      }
+      const next = [...sliced, { key: resolvedKey, target }];
+      setNavIndex(next.length - 1);
+      return next;
+    });
+  }, [target, resolvedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canGoBack = navIndex > 0;
+  const canGoForward = navIndex >= 0 && navIndex < navHistory.length - 1;
+
+  const handleGoBack = () => {
+    if (!canGoBack) return;
+    const prevIdx = navIndex - 1;
+    const entry = navHistory[prevIdx];
+    if (!entry) return;
+    skipPushRef.current = true;
+    setNavIndex(prevIdx);
+    onInspect(entry.target);
+  };
+
+  const handleGoForward = () => {
+    if (!canGoForward) return;
+    const nextIdx = navIndex + 1;
+    const entry = navHistory[nextIdx];
+    if (!entry) return;
+    skipPushRef.current = true;
+    setNavIndex(nextIdx);
+    onInspect(entry.target);
+  };
+
+  // Lock background page scroll and bind Escape-to-close while drawer is open
+  useEffect(() => {
+    if (!target) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [target, onClose]);
+
+  // Always start at the top when switching between clubs, players, leagues, or nations
+  useEffect(() => {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+    setShowDrawerTop(false);
+  }, [resolvedKey]);
+
+  if (!target) return null;
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-[2px]" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/75" onClick={onClose}>
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-4xl flex-col border-l border-white/15 bg-[#0E131D] shadow-2xl"
+        className="relative flex h-full w-full max-w-4xl flex-col border-l border-white/15 bg-[#0E131D] shadow-2xl"
       >
         {/* Top bar */}
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-          <div className="text-xs font-medium text-amber-400">
-            {resolved?.kind === 'active_player'
-              ? 'Active Player Profile'
-              : resolved?.kind === 'retired_player'
-              ? 'Retired Legend Archive'
-              : resolved?.kind === 'club'
-              ? 'Club Dossier'
-              : resolved?.kind === 'nation'
-              ? 'National Team Dossier'
-              : resolved?.kind === 'league'
-              ? 'League Profile'
-              : resolved?.kind === 'match'
-              ? resolved.title
-              : 'Record Not Found'}
+        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={!canGoBack}
+                onClick={handleGoBack}
+                className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                aria-label="Go back in profile history"
+                title="Back"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={!canGoForward}
+                onClick={handleGoForward}
+                className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                aria-label="Go forward in profile history"
+                title="Forward"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="truncate text-xs font-medium text-amber-400">
+              {resolved?.kind === 'active_player'
+                ? 'Active Player Profile'
+                : resolved?.kind === 'retired_player'
+                ? 'Retired Legend Archive'
+                : resolved?.kind === 'club'
+                ? 'Club Dossier'
+                : resolved?.kind === 'nation'
+                ? 'National Team Dossier'
+                : resolved?.kind === 'league'
+                ? 'League Profile'
+                : resolved?.kind === 'match'
+                ? resolved.title
+                : 'Record Not Found'}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             {bookmarkItem && (
               <button
                 type="button"
                 onClick={() => onToggleBookmark?.(bookmarkItem)}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                   isBookmarked ? 'bg-amber-400 text-[#0B0F17]' : 'border border-white/10 bg-white/5 text-slate-300 hover:text-white'
                 }`}
               >
-                ★ {isBookmarked ? 'Bookmarked' : 'Bookmark'}
+                <StudioIcon name="star" size="xs" muted={!isBookmarked} alt="Bookmark" />
+                <span>{isBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
               </button>
             )}
             {resolved?.kind === 'active_player' && playerIdOrName && (
               <button
                 type="button"
                 onClick={() => onToggleShortlist?.(playerIdOrName)}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                   isShortlisted ? 'bg-emerald-400 text-[#0B0F17]' : 'border border-white/10 bg-white/5 text-slate-300 hover:text-white'
                 }`}
               >
-                📌 {isShortlisted ? 'Shortlisted' : 'Shortlist'}
+                <StudioIcon name="shortlist" size="xs" muted={!isShortlisted} alt="Shortlist" />
+                <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
               </button>
             )}
             <button
@@ -198,7 +303,14 @@ export function InspectorDrawer({
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div
+          ref={scrollBodyRef}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            setShowDrawerTop((prev) => (top > 360 ? true : top < 280 ? false : prev));
+          }}
+          className="scroll-surface flex-1 overflow-y-auto px-6 py-6"
+        >
           {!resolved && (
             <p className="text-sm text-slate-400">
               Could not locate this entity in Season {state.meta.year}.
@@ -216,6 +328,7 @@ export function InspectorDrawer({
               digest={digest}
               onInspect={onInspect}
               onCompareH2H={onCompareH2H}
+              onUpdateState={onUpdateState}
             />
           )}
 
@@ -241,6 +354,7 @@ export function InspectorDrawer({
               digest={digest}
               onInspect={onInspect}
               onCompareH2H={onCompareH2H}
+              onUpdateState={onUpdateState}
             />
           )}
 
@@ -276,6 +390,18 @@ export function InspectorDrawer({
             />
           )}
         </div>
+
+        {showDrawerTop && (
+          <button
+            type="button"
+            onClick={() => scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="absolute bottom-5 right-6 z-20 inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#121824] px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg hover:border-amber-400/50 hover:text-amber-300 transition-colors"
+            aria-label="Scroll profile to top"
+          >
+            <ArrowUp className="h-3.5 w-3.5 text-amber-400" />
+            <span>Top</span>
+          </button>
+        )}
       </aside>
     </div>
   );
