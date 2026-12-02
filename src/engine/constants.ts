@@ -162,7 +162,7 @@ export function getLeagueWealthTier(
 
 // Base ($M) domestic finishing position prize pool before league wealth multiplier (1st..16th)
 export const LEAGUE_POS_BASE_PRIZE_MLN: number[] = [
-  68, 56, 48, 42, 36, 31, 27, 24, 21, 18.5, 16.5, 14.5, 13, 11.5, 10, 8.5,
+  44, 37, 32, 27, 23, 20, 17.5, 15.5, 13.5, 12, 10.5, 9.2, 8.0, 7.0, 6.0, 5.0,
 ];
 
 export interface NationSpec {
@@ -189,8 +189,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1845,
     defaultStyle: 'Counter-Attack',
     genWeight: 10,
-    firstNames: ['Kylian', 'Antoine', 'Ousmane', 'Aurélien', 'Eduardo', 'Théo', 'Jules', 'Ibrahima', 'Lucas', 'Bastien', 'Clément', 'Rémy', 'Mathis', 'Damien', 'Randal', 'Adrien', 'Olivier', 'Marcus'],
-    lastNames: ['Mbappé', 'Griezmann', 'Dembélé', 'Tchouaméni', 'Camavinga', 'Hernández', 'Koundé', 'Konaté', 'Fontaine', 'Bouchard', 'Moreau', 'Delacroix', 'Beaumont', 'Laurent', 'Garnier', 'Bernard', 'Valmont', 'Rabiot'],
+    firstNames: [
+      'Kylian', 'Antoine', 'Ousmane', 'Aurélien', 'Eduardo', 'Théo', 'Jules', 'Ibrahima', 'Lucas', 'Bastien',
+      'Clément', 'Rémy', 'Mathis', 'Damien', 'Randal', 'Adrien', 'Olivier', 'Marcus', 'Baptiste', 'Dorian',
+      'Florian', 'Gaël', 'Hugo', 'Julien', 'Killian', 'Loïc', 'Maxime', 'Nathan', 'Pierre', 'Quentin',
+      'Romain', 'Sébastien', 'Thomas', 'Valentin', 'Yanis', 'Alexis', 'Benoît', 'Corentin', 'Émilien', 'Fabien',
+      'Guillaume', 'Léo', 'Malo', 'Noé', 'Sacha',
+    ],
+    lastNames: [
+      'Mbappé', 'Griezmann', 'Dembélé', 'Tchouaméni', 'Camavinga', 'Hernández', 'Koundé', 'Konaté', 'Fontaine', 'Bouchard',
+      'Moreau', 'Delacroix', 'Beaumont', 'Laurent', 'Garnier', 'Bernard', 'Valmont', 'Rabiot', 'Lefèvre', 'Chevalier',
+      'Marchand', 'Mercier', 'Perrin', 'Rousseau', 'Gauthier', 'Fournier', 'Girard', 'Bonnet', 'Dupont', 'Lambert',
+      'Faure', 'Andre', 'Blanc', 'Guerin', 'Boyer', 'Riviere', 'Lucas', 'Brunet', 'Schmitt', 'Lemoine',
+      'Picard', 'Renaud', 'Vidal', 'Caron', 'Delmas',
+    ],
   },
   {
     name: 'Spain',
@@ -201,8 +213,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1835,
     defaultStyle: 'Tiki-Taka',
     genWeight: 10,
-    firstNames: ['Lamine', 'Pedri', 'Gavi', 'Rodri', 'Dani', 'Álvaro', 'Ferran', 'Nico', 'Mikel', 'Unai', 'Pablo', 'Carlos', 'Javier', 'Andrés', 'Alejandro', 'Sergio', 'Marc', 'Iñaki'],
-    lastNames: ['Yamal', 'González', 'Hernández', 'Olmo', 'Morata', 'Torres', 'Williams', 'Merino', 'Navarro', 'Ruiz', 'Sánchez', 'Gómez', 'Castro', 'Vega', 'Fuentes', 'Reyes', 'Carvajal', 'Cucurella'],
+    firstNames: [
+      'Lamine', 'Pedri', 'Gavi', 'Rodri', 'Dani', 'Álvaro', 'Ferran', 'Nico', 'Mikel', 'Unai',
+      'Pablo', 'Carlos', 'Javier', 'Andrés', 'Alejandro', 'Sergio', 'Marc', 'Iñaki', 'Adrián', 'Álex',
+      'Asier', 'Borja', 'Bruno', 'César', 'Diego', 'Eduardo', 'Enrique', 'Fabián', 'Gonzalo', 'Héctor',
+      'Hugo', 'Iker', 'Iván', 'Jaime', 'Jorge', 'José', 'Juan', 'Marcos', 'Martín', 'Mateo',
+      'Óscar', 'Pau', 'Raúl', 'Rubén', 'Yeremy',
+    ],
+    lastNames: [
+      'Yamal', 'González', 'Hernández', 'Olmo', 'Morata', 'Torres', 'Williams', 'Merino', 'Navarro', 'Ruiz',
+      'Sánchez', 'Gómez', 'Castro', 'Vega', 'Fuentes', 'Reyes', 'Carvajal', 'Cucurella', 'Alonso', 'Blanco',
+      'Caballero', 'Calvo', 'Cano', 'Carmona', 'Cortés', 'Delgado', 'Díaz', 'Domínguez', 'Fernández', 'Flores',
+      'Gallego', 'García', 'Gil', 'Guerrero', 'Gutiérrez', 'Iglesias', 'Jiménez', 'León', 'López', 'Lozano',
+      'Marín', 'Méndez', 'Molina', 'Moreno', 'Ortega',
+    ],
   },
   {
     name: 'England',
@@ -213,8 +237,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1820,
     defaultStyle: 'High Press',
     genWeight: 10,
-    firstNames: ['Jude', 'Harry', 'Bukayo', 'Phil', 'Declan', 'Cole', 'Trent', 'John', 'Jordan', 'Kyle', 'Liam', 'Noah', 'Callum', 'Kieran', 'Ethan', 'Marcus', 'Mason', 'Oliver'],
-    lastNames: ['Bellingham', 'Kane', 'Saka', 'Foden', 'Rice', 'Palmer', 'Alexander', 'Stones', 'Pickford', 'Walker', 'Hayes', 'Brooks', 'Reid', 'Mercer', 'Thorne', 'Blackwell', 'Sterling', 'Gallagher'],
+    firstNames: [
+      'Jude', 'Harry', 'Bukayo', 'Phil', 'Declan', 'Cole', 'Trent', 'John', 'Jordan', 'Kyle',
+      'Liam', 'Noah', 'Callum', 'Kieran', 'Ethan', 'Marcus', 'Mason', 'Oliver', 'Alfie', 'Archie',
+      'Arthur', 'Benjamin', 'Charlie', 'Conor', 'Daniel', 'Dylan', 'Edward', 'Elliot', 'Finn', 'Freddie',
+      'George', 'Harvey', 'Henry', 'Isaac', 'Jack', 'Jacob', 'James', 'Jamie', 'Josh', 'Lewis',
+      'Luke', 'Max', 'Morgan', 'Oscar', 'Reece',
+    ],
+    lastNames: [
+      'Bellingham', 'Kane', 'Saka', 'Foden', 'Rice', 'Palmer', 'Alexander', 'Stones', 'Pickford', 'Walker',
+      'Hayes', 'Brooks', 'Reid', 'Mercer', 'Thorne', 'Blackwell', 'Sterling', 'Gallagher', 'Adams', 'Allen',
+      'Armstrong', 'Atkinson', 'Bailey', 'Baker', 'Barker', 'Barnes', 'Bennett', 'Booth', 'Bradley', 'Carter',
+      'Chapman', 'Clarke', 'Cooper', 'Dawson', 'Dixon', 'Edwards', 'Ellis', 'Evans', 'Fletcher', 'Foster',
+      'Gibson', 'Grant', 'Greenwood', 'Harrison', 'ward',
+    ].map((w) => (w === 'ward' ? 'Ward' : w)),
   },
   {
     name: 'Germany',
@@ -225,8 +261,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1805,
     defaultStyle: 'Gegenpress',
     genWeight: 10,
-    firstNames: ['Jamal', 'Florian', 'Kai', 'Joshua', 'Toni', 'Antonio', 'Ilkay', 'Leon', 'Nico', 'Jonas', 'Lukas', 'Timo', 'Felix', 'Maximilian', 'Bastian', 'Emil', 'Benedikt', 'Lorenz'],
-    lastNames: ['Musiala', 'Wirtz', 'Havertz', 'Kimmich', 'Kroos', 'Rüdiger', 'Gündoğan', 'Goretzka', 'Schlotterbeck', 'Lindemann', 'Becker', 'Weber', 'Richter', 'Sommer', 'Wagner', 'Werner', 'Brandt', 'Hoffmann'],
+    firstNames: [
+      'Jamal', 'Florian', 'Kai', 'Joshua', 'Toni', 'Antonio', 'Ilkay', 'Leon', 'Nico', 'Jonas',
+      'Lukas', 'Timo', 'Felix', 'Maximilian', 'Bastian', 'Emil', 'Benedikt', 'Lorenz', 'Alexander', 'Anton',
+      'Christoph', 'Daniel', 'David', 'Dominik', 'Erik', 'Fabian', 'Finn', 'Henrik', 'Jakob', 'Jan',
+      'Jannis', 'Julian', 'Karl', 'Kevin', 'Kilian', 'Lennart', 'Luca', 'Marcel', 'Marius', 'Moritz',
+      'Niklas', 'Noah', 'Pascal', 'Sebastian', 'Tobias',
+    ],
+    lastNames: [
+      'Musiala', 'Wirtz', 'Havertz', 'Kimmich', 'Kroos', 'Rüdiger', 'Gündoğan', 'Goretzka', 'Schlotterbeck', 'Lindemann',
+      'Becker', 'Weber', 'Richter', 'Sommer', 'Wagner', 'Werner', 'Brandt', 'Hoffmann', 'Albrecht', 'Bauer',
+      'Baumann', 'Berger', 'Böhm', 'Braun', 'Busch', 'Dietrich', 'Engel', 'Fischer', 'Franke', 'Fuchs',
+      'Günther', 'Hahn', 'Hartmann', 'Heinrich', 'Herrmann', 'Huber', 'Jäger', 'Kaiser', 'Keller', 'Klein',
+      'Koch', 'Köhler', 'Krämer', 'Krause', 'Krüger',
+    ],
   },
   {
     name: 'Italy',
@@ -237,8 +285,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1795,
     defaultStyle: 'Catenaccio',
     genWeight: 10,
-    firstNames: ['Nicolò', 'Federico', 'Alessandro', 'Gianluigi', 'Lorenzo', 'Matteo', 'Marco', 'Riccardo', 'Davide', 'Sandro', 'Andrea', 'Francesco', 'Giacomo', 'Enzo', 'Filippo', 'Leonardo', 'Stefano', 'Simone'],
-    lastNames: ['Barella', 'Chiesa', 'Bastoni', 'Donnarumma', 'Pellegrini', 'Retegui', 'Verratti', 'Calafiori', 'Frattesi', 'Tonali', 'Rossi', 'Moretti', 'Marchetti', 'Bianchi', 'Romano', 'Ferraro', 'Di Lorenzo', 'Dimarco'],
+    firstNames: [
+      'Nicolò', 'Federico', 'Alessandro', 'Gianluigi', 'Lorenzo', 'Matteo', 'Marco', 'Riccardo', 'Davide', 'Sandro',
+      'Andrea', 'Francesco', 'Giacomo', 'Enzo', 'Filippo', 'Leonardo', 'Stefano', 'Simone', 'Alberto', 'Alessio',
+      'Angelo', 'Antonio', 'Christian', 'Claudio', 'Daniele', 'Diego', 'Edoardo', 'Emanuele', 'Fabio', 'Gabriele',
+      'Gianluca', 'Giovanni', 'Giulio', 'Luca', 'Manuel', 'Mattia', 'Michele', 'Nicola', 'Paolo', 'Pietro',
+      'Roberto', 'Salvatore', 'Samuele', 'Tommaso', 'Vincenzo',
+    ],
+    lastNames: [
+      'Barella', 'Chiesa', 'Bastoni', 'Donnarumma', 'Pellegrini', 'Retegui', 'Verratti', 'Calafiori', 'Frattesi', 'Tonali',
+      'Rossi', 'Moretti', 'Marchetti', 'Bianchi', 'Romano', 'Ferraro', 'Di Lorenzo', 'Dimarco', 'Amato', 'Barbieri',
+      'Barone', 'Bellini', 'Benedetti', 'Bernardi', 'Bianco', 'Bruno', 'Caputo', 'Caruso', 'Cattaneo', 'Colombo',
+      'Conti', 'Coppola', 'Costa', 'D’Angelo', 'De Luca', 'Esposito', 'Fabbri', 'Farina', 'Ferrari', 'Ferretti',
+      'Fontana', 'Galli', 'Gatti', 'Giordano', 'Grasso',
+    ],
   },
   {
     name: 'Portugal',
@@ -248,8 +308,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1775,
     defaultStyle: 'Vertical Tiki-Taka',
     genWeight: 5,
-    firstNames: ['Rafael', 'Bruno', 'Bernardo', 'Rúben', 'Vitinha', 'João', 'Diogo', 'Pedro', 'Gonçalo', 'Nuno', 'Tiago', 'André', 'Francisco', 'Matheus', 'Miguel', 'Renato'],
-    lastNames: ['Leão', 'Fernandes', 'Silva', 'Dias', 'Félix', 'Cancelo', 'Jota', 'Neto', 'Ramos', 'Mendes', 'Costa', 'Neves', 'Almeida', 'Carvalho', 'Ferreira', 'Pereira'],
+    firstNames: [
+      'Rafael', 'Bruno', 'Bernardo', 'Rúben', 'Vitinha', 'João', 'Diogo', 'Pedro', 'Gonçalo', 'Nuno',
+      'Tiago', 'André', 'Francisco', 'Matheus', 'Miguel', 'Renato', 'Afonso', 'Alexandre', 'António', 'Danilo',
+      'David', 'Duarte', 'Eduardo', 'Fábio', 'Filipe', 'Gabriel', 'Guilherme', 'Henrique', 'Hugo', 'Ivo',
+      'Jorge', 'Luís', 'Martim', 'Nélson', 'Paulo', 'Ricardo', 'Rodrigo', 'Rui', 'Simão', 'Tomás',
+    ],
+    lastNames: [
+      'Leão', 'Fernandes', 'Silva', 'Dias', 'Félix', 'Cancelo', 'Jota', 'Neto', 'Ramos', 'Mendes',
+      'Costa', 'Neves', 'Almeida', 'Carvalho', 'Ferreira', 'Pereira', 'Abreu', 'Alves', 'Antunes', 'Araújo',
+      'Azevedo', 'Barbosa', 'Barros', 'Bastos', 'Borges', 'Campos', 'Cardoso', 'Coelho', 'Correia', 'Cunha',
+      'Domingues', 'Esteves', 'Figueiredo', 'Fonseca', 'Freitas', 'Gomes', 'Lopes', 'Machado', 'Martins', 'Monteiro',
+    ],
   },
   {
     name: 'Netherlands',
@@ -259,8 +329,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1765,
     defaultStyle: 'Total Football',
     genWeight: 5,
-    firstNames: ['Virgil', 'Frenkie', 'Cody', 'Xavi', 'Memphis', 'Tijjani', 'Matthijs', 'Denzel', 'Jeremie', 'Jurriën', 'Micky', 'Nathan', 'Teun', 'Donyell', 'Bart', 'Quinten'],
-    lastNames: ['van Dijk', 'de Jong', 'Gakpo', 'Simons', 'Depay', 'Reijnders', 'de Ligt', 'Dumfries', 'Frimpong', 'Timber', 'van de Ven', 'Aké', 'Jansen', 'Visser', 'Bakker', 'Koster'],
+    firstNames: [
+      'Virgil', 'Frenkie', 'Cody', 'Xavi', 'Memphis', 'Tijjani', 'Matthijs', 'Denzel', 'Jeremie', 'Jurriën',
+      'Micky', 'Nathan', 'Teun', 'Donyell', 'Bart', 'Quinten', 'Arjen', 'Bram', 'Calvin', 'Daan',
+      'Daley', 'Daniël', 'Devyne', 'Floris', 'Gijs', 'Guus', 'Ian', 'Jeroen', 'Joël', 'Joey',
+      'Jorrel', 'Justin', 'Kenneth', 'Koen', 'Lars', 'Luuk', 'Maarten', 'Mats', 'Sven', 'Wout',
+    ],
+    lastNames: [
+      'van Dijk', 'de Jong', 'Gakpo', 'Simons', 'Depay', 'Reijnders', 'de Ligt', 'Dumfries', 'Frimpong', 'Timber',
+      'van de Ven', 'Aké', 'Jansen', 'Visser', 'Bakker', 'Koster', 'Bos', 'Brouwer', 'de Boer', 'de Groot',
+      'de Vries', 'Dekker', 'Dijkstra', 'Geertruida', 'Hato', 'Hendriks', 'Hoekstra', 'Kok', 'Koopmeiners', 'Kramer',
+      'Kuiper', 'Maassen', 'Meijer', 'Mulder', 'Peeters', 'Smit', 'van den Berg', 'van der Berg', 'Verhoeven', 'Wieffer',
+    ],
   },
   {
     name: 'Belgium',
@@ -270,8 +350,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1745,
     defaultStyle: 'Possession',
     genWeight: 4,
-    firstNames: ['Kevin', 'Romelu', 'Jérémy', 'Amadou', 'Youri', 'Leandro', 'Thibaut', 'Loïs', 'Arthur', 'Charles', 'Wout', 'Timothy', 'Zeno', 'Johan', 'Maxim', 'Dodi'],
-    lastNames: ['De Bruyne', 'Lukaku', 'Doku', 'Onana', 'Tielemans', 'Trossard', 'Courtois', 'Openda', 'Theate', 'De Ketelaere', 'Faes', 'Castagne', 'Debast', 'Bakayoko', 'De Cuyper', 'Vermeeren'],
+    firstNames: [
+      'Kevin', 'Romelu', 'Jérémy', 'Amadou', 'Youri', 'Leandro', 'Thibaut', 'Loïs', 'Arthur', 'Charles',
+      'Wout', 'Timothy', 'Zeno', 'Johan', 'Maxim', 'Dodi', 'Alexis', 'Arne', 'Aster', 'Axel',
+      'Benoît', 'Brandon', 'Christian', 'Cyril', 'Dries', 'Eden', 'Hans', 'Jan', 'Jason', 'Koen',
+      'Laurent', 'Lucas', 'Matz', 'Michy', 'Nacer', 'Olivier', 'Romeo', 'Sebastiaan', 'Thomas', 'Toby',
+    ],
+    lastNames: [
+      'De Bruyne', 'Lukaku', 'Doku', 'Onana', 'Tielemans', 'Trossard', 'Courtois', 'Openda', 'Theate', 'De Ketelaere',
+      'Faes', 'Castagne', 'Debast', 'Bakayoko', 'De Cuyper', 'Vermeeren', 'Alderweireld', 'Batshuayi', 'Bogaerts', 'Carrasco',
+      'Casteels', 'Claes', 'De Smet', 'De Winter', 'Dendocker', 'Devos', 'Engels', 'Gillet', 'Goossens', 'Jacobs',
+      'Janssens', 'Lambert', 'Lavia', 'Maes', 'Martens', 'Mertens', 'Peeters', 'Saelemaekers', 'Vanaken', 'Witsel',
+    ],
   },
   {
     name: 'Croatia',
@@ -281,8 +371,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1715,
     defaultStyle: 'Possession',
     genWeight: 3.5,
-    firstNames: ['Luka', 'Mateo', 'Joško', 'Marcelo', 'Ivan', 'Andrej', 'Dominik', 'Lovro', 'Mario', 'Martin', 'Petar', 'Bruno', 'Borna', 'Ante', 'Marko', 'Zlatko'],
-    lastNames: ['Modrić', 'Kovačić', 'Gvardiol', 'Brozović', 'Perišić', 'Kramarić', 'Livaković', 'Majer', 'Pašalić', 'Baturina', 'Sučić', 'Petković', 'Sosa', 'Horvat', 'Kovačević', 'Babić'],
+    firstNames: [
+      'Luka', 'Mateo', 'Joško', 'Marcelo', 'Ivan', 'Andrej', 'Dominik', 'Lovro', 'Mario', 'Martin',
+      'Petar', 'Bruno', 'Borna', 'Ante', 'Marko', 'Zlatko', 'Alen', 'Antonio', 'Dario', 'Domagoj',
+      'Duje', 'Filip', 'Fran', 'Hrvoje', 'Igor', 'Jakov', 'Josip', 'Karlo', 'Kristijan', 'Marin',
+      'Matija', 'Mislav', 'Nikola', 'Roko', 'Šime', 'Stipe', 'Tin', 'Toni', 'Vedran', 'Zvonimir',
+    ],
+    lastNames: [
+      'Modrić', 'Kovačić', 'Gvardiol', 'Brozović', 'Perišić', 'Kramarić', 'Livaković', 'Majer', 'Pašalić', 'Baturina',
+      'Sučić', 'Petković', 'Sosa', 'Horvat', 'Kovačević', 'Babić', 'Barišić', 'Blažević', 'Božić', 'Budimir',
+      'Ćaleta-Car', 'Erlić', 'Grbić', 'Ivanušec', 'Jakić', 'Juranović', 'Katić', 'Kralj', 'Knežević', 'Kovačić',
+      'Livaja', 'Marić', 'Matić', 'Mitrović', 'Oršić', 'Pavlović', 'Perković', 'Šutalo', 'Vlašić', 'Vuković',
+    ],
   },
   {
     name: 'Denmark',
@@ -292,8 +392,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1685,
     defaultStyle: 'High Press',
     genWeight: 3,
-    firstNames: ['Christian', 'Rasmus', 'Pierre-Emile', 'Morten', 'Joachim', 'Andreas', 'Kasper', 'Mikkel', 'Jonas', 'Jesper', 'Yussuf', 'Victor', 'Patrick', 'Alexander', 'Henrik', 'Soren'],
-    lastNames: ['Eriksen', 'Højlund', 'Højbjerg', 'Hjulmand', 'Andersen', 'Christensen', 'Schmeichel', 'Damsgaard', 'Wind', 'Lindstrøm', 'Poulsen', 'Kristiansen', 'Dorgu', 'Bah', 'Larsen', 'Lindholm'],
+    firstNames: [
+      'Christian', 'Rasmus', 'Pierre-Emile', 'Morten', 'Joachim', 'Andreas', 'Kasper', 'Mikkel', 'Jonas', 'Jesper',
+      'Yussuf', 'Victor', 'Patrick', 'Alexander', 'Henrik', 'Soren', 'Anders', 'Anton', 'Asger', 'August',
+      'Carl', 'Daniel', 'Elias', 'Emil', 'Filip', 'Frederik', 'Gustav', 'Jacob', 'Jannik', 'Jens',
+      'Kristian', 'Lasse', 'Mads', 'Magnus', 'Mathias', 'Nicklas', 'Nikolaj', 'Oliver', 'Oscar', 'Tobias',
+    ],
+    lastNames: [
+      'Eriksen', 'Højlund', 'Højbjerg', 'Hjulmand', 'Andersen', 'Christensen', 'Schmeichel', 'Damsgaard', 'Wind', 'Lindstrøm',
+      'Poulsen', 'Kristiansen', 'Dorgu', 'Bah', 'Larsen', 'Lindholm', 'Bak', 'Bech', 'Biereth', 'Bruun',
+      'Dolberg', 'Dreyer', 'Frendrup', 'Hansen', 'Hermansen', 'Holm', 'Jensen', 'Jørgensen', 'Kjær', 'Knudsen',
+      'Madsen', 'Mæhle', 'Møller', 'Nelsson', 'Nielsen', 'Nørgaard', 'Olsen', 'Pedersen', 'Rasmussen', 'Sørensen',
+    ],
   },
   {
     name: 'Switzerland',
@@ -303,8 +413,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1675,
     defaultStyle: 'Balanced',
     genWeight: 3,
-    firstNames: ['Granit', 'Manuel', 'Yann', 'Breel', 'Dan', 'Denis', 'Remo', 'Fabian', 'Ruben', 'Michel', 'Zeki', 'Gregor', 'Silvan', 'Nico', 'Noah', 'Ardon'],
-    lastNames: ['Xhaka', 'Akanji', 'Sommer', 'Embolo', 'Ndoye', 'Zakaria', 'Freuler', 'Schär', 'Vargas', 'Aebischer', 'Amdouni', 'Kobel', 'Widmer', 'Elvedi', 'Okafor', 'Jashari'],
+    firstNames: [
+      'Granit', 'Manuel', 'Yann', 'Breel', 'Dan', 'Denis', 'Remo', 'Fabian', 'Ruben', 'Michel',
+      'Zeki', 'Gregor', 'Silvan', 'Nico', 'Noah', 'Ardon', 'Admir', 'Albion', 'Becir', 'Cedric',
+      'Christian', 'Dario', 'Djibril', 'Dominik', 'Edimilson', 'Eray', 'Filip', 'Gian', 'Haris', 'Jan',
+      'Jonas', 'Jordan', 'Kastriot', 'Kevin', 'Leonidas', 'Loris', 'Luca', 'Matteo', 'Michael', 'Steven',
+    ],
+    lastNames: [
+      'Xhaka', 'Akanji', 'Sommer', 'Embolo', 'Ndoye', 'Zakaria', 'Freuler', 'Schär', 'Vargas', 'Aebischer',
+      'Amdouni', 'Kobel', 'Widmer', 'Elvedi', 'Okafor', 'Jashari', 'Ammann', 'Brunner', 'Bürki', 'Cömert',
+      'Duah', 'Fassnacht', 'Fernandes', 'Frei', 'Gavranović', 'Itten', 'Keller', 'Lotomba', 'Mbabu', 'Meier',
+      'Mvogo', 'Omeragic', 'Rieder', 'Rodríguez', 'Schmid', 'Sierro', 'Steffen', 'Stergiou', 'Zuber', 'Zürcher',
+    ],
   },
   {
     name: 'Poland',
@@ -314,8 +434,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1630,
     defaultStyle: 'Counter-Attack',
     genWeight: 3,
-    firstNames: ['Robert', 'Piotr', 'Wojciech', 'Nicola', 'Sebastian', 'Jakub', 'Jan', 'Karol', 'Kacper', 'Przemysław', 'Paweł', 'Matty', 'Łukasz', 'Bartosz', 'Marek', 'Tomasz'],
-    lastNames: ['Lewandowski', 'Zieliński', 'Szczęsny', 'Zalewski', 'Szymański', 'Kiwior', 'Bednarek', 'Świderski', 'Urbański', 'Frankowski', 'Dawidowicz', 'Moder', 'Skorupski', 'Bereszyński', 'Nowak', 'Kowalczyk'],
+    firstNames: [
+      'Robert', 'Piotr', 'Wojciech', 'Nicola', 'Sebastian', 'Jakub', 'Jan', 'Karol', 'Kacper', 'Przemysław',
+      'Paweł', 'Matty', 'Łukasz', 'Bartosz', 'Marek', 'Tomasz', 'Adam', 'Adrian', 'Aleksander', 'Arkadiusz',
+      'Bartłomiej', 'Damian', 'Dawid', 'Dominik', 'Filip', 'Grzegorz', 'Kamil', 'Konrad', 'Krzysztof', 'Maciej',
+      'Marcin', 'Mateusz', 'Michał', 'Mikołaj', 'Patryk', 'Rafał', 'Szymon', 'Tymoteusz', 'Wiktor', 'Wojtek',
+    ],
+    lastNames: [
+      'Lewandowski', 'Zieliński', 'Szczęsny', 'Zalewski', 'Szymański', 'Kiwior', 'Bednarek', 'Świderski', 'Urbański', 'Frankowski',
+      'Dawidowicz', 'Moder', 'Skorupski', 'Bereszyński', 'Nowak', 'Kowalczyk', 'Bielik', 'Buksa', 'Bułka', 'Cash',
+      'Drągowski', 'Grosicki', 'Jóźwiak', 'Kamiński', 'Kędziora', 'Kozłowski', 'Krychowiak', 'Linetty', 'Milik', 'Piątek',
+      'Piotrowski', 'Puchacz', 'Reca', 'Slisz', 'Szymański', 'Walukiewicz', 'Wiśniewski', 'Wójcik', 'Zieliński', 'Żurkowski',
+    ],
   },
   {
     name: 'Serbia',
@@ -325,8 +455,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1615,
     defaultStyle: 'Direct Football',
     genWeight: 3,
-    firstNames: ['Dušan', 'Aleksandar', 'Sergej', 'Nikola', 'Strahinja', 'Lazar', 'Predrag', 'Filip', 'Saša', 'Andrija', 'Nemanja', 'Ivan', 'Miloš', 'Stefan', 'Marko', 'Vuk'],
-    lastNames: ['Vlahović', 'Mitrović', 'Milinković', 'Milenković', 'Pavlović', 'Samardžić', 'Rajković', 'Kostić', 'Lukić', 'Živković', 'Gudelj', 'Ilić', 'Veljković', 'Petrović', 'Todorović', 'Jović'],
+    firstNames: [
+      'Dušan', 'Aleksandar', 'Sergej', 'Nikola', 'Strahinja', 'Lazar', 'Predrag', 'Filip', 'Saša', 'Andrija',
+      'Nemanja', 'Ivan', 'Miloš', 'Stefan', 'Marko', 'Vuk', 'Aleksa', 'Bogdan', 'Bojan', 'Branko',
+      'Darko', 'Dejan', 'Đorđe', 'Dragan', 'Igor', 'Jovan', 'Kosta', 'Luka', 'Matija', 'Milan',
+      'Mirko', 'Nenad', 'Ognjen', 'Petar', 'Rade', 'Srđan', 'Uroš', 'Veljko', 'Viktor', 'Vladimir',
+    ],
+    lastNames: [
+      'Vlahović', 'Mitrović', 'Milinković', 'Milenković', 'Pavlović', 'Samardžić', 'Rajković', 'Kostić', 'Lukić', 'Živković',
+      'Gudelj', 'Ilić', 'Veljković', 'Petrović', 'Todorović', 'Jović', 'Babić', 'Birmančević', 'Čumić', 'Đuričić',
+      'Eraković', 'Gaćinović', 'Grujić', 'Ivanović', 'Janković', 'Jovanović', 'Lazović', 'Maksimović', 'Marinković', 'Mladenović',
+      'Nedeljković', 'Nikolić', 'Popović', 'Radonjić', 'Ristić', 'Simić', 'Spajić', 'Stojković', 'Tadić', 'Terzić',
+    ],
   },
   {
     name: 'Scotland',
@@ -336,8 +476,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1595,
     defaultStyle: 'Wing Play',
     genWeight: 2.8,
-    firstNames: ['Andrew', 'Scott', 'John', 'Billy', 'Kieran', 'Aaron', 'Ryan', 'Lewis', 'Callum', 'Che', 'Lyndon', 'Ben', 'Grant', 'Angus', 'Craig', 'Alistair'],
-    lastNames: ['Robertson', 'McTominay', 'McGinn', 'Gilmour', 'Tierney', 'Hickey', 'Christie', 'Ferguson', 'McGregor', 'Adams', 'Dykes', 'Doak', 'Hanley', 'Gunn', 'Hendry', 'MacLeod'],
+    firstNames: [
+      'Andrew', 'Scott', 'John', 'Billy', 'Kieran', 'Aaron', 'Ryan', 'Lewis', 'Callum', 'Che',
+      'Lyndon', 'Ben', 'Grant', 'Angus', 'Craig', 'Alistair', 'Blair', 'Cameron', 'Connor', 'David',
+      'Duncan', 'Euan', 'Finlay', 'Fraser', 'Gavin', 'Graham', 'Greg', 'Hamish', 'Iain', 'Jack',
+      'Jamie', 'Kenny', 'Kieran', 'Lawrence', 'Liam', 'Murray', 'Ross', 'Rory', 'Stuart', 'Tommy',
+    ],
+    lastNames: [
+      'Robertson', 'McTominay', 'McGinn', 'Gilmour', 'Tierney', 'Hickey', 'Christie', 'Ferguson', 'McGregor', 'Adams',
+      'Dykes', 'Doak', 'Hanley', 'Gunn', 'Hendry', 'MacLeod', 'Armstrong', 'Boyd', 'Brown', 'Burns',
+      'Campbell', 'Clark', 'Conway', 'Cooper', 'Davidson', 'Duncan', 'Findlay', 'Fletcher', 'Forrest', 'Fraser',
+      'Gordon', 'Hamilton', 'Johnston', 'Kelly', 'McKenna', 'McLean', 'Miller', 'Patterson', 'Porteous', 'Ralston',
+    ],
   },
 
   // ================= SOUTH AMERICA (6) =================
@@ -349,8 +499,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1860,
     defaultStyle: 'Vertical Tiki-Taka',
     genWeight: 7.5,
-    firstNames: ['Julián', 'Lautaro', 'Alexis', 'Enzo', 'Rodrigo', 'Cristian', 'Lisandro', 'Emiliano', 'Nahuel', 'Nicolás', 'Alejandro', 'Thiago', 'Franco', 'Valentín', 'Santiago', 'Mateo'],
-    lastNames: ['Álvarez', 'Martínez', 'Mac Allister', 'Fernández', 'De Paul', 'Romero', 'Tagliafico', 'Molina', 'González', 'Garnacho', 'Almada', 'Mastantuono', 'Barco', 'Paz', 'Dybala', 'Lo Celso'],
+    firstNames: [
+      'Julián', 'Lautaro', 'Alexis', 'Enzo', 'Rodrigo', 'Cristian', 'Lisandro', 'Emiliano', 'Nahuel', 'Nicolás',
+      'Alejandro', 'Thiago', 'Franco', 'Valentín', 'Santiago', 'Mateo', 'Agustín', 'Ángel', 'Benjamín', 'Bruno',
+      'Claudio', 'Damián', 'Diego', 'Eduardo', 'Ezequiel', 'Facundo', 'Federico', 'Germán', 'Giovani', 'Gonzalo',
+      'Guido', 'Ignacio', 'Joaquín', 'Juan', 'Leandro', 'Leonardo', 'Lucas', 'Marcos', 'Matías', 'Maximiliano',
+      'Paulo', 'Ramiro', 'Tomás',
+    ],
+    lastNames: [
+      'Álvarez', 'Martínez', 'Mac Allister', 'Fernández', 'De Paul', 'Romero', 'Tagliafico', 'Molina', 'González', 'Garnacho',
+      'Almada', 'Mastantuono', 'Barco', 'Paz', 'Dybala', 'Lo Celso', 'Acuña', 'Alario', 'Buendía', 'Carboni',
+      'Castellanos', 'Correa', 'Di María', 'Domínguez', 'Echeverri', 'Foyth', 'Gómez', 'Medina', 'Montiel', 'Musso',
+      'Otamendi', 'Palacios', 'Paredes', 'Pellegrini', 'Pérez', 'Pezzella', 'Rulli', 'Senesi', 'Simeone', 'Soulé',
+      'Varela', 'Zeballos', 'Zenón',
+    ],
   },
   {
     name: 'Brazil',
@@ -360,8 +522,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1830,
     defaultStyle: 'Samba Football',
     genWeight: 8,
-    firstNames: ['Vinícius', 'Rodrygo', 'Raphinha', 'Bruno', 'Lucas', 'Gabriel', 'Marquinhos', 'Alisson', 'Ederson', 'Endrick', 'Estêvão', 'Savinho', 'Danilo', 'Éder', 'Matheus', 'João'],
-    lastNames: ['Júnior', 'Goes', 'Guimarães', 'Paquetá', 'Magalhães', 'Martinelli', 'Becker', 'Militão', 'Cunha', 'Gomes', 'Santos', 'Oliveira', 'Silva', 'Costa', 'Barbosa', 'Ribeiro'],
+    firstNames: [
+      'Vinícius', 'Rodrygo', 'Raphinha', 'Bruno', 'Lucas', 'Gabriel', 'Marquinhos', 'Alisson', 'Ederson', 'Endrick',
+      'Estêvão', 'Savinho', 'Danilo', 'Éder', 'Matheus', 'João', 'Alexandre', 'André', 'Antony', 'Arthur',
+      'Bento', 'Beraldo', 'Bremer', 'Caio', 'Carlos', 'Casemiro', 'Daniel', 'Diego', 'Douglas', 'Eduardo',
+      'Felipe', 'Fernando', 'Guilherme', 'Gustavo', 'Henrique', 'Igor', 'Kauã', 'Luiz', 'Murillo', 'Pedro',
+      'Rafael', 'Richarlison', 'Rodrigo', 'Thiago', 'Vanderson',
+    ],
+    lastNames: [
+      'Júnior', 'Goes', 'Guimarães', 'Paquetá', 'Magalhães', 'Martinelli', 'Becker', 'Militão', 'Cunha', 'Gomes',
+      'Santos', 'Oliveira', 'Silva', 'Costa', 'Barbosa', 'Ribeiro', 'Almeida', 'Alves', 'Araújo', 'Batista',
+      'Cardoso', 'Carvalho', 'Castro', 'Correia', 'Dias', 'Duarte', 'Ferreira', 'Fonseca', 'Freitas', 'Henrique',
+      'Jesus', 'Lima', 'Lopes', 'Machado', 'Martins', 'Mendes', 'Monteiro', 'Moreira', 'Moura', 'Nunes',
+      'Pereira', 'Rocha', 'Rodrigues', 'Sousa', 'Teixeira',
+    ],
   },
   {
     name: 'Uruguay',
@@ -371,8 +545,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1755,
     defaultStyle: 'High Press',
     genWeight: 4,
-    firstNames: ['Federico', 'Darwin', 'Ronald', 'Manuel', 'Rodrigo', 'José', 'Maximiliano', 'Facundo', 'Sergio', 'Nicolás', 'Mathías', 'Nahitan', 'Giorgian', 'Matías', 'Sebastián', 'Lucas'],
-    lastNames: ['Valverde', 'Núñez', 'Araújo', 'Ugarte', 'Bentancur', 'Giménez', 'Pellistri', 'Rochet', 'De la Cruz', 'Olivera', 'Nández', 'De Arrascaeta', 'Viña', 'Cáceres', 'Rodríguez', 'Suárez'],
+    firstNames: [
+      'Federico', 'Darwin', 'Ronald', 'Manuel', 'Rodrigo', 'José', 'Maximiliano', 'Facundo', 'Sergio', 'Nicolás',
+      'Mathías', 'Nahitan', 'Giorgian', 'Matías', 'Sebastián', 'Lucas', 'Agustín', 'Brian', 'Bruno', 'Camilo',
+      'Cristian', 'Damián', 'Diego', 'Emiliano', 'Fernando', 'Franco', 'Gabriel', 'Guillermo', 'Ignacio', 'Joaquín',
+      'Juan', 'Leandro', 'Luciano', 'Luis', 'Martín', 'Mateo', 'Mauro', 'Rafael', 'Santiago', 'Tomás',
+    ],
+    lastNames: [
+      'Valverde', 'Núñez', 'Araújo', 'Ugarte', 'Bentancur', 'Giménez', 'Pellistri', 'Rochet', 'De la Cruz', 'Olivera',
+      'Nández', 'De Arrascaeta', 'Viña', 'Cáceres', 'Rodríguez', 'Suárez', 'Álvarez', 'Barrios', 'Bueno', 'Cabrera',
+      'Canobbio', 'Coates', 'Fonseca', 'Gómez', 'González', 'Hernández', 'Lemos', 'Marichal', 'Martínez', 'Méndez',
+      'Mele', 'Pereyra', 'Piquerez', 'Ramírez', 'Rossi', 'Saracchi', 'Silva', 'Torreira', 'Torres', 'Varela',
+    ],
   },
   {
     name: 'Colombia',
@@ -382,8 +566,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1720,
     defaultStyle: 'Counter-Attack',
     genWeight: 3.5,
-    firstNames: ['Luis', 'James', 'Jhon', 'Richard', 'Daniel', 'Jefferson', 'Davinson', 'Camilo', 'Yáser', 'Jhon', 'Mateus', 'Rafael', 'Carlos', 'Kevin', 'Santiago', 'Juan'],
-    lastNames: ['Díaz', 'Rodríguez', 'Durán', 'Ríos', 'Muñoz', 'Lerma', 'Sánchez', 'Vargas', 'Asprilla', 'Arias', 'Uribe', 'Borré', 'Cuesta', 'Castaño', 'Lucumí', 'Quintero'],
+    firstNames: [
+      'Luis', 'James', 'Jhon', 'Richard', 'Daniel', 'Jefferson', 'Davinson', 'Camilo', 'Yáser', 'Mateus',
+      'Rafael', 'Carlos', 'Kevin', 'Santiago', 'Juan', 'Andrés', 'Brayan', 'Cristian', 'Dávinson', 'Deiver',
+      'Diego', 'Duván', 'Éder', 'Eduardo', 'Esteban', 'Fabián', 'Felipe', 'Gabriel', 'Gustavo', 'Harold',
+      'Jéfferson', 'Johan', 'Jorge', 'José', 'Julián', 'Marino', 'Miguel', 'Nélson', 'Sebastián', 'Yerry',
+    ],
+    lastNames: [
+      'Díaz', 'Rodríguez', 'Durán', 'Ríos', 'Muñoz', 'Lerma', 'Sánchez', 'Vargas', 'Asprilla', 'Arias',
+      'Uribe', 'Borré', 'Cuesta', 'Castaño', 'Lucumí', 'Quintero', 'Angulo', 'Barrios', 'Borja', 'Campaz',
+      'Carrascal', 'Córdoba', 'Cuadrado', 'Fabra', 'Gómez', 'Hernández', 'Hinestroza', 'Machado', 'Mina', 'Mojica',
+      'Montero', 'Morelos', 'Mosquera', 'Muriel', 'Ospina', 'Palacios', 'Portilla', 'Román', 'Sinisterra', 'Zapata',
+    ],
   },
   {
     name: 'Ecuador',
@@ -393,8 +587,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1640,
     defaultStyle: 'High Press',
     genWeight: 2.5,
-    firstNames: ['Moisés', 'Piero', 'Pervis', 'Willian', 'Kendry', 'Gonzalo', 'Enner', 'Jeremy', 'Ángelo', 'Félix', 'Alan', 'Carlos', 'Hernán', 'Kevin', 'Pedro', 'Joao'],
-    lastNames: ['Caicedo', 'Hincapié', 'Estupiñán', 'Pacho', 'Páez', 'Plata', 'Valencia', 'Sarmiento', 'Preciado', 'Torres', 'Franco', 'Gruezo', 'Galíndez', 'Rodríguez', 'Vite', 'Méndez'],
+    firstNames: [
+      'Moisés', 'Piero', 'Pervis', 'Willian', 'Kendry', 'Gonzalo', 'Enner', 'Jeremy', 'Ángelo', 'Félix',
+      'Alan', 'Carlos', 'Hernán', 'Kevin', 'Pedro', 'Joao', 'Alexander', 'Allen', 'Anthony', 'Ayrton',
+      'Bryan', 'Cristian', 'Diego', 'Édison', 'Jackson', 'Janner', 'Jhegson', 'Joel', 'John', 'Jordy',
+      'José', 'Kenny', 'Leonardo', 'Michael', 'Nilson', 'Óscar', 'Patrick', 'Robert', 'Xavier', 'Yaimar',
+    ],
+    lastNames: [
+      'Caicedo', 'Hincapié', 'Estupiñán', 'Pacho', 'Páez', 'Plata', 'Valencia', 'Sarmiento', 'Preciado', 'Torres',
+      'Franco', 'Gruezo', 'Galíndez', 'Rodríguez', 'Vite', 'Méndez', 'Angulo', 'Arboleda', 'Arreaga', 'Campana',
+      'Cifuentes', 'Corozo', 'Domínguez', 'Estrada', 'Guagua', 'Hurtado', 'Ibarra', 'Medina', 'Mercado', 'Minda',
+      'Morán', 'Obando', 'Ordóñez', 'Ortiz', 'Palacios', 'Porozo', 'Quiñónez', 'Ramírez', 'Yeboah', 'Zambrano',
+    ],
   },
   {
     name: 'Chile',
@@ -404,8 +608,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1580,
     defaultStyle: 'Wing Play',
     genWeight: 2.5,
-    firstNames: ['Alexis', 'Eduardo', 'Ben', 'Darío', 'Marcelino', 'Erick', 'Paulo', 'Guillermo', 'Gabriel', 'Mauricio', 'Brayan', 'Rodrigo', 'Vicente', 'Felipe', 'Lucas', 'Diego'],
-    lastNames: ['Sánchez', 'Vargas', 'Brereton', 'Osorio', 'Núñez', 'Pulgar', 'Díaz', 'Maripán', 'Suazo', 'Isla', 'Cortés', 'Echeverría', 'Pizarro', 'Loyola', 'Cepeda', 'Valdés'],
+    firstNames: [
+      'Alexis', 'Eduardo', 'Ben', 'Darío', 'Marcelino', 'Erick', 'Paulo', 'Guillermo', 'Gabriel', 'Mauricio',
+      'Brayan', 'Rodrigo', 'Vicente', 'Felipe', 'Lucas', 'Diego', 'Alexander', 'Arturo', 'Bastián', 'César',
+      'Charles', 'Claudio', 'Cristián', 'Daniel', 'Esteban', 'Eugenio', 'Fabián', 'Francisco', 'Gonzalo', 'Igor',
+      'Iván', 'Javier', 'Jean', 'Joaquín', 'Lawrence', 'Matías', 'Maximiliano', 'Nicolás', 'Pablo', 'Tomás',
+    ],
+    lastNames: [
+      'Sánchez', 'Vargas', 'Brereton', 'Osorio', 'Núñez', 'Pulgar', 'Díaz', 'Maripán', 'Suazo', 'Isla',
+      'Cortés', 'Echeverría', 'Pizarro', 'Loyola', 'Cepeda', 'Valdés', 'Alarcón', 'Aránguiz', 'Aravena', 'Arias',
+      'Assadi', 'Catalán', 'Dávila', 'Fernández', 'Galdames', 'Guerrero', 'Hormazábal', 'Kuscevic', 'Lichnovsky', 'Medel',
+      'Mena', 'Montes', 'Mora', 'Palacios', 'Pavez', 'Roco', 'Saldivia', 'Tapia', 'Vidal', 'Vigouroux',
+    ],
   },
 
   // ================= AFRICA (5) =================
@@ -417,8 +631,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1710,
     defaultStyle: 'Counter-Attack',
     genWeight: 3.5,
-    firstNames: ['Achraf', 'Brahim', 'Youssef', 'Sofyan', 'Noussair', 'Nayef', 'Yassine', 'Azzedine', 'Bilal', 'Eliesse', 'Amine', 'Soufiane', 'Hakim', 'Ismael', 'Abde', 'Adam'],
-    lastNames: ['Hakimi', 'Díaz', 'En-Nesyri', 'Amrabat', 'Mazraoui', 'Aguerd', 'Bounou', 'Ounahi', 'El Khannouss', 'Ben Seghir', 'Adli', 'Rahimi', 'Ziyech', 'Saibari', 'Ezzalzouli', 'Dari'],
+    firstNames: [
+      'Achraf', 'Brahim', 'Youssef', 'Sofyan', 'Noussair', 'Nayef', 'Yassine', 'Azzedine', 'Bilal', 'Eliesse',
+      'Amine', 'Soufiane', 'Hakim', 'Ismael', 'Abde', 'Adam', 'Abdelhamid', 'Abderrazak', 'Anass', 'Ayoub',
+      'Badr', 'Chadi', 'El Mehdi', 'Hamza', 'Ilias', 'Imran', 'Jawad', 'Karim', 'Mehdi', 'Mohamed',
+      'Munir', 'Nabil', 'Oussama', 'Reda', 'Romain', 'Selim', 'Tarik', 'Walid', 'Yahia', 'Zakaria',
+    ],
+    lastNames: [
+      'Hakimi', 'Díaz', 'En-Nesyri', 'Amrabat', 'Mazraoui', 'Aguerd', 'Bounou', 'Ounahi', 'El Khannouss', 'Ben Seghir',
+      'Adli', 'Rahimi', 'Ziyech', 'Saibari', 'Ezzalzouli', 'Dari', 'Aboukhlal', 'Akhomach', 'Amallah', 'Attiat-Allah',
+      'Aznou', 'Belammari', 'Benoun', 'Boufal', 'Chair', 'Cheddira', 'El Aynaoui', 'El Kaabi', 'El Yamiq', 'Hamdallah',
+      'Harit', 'Igamane', 'Louza', 'Maleh', 'Riad', 'Richardson', 'Sabiri', 'Saïss', 'Targhalline', 'Tissoudali',
+    ],
   },
   {
     name: 'Senegal',
@@ -428,8 +652,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1680,
     defaultStyle: 'Direct Football',
     genWeight: 3.2,
-    firstNames: ['Sadio', 'Nicolas', 'Pape', 'Idrissa', 'Kalidou', 'Édouard', 'Ismaïla', 'Iliman', 'Lamine', 'Habib', 'Moussa', 'Abdoulaye', 'Pape Matar', 'Cheikhou', 'Boulaye', 'Ibrahima'],
-    lastNames: ['Mané', 'Jackson', 'Gueye', 'Koulibaly', 'Mendy', 'Sarr', 'Ndiaye', 'Camara', 'Diarra', 'Niakhaté', 'Seck', 'Diallo', 'Kouyaté', 'Dia', 'Sabaly', 'Mbaye'],
+    firstNames: [
+      'Sadio', 'Nicolas', 'Pape', 'Idrissa', 'Kalidou', 'Édouard', 'Ismaïla', 'Iliman', 'Lamine', 'Habib',
+      'Moussa', 'Abdoulaye', 'Pape Matar', 'Cheikhou', 'Boulaye', 'Ibrahima', 'Abdou', 'Alfred', 'Alhassane', 'Amadou',
+      'Assane', 'Bouna', 'Cheikh', 'Chérif', 'Dion', 'El Hadji', 'Fodé', 'Formose', 'Gora', 'Ismaël',
+      'Krépin', 'Mamadou', 'Mikayil', 'Modou', 'Mory', 'Nampalys', 'Pathé', 'Saliou', 'Seny', 'Youssouf',
+    ],
+    lastNames: [
+      'Mané', 'Jackson', 'Gueye', 'Koulibaly', 'Mendy', 'Sarr', 'Ndiaye', 'Camara', 'Diarra', 'Niakhaté',
+      'Seck', 'Diallo', 'Kouyaté', 'Dia', 'Sabaly', 'Mbaye', 'Badji', 'Ballo-Touré', 'Ciss', 'Cissé',
+      'Diao', 'Diatta', 'Dieng', 'Diouf', 'Fall', 'Faye', 'Gomis', 'Jakobs', 'Kone', 'Lopy',
+      'Mbengue', 'Ndiaye', 'Niang', 'Sané', 'Sima', 'Sow', 'Sylla', 'Thiam', 'Touré', 'Wade',
+    ],
   },
   {
     name: 'Nigeria',
@@ -439,8 +673,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1645,
     defaultStyle: 'Counter-Attack',
     genWeight: 3.5,
-    firstNames: ['Victor', 'Ademola', 'Alex', 'Wilfred', 'Calvin', 'Ola', 'Samuel', 'Taiwo', 'Kelechi', 'Frank', 'Stanley', 'Semi', 'Raphael', 'Chidozie', 'Chukwubuike', 'Tunde'],
-    lastNames: ['Osimhen', 'Lookman', 'Iwobi', 'Ndidi', 'Bassey', 'Aina', 'Chukwueze', 'Awoniyi', 'Iheanacho', 'Onyeka', 'Nwabali', 'Ajayi', 'Onyedika', 'Okafor', 'Boniface', 'Sanusi'],
+    firstNames: [
+      'Victor', 'Ademola', 'Alex', 'Wilfred', 'Calvin', 'Ola', 'Samuel', 'Taiwo', 'Kelechi', 'Frank',
+      'Stanley', 'Semi', 'Raphael', 'Chidozie', 'Chukwubuike', 'Tunde', 'Ahmed', 'Akor', 'Alhassan', 'Bright',
+      'Bruno', 'Chidera', 'Cyriel', 'Emmanuel', 'Fisayo', 'Francis', 'Gabriel', 'Igoh', 'Isaac', 'Joe',
+      'Jordan', 'Kenneth', 'Maduka', 'Moses', 'Nathan', 'Paul', 'Peter', 'Sadiq', 'Terem', 'Umar',
+    ],
+    lastNames: [
+      'Osimhen', 'Lookman', 'Iwobi', 'Ndidi', 'Bassey', 'Aina', 'Chukwueze', 'Awoniyi', 'Iheanacho', 'Onyeka',
+      'Nwabali', 'Ajayi', 'Onyedika', 'Okafor', 'Boniface', 'Sanusi', 'Adams', 'Akpoguma', 'Aribo', 'Awaziem',
+      'Dele-Bashiru', 'Dennis', 'Dessers', 'Ejuke', 'Ekong', 'Moffi', 'Musa', 'Ndah', 'Ogbene', 'Ogbu',
+      'Okoye', 'Omeruo', 'Onuachu', 'Onyemaechi', 'Osayi-Samuel', 'Simon', 'Tella', 'Torunarigha', 'Troost-Ekong', 'Uzoho',
+    ],
   },
   {
     name: 'Egypt',
@@ -450,8 +694,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1625,
     defaultStyle: 'Counter-Attack',
     genWeight: 3,
-    firstNames: ['Mohamed', 'Omar', 'Mostafa', 'Trezeguet', 'Emam', 'Marwan', 'Hamdy', 'Ahmed', 'Ramy', 'Ibrahim', 'Zizo', 'Tarek', 'Hossam', 'Karim', 'Mahmoud', 'Nabil'],
-    lastNames: ['Salah', 'Marmoush', 'Mohamed', 'Ashour', 'Attia', 'Fathy', 'El Shenawy', 'Rabia', 'Abdelmonem', 'Adel', 'Hamed', 'Hegazi', 'Sobhi', 'Kouka', 'Elneny', 'Hamdi'],
+    firstNames: [
+      'Mohamed', 'Omar', 'Mostafa', 'Trezeguet', 'Emam', 'Marwan', 'Hamdy', 'Ahmed', 'Ramy', 'Ibrahim',
+      'Zizo', 'Tarek', 'Hossam', 'Karim', 'Mahmoud', 'Nabil', 'Abdelrahman', 'Akram', 'Ali', 'Amr',
+      'Ayman', 'Bilal', 'Essam', 'Hazem', 'Hussein', 'Khaled', 'Mohanad', 'Nasser', 'Osama', 'Ragab',
+      'Rami', 'Reda', 'Saad', 'Salah', 'Samy', 'Sherif', 'Taher', 'Wael', 'Yasser', 'Youssef',
+    ],
+    lastNames: [
+      'Salah', 'Marmoush', 'Mohamed', 'Ashour', 'Attia', 'Fathy', 'El Shenawy', 'Rabia', 'Abdelmonem', 'Adel',
+      'Hamed', 'Hegazi', 'Sobhi', 'Kouka', 'Elneny', 'Hamdi', 'Abdelhafiz', 'Abdelmageed', 'Afsha', 'Alaa',
+      'El Shahat', 'El Solia', 'Faisal', 'Fathi', 'Fotouh', 'Gabr', 'Gamal', 'Hassan', 'Kamal', 'Lasheen',
+      'Mansi', 'Metwally', 'Morsi', 'Nassar', 'Refaat', 'Samir', 'Shobeir', 'Tawfik', 'Warda', 'Zaki',
+    ],
   },
   {
     name: 'Ivory Coast',
@@ -461,8 +715,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1620,
     defaultStyle: 'Wing Play',
     genWeight: 3,
-    firstNames: ['Franck', 'Sébastien', 'Amad', 'Simon', 'Evan', 'Odilon', 'Seko', 'Nicolas', 'Oumar', 'Wilfried', 'Jean', 'Karim', 'Yahia', 'Ibrahim', 'Guéla', 'Evann'],
-    lastNames: ['Kessié', 'Haller', 'Diallo', 'Adingra', 'Ndicka', 'Kossounou', 'Fofana', 'Pépé', 'Diakité', 'Singo', 'Seri', 'Konaté', 'Fofana', 'Sangaré', 'Doué', 'Guessand'],
+    firstNames: [
+      'Franck', 'Sébastien', 'Amad', 'Simon', 'Evan', 'Odilon', 'Seko', 'Nicolas', 'Oumar', 'Wilfried',
+      'Jean', 'Karim', 'Yahia', 'Ibrahim', 'Guéla', 'Evann', 'Abakar', 'Amadou', 'Bazoumana', 'Bénie',
+      'Christian', 'Christopher', 'Clément', 'Emmanuel', 'Éric', 'Ghislain', 'Hamed', 'Ismaël', 'Jean-Philippe', 'Jérémie',
+      'Kader', 'Lazare', 'Mahmoud', 'Max', 'Mohamed', 'Nemanja', 'Serge', 'Sinaly', 'Willy', 'Yannick',
+    ],
+    lastNames: [
+      'Kessié', 'Haller', 'Diallo', 'Adingra', 'Ndicka', 'Kossounou', 'Fofana', 'Pépé', 'Diakité', 'Singo',
+      'Seri', 'Konaté', 'Sangaré', 'Doué', 'Guessand', 'Agbadou', 'Amani', 'Aurier', 'Bailly', 'Bamba',
+      'Boga', 'Boly', 'Cornet', 'Coulibaly', 'Dendoncker', 'Diomandé', 'Gradel', 'Keïta', 'Kouamé', 'Krasso',
+      'Operi', 'Ouattara', 'Touré', 'Traorè', 'Traoré', 'Yao', 'Zaha', 'Zogbo', 'Kouassi', 'Gbamin',
+    ],
   },
 
   // ================= ASIA (4) =================
@@ -474,8 +738,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1690,
     defaultStyle: 'High Press',
     genWeight: 3.5,
-    firstNames: ['Takefusa', 'Kaoru', 'Wataru', 'Takehiro', 'Ko', 'Ao', 'Hidemasa', 'Ayase', 'Ritsu', 'Takumi', 'Daizen', 'Kyogo', 'Zion', 'Yukinari', 'Keito', 'Kenji'],
-    lastNames: ['Kubo', 'Mitoma', 'Endo', 'Tomiyasu', 'Itakura', 'Tanaka', 'Morita', 'Ueda', 'Doan', 'Minamino', 'Maeda', 'Furuhashi', 'Suzuki', 'Sugawara', 'Nakamura', 'Watanabe'],
+    firstNames: [
+      'Takefusa', 'Kaoru', 'Wataru', 'Takehiro', 'Ko', 'Ao', 'Hidemasa', 'Ayase', 'Ritsu', 'Takumi',
+      'Daizen', 'Kyogo', 'Zion', 'Yukinari', 'Keito', 'Kenji', 'Atsuki', 'Daichi', 'Daiya', 'Gaku',
+      'Haruto', 'Hayao', 'Hiroki', 'Joel', 'Junya', 'Kaishu', 'Keisuke', 'Koki', 'Kota', 'Kuryu',
+      'Mao', 'Maya', 'Reo', 'Riku', 'Ryoya', 'Seiya', 'Shogo', 'Takuma', 'Tsuyoshi', 'Yuto',
+    ],
+    lastNames: [
+      'Kubo', 'Mitoma', 'Endo', 'Tomiyasu', 'Itakura', 'Tanaka', 'Morita', 'Ueda', 'Doan', 'Minamino',
+      'Maeda', 'Furuhashi', 'Suzuki', 'Sugawara', 'Nakamura', 'Watanabe', 'Asano', 'Fujita', 'Hashioka', 'Hatate',
+      'Hosoya', 'Ito', 'Kamada', 'Kawabe', 'Koga', 'Machida', 'Matsuki', 'Morishita', 'Nagatomo', 'Ogawa',
+      'Ohashi', 'Osako', 'Sano', 'Sekine', 'Soma', 'Takai', 'Taniguchi', 'Yamamoto', 'Yoshida', 'Sakai',
+    ],
   },
   {
     name: 'South Korea',
@@ -485,8 +759,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1650,
     defaultStyle: 'Counter-Attack',
     genWeight: 3,
-    firstNames: ['Heung-min', 'Kang-in', 'Min-jae', 'Hwang', 'Jae-sung', 'In-beom', 'Young-woo', 'Hyun-woo', 'Hee-chan', 'Gue-sung', 'Seung-ho', 'Jun-ho', 'Ji-sung', 'Seo-jun', 'Min-jun', 'Hyun-seok'],
-    lastNames: ['Son', 'Lee', 'Kim', 'Hwang', 'Park', 'Cho', 'Seol', 'Jung', 'Paik', 'Bae', 'Hong', 'Kang', 'Choi', 'Yoon', 'Jang', 'Lim'],
+    firstNames: [
+      'Heung-min', 'Kang-in', 'Min-jae', 'Hwang', 'Jae-sung', 'In-beom', 'Young-woo', 'Hyun-woo', 'Hee-chan', 'Gue-sung',
+      'Seung-ho', 'Jun-ho', 'Ji-sung', 'Seo-jun', 'Min-jun', 'Hyun-seok', 'Beom-keun', 'Bo-kyung', 'Byung-kwan', 'Chang-hoon',
+      'Dong-gyeong', 'Dong-jun', 'Eom', 'Han-beom', 'Hyun-gyu', 'Jae-ik', 'Ji-soo', 'Jin-gyu', 'Jin-seob', 'Joo-ho',
+      'Min-kyu', 'Moon-hwan', 'Myung-jae', 'Se-hun', 'Seung-gyu', 'Tae-hwan', 'Ui-jo', 'Woo-yeong', 'Yong-woo', 'Yu-min',
+    ],
+    lastNames: [
+      'Son', 'Lee', 'Kim', 'Hwang', 'Park', 'Cho', 'Seol', 'Jung', 'Paik', 'Bae',
+      'Hong', 'Kang', 'Choi', 'Yoon', 'Jang', 'Lim', 'Ahn', 'Baek', 'Cha', 'Chung',
+      'Eom', 'Go', 'Han', 'Jeon', 'Jeong', 'Jin', 'Joo', 'Ko', 'Koo', 'Kwon',
+      'Moon', 'Na', 'Nam', 'Noh', 'Oh', 'Ryu', 'Seo', 'Shin', 'Song', 'Yang',
+    ],
   },
   {
     name: 'Australia',
@@ -496,8 +780,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1585,
     defaultStyle: 'Long Ball',
     genWeight: 2.5,
-    firstNames: ['Mathew', 'Harry', 'Jackson', 'Aziz', 'Craig', 'Aiden', 'Keanu', 'Jordan', 'Riley', 'Mitchell', 'Nestory', 'Cameron', 'Connor', 'Kye', 'Nathaniel', 'Martin'],
-    lastNames: ['Ryan', 'Souttar', 'Irvine', 'Behich', 'Goodwin', 'O’Neill', 'Baccus', 'Bos', 'McGree', 'Duke', 'Irankunda', 'Burgess', 'Metcalfe', 'Rowles', 'Atkinson', 'Boyle'],
+    firstNames: [
+      'Mathew', 'Harry', 'Jackson', 'Aziz', 'Craig', 'Aiden', 'Keanu', 'Jordan', 'Riley', 'Mitchell',
+      'Nestory', 'Cameron', 'Connor', 'Kye', 'Nathaniel', 'Martin', 'Adam', 'Alexander', 'Apostolos', 'Bailey',
+      'Brandon', 'Callan', 'Callum', 'Daniel', 'Dean', 'Fran', 'Garang', 'Gethin', 'Harrison', 'Hayden',
+      'Jamie', 'Jason', 'Joe', 'Joshua', 'Lewis', 'Marco', 'Massimo', 'Milos', 'Mohamed', 'Sam',
+    ],
+    lastNames: [
+      'Ryan', 'Souttar', 'Irvine', 'Behich', 'Goodwin', 'O’Neill', 'Baccus', 'Bos', 'McGree', 'Duke',
+      'Irankunda', 'Burgess', 'Metcalfe', 'Rowles', 'Atkinson', 'Boyle', 'Arzani', 'Borrello', 'Circati', 'Cummings',
+      'Degenek', 'Devlin', 'Elder', 'Forrest', 'Gauci', 'Geria', 'Giannou', 'Hrustic', 'Izzo', 'Jones',
+      'Karačić', 'Kuol', 'Leckie', 'Luongo', 'Maclaren', 'Miller', 'Mooy', 'Nisbet', 'Stensness', 'Taggart',
+    ],
   },
   {
     name: 'Saudi Arabia',
@@ -508,8 +802,20 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1560,
     defaultStyle: 'Possession',
     genWeight: 6,
-    firstNames: ['Salem', 'Firas', 'Saud', 'Hassan', 'Mohamed', 'Ali', 'Nasser', 'Saleh', 'Abdulelah', 'Yasir', 'Sultan', 'Faisal', 'Nawaf', 'Musab', 'Abdullah', 'Ayman'],
-    lastNames: ['Al-Dawsari', 'Al-Buraikan', 'Abdulhamid', 'Tambakti', 'Kanno', 'Al-Bulayhi', 'Al-Shahrani', 'Al-Shehri', 'Al-Malki', 'Al-Ghannam', 'Al-Ghamdi', 'Al-Aqidi', 'Al-Juwayr', 'Al-Khaibari', 'Yahya', 'Radif'],
+    firstNames: [
+      'Salem', 'Firas', 'Saud', 'Hassan', 'Mohamed', 'Ali', 'Nasser', 'Saleh', 'Abdulelah', 'Yasir',
+      'Sultan', 'Faisal', 'Nawaf', 'Musab', 'Abdullah', 'Ayman', 'Abdulaziz', 'Abdulrahman', 'Ahmed', 'Ammar',
+      'Awn', 'Fahad', 'Faris', 'Hamed', 'Haroune', 'Hussain', 'Ibrahim', 'Khalid', 'Majed', 'Marwan',
+      'Meshal', 'Moteb', 'Muhannad', 'Mukhtar', 'Raghid', 'Rayan', 'Saad', 'Sami', 'Tariq', 'Turki',
+      'Ziyad', 'Yasser',
+    ],
+    lastNames: [
+      'Al-Dawsari', 'Al-Buraikan', 'Abdulhamid', 'Tambakti', 'Kanno', 'Al-Bulayhi', 'Al-Shahrani', 'Al-Shehri', 'Al-Malki', 'Al-Ghannam',
+      'Al-Ghamdi', 'Al-Aqidi', 'Al-Juwayr', 'Al-Khaibari', 'Yahya', 'Radif', 'Al-Amri', 'Al-Awdah', 'Al-Bishi', 'Al-Faraj',
+      'Al-Harbi', 'Al-Hassan', 'Al-Johani', 'Al-Kassar', 'Al-Muwallad', 'Al-Najei', 'Al-Nassar', 'Al-Otaibi', 'Al-Qahtani', 'Al-Qarni',
+      'Al-Rubaie', 'Al-Sahafi', 'Al-Saluli', 'Al-Shanqeeti', 'Al-Suqoor', 'Al-Thani', 'Asiri', 'Fallatah', 'Hawsawi', 'Madou',
+      'Maran', 'Sharahili',
+    ],
   },
 
   // ================= NORTH/CENTRAL AMERICA (3) =================
@@ -521,8 +827,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1670,
     defaultStyle: 'High Press',
     genWeight: 3.5,
-    firstNames: ['Christian', 'Weston', 'Tyler', 'Giovanni', 'Antonee', 'Folarin', 'Timothy', 'Yunus', 'Chris', 'Sergiño', 'Matt', 'Ricardo', 'Josh', 'Johnny', 'Brenden', 'Tanner'],
-    lastNames: ['Pulisic', 'McKennie', 'Adams', 'Reyna', 'Robinson', 'Balogun', 'Weah', 'Musah', 'Richards', 'Dest', 'Turner', 'Pepi', 'Sargent', 'Cardoso', 'Aaronson', 'Tessmann'],
+    firstNames: [
+      'Christian', 'Weston', 'Tyler', 'Giovanni', 'Antonee', 'Folarin', 'Timothy', 'Yunus', 'Chris', 'Sergiño',
+      'Matt', 'Ricardo', 'Josh', 'Johnny', 'Brenden', 'Tanner', 'Aidan', 'Auston', 'Benjamin', 'Brandon',
+      'Cade', 'Cameron', 'Cole', 'Diego', 'Ethan', 'Gianluca', 'Griffin', 'Haji', 'Jack', 'Joe',
+      'John', 'Jordan', 'Kellyn', 'Luca', 'Malik', 'Mark', 'Miles', 'Patrick', 'Paxten', 'Walker',
+    ],
+    lastNames: [
+      'Pulisic', 'McKennie', 'Adams', 'Reyna', 'Robinson', 'Balogun', 'Weah', 'Musah', 'Richards', 'Dest',
+      'Turner', 'Pepi', 'Sargent', 'Cardoso', 'Aaronson', 'Tessmann', 'Acosta', 'Busio', 'Carter-Vickers', 'Cowell',
+      'Cremaschi', 'de la Torre', 'Fossey', 'Freese', 'Horvath', 'Luna', 'McGlynn', 'McKenzie', 'Morris', 'Paredes',
+      'Ream', 'Reynolds', 'Scally', 'Schulte', 'Steffen', 'Tillman', 'Tolkin', 'Trusty', 'Vazquez', 'Wright',
+    ],
   },
   {
     name: 'Mexico',
@@ -532,8 +848,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1655,
     defaultStyle: 'Wing Play',
     genWeight: 3.5,
-    firstNames: ['Edson', 'Santiago', 'Hirving', 'Raúl', 'Johan', 'César', 'Luis', 'Orbelín', 'Julián', 'Guillermo', 'Alexis', 'Roberto', 'Erick', 'Jesús', 'Carlos', 'Diego'],
-    lastNames: ['Álvarez', 'Giménez', 'Lozano', 'Jiménez', 'Vásquez', 'Montes', 'Chávez', 'Pineda', 'Quiñones', 'Ochoa', 'Vega', 'Alvarado', 'Sánchez', 'Gallardo', 'Romo', 'Lainez'],
+    firstNames: [
+      'Edson', 'Santiago', 'Hirving', 'Raúl', 'Johan', 'César', 'Luis', 'Orbelín', 'Julián', 'Guillermo',
+      'Alexis', 'Roberto', 'Erick', 'Jesús', 'Carlos', 'Diego', 'Alan', 'Ángel', 'Brian', 'César',
+      'Érick', 'Fernando', 'Fidel', 'Gerardo', 'Henry', 'Israel', 'Jorge', 'José', 'Kevin', 'Marcel',
+      'Mateo', 'Obed', 'Omar', 'Ozziel', 'Rodrigo', 'Rogelio', 'Sebastián', 'Uriel', 'Víctor', 'Yael',
+    ],
+    lastNames: [
+      'Álvarez', 'Giménez', 'Lozano', 'Jiménez', 'Vásquez', 'Montes', 'Chávez', 'Pineda', 'Quiñones', 'Ochoa',
+      'Vega', 'Alvarado', 'Sánchez', 'Gallardo', 'Romo', 'Lainez', 'Acevedo', 'Aguirre', 'Angulo', 'Antuna',
+      'Araujo', 'Arteaga', 'Beltrán', 'Campos', 'Córdova', 'Cortizo', 'Funes Mori', 'García', 'Gómez', 'Gutiérrez',
+      'Guzmán', 'Huerta', 'Lara', 'Malagón', 'Martín', 'Mozo', 'Orozco', 'Reyes', 'Ruiz', 'Sepúlveda',
+    ],
   },
   {
     name: 'Canada',
@@ -543,8 +869,18 @@ export const NATIONAL_TEAMS_32: NationSpec[] = [
     initialPoints: 1590,
     defaultStyle: 'Counter-Attack',
     genWeight: 2.5,
-    firstNames: ['Alphonso', 'Jonathan', 'Stephen', 'Cyle', 'Tajon', 'Alistair', 'Moïse', 'Derek', 'Ismaël', 'Jacob', 'Maxime', 'Liam', 'Richie', 'Kamal', 'Mathieu', 'Theo'],
-    lastNames: ['Davies', 'David', 'Eustáquio', 'Larin', 'Buchanan', 'Johnston', 'Bombito', 'Cornelius', 'Koné', 'Shaffelburg', 'Crépeau', 'Millar', 'Laryea', 'Miller', 'Choinière', 'Bair'],
+    firstNames: [
+      'Alphonso', 'Jonathan', 'Stephen', 'Cyle', 'Tajon', 'Alistair', 'Moïse', 'Derek', 'Ismaël', 'Jacob',
+      'Maxime', 'Liam', 'Richie', 'Kamal', 'Mathieu', 'Theo', 'Ali', 'Atiba', 'Charles', 'Daniel',
+      'Dayne', 'Deandre', 'Domenico', 'Iké', 'Jacen', 'Joel', 'Junior', 'Kobe', 'Kyle', 'Lucas',
+      'Luc', 'Mark-Anthony', 'Milan', 'Niko', 'Oluwaseyi', 'Promise', 'Sam', 'Samuel', 'Scott', 'Zorhan',
+    ],
+    lastNames: [
+      'Davies', 'David', 'Eustáquio', 'Larin', 'Buchanan', 'Johnston', 'Bombito', 'Cornelius', 'Koné', 'Shaffelburg',
+      'Crépeau', 'Millar', 'Laryea', 'Miller', 'Choinière', 'Bair', 'Adekugbe', 'Ahmed', 'Bassong', 'Borjan',
+      'Brym', 'Cavallini', 'de Fougerolles', 'Farsi', 'Fraser', 'Hoilett', 'Hutchinson', 'Jebbison', 'Kaye', 'Kennedy',
+      'Knight-Lebel', 'Marshall-Rutty', 'Nelson', 'Oluwaseyi', 'Osorio', 'Pantemis', 'Piette', 'Sigur', 'St. Clair', 'Waterman',
+    ],
   },
 ];
 
@@ -1732,11 +2068,17 @@ export const STADIUM_NAMES = [
 export const MANAGER_FIRST = [
   'Arsène', 'Jürgen', 'Pep', 'Carlo', 'José', 'Diego', 'Didier', 'Marcelo',
   'Mauricio', 'Thomas', 'Unai', 'Rafa', 'Ralf', 'Luis', 'Roberto', 'Fabio', 'Nuno', 'Zinedine',
+  'Mikel', 'Xabi', 'Simone', 'Antonio', 'Luciano', 'Hans-Dieter', 'Julian', 'Oliver',
+  'Gareth', 'Eddie', 'Graham', 'Marco', 'Gian Piero', 'Massimiliano', 'Claudio', 'Sérgio',
+  'Rúben', 'Christophe', 'Bruno', 'Franck', 'Ernesto', 'Marcelino', 'Imanol', 'Vincenzo',
 ];
 
 export const MANAGER_LAST = [
   'Wenger', 'Klopp', 'Guardiola', 'Ancelotti', 'Mourinho', 'Simeone', 'Deschamps', 'Bielsa',
-  'Pochettino', 'Tuchel', 'Emery', 'Benitez', 'Rangnick', 'Enrique', 'Martinez', 'Capello', 'Santo', 'Zidane',
+  'Pochettino', 'Tuchel', 'Emery', 'Benítez', 'Rangnick', 'Enrique', 'Martínez', 'Capello', 'Espírito', 'Zidane',
+  'Arteta', 'Alonso', 'Inzaghi', 'Conte', 'Spalletti', 'Flick', 'Nagelsmann', 'Glasner',
+  'Southgate', 'Howe', 'Potter', 'Silva', 'Gasperini', 'Allegri', 'Ranieri', 'Conceição',
+  'Amorim', 'Galtier', 'Genesio', 'Haise', 'Valverde', 'García', 'Alguacil', 'Italiano',
 ];
 
 export const MANAGER_STYLES = ['Attacking', 'Defensive', 'Balanced', 'Youth-Focused', 'Pragmatic'];

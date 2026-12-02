@@ -298,9 +298,26 @@ export function recordDerbyMatchResult(
   ag: number,
   winnerName: string | undefined,
   season: number,
-  rivalry: MatchRivalryMeta
+  rivalry: MatchRivalryMeta,
+  extra?: {
+    competition?: string;
+    pens?: { H: number; A: number };
+    motm?: string | null;
+  }
 ): void {
   if (!rivalry.isDerby || !hClub || !aClub) return;
+
+  const matchRecord = {
+    year: season,
+    competition: extra?.competition || 'League',
+    home: homeName,
+    away: awayName,
+    hg,
+    ag,
+    ...(winnerName ? { winner: winnerName } : {}),
+    ...(extra?.pens ? { pens: extra.pens } : {}),
+    ...(extra?.motm ? { motm: extra.motm } : {}),
+  };
 
   const updateOne = (club: Club, oppName: string, isHomeWin: boolean, isDraw: boolean) => {
     club.rivalries = club.rivalries || [];
@@ -316,6 +333,7 @@ export function recordDerbyMatchResult(
         wins: 0,
         draws: 0,
         losses: 0,
+        recent_matches: [],
       };
       club.rivalries.push(entry);
     }
@@ -324,6 +342,11 @@ export function recordDerbyMatchResult(
     else if (isHomeWin) entry.wins = (entry.wins || 0) + 1;
     else entry.losses = (entry.losses || 0) + 1;
     entry.lastMeetingYear = season;
+    entry.recent_matches = entry.recent_matches || [];
+    entry.recent_matches.unshift(matchRecord);
+    if (entry.recent_matches.length > 40) {
+      entry.recent_matches.length = 40;
+    }
   };
 
   const isDraw = hg === ag && !winnerName;

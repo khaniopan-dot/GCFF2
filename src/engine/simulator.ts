@@ -1033,7 +1033,8 @@ function evaluateTransferTerms(
   kind: 'ambition' | 'surplus' | 'peer' | 'youth',
   rng: RNG,
   sTier: 1 | 2 = getLeagueTier(sLg),
-  bTier: 1 | 2 = getLeagueTier(bLg)
+  bTier: 1 | 2 = getLeagueTier(bLg),
+  valBreakdownOverride?: ReturnType<typeof getMarketValuationBreakdown>
 ): TransferValuationQuote {
   const bWealth = buyer.finances?.league_wealth_tier ?? getLeagueWealthTier(bLg);
   const sWealth = seller.finances?.league_wealth_tier ?? getLeagueWealthTier(sLg);
@@ -1041,7 +1042,7 @@ function evaluateTransferTerms(
   const isFreeAgent = contractLeft <= 0;
 
   // Use dynamic valuation (already incorporates form, contract term & seasonal momentum)
-  const valBreakdown = getMarketValuationBreakdown(target);
+  const valBreakdown = valBreakdownOverride || getMarketValuationBreakdown(target);
   const dynamicValM = Math.max(0.4, (target.market_value || valBreakdown.finalValue) / 1_000_000);
   const isExpiringBargain = !isFreeAgent && contractLeft === 1;
   const isSurgingTalent =
@@ -1131,14 +1132,19 @@ function evaluateTransferTerms(
   const sFin = seller.finances;
 
   if (bFin) {
+    const canUseCredit = (buyer.board?.ambition ?? 5) >= 6 && (bFin.consecutive_deficit_years || 0) === 0;
     const cashFloor =
-      buyerStance === 'STRATEGIC_UPGRADE'
-        ? bTier === 2 ? 3.8 : 11.0
-        : bTier === 2 ? 1.5 : 3.0;
+      bFin.balance < 0
+        ? bTier === 2 ? 0 : 0
+        : buyerStance === 'STRATEGIC_UPGRADE'
+        ? bTier === 2 ? 2.5 : 8.0
+        : canUseCredit
+        ? -(bTier === 2 ? 2.5 : 7.5) * bWealth
+        : bTier === 2 ? 0.5 : 1.5;
     if (!isFreeAgent && (offeredFeeM > bFin.transfer_budget || bFin.balance - offeredFeeM < cashFloor)) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Transfer Budget Insufficient' };
     }
-    const maxAllowedFactor = (bFin.consecutive_deficit_years || 0) >= 1 ? 0.98 : 1.02;
+    const maxAllowedFactor = (bFin.consecutive_deficit_years || 0) >= 1 ? 0.98 : 1.04;
     if (bFin.weekly_wage_bill + offeredWage > bFin.wage_budget * maxAllowedFactor) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Wage Budget Cap Reached' };
     }
@@ -1322,7 +1328,8 @@ function runTransferWindow(
   rng: RNG,
   windowName = 'Summer',
   maxMoves?: number,
-  rejectedLog?: RejectedTransferRecord[]
+  rejectedLog?: RejectedTransferRecord[],
+  touchedClubsOut?: Set<Club>
 ): number {
   // Ensure every player enters the window with fresh dynamic valuation (form, contract & momentum)
   for (const lg of Object.values(db)) {
@@ -1375,6 +1382,41 @@ function runTransferWindow(
   const allClubs = allClubsRaw.map((x) => [x.lg, x.cname, x.club] as [string, string, Club]);
 
   const starterRanksByClub = new Map<Club, Set<string>>();
+  const starterAvgByClub = new Map<Club, Record<string, number>>();
+  const planMapByClub = new Map<Club, Map<string, ManagerPlayerPlan>>();
+  const valBreakdownByPlayer = new Map<Player, ReturnType<typeof getMarketValuationBreakdown>>();
+
+  const getStarterAvg = (club: Club): Record<string, number> => {
+    let cached = starterAvgByClub.get(club);
+    if (!cached) {
+      cached = starterAvg(club.players);
+      starterAvgByClub.set(club, cached);
+    }
+    return cached;
+  };
+
+  const getClubPlanMap = (club: Club): Map<string, ManagerPlayerPlan> => {
+    let cached = planMapByClub.get(club);
+    if (!cached) {
+      cached = new Map<string, ManagerPlayerPlan>();
+      for (const pp of club.manager?.season_plan?.playerPlans || []) {
+        cached.set(pp.playerId, pp);
+        cached.set(pp.playerName, pp);
+      }
+      planMapByClub.set(club, cached);
+    }
+    return cached;
+  };
+
+  const getValInfo = (p: Player) => {
+    let cached = valBreakdownByPlayer.get(p);
+    if (!cached) {
+      cached = getMarketValuationBreakdown(p);
+      valBreakdownByPlayer.set(p, cached);
+    }
+    return cached;
+  };
+
   const buildStartersSet = (club: Club): Set<string> => {
     const cached = starterRanksByClub.get(club);
     if (cached) return cached;
@@ -1406,9 +1448,15 @@ function runTransferWindow(
     }
     if (seller.players.length <= minKeep) return false;
     if ((sellsCount[sName] || 0) >= maxSellsPerClub) return false;
-    const depth = seller.players.filter((sp) => sp.position === p.position).length;
-    if (depth <= (MIN_DEPTH[p.position] ?? 1)) return false;
-    return true;
+    let depth = 0;
+    const minReq = MIN_DEPTH[p.position] ?? 1;
+    for (let i = 0; i < seller.players.length; i++) {
+      if (seller.players[i].position === p.position) {
+        depth++;
+        if (depth > minReq) return true;
+      }
+    }
+    return false;
   };
 
   const commitMove = (
@@ -1442,6 +1490,13 @@ function runTransferWindow(
     movedKeys.add(playerKey(p));
     starterRanksByClub.delete(seller);
     starterRanksByClub.delete(buyer);
+    starterAvgByClub.delete(seller);
+    starterAvgByClub.delete(buyer);
+    valBreakdownByPlayer.delete(p);
+    if (touchedClubsOut) {
+      touchedClubsOut.add(seller);
+      touchedClubsOut.add(buyer);
+    }
     buysCount[bName] = (buysCount[bName] || 0) + 1;
     sellsCount[sName] = (sellsCount[sName] || 0) + 1;
     moved++;
@@ -1463,6 +1518,7 @@ function runTransferWindow(
       if (maxMoves !== undefined && moved >= maxMoves) break;
       if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
       const sTier = tierOf(cand.sLg);
+      const valInfo = getValInfo(cand.p);
       let bestFreeDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
       for (const [bLg, bName, buyer] of allClubs) {
         if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
@@ -1470,15 +1526,14 @@ function runTransferWindow(
         const bTier = tierOf(bLg);
         if (bTier === 1 && cand.p.overall < 71) continue;
         if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
-        const bStarters = starterAvg(buyer.players);
+        const bStarters = getStarterAvg(buyer);
         const gain = cand.p.overall - (bStarters[cand.p.position] ?? 65);
         if (gain < 0) continue;
-        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng, sTier, bTier);
+        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng, sTier, bTier, valInfo);
         if (!quote.canAfford) {
           if (gain >= 3) recordRejection(cand.p, cand.sName, bName, quote);
           continue;
         }
-        const valInfo = getMarketValuationBreakdown(cand.p);
         const formBonus = (valInfo.formMultiplier - 1.0) * 4.5 + (valInfo.momentumMultiplier - 1.0) * 3.0;
         const score = gain * 2.0 + formBonus + ((buyer.reputation ?? 3.5) - (cand.seller.reputation ?? 3.5)) * 1.5 + rng.uniform(-1, 1);
         if (!bestFreeDest || score > bestFreeDest.score) {
@@ -1507,7 +1562,7 @@ function runTransferWindow(
       const bStance = bPlan?.financialStance;
       if (bStance === 'FFP_AUSTERITY' && pass > 0) continue;
 
-      const starters = starterAvg(squad);
+      const starters = getStarterAvg(buyer);
       const weakPositions = Object.entries(starters)
         .sort((a, b) => a[1] - b[1])
         .slice(0, 3)
@@ -1521,6 +1576,12 @@ function runTransferWindow(
           ? targetPriority?.urgency === 'Critical' ? 2.8 : targetPriority?.urgency === 'High' ? 1.2 : 0.4
           : targetPriority?.urgency === 'Critical' ? 1.4 : targetPriority?.urgency === 'High' ? 0.6 : 0;
       const currentNeedOvr = starters[targetPos] ?? 70;
+      const hasBigWarchest =
+        (buyer.finances?.transfer_budget ?? 0) >= (bTier === 2 ? 6 : 26) || bStance === 'WARCHEST_PUSH';
+      const minOvrFloor =
+        bTier === 2
+          ? Math.max(62, Math.round(currentNeedOvr + (hasBigWarchest ? 0 : 1)))
+          : Math.max(71, Math.round(currentNeedOvr + (currentNeedOvr >= 82 || hasBigWarchest ? 0 : 1)));
 
       let bestAffordable: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
       let topRejected: { sName: string; p: Player; score: number; quote: TransferValuationQuote } | null = null;
@@ -1535,14 +1596,17 @@ function runTransferWindow(
 
         const sellerStarters = buildStartersSet(seller);
         const sellerStance = seller.manager?.season_plan?.financialStance;
-        const sellerPlans = new Map<string, ManagerPlayerPlan>();
-        for (const pp of seller.manager?.season_plan?.playerPlans || []) {
-          sellerPlans.set(pp.playerId, pp);
-          sellerPlans.set(pp.playerName, pp);
-        }
+        const sellerPlans = getClubPlanMap(seller);
 
         for (const p of seller.players) {
           if (p.position !== targetPos) continue;
+          const isEliteProspect =
+            hasBigWarchest &&
+            bTier === 1 &&
+            p.age <= 22 &&
+            (p.potential ?? p.overall) >= Math.max(85, currentNeedOvr + 3) &&
+            p.overall >= Math.max(72, currentNeedOvr - 3);
+          if (p.overall < minOvrFloor && !isEliteProspect) continue;
           if (!canMoveOut(sName, seller, p)) continue;
           if (isOneClubLoyal(p, seller)) continue;
           if (allowT2ToT1) {
@@ -1569,10 +1633,8 @@ function runTransferWindow(
 
           if (!allowT2ToT1 && repGap < 0.05 && isSellerStarter && !isPlannedSale) continue;
           if (isProtectedCore && repGap < 0.7 && (p.contract_years_remaining ?? 2) > 1) continue;
-          const minOvrFloor = bTier === 2 ? Math.max(62, Math.round(currentNeedOvr + 2)) : Math.max(71, Math.round(currentNeedOvr + 2));
-          if (p.overall < minOvrFloor) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
-          const valInfo = getMarketValuationBreakdown(p);
+          const valInfo = getValInfo(p);
           const isHotSurge = valInfo.formMultiplier >= 1.1 || valInfo.momentumMultiplier >= 1.07;
           if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.5 && isSellerStarter && !isHotSurge && !isPlannedSale) continue;
 
@@ -1590,9 +1652,11 @@ function runTransferWindow(
             isPlannedSale ? (sellerStance === 'ACADEMY_PIPELINE' || sellerStance === 'FFP_AUSTERITY' ? 3.8 : 2.6) : 0;
           const buyerYouthPref =
             bStance === 'ACADEMY_PIPELINE' ? (p.age <= 23 ? 2.5 : p.age >= 28 ? -3.5 : 0) : 0;
+          const prospectPotentialBonus = isEliteProspect ? ((p.potential ?? p.overall) - currentNeedOvr) * 0.9 : 0;
 
           const score =
             (p.overall - currentNeedOvr) * 2.0 +
+            prospectPotentialBonus +
             (4 - contractLeft) * 1.4 +
             bargainBoost +
             surgeBoost +
@@ -1605,7 +1669,7 @@ function runTransferWindow(
             settledPenalty +
             rng.uniform(-1.5, 1.5);
 
-          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'ambition', rng, sTier, bTier);
+          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'ambition', rng, sTier, bTier, valInfo);
           if (!quote.canAfford) {
             if (!topRejected || score > topRejected.score) {
               topRejected = { sName, p, score, quote };
@@ -1650,7 +1714,7 @@ function runTransferWindow(
 
     const bTier = tierOf(buyerLg);
     const peerMinOvr = bTier === 2 ? 63 : 72;
-    const bStarters = starterAvg(buyer.players);
+    const bStarters = getStarterAvg(buyer);
     let bestPeer: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
     for (const [sLg, sName, seller] of allClubs) {
       if (seller === buyer) continue;
@@ -1661,19 +1725,19 @@ function runTransferWindow(
       for (const p of seller.players) {
         if (bTier === 2 && sTier === 1 && p.overall >= 78) continue;
         if (p.age < 22 || p.age > 31 || p.overall < peerMinOvr) continue;
-        if (!canMoveOut(sName, seller, p)) continue;
-        if (isOneClubLoyal(p, seller)) continue;
         const gain = p.overall - (bStarters[p.position] ?? 65);
         if (gain < -1) continue;
+        if (!canMoveOut(sName, seller, p)) continue;
+        if (isOneClubLoyal(p, seller)) continue;
         const contractLeft = p.contract_years_remaining ?? 2;
         if (contractLeft > 3 && rng.random() > 0.35) continue;
-        const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'peer', rng, sTier, bTier);
+        const valInfo = getValInfo(p);
+        const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'peer', rng, sTier, bTier, valInfo);
         if (!quote.canAfford) {
           if (gain >= 3) recordRejection(p, sName, buyerName, quote);
           continue;
         }
         const styleFit = buyer.playing_style === seller.playing_style ? 0.5 : 0;
-        const valInfo = getMarketValuationBreakdown(p);
         const bargainBoost = contractLeft <= 1 ? 2.4 : 0;
         const surgeBoost = (valInfo.formMultiplier - 1.0) * 5.0 + (valInfo.momentumMultiplier - 1.0) * 3.5;
         const score = gain * 1.8 + (4 - contractLeft) + bargainBoost + surgeBoost + styleFit + rng.uniform(-2.0, 2.0);
@@ -1707,6 +1771,7 @@ function runTransferWindow(
     if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
     if (isOneClubLoyal(cand.p, cand.seller)) continue;
     const sTier = tierOf(cand.sLg);
+    const valInfo = getValInfo(cand.p);
 
     let bestDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
     for (const [bLg, bName, buyer] of allClubs) {
@@ -1715,12 +1780,11 @@ function runTransferWindow(
       if (buyer.reputation > cand.seller.reputation + 0.1) continue;
       const bTier = tierOf(bLg);
       if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
-      const bStarters = starterAvg(buyer.players);
+      const bStarters = getStarterAvg(buyer);
       const gain = cand.p.overall - (bStarters[cand.p.position] ?? 55);
       if (gain < -1) continue;
-      const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng, sTier, bTier);
+      const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng, sTier, bTier, valInfo);
       if (!quote.canAfford) continue;
-      const valInfo = getMarketValuationBreakdown(cand.p);
       const bargainBoost = (cand.p.contract_years_remaining ?? 2) <= 1 ? 1.5 : 0;
       const formBoost = (valInfo.formMultiplier - 1.0) * 4.0;
       const score = gain * 1.5 + (cand.p.potential - cand.p.overall) * 0.4 + bargainBoost + formBoost + rng.uniform(-1.5, 1.5);
@@ -1760,11 +1824,7 @@ function runTransferWindow(
       if (seller.players.length <= minKeep) break;
 
       const sellerStarters = buildStartersSet(seller);
-      const sellerPlanMap = new Map<string, ManagerPlayerPlan>();
-      for (const pp of seller.manager?.season_plan?.playerPlans || []) {
-        sellerPlanMap.set(pp.playerId, pp);
-        sellerPlanMap.set(pp.playerName, pp);
-      }
+      const sellerPlanMap = getClubPlanMap(seller);
       const inFFP =
         sellerStance === 'FFP_AUSTERITY' ||
         (seller.finances?.consecutive_deficit_years || 0) >= 1 ||
@@ -1799,16 +1859,17 @@ function runTransferWindow(
         ? [...pool].sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0]
         : rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 3));
 
+      const pValInfo = getValInfo(player);
       let best: { score: number; bLg: string; bName: string; b: Club; quote: TransferValuationQuote } | null = null;
       for (const [bLg, bName, b] of allClubs) {
         if (b === seller || b.players.length >= MAX_SQUAD_BUY) continue;
         if (b.reputation > seller.reputation + 0.25) continue;
         const bTier = tierOf(bLg);
         if (bTier === 2 && sTier === 1 && player.overall >= 78) continue;
-        const bStarters = starterAvg(b.players);
+        const bStarters = getStarterAvg(b);
         const gain = player.overall - (bStarters[player.position] ?? 55);
         if (gain < 0) continue;
-        const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng, sTier, bTier);
+        const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng, sTier, bTier, pValInfo);
         if (!quote.canAfford) continue;
         const score = gain - Math.abs(seller.reputation - b.reputation) * 1.5 + rng.uniform(-1.5, 1.5);
         if (!best || score > best.score) {
@@ -1899,6 +1960,23 @@ function benchBalance(poolInput: Player[], seasonPlan?: ManagerSeasonBlueprint |
   return bench;
 }
 
+const xiPlanMapCache = new WeakMap<ManagerSeasonBlueprint, Map<string, ManagerPlayerPlan>>();
+
+function getCachedXiPlanMap(seasonPlan?: ManagerSeasonBlueprint | null): Map<string, ManagerPlayerPlan> | null {
+  const playerPlans = seasonPlan?.playerPlans;
+  if (!seasonPlan || !playerPlans?.length) return null;
+  let cached = xiPlanMapCache.get(seasonPlan);
+  if (!cached) {
+    cached = new Map<string, ManagerPlayerPlan>();
+    for (const pp of playerPlans) {
+      cached.set(pp.playerId, pp);
+      cached.set(pp.playerName, pp);
+    }
+    xiPlanMapCache.set(seasonPlan, cached);
+  }
+  return cached;
+}
+
 function selectStartingXi(
   roster: Player[],
   formation: string,
@@ -1907,59 +1985,132 @@ function selectStartingXi(
   matchContext?: { isCup?: boolean; isKnockout?: boolean }
 ): [Array<[string, Player]>, Player[]] {
   if (!roster.length) return [[], []];
-  const planByKey = new Map<string, ManagerPlayerPlan>();
-  const playerPlans = seasonPlan?.playerPlans;
-  if (playerPlans?.length) {
-    for (const pp of playerPlans) {
-      planByKey.set(pp.playerId, pp);
-      planByKey.set(pp.playerName, pp);
-    }
-  }
+  const planByKey = getCachedXiPlanMap(seasonPlan);
   const financialStance = seasonPlan?.financialStance;
   const isPipeline = financialStance === 'ACADEMY_PIPELINE';
   const isAusterity = financialStance === 'FFP_AUSTERITY';
   const isWarchest = financialStance === 'WARCHEST_PUSH';
   const isCup = Boolean(matchContext?.isCup);
 
-  const activePool = roster.filter((p) => !p.career_ending_injury);
-  const effectiveRoster = activePool.length >= 11 ? activePool : roster;
-  const fit = effectiveRoster.filter((p) => (p.season_stats?.injured_weeks || 0) <= 0);
-  const injured = effectiveRoster
-    .filter((p) => (p.season_stats?.injured_weeks || 0) > 0)
-    .sort((a, b) => (a.season_stats.injured_weeks || 0) - (b.season_stats.injured_weeks || 0) || b.overall - a.overall);
+  const fitGks: Player[] = [];
+  const fitOut: Player[] = [];
+  const injGks: Player[] = [];
+  const injOut: Player[] = [];
+  let activeCount = 0;
 
-  const remaining = [...fit];
-  const emergency = [...injured];
+  for (let i = 0; i < roster.length; i++) {
+    if (!roster[i].career_ending_injury) activeCount++;
+  }
+  const ignoreCareerInjury = activeCount < 11;
+
+  for (let i = 0; i < roster.length; i++) {
+    const p = roster[i];
+    if (!ignoreCareerInjury && p.career_ending_injury) continue;
+    const injWeeks = p.season_stats?.injured_weeks || 0;
+    if (injWeeks <= 0) {
+      if (p.position === 'GK') fitGks.push(p);
+      else fitOut.push(p);
+    } else {
+      if (p.position === 'GK') injGks.push(p);
+      else injOut.push(p);
+    }
+  }
+
+  if (injGks.length > 1) {
+    injGks.sort(
+      (a, b) => (a.season_stats.injured_weeks || 0) - (b.season_stats.injured_weeks || 0) || b.overall - a.overall
+    );
+  }
+  if (injOut.length > 1) {
+    injOut.sort(
+      (a, b) => (a.season_stats.injured_weeks || 0) - (b.season_stats.injured_weeks || 0) || b.overall - a.overall
+    );
+  }
+
+  const usedFitGk = new Uint8Array(fitGks.length);
+  const usedFitOut = new Uint8Array(fitOut.length);
+  const usedInjGk = new Uint8Array(injGks.length);
+  const usedInjOut = new Uint8Array(injOut.length);
+  let fitGkLeft = fitGks.length;
+  let fitOutLeft = fitOut.length;
+  let injGkLeft = injGks.length;
+  let injOutLeft = injOut.length;
+
   const slots = FORMATIONS[formation] || FORMATIONS['4-3-3'];
+  const xiPlayers: Player[] = [];
   const pairs: Array<[string, Player]> = [];
+
+  const candBuf: Player[] = [];
+  const candOrigin: number[] = []; // 0=fitGk, 1=fitOut, 2=injGk, 3=injOut
+  const candPoolIdx: number[] = [];
 
   for (let slotIdx = 0; slotIdx < slots.length; slotIdx++) {
     const slot = slots[slotIdx];
-    const remainingSlots = slots.slice(slotIdx + 1);
-    let candidates: Player[];
+    candBuf.length = 0;
+    candOrigin.length = 0;
+    candPoolIdx.length = 0;
+
     if (slot === 'GK') {
-      const fitKeepers = remaining.filter((p) => p.position === 'GK');
-      const injKeepers = emergency.filter((p) => p.position === 'GK');
-      candidates = fitKeepers.length
-        ? fitKeepers
-        : injKeepers.length
-        ? injKeepers
-        : remaining.length
-        ? remaining
-        : emergency;
+      if (fitGkLeft > 0) {
+        for (let i = 0; i < fitGks.length; i++) {
+          if (!usedFitGk[i]) {
+            candBuf.push(fitGks[i]);
+            candOrigin.push(0);
+            candPoolIdx.push(i);
+          }
+        }
+      } else if (injGkLeft > 0) {
+        for (let i = 0; i < injGks.length; i++) {
+          if (!usedInjGk[i]) {
+            candBuf.push(injGks[i]);
+            candOrigin.push(2);
+            candPoolIdx.push(i);
+          }
+        }
+      } else if (fitOutLeft > 0) {
+        for (let i = 0; i < fitOut.length; i++) {
+          if (!usedFitOut[i]) {
+            candBuf.push(fitOut[i]);
+            candOrigin.push(1);
+            candPoolIdx.push(i);
+          }
+        }
+      } else {
+        for (let i = 0; i < injOut.length; i++) {
+          if (!usedInjOut[i]) {
+            candBuf.push(injOut[i]);
+            candOrigin.push(3);
+            candPoolIdx.push(i);
+          }
+        }
+      }
     } else {
-      const outfieldFit = remaining.filter((p) => p.position !== 'GK');
-      const outfieldInj = emergency.filter((p) => p.position !== 'GK');
-      candidates = outfieldFit.length
-        ? outfieldFit
-        : outfieldInj.length
-        ? outfieldInj
-        : remaining.length
-        ? remaining
-        : emergency;
+      let srcArr: Player[];
+      let srcUsed: Uint8Array;
+      let srcOrigin: number;
+      if (fitOutLeft > 0) {
+        srcArr = fitOut;
+        srcUsed = usedFitOut;
+        srcOrigin = 1;
+      } else if (injOutLeft > 0) {
+        srcArr = injOut;
+        srcUsed = usedInjOut;
+        srcOrigin = 3;
+      } else if (fitGkLeft > 0) {
+        srcArr = fitGks;
+        srcUsed = usedFitGk;
+        srcOrigin = 0;
+      } else {
+        srcArr = injGks;
+        srcUsed = usedInjGk;
+        srcOrigin = 2;
+      }
+
       const compat = POSITION_COMPAT[slot] || [slot];
-      const roleCands = candidates.filter(
-        (p) =>
+      for (let i = 0; i < srcArr.length; i++) {
+        if (srcUsed[i]) continue;
+        const p = srcArr[i];
+        if (
           isNaturalWingEquivalent(p.position, slot) ||
           isAdjacentRoleEquivalent(p.position, slot) ||
           compat.includes(p.position) ||
@@ -1967,14 +2118,31 @@ function selectStartingXi(
           isAdjacentRoleEquivalent(p.backup_position, slot) ||
           isNaturalWingEquivalent(p.club_trained_position, slot) ||
           isAdjacentRoleEquivalent(p.club_trained_position, slot)
-      );
-      if (roleCands.length) candidates = roleCands;
+        ) {
+          candBuf.push(p);
+          candOrigin.push(srcOrigin);
+          candPoolIdx.push(i);
+        }
+      }
+      if (!candBuf.length) {
+        for (let i = 0; i < srcArr.length; i++) {
+          if (!srcUsed[i]) {
+            candBuf.push(srcArr[i]);
+            candOrigin.push(srcOrigin);
+            candPoolIdx.push(i);
+          }
+        }
+      }
     }
-    if (!candidates.length) continue;
 
-    let bestPlayer = candidates[0];
+    if (!candBuf.length) continue;
+
+    let bestSlotIdx = 0;
     let bestScore = -Infinity;
-    for (const p of candidates) {
+    const compatList = POSITION_COMPAT[slot] || [slot];
+
+    for (let cIdx = 0; cIdx < candBuf.length; cIdx++) {
+      const p = candBuf[cIdx];
       const pos = p.position;
       const cond = p.condition ?? 100;
       const sharp = p.sharpness ?? 75;
@@ -1983,7 +2151,7 @@ function selectStartingXi(
       if (cond < 72) {
         score -= (72 - cond) * 0.35;
       }
-      const plan = planByKey.get(p.id) || planByKey.get(p.name);
+      const plan = planByKey ? (planByKey.get(p.id) || planByKey.get(p.name)) : undefined;
       if (plan) {
         if (plan.action === 'CORNERSTONE') score += isWarchest ? 2.1 : 1.4;
         else if (plan.action === 'KEY_STARTER') score += isWarchest ? 1.3 : 0.7;
@@ -2020,14 +2188,15 @@ function selectStartingXi(
         score += 3.0 + ((p.backup_skill ?? 65) - 50) * 0.06;
       } else if (p.club_trained_position && isAdjacentRoleEquivalent(p.club_trained_position, slot)) {
         score += 1.4 + ((p.club_trained_skill ?? 55) - 50) * 0.05;
-      } else if ((POSITION_COMPAT[slot] || [slot]).includes(pos)) score -= 1.5;
+      } else if (compatList.includes(pos)) score -= 1.5;
       else score -= 10.0;
 
-      // Avoid stealing a player out-of-position into an earlier slot when a later unfilled slot is their natural role
       if (!isNativeOrWing && slot !== 'GK') {
-        const neededLaterForNative = remainingSlots.filter((s) => isNaturalWingEquivalent(pos, s)).length;
-        if (neededLaterForNative > 0) {
-          score -= 5.5;
+        for (let k = slotIdx + 1; k < slots.length; k++) {
+          if (isNaturalWingEquivalent(pos, slots[k])) {
+            score -= 5.5;
+            break;
+          }
         }
       }
 
@@ -2036,141 +2205,186 @@ function selectStartingXi(
       score += rng.uniform(-2.0, 2.0);
       if (score > bestScore) {
         bestScore = score;
-        bestPlayer = p;
+        bestSlotIdx = cIdx;
       }
     }
+
+    const bestPlayer = candBuf[bestSlotIdx];
+    const origin = candOrigin[bestSlotIdx];
+    const poolIdx = candPoolIdx[bestSlotIdx];
+    if (origin === 0) {
+      usedFitGk[poolIdx] = 1;
+      fitGkLeft--;
+    } else if (origin === 1) {
+      usedFitOut[poolIdx] = 1;
+      fitOutLeft--;
+    } else if (origin === 2) {
+      usedInjGk[poolIdx] = 1;
+      injGkLeft--;
+    } else {
+      usedInjOut[poolIdx] = 1;
+      injOutLeft--;
+    }
+
+    xiPlayers.push(bestPlayer);
     pairs.push([slot, bestPlayer]);
-    const remIdx = remaining.indexOf(bestPlayer);
-    if (remIdx !== -1) remaining.splice(remIdx, 1);
-    const emIdx = emergency.indexOf(bestPlayer);
-    if (emIdx !== -1) emergency.splice(emIdx, 1);
   }
 
-  const optimalPairs = pairs.length === slots.length ? remapToSlots(pairs.map(([, p]) => p), formation) : pairs;
-  return [optimalPairs, benchBalance(remaining, seasonPlan)];
+  const remainingFit: Player[] = [];
+  for (let i = 0; i < fitGks.length; i++) {
+    if (!usedFitGk[i]) remainingFit.push(fitGks[i]);
+  }
+  for (let i = 0; i < fitOut.length; i++) {
+    if (!usedFitOut[i]) remainingFit.push(fitOut[i]);
+  }
+
+  const optimalPairs = pairs.length === slots.length ? remapToSlots(xiPlayers, formation) : pairs;
+  return [optimalPairs, benchBalance(remainingFit, seasonPlan)];
 }
 
 function remapToSlots(xi: Player[], outFormation: string): Array<[string, Player]> {
   const baseSlots = resolveFormationSlots(outFormation);
-  const slots = xi.length < baseSlots.length ? baseSlots.slice(0, Math.max(1, xi.length)) : baseSlots;
-  const result: Array<Player | null> = new Array(slots.length).fill(null);
-  const used = new Set<string>();
+  const sLen = xi.length < baseSlots.length ? Math.max(1, xi.length) : baseSlots.length;
+  const xLen = xi.length;
+  const result: Array<Player | null> = new Array(sLen).fill(null);
+  const used: boolean[] = new Array(xLen).fill(false);
 
-  slots.forEach((slot, i) => {
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (used.has(k)) continue;
-      if (p.position === slot) {
-        result[i] = p;
-        used.add(k);
+  for (let i = 0; i < sLen; i++) {
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      if (!used[j] && xi[j].position === slot) {
+        result[i] = xi[j];
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && isNaturalWingEquivalent(p.position, slot)) {
-        result[i] = p;
-        used.add(k);
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      if (!used[j] && isNaturalWingEquivalent(xi[j].position, slot)) {
+        result[i] = xi[j];
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && isNaturalWingEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      const p = xi[j];
+      if (!used[j] && isNaturalWingEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
         result[i] = p;
-        used.add(k);
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && isNaturalWingEquivalent(p.club_trained_position, slot) && (p.club_trained_skill ?? 45) >= 35) {
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      const p = xi[j];
+      if (!used[j] && isNaturalWingEquivalent(p.club_trained_position, slot) && (p.club_trained_skill ?? 45) >= 35) {
         result[i] = p;
-        used.add(k);
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && isAdjacentRoleEquivalent(p.position, slot)) {
-        result[i] = p;
-        used.add(k);
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      if (!used[j] && isAdjacentRoleEquivalent(xi[j].position, slot)) {
+        result[i] = xi[j];
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && isAdjacentRoleEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
+    for (let j = 0; j < xLen; j++) {
+      const p = xi[j];
+      if (!used[j] && isAdjacentRoleEquivalent(p.backup_position, slot) && (p.backup_skill ?? 60) >= 42) {
         result[i] = p;
-        used.add(k);
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((slot, i) => {
-    if (result[i] !== null) return;
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    const slot = baseSlots[i];
     const compat = POSITION_COMPAT[slot] || [slot];
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k) && compat.includes(p.position)) {
-        result[i] = p;
-        used.add(k);
+    for (let j = 0; j < xLen; j++) {
+      if (!used[j] && compat.includes(xi[j].position)) {
+        result[i] = xi[j];
+        used[j] = true;
         break;
       }
     }
-  });
-  slots.forEach((_, i) => {
-    if (result[i] !== null) return;
-    for (const p of xi) {
-      const k = playerKey(p);
-      if (!used.has(k)) {
-        result[i] = p;
-        used.add(k);
+  }
+  for (let i = 0; i < sLen; i++) {
+    if (result[i] !== null) continue;
+    for (let j = 0; j < xLen; j++) {
+      if (!used[j]) {
+        result[i] = xi[j];
+        used[j] = true;
         break;
       }
     }
-  });
+  }
   const pairs: Array<[string, Player]> = [];
-  for (let i = 0; i < slots.length; i++) {
+  for (let i = 0; i < sLen; i++) {
     const pl = result[i];
-    if (pl) pairs.push([slots[i], pl]);
+    if (pl) pairs.push([baseSlots[i], pl]);
   }
   return pairs;
 }
 
 function unitRating(
   pairs: Array<[string, Player]>,
-  weights: Record<string, number>,
+  unitKind: 'att' | 'mid' | 'def',
   staminaMap?: Record<string, number>
 ): number {
   if (!pairs.length) return 60.0;
   let total = 0;
-  for (const [slot, p] of pairs) {
+  for (let i = 0; i < pairs.length; i++) {
+    const [slot, p] = pairs[i];
     const attrs = p.attributes || {};
-    let value = 0;
-    for (const [attr, w] of Object.entries(weights)) {
-      value += (attrs[attr] ?? 60) * w;
+    let value: number;
+    if (unitKind === 'att') {
+      value =
+        (attrs.Finishing ?? 60) * 0.34 +
+        (attrs.Off_the_Ball ?? 60) * 0.24 +
+        (attrs.Dribbling ?? 60) * 0.22 +
+        (attrs.Pace ?? 60) * 0.2;
+    } else if (unitKind === 'mid') {
+      value =
+        (attrs.Passing ?? 60) * 0.31 +
+        (attrs.Vision ?? 60) * 0.27 +
+        (attrs.Workrate ?? 60) * 0.22 +
+        (attrs.Tempo ?? 60) * 0.2;
+    } else {
+      value =
+        (attrs.Tackling ?? 60) * 0.36 +
+        (attrs.Positioning ?? 60) * 0.28 +
+        (attrs.Composure ?? 60) * 0.18 +
+        (attrs.Heading ?? 60) * 0.18;
     }
     value += ((attrs.Moral ?? 75) - 75) * 0.04;
     value -= slotFitPenalty(p, slot);
     if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
-    if (staminaMap && staminaMap[p.name] !== undefined && staminaMap[p.name] < 48) {
-      value -= (48 - staminaMap[p.name]) * 0.14;
+    if (staminaMap) {
+      const stam = staminaMap[p.name];
+      if (stam !== undefined && stam < 48) {
+        value -= (48 - stam) * 0.14;
+      }
     }
     const cond = p.condition ?? 100;
     const sharp = p.sharpness ?? 75;
@@ -2219,53 +2433,67 @@ function calcStrengths(
   profile?: TacticalProfile
 ): [number, number, number, number] {
   const tac = profile ?? getTacticalProfile(style);
-  const mod: { att: number; mid: number; def: number } = {
-    att: STYLE_MODS[style]?.att ?? 0,
-    mid: STYLE_MODS[style]?.mid ?? 0,
-    def: STYLE_MODS[style]?.def ?? 0,
-  };
-  if (managerBonus) {
-    mod.att += managerBonus.att ?? 0;
-    mod.mid += managerBonus.mid ?? 0;
-    mod.def += managerBonus.def ?? 0;
-  }
+  const styleMod = STYLE_MODS[style];
+  const modAtt = (styleMod?.att ?? 0) + (managerBonus?.att ?? 0);
+  const modMid = (styleMod?.mid ?? 0) + (managerBonus?.mid ?? 0);
+  const modDef = (styleMod?.def ?? 0) + (managerBonus?.def ?? 0);
   const moraleShift = (morale - 75.0) * 0.08;
-  const gk = inPairs.find(([slot]) => slot === 'GK')?.[1] || inPairs.find(([, p]) => p.position === 'GK')?.[1];
+
+  let gk: Player | undefined;
+  const attPairs: Array<[string, Player]> = [];
+  const midPairs: Array<[string, Player]> = [];
+  for (let i = 0; i < inPairs.length; i++) {
+    const pair = inPairs[i];
+    const slot = pair[0];
+    const pl = pair[1];
+    if (!gk && (slot === 'GK' || pl.position === 'GK')) gk = pl;
+    if (slot === 'ST' || slot === 'LW' || slot === 'RW' || slot === 'CAM') attPairs.push(pair);
+    if (slot === 'CDM' || slot === 'CM' || slot === 'CAM' || slot === 'LM' || slot === 'RM') midPairs.push(pair);
+  }
   const gkR = goalkeeperRating(gk);
 
-  const attPairs = inPairs.filter(([slot]) => ['ST', 'LW', 'RW', 'CAM'].includes(slot));
-  const midPairs = inPairs.filter(([slot]) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(slot));
-  const defPairs = outPairs.filter(([slot]) => ['CB', 'LB', 'RB', 'CDM'].includes(slot));
-
-  const backLine = defPairs.filter(([slot]) => ['CB', 'LB', 'RB'].includes(slot)).length;
-  const screen = 0.6 * defPairs.filter(([slot]) => slot === 'CDM').length;
+  const defPairs: Array<[string, Player]> = [];
+  let backLine = 0;
+  let cdmScreen = 0;
+  for (let i = 0; i < outPairs.length; i++) {
+    const pair = outPairs[i];
+    const slot = pair[0];
+    if (slot === 'CB' || slot === 'LB' || slot === 'RB') {
+      defPairs.push(pair);
+      backLine++;
+    } else if (slot === 'CDM') {
+      defPairs.push(pair);
+      cdmScreen++;
+    }
+  }
+  const screen = 0.6 * cdmScreen;
 
   // Creative freedom (1..5) scales Flair, Dribbling & Vision contribution vs defensive discipline
   const creativePool = attPairs.length ? attPairs : midPairs;
-  const creativeAvg = creativePool.length
-    ? creativePool.reduce((sum, [, pl]) => {
-        const a = pl.attributes || {};
-        return sum + ((a.Flair ?? 60) + (a.Dribbling ?? 60) + (a.Vision ?? 60)) / 3;
-      }, 0) / creativePool.length
-    : 65;
+  let creativeSum = 0;
+  for (let i = 0; i < creativePool.length; i++) {
+    const a = creativePool[i][1].attributes || {};
+    creativeSum += ((a.Flair ?? 60) + (a.Dribbling ?? 60) + (a.Vision ?? 60)) / 3;
+  }
+  const creativeAvg = creativePool.length ? creativeSum / creativePool.length : 65;
   const cfDelta = tac.creativeFreedom - 3;
   const creativeAttShift = cfDelta > 0 ? cfDelta * (creativeAvg - 68) * 0.04 : cfDelta * 0.22;
   const disciplineDefShift = cfDelta < 0 ? Math.abs(cfDelta) * 0.35 : cfDelta >= 2 ? -0.25 : 0;
 
   const att =
-    unitRating(attPairs, { Finishing: 0.34, Off_the_Ball: 0.24, Dribbling: 0.22, Pace: 0.2 }, staminaMap) +
-    mod.att +
+    unitRating(attPairs, 'att', staminaMap) +
+    modAtt +
     creativeAttShift +
     moraleShift +
     (attPairs.length - 3) * ATT_SLOT_COEF;
   const mid =
-    unitRating(midPairs, { Passing: 0.31, Vision: 0.27, Workrate: 0.22, Tempo: 0.2 }, staminaMap) +
-    mod.mid +
+    unitRating(midPairs, 'mid', staminaMap) +
+    modMid +
     moraleShift +
     (midPairs.length - 3) * MID_SLOT_COEF;
   const defense =
-    unitRating(defPairs, { Tackling: 0.36, Positioning: 0.28, Composure: 0.18, Heading: 0.18 }, staminaMap) +
-    mod.def +
+    unitRating(defPairs, 'def', staminaMap) +
+    modDef +
     disciplineDefShift +
     moraleShift +
     (backLine + screen - 4.4) * DEF_SHIELD_COEF;
@@ -2658,9 +2886,26 @@ export function simulateMatch(
   const onField: Record<'H' | 'A', Record<string, Player>> = { H: {}, A: {} };
   for (const p of hXi) onField.H[p.name] = p;
   for (const p of aXi) onField.A[p.name] = p;
+  const onFieldArr: Record<'H' | 'A', Player[]> = { H: [...hXi], A: [...aXi] };
   const bench: Record<'H' | 'A', Player[]> = { H: [...hBench], A: [...aBench] };
   const onSince: Record<string, number> = {};
   const staminaMap: Record<string, number> = {};
+
+  const slotsCache: Record<'H' | 'A', { key: string; inP: Array<[string, Player]>; outP: Array<[string, Player]> } | null> = {
+    H: null,
+    A: null,
+  };
+  const leadCache: Record<'H' | 'A', ReturnType<typeof getActiveLeadershipOnPitch> | null> = { H: null, A: null };
+  const shotDistCache: Record<'H' | 'A', { profile: TacticalProfile; res: [Player[], number[]] } | null> = {
+    H: null,
+    A: null,
+  };
+  const invalidateFieldCache = (side: 'H' | 'A') => {
+    onFieldArr[side] = Object.values(onField[side]);
+    slotsCache[side] = null;
+    leadCache[side] = null;
+    shotDistCache[side] = null;
+  };
 
   const hStarterSlotMap = new Map<Player, string>(hPairs.map(([slot, p]) => [p, slot]));
   const aStarterSlotMap = new Map<Player, string>(aPairs.map(([slot, p]) => [p, slot]));
@@ -2800,12 +3045,20 @@ export function simulateMatch(
 
   const computeBaseUnitRatings = (side: 'H' | 'A') => {
     const st = tacState[side];
-    const players = Object.values(onField[side]);
-    const inP = remapToSlots(players, st.inForm);
-    const outP = remapToSlots(players, st.outForm);
+    const players = onFieldArr[side];
+    const key = `${st.inForm}|${st.outForm}`;
+    let sc = slotsCache[side];
+    if (!sc || sc.key !== key) {
+      sc = {
+        key,
+        inP: remapToSlots(players, st.inForm),
+        outP: remapToSlots(players, st.outForm),
+      };
+      slotsCache[side] = sc;
+    }
     const [att, mid, def, gkR] = calcStrengths(
-      inP,
-      outP,
+      sc.inP,
+      sc.outP,
       st.style,
       st.info.manager?.tactic_bonus,
       st.info.morale ?? 75.0,
@@ -2813,6 +3066,15 @@ export function simulateMatch(
       st.profile
     );
     return { att, mid, def, gkR, count: players.length };
+  };
+
+  const getCachedLeadership = (side: 'H' | 'A') => {
+    let cached = leadCache[side];
+    if (!cached) {
+      cached = getActiveLeadershipOnPitch(onFieldArr[side], tacState[side].info);
+      leadCache[side] = cached;
+    }
+    return cached;
   };
 
   const preH = computeBaseUnitRatings('H');
@@ -3062,10 +3324,16 @@ export function simulateMatch(
 
     // Late-game fatigue hit if intense pressing side lacks squad stamina
     if (minute >= 62 && (op.pressingIntensity >= 4 || op.counterPress)) {
-      const activeOut = Object.values(onField[side]).filter((pl) => pl.position !== 'GK');
-      const avgStam = activeOut.length
-        ? activeOut.reduce((s, pl) => s + (pl.attributes?.Stamina ?? 68), 0) / activeOut.length
-        : 70;
+      const sideArr = onFieldArr[side];
+      let stamSum = 0;
+      let stamCnt = 0;
+      for (let i = 0; i < sideArr.length; i++) {
+        if (sideArr[i].position !== 'GK') {
+          stamSum += sideArr[i].attributes?.Stamina ?? 68;
+          stamCnt++;
+        }
+      }
+      const avgStam = stamCnt ? stamSum / stamCnt : 70;
       if (avgStam < 68) {
         const pen = Math.min(0.85, (68 - avgStam) * 0.05);
         defBonus -= pen;
@@ -3130,7 +3398,7 @@ export function simulateMatch(
     }
 
     // 12. On-field Captain / Vice-Captain composure & Derby atmosphere intensity
-    const leadEffect = getActiveLeadershipOnPitch(Object.values(onField[side]), own.info);
+    const leadEffect = getCachedLeadership(side);
     const highPressureScale = isKnockout || rivalry.isDerby || scoreDiff < 0 ? 1.15 : 0.65;
     defBonus += leadEffect.composureBonus * highPressureScale;
     midBonus += leadEffect.composureBonus * 0.35;
@@ -3160,14 +3428,20 @@ export function simulateMatch(
     | { kind: 'injury'; minute: number; side: 'H' | 'A'; player: string; weeks: number; careerEnding?: boolean; diagnosis?: string }
     | { kind: 'sub'; minute: number; side: 'H' | 'A' };
 
-  const currentGk = (side: 'H' | 'A') =>
-    Object.values(onField[side]).find((p) => p.position === 'GK') || null;
+  const currentGk = (side: 'H' | 'A') => {
+    const arr = onFieldArr[side];
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i].position === 'GK') return arr[i];
+    }
+    return null;
+  };
 
   const removePlayer = (side: 'H' | 'A', playerName: string, minute: number) => {
     const p = onField[side][playerName];
     if (!p) return null;
     track[playerName].minutes += Math.max(0, minute - (onSince[playerName] ?? 0));
     delete onField[side][playerName];
+    invalidateFieldCache(side);
     return p;
   };
 
@@ -3281,6 +3555,7 @@ export function simulateMatch(
     subsUsed[side] += 1;
     onField[side][incomingPlayer.name] = incomingPlayer;
     onSince[incomingPlayer.name] = minute;
+    invalidateFieldCache(side);
     if (track[incomingPlayer.name]) {
       track[incomingPlayer.name].assignedSlot =
         track[outgoingPlayer.name]?.assignedSlot || outgoingPlayer.position;
@@ -3296,7 +3571,7 @@ export function simulateMatch(
   };
 
   const pickFatiguedCandidate = (side: 'H' | 'A', preferredPositions?: string[]): Player | null => {
-    const active = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+    const active = onFieldArr[side].filter((p) => p.position !== 'GK');
     if (!active.length) return null;
     const subset = preferredPositions?.length
       ? active.filter((p) => preferredPositions.includes(p.position))
@@ -3374,6 +3649,7 @@ export function simulateMatch(
         subsUsed[side] += 1;
         onField[side][replacement.name] = replacement;
         onSince[replacement.name] = minute;
+        invalidateFieldCache(side);
         if (track[replacement.name]) track[replacement.name].assignedSlot = outgoingSlot;
         rawEvents.push({ minute, type: 'S', team: side, out: outgoingName, in: replacement.name });
       }
@@ -3381,7 +3657,7 @@ export function simulateMatch(
 
     // If no direct or compatible replacement existed on bench (or out of subs), dynamically adapt formation
     if (!isCompatFit && st.adaptability >= 7) {
-      const onCount = Object.keys(onField[side]).length;
+      const onCount = onFieldArr[side].length;
       if (onCount >= 11) {
         const prevForm = st.inForm;
         let reshaped = prevForm;
@@ -3413,10 +3689,10 @@ export function simulateMatch(
     const st = tacState[side];
     const adjustMin = Math.min(matchEndLimitRef.current, minute + 1);
     const prevForm = st.inForm;
-    const onCount = Object.keys(onField[side]).length;
+    const onCount = onFieldArr[side].length;
 
     // If a CB was sent off (or <2 CBs remain), sub off an attacker for a backup CB if available
-    const activeCBs = Object.values(onField[side]).filter((p) => p.position === 'CB').length;
+    const activeCBs = onFieldArr[side].filter((p) => p.position === 'CB').length;
     if ((sentOff.position === 'CB' || activeCBs < 2) && subsUsed[side] < subLimit[side]) {
       const cbPick = pickBestFitBenchPlayer(side, ['CB'], { requireDirectOrCompat: true });
       const expendable = pickFatiguedCandidate(side, ['CAM', 'LW', 'RW', 'ST', 'LM', 'RM']);
@@ -3566,7 +3842,7 @@ export function simulateMatch(
       const pressIntensityBonus = 0.88 + st.profile.pressingIntensity * 0.055;
       const counterPressBonus = st.profile.counterPress ? 1.07 : 1.0;
       const dribbleFoulBonus = oppP.runAtDefence ? 1.05 : 1.0;
-      const leadDisc = getActiveLeadershipOnPitch(Object.values(onField[side]), st.info).disciplineDampening;
+      const leadDisc = getCachedLeadership(side).disciplineDampening;
       const derbyCardMult = rivalry.isDerby ? 1.14 + rivalry.intensity * 0.0018 : 1.0;
       const pressCardBoost =
         pressIntensityBonus *
@@ -3588,7 +3864,7 @@ export function simulateMatch(
       }
 
       // Per-window injury check ONLY on active onField players (rotated-off stars cannot be injured!)
-      const activePlayers = Object.values(onField[side]);
+      const activePlayers = [...onFieldArr[side]];
       rng.shuffle(activePlayers);
       const injWindowScale = (wLen / MATCH_MINUTES) * (st.pressing >= 80 || st.profile.counterPress ? 1.15 : 1.0);
       for (const p of activePlayers) {
@@ -3618,7 +3894,7 @@ export function simulateMatch(
     for (const ev of windowEvents) {
       const side = ev.side;
       if (ev.kind === 'card') {
-        const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+        const activeOutfield = onFieldArr[side].filter((p) => p.position !== 'GK');
         if (!activeOutfield.length) continue;
         if (side === 'H') homeFouls += 1;
         else awayFouls += 1;
@@ -3648,19 +3924,31 @@ export function simulateMatch(
       } else if (ev.kind === 'sub') {
         completeNaturalSub(side, ev.minute);
       } else if (ev.kind === 'shot') {
-        const activePlayers = Object.values(onField[side]);
+        const activePlayers = onFieldArr[side];
         const attProfile = tacState[side].profile;
-        const [outfield, weights] = computeShotDist(activePlayers, attProfile);
+        let sd = shotDistCache[side];
+        if (!sd || sd.profile !== attProfile) {
+          sd = { profile: attProfile, res: computeShotDist(activePlayers, attProfile) };
+          shotDistCache[side] = sd;
+        }
+        const [outfield, weights] = sd.res;
         if (!outfield.length) continue;
         const shooter = rng.weightedChoice(outfield, weights);
         const shooterName = shooter.name;
         const defSide: 'H' | 'A' = side === 'H' ? 'A' : 'H';
         const oppGk = currentGk(defSide);
         const oppGkRating = goalkeeperRating(oppGk);
-        const oppDefs = Object.values(onField[defSide]).filter((pl) => ['CB', 'LB', 'RB', 'CDM'].includes(pl.position));
-        const defPosAvg = oppDefs.length
-          ? oppDefs.reduce((s, pl) => s + (pl.attributes?.Positioning ?? 65), 0) / oppDefs.length
-          : 65;
+        const defSideArr = onFieldArr[defSide];
+        let defPosSum = 0;
+        let defPosCnt = 0;
+        for (let i = 0; i < defSideArr.length; i++) {
+          const pl = defSideArr[i];
+          if (pl.position === 'CB' || pl.position === 'LB' || pl.position === 'RB' || pl.position === 'CDM') {
+            defPosSum += pl.attributes?.Positioning ?? 65;
+            defPosCnt++;
+          }
+        }
+        const defPosAvg = defPosCnt ? defPosSum / defPosCnt : 65;
         const oppGkReflexes = oppGk?.attributes?.Reflexes ?? oppGk?.attributes?.Goalkeeping ?? 65;
         const attStyle = tacState[side].style;
         const defProfile = tacState[defSide].profile;
@@ -3679,8 +3967,8 @@ export function simulateMatch(
           oppGkReflexes
         );
         shotXg *= attMod.xgMult * defMod.oppXgMult;
-        const menDown = Math.max(0, 11 - Object.keys(onField[side]).length);
-        const oppMenDown = Math.max(0, 11 - Object.keys(onField[defSide]).length);
+        const menDown = Math.max(0, 11 - onFieldArr[side].length);
+        const oppMenDown = Math.max(0, 11 - onFieldArr[defSide].length);
         shotXg *= Math.max(0.72, 1.0 - 0.07 * menDown + 0.035 * oppMenDown);
         if (homeEdge && side === 'H') shotXg *= HOME_XG_BOOST;
         if (ev.minute > MATCH_MINUTES) shotXg *= ET_XG_FATIGUE;
@@ -3737,7 +4025,7 @@ export function simulateMatch(
             const activeGk = currentGk(defSide);
             if (activeGk) track[activeGk.name].conceded += 1;
             let assistName: string | null = null;
-            const assistPool = Object.values(onField[side]).filter(
+            const assistPool = onFieldArr[side].filter(
               (p) => p.position !== 'GK' && p.name !== shooterName
             );
             const allowAssist =
@@ -3793,7 +4081,9 @@ export function simulateMatch(
       const st = tacState[side];
       const mod = side === 'H' ? modH : modA;
       const pressFactor = 0.75 + (st.pressing / 100) * 0.5;
-      for (const p of Object.values(onField[side])) {
+      const arr = onFieldArr[side];
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i];
         const res = Math.max(
           0.65,
           ((p.attributes?.Stamina ?? 68) * 0.68 + (p.attributes?.Workrate ?? 68) * 0.32) / 70
@@ -3812,7 +4102,7 @@ export function simulateMatch(
       const goalDiff = ownGoals - oppGoals;
       const ownBaseStr = side === 'H' ? baseStrengthH : baseStrengthA;
       const oppBaseStr = side === 'H' ? baseStrengthA : baseStrengthH;
-      const onCount = Object.keys(onField[side]).length;
+      const onCount = onFieldArr[side].length;
 
       // Reset defensive protect-lead lock if team falls behind
       if (goalDiff < 0 && st.protectLeadApplied) {
@@ -3836,7 +4126,7 @@ export function simulateMatch(
         let rotatedCount = 0;
         const subBudget = Math.min(2, subLimit[side] - subsUsed[side]);
         while (rotatedCount < subBudget && bench[side].length) {
-          const stars = Object.values(onField[side])
+          const stars = onFieldArr[side]
             .filter((p) => p.position !== 'GK')
             .sort((a, b) => (b.overall ?? 70) - (a.overall ?? 70) || (staminaMap[a.name] ?? 70) - (staminaMap[b.name] ?? 70));
           const star = stars[0];
@@ -3884,7 +4174,7 @@ export function simulateMatch(
 
         // Bring on fresh impact attacker, sacrificing tired CDM/CB (keep >=2 CBs)
         if (subsUsed[side] < subLimit[side] && bench[side].length) {
-          const activeCBCount = Object.values(onField[side]).filter((p) => p.position === 'CB').length;
+          const activeCBCount = onFieldArr[side].filter((p) => p.position === 'CB').length;
           const sacPositions = activeCBCount >= 3 ? ['CDM', 'CB', 'CM'] : ['CDM', 'CM', 'LB', 'RB'];
           const sacrifice = pickFatiguedCandidate(side, sacPositions);
           const impactAtt = pickBestFitBenchPlayer(side, ['ST', 'CAM', 'LW', 'RW'], { requireDirectOrCompat: true });
@@ -4000,13 +4290,15 @@ export function simulateMatch(
   awayCorners = Math.max(1, awayCorners);
 
   for (const side of ['H', 'A'] as const) {
-    for (const pname of Object.keys(onField[side])) {
+    const arr = onFieldArr[side];
+    for (let i = 0; i < arr.length; i++) {
+      const pname = arr[i].name;
       track[pname].minutes += Math.max(0, matchEnd - (onSince[pname] ?? 0));
     }
   }
 
   for (const side of ['H', 'A'] as const) {
-    const activeOutfield = Object.values(onField[side]).filter((p) => p.position !== 'GK');
+    const activeOutfield = onFieldArr[side].filter((p) => p.position !== 'GK');
     if (activeOutfield.length) {
       const kpWeights = activeOutfield.map(
         (p) =>
@@ -4093,7 +4385,6 @@ export function simulateMatch(
         si.rating_sum += rating;
         si.rating_count += 1;
         p.recent_ratings = [...(p.recent_ratings || []), rating].slice(-10);
-        recalculatePlayerMarketValue(p);
       }
       if (pname === motm) si.motm += 1;
 
@@ -4174,7 +4465,6 @@ export function simulateMatch(
       s.rating_sum += rating;
       s.rating_count += 1;
       p.recent_ratings = [...(p.recent_ratings || []), rating].slice(-10);
-      recalculatePlayerMarketValue(p);
     }
     if (pname === motm) s.motm += 1;
 
@@ -4325,8 +4615,8 @@ export function simulateMatch(
   };
   if (wentExtraTime) result.et = true;
 
-  const hLeadEnd = getActiveLeadershipOnPitch(Object.values(onField.H), hInfo);
-  const aLeadEnd = getActiveLeadershipOnPitch(Object.values(onField.A), aInfo);
+  const hLeadEnd = getCachedLeadership('H');
+  const aLeadEnd = getCachedLeadership('A');
 
   let decidedOnPens = false;
   if (isKnockout) {
@@ -4338,8 +4628,8 @@ export function simulateMatch(
         let aPens = 0;
         if (hKeeper && aKeeper) {
           [hPens, aPens] = penaltyShootout(
-            Object.values(onField.H),
-            Object.values(onField.A),
+            onFieldArr.H,
+            onFieldArr.A,
             hKeeper,
             aKeeper,
             rng,
@@ -4392,7 +4682,12 @@ export function simulateMatch(
       awayGoals,
       result.winner,
       matchOpts?.season || 0,
-      rivalry
+      rivalry,
+      {
+        competition: matchLabel || bucket,
+        pens: result.pens,
+        motm,
+      }
     );
   }
 
@@ -4584,6 +4879,7 @@ export function simulateSeason(
   resetSeasonInternationalStatsForNewSeason(state);
   progressAndRetireReserves(state, season, rng);
 
+  const preSeasonInDebt = new Map<Club, boolean>();
   // Off-season morale regression halfway back to 75.0 & season finance ledger reset
   for (const [lgCode, lg] of Object.entries(db)) {
     for (const club of Object.values(lg.clubs)) {
@@ -4597,6 +4893,7 @@ export function simulateSeason(
           club.players || [],
           lgCode
         ));
+      preSeasonInDebt.set(club, fin.balance < 0);
       fin.league_wealth_tier = getLeagueWealthTier(lgCode, lg);
       fin.season_revenue = emptySeasonRevenue();
       fin.season_expenses = emptySeasonExpenses();
@@ -4608,9 +4905,14 @@ export function simulateSeason(
 
   const usedNames = new Set<string>();
   for (const rp of retiredPlayers) if (rp.name) usedNames.add(rp.name);
+  for (const m of state.manager_pool || []) if (m.name) usedNames.add(m.name);
+  for (const m of state.retired_managers || []) if (m.name) usedNames.add(m.name);
   for (const lg of Object.values(db)) {
     for (const club of Object.values(lg.clubs)) {
       for (const p of club.players) usedNames.add(p.name);
+      if (club.manager?.name) usedNames.add(club.manager.name);
+      for (const co of club.coaches || []) if (co.name) usedNames.add(co.name);
+      for (const me of club.medical_staff || []) if (me.name) usedNames.add(me.name);
     }
   }
   for (const nat of Object.values(state.nations || {})) {
@@ -4807,7 +5109,8 @@ export function simulateSeason(
 
   onProgress?.('Summer Transfer Window', 16);
   const rejectedTransfers: RejectedTransferRecord[] = [];
-  runTransferWindow(db, season, rng, 'Summer', undefined, rejectedTransfers);
+  const summerTouchedClubs = new Set<Club>();
+  runTransferWindow(db, season, rng, 'Summer', undefined, rejectedTransfers, summerTouchedClubs);
 
   // Any remaining expired free-agent (0 yrs) who was not poached signs a 1-year survival extension at their club
   for (const [lgCode, lg] of Object.entries(db)) {
@@ -4837,16 +5140,19 @@ export function simulateSeason(
           wageChanged = true;
         }
       }
-      if (wageChanged && club.finances) {
-        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, wealthTier);
+      if (wageChanged) {
+        summerTouchedClubs.add(club);
+        if (club.finances) {
+          club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, wealthTier);
+        }
       }
     }
   }
 
   const preSeasonPredictions = computePreSeasonPredictions(state);
-  // Refresh full long-term manager blueprints and captain/mentor pairings post-transfer window
+  // Refresh full long-term manager blueprints (touched clubs) and captain/mentor pairings post-transfer window
   ensureUniverseLeadership(db);
-  buildAllClubBlueprints(state, season, preSeasonPredictions, techBaseYear);
+  buildAllClubBlueprints(state, season, preSeasonPredictions, techBaseYear, summerTouchedClubs);
 
   // League Simulation
   onProgress?.('League Season Simulation', 25);
@@ -4891,7 +5197,13 @@ export function simulateSeason(
   for (let mwIdx = 0; mwIdx < maxMatchweeks; mwIdx++) {
     const mwNum = mwIdx + 1;
     if (!winterWindowRan && mwNum === winterWindowWeek + 1) {
-      runTransferWindow(db, season, rng, 'Winter', 38, rejectedTransfers);
+      const winterTouched = new Set<Club>();
+      runTransferWindow(db, season, rng, 'Winter', 38, rejectedTransfers, winterTouched);
+      for (const c of winterTouched) {
+        if (c.finances) {
+          c.finances.weekly_wage_bill = calculateSquadWageBill(c.players || [], c.finances.league_wealth_tier);
+        }
+      }
       winterWindowRan = true;
     }
 
@@ -4902,7 +5214,6 @@ export function simulateSeason(
       for (const club of Object.values(lgInfo.clubs)) {
         const fin = club.finances;
         if (!fin) continue;
-        fin.weekly_wage_bill = calculateSquadWageBill(club.players || [], wealthTier);
         const wageCostM = (fin.weekly_wage_bill * weeksPerMw) / 1000;
         const { stadiumCostM, academyCostM, facilityUpkeepCostM, staffAdminCostM } = computeFacilityUpkeepWeeklyM(
           club,
@@ -5031,22 +5342,22 @@ export function simulateSeason(
       const cObj = lgInfo.clubs[clubName];
       if (cObj?.finances) {
         const rep = cObj.reputation ?? (isTier2 ? 2.4 : 3.5);
-        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.5) * (isTier2 ? 0.36 : 1.0) * wealthTier * 0.85;
+        const posPrizeM = (LEAGUE_POS_BASE_PRIZE_MLN[pos - 1] ?? 1.2) * (isTier2 ? 0.34 : 1.0) * wealthTier * 0.78;
         const parachuteBonusM =
           isTier2 && cObj.division_history?.[String(season - 1)]?.tier === 1
-            ? Math.round(9.5 * wealthTier * 100) / 100
+            ? Math.round(6.5 * wealthTier * 100) / 100
             : 0;
         const tvM =
-          (isTier2
-            ? (11.5 + Math.max(0, nClubsLg - pos) * 0.72 + Math.max(0, rep - 1.8) * 2.2) * wealthTier * 0.9 +
+          isTier2
+            ? (8.5 + Math.max(0, nClubsLg - pos) * 0.55 + Math.max(0, rep - 1.8) * 1.6) * wealthTier * 0.85 +
               parachuteBonusM
-            : (18 + Math.max(0, nClubsLg - pos) * 1.6 + Math.max(0, rep - 3.0) * 6.5) * wealthTier * 0.85);
+            : (13.5 + Math.max(0, nClubsLg - pos) * 1.15 + Math.max(0, rep - 3.0) * 4.2) * wealthTier * 0.72;
         const commM =
           (isTier2
-            ? 3.2 + Math.max(0, rep - 1.8) * 3.8 + (pos <= 3 ? 1.5 : 0)
-            : 4.5 + Math.max(0, rep - 2.5) * 11.5 + (pos <= 4 ? 3.5 : 0)) *
+            ? 2.2 + Math.max(0, rep - 1.8) * 2.6 + (pos <= 3 ? 1.0 : 0)
+            : 3.2 + Math.max(0, rep - 2.5) * 6.8 + (pos <= 4 ? 2.5 : 0)) *
           wealthTier *
-          0.82;
+          0.7;
         cObj.finances.season_revenue.prize_money += posPrizeM;
         cObj.finances.season_revenue.tv_broadcast += tvM;
         cObj.finances.season_revenue.commercial_sponsors += commM;
@@ -5166,11 +5477,11 @@ export function simulateSeason(
         const hFin = clubLookup[homeName]?.finances;
         if (!hFin) return;
         const lgCode = clubLeague[homeName];
-        const gateM = 1.45 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
+        const gateM = 1.0 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
         hFin.balance += gateM;
         hFin.season_revenue.matchday_tickets += gateM;
       };
-      for (const entry of championsEntries) creditChPrize(entry.club, 6.0);
+      for (const entry of championsEntries) creditChPrize(entry.club, 4.2);
 
       const championsGroupsStandings: Record<string, StandingRow[]> = {};
       const championsGroupResults: Record<string, MatchResult[]> = {};
@@ -5232,19 +5543,19 @@ export function simulateSeason(
             table[home].W += 1;
             table[home].Pts += 3;
             table[away].L += 1;
-            creditChPrize(home, 1.4);
+            creditChPrize(home, 1.05);
           } else if (ag > hg) {
             table[away].W += 1;
             table[away].Pts += 3;
             table[home].L += 1;
-            creditChPrize(away, 1.4);
+            creditChPrize(away, 1.05);
           } else {
             table[home].D += 1;
             table[away].D += 1;
             table[home].Pts += 1;
             table[away].Pts += 1;
-            creditChPrize(home, 0.5);
-            creditChPrize(away, 0.5);
+            creditChPrize(home, 0.38);
+            creditChPrize(away, 0.38);
           }
           meta.matchRecords.push(m);
         }
@@ -5272,8 +5583,8 @@ export function simulateSeason(
       const championsSemis: MatchResult[] = [];
       const sfWinners: string[] = [];
       sfTeams.forEach(([home, away], idx) => {
-        creditChPrize(home, 5.0);
-        creditChPrize(away, 5.0);
+        creditChPrize(home, 3.6);
+        creditChPrize(away, 3.6);
         recoverInjuries(clubLookup, [home, away]);
         const m = simulateMatch(
           home,
@@ -5319,8 +5630,8 @@ export function simulateSeason(
       championsRunnerUp = championsWinner === championsFinal.h ? championsFinal.a : championsFinal.h;
       processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
-      creditChPrize(championsWinner, 14.0);
-      creditChPrize(championsRunnerUp, 9.0);
+      creditChPrize(championsWinner, 10.5);
+      creditChPrize(championsRunnerUp, 6.5);
       clubLookup[championsWinner].trophies.champions_cup_titles += 1;
       clubLookup[championsWinner].trophies.champions_cup_finals += 1;
       clubLookup[championsRunnerUp].trophies.champions_cup_finals += 1;
@@ -5493,11 +5804,11 @@ export function simulateSeason(
         const hFin = clubLookup[homeName]?.finances;
         if (!hFin) return;
         const lgCode = clubLeague[homeName];
-        const gateM = 0.65 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
+        const gateM = 0.48 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
         hFin.balance += gateM;
         hFin.season_revenue.matchday_tickets += gateM;
       };
-      for (const entry of scEntries) creditScPrize(entry.club, 2.0);
+      for (const entry of scEntries) creditScPrize(entry.club, 1.4);
 
       const scGroupsStandings: Record<string, StandingRow[]> = {};
       const scGroupResults: Record<string, MatchResult[]> = {};
@@ -5558,19 +5869,19 @@ export function simulateSeason(
             table[home].W += 1;
             table[home].Pts += 3;
             table[away].L += 1;
-            creditScPrize(home, 0.55);
+            creditScPrize(home, 0.42);
           } else if (ag > hg) {
             table[away].W += 1;
             table[away].Pts += 3;
             table[home].L += 1;
-            creditScPrize(away, 0.55);
+            creditScPrize(away, 0.42);
           } else {
             table[home].D += 1;
             table[away].D += 1;
             table[home].Pts += 1;
             table[away].Pts += 1;
-            creditScPrize(home, 0.22);
-            creditScPrize(away, 0.22);
+            creditScPrize(home, 0.16);
+            creditScPrize(away, 0.16);
           }
           meta.matchRecords.push(m);
         }
@@ -5598,8 +5909,8 @@ export function simulateSeason(
       const scSemis: MatchResult[] = [];
       const scSfWinners: string[] = [];
       scSfTeams.forEach(([home, away], idx) => {
-        creditScPrize(home, 1.8);
-        creditScPrize(away, 1.8);
+        creditScPrize(home, 1.3);
+        creditScPrize(away, 1.3);
         recoverInjuries(clubLookup, [home, away]);
         const m = simulateMatch(
           home,
@@ -5643,8 +5954,8 @@ export function simulateSeason(
       secondChampionsRunnerUp = secondChampionsWinner === scFinal.h ? scFinal.a : scFinal.h;
       processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
-      creditScPrize(secondChampionsWinner, 5.0);
-      creditScPrize(secondChampionsRunnerUp, 2.8);
+      creditScPrize(secondChampionsWinner, 3.6);
+      creditScPrize(secondChampionsRunnerUp, 2.0);
       clubLookup[secondChampionsWinner].trophies.second_champions_cup_titles =
         (clubLookup[secondChampionsWinner].trophies.second_champions_cup_titles || 0) + 1;
       clubLookup[secondChampionsWinner].trophies.second_champions_cup_finals =
@@ -5792,12 +6103,12 @@ export function simulateSeason(
         const fin = clubLookup[cname]?.finances;
         if (!fin) continue;
         const lgCode = clubLeague[cname];
-        const gateM = 0.55 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
+        const gateM = 0.42 * mult * getLeagueWealthTier(lgCode, db[lgCode]);
         fin.balance += gateM;
         fin.season_revenue.matchday_tickets += gateM;
       }
     };
-    for (const c of allClubs) creditCwcPrize(c, 2.5);
+    for (const c of allClubs) creditCwcPrize(c, 1.8);
     rng.shuffle(allClubs);
     const groupsCwc: Record<string, string[]> = {};
     const groupKeys: string[] = [];
@@ -5863,19 +6174,19 @@ export function simulateSeason(
             table[home].W += 1;
             table[home].Pts += 3;
             table[away].L += 1;
-            creditCwcPrize(home, 0.8);
+            creditCwcPrize(home, 0.6);
           } else if (ag > hg) {
             table[away].W += 1;
             table[away].Pts += 3;
             table[home].L += 1;
-            creditCwcPrize(away, 0.8);
+            creditCwcPrize(away, 0.6);
           } else {
             table[home].D += 1;
             table[away].D += 1;
             table[home].Pts += 1;
             table[away].Pts += 1;
-            creditCwcPrize(home, 0.3);
-            creditCwcPrize(away, 0.3);
+            creditCwcPrize(home, 0.22);
+            creditCwcPrize(away, 0.22);
           }
           wm.push(m);
         }
@@ -5913,7 +6224,7 @@ export function simulateSeason(
     const knockoutRounds: Record<string, MatchResult[]> = {};
     let winners: string[] = [];
     const firstRoundName = isExpandedCwc ? 'R64' : 'R32';
-    const firstRoundPrize = isExpandedCwc ? 1.0 : 1.5;
+    const firstRoundPrize = isExpandedCwc ? 0.75 : 1.1;
     const firstRoundGate = isExpandedCwc ? 1.0 : 1.2;
     const firstRoundRes: MatchResult[] = [];
     for (const [home, away] of firstRoundPairs) {
@@ -5941,7 +6252,7 @@ export function simulateSeason(
     processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
     const remainingRounds = isExpandedCwc ? ['R32', 'R16', 'QF', 'SF'] : ['R16', 'QF', 'SF'];
-    const koBonuses: Record<string, number> = { R32: 1.5, R16: 2.5, QF: 4.0, SF: 6.5 };
+    const koBonuses: Record<string, number> = { R32: 1.1, R16: 1.8, QF: 2.9, SF: 4.6 };
     const koGates: Record<string, number> = { R32: 1.2, R16: 1.5, QF: 1.5, SF: 1.6 };
     for (const rname of remainingRounds) {
       const roundPairs: Array<[string, string]> = [];
@@ -5983,8 +6294,8 @@ export function simulateSeason(
     knockoutRounds.FINAL = [finalMatch];
     cupWinner = finalMatch.winner!;
     cupRunnerUp = cupWinner === finalMatch.h ? finalMatch.a : finalMatch.h;
-    creditCwcPrize(cupWinner, 14.0);
-    creditCwcPrize(cupRunnerUp, 8.0);
+    creditCwcPrize(cupWinner, 10.0);
+    creditCwcPrize(cupRunnerUp, 5.8);
     clubLookup[cupWinner].trophies.cwc_titles += 1;
     processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
@@ -6646,9 +6957,11 @@ export function simulateSeason(
     }
   }
 
-  // Finalize End-of-Season Financial Ledgers, Snapshot History & Compute Next-Season FFP Budgets
-  for (const lgInfo of Object.values(db)) {
-    for (const club of Object.values(lgInfo.clubs)) {
+  // Finalize End-of-Season Financial Ledgers, Taxes/Dividends/Debt Interest & Compute Next-Season FFP Budgets
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const isT2Lg = isTier2League(lgCode, lgInfo);
+    const lgPositionsMap = leaguePositions[lgCode] || {};
+    for (const [cname, club] of Object.entries(lgInfo.clubs)) {
       const fin = club.finances;
       if (!fin) continue;
       fin.weekly_wage_bill = calculateSquadWageBill(club.players || [], fin.league_wealth_tier);
@@ -6666,15 +6979,53 @@ export function simulateSeason(
       exp.facility_upkeep = Math.round((exp.facility_upkeep || 0) * 100) / 100;
       exp.staff_and_admin = Math.round(exp.staff_and_admin * 100) / 100;
 
+      // Trophy & Top-Finish Squad Bonuses, Profit Tax, Excess-Cash Owner Dividend Sweep, and Debt Interest
+      const lgPos = lgPositionsMap[cname] ?? 8;
+      let trophyBonusPct = 0;
+      if (lgPos === 1 || championsRuns[cname] === 'WINNER') trophyBonusPct += 0.035;
+      else if (lgPos <= 4 || secondChampionsRuns[cname] === 'WINNER') trophyBonusPct += 0.015;
+      if (isCupYear && cupRuns[cname] === 'CHAMPION') trophyBonusPct += 0.025;
+      trophyBonusPct = Math.min(0.06, trophyBonusPct);
+      const perfBonusM = Math.round(exp.player_wages * trophyBonusPct * 100) / 100;
+
+      const debtInterestM =
+        fin.balance < 0 ? Math.round(Math.max(0.25, Math.abs(fin.balance) * 0.09) * 100) / 100 : 0;
+      exp.debt_interest = debtInterestM;
+      fin.balance -= perfBonusM + debtInterestM;
+
       const totalRev =
         rev.tv_broadcast + rev.matchday_tickets + rev.commercial_sponsors + rev.prize_money + rev.player_sales;
+      const baseOperatingExp =
+        exp.player_wages +
+        exp.transfer_fees +
+        exp.stadium_maintenance +
+        exp.academy_operations +
+        (exp.facility_upkeep || 0) +
+        exp.staff_and_admin +
+        perfBonusM +
+        debtInterestM;
+      const operatingNet = totalRev - baseOperatingExp;
+      const profitTaxM = operatingNet > 2.0 ? Math.round((operatingNet - 2.0) * 0.24 * 100) / 100 : 0;
+
+      const repClub = club.reputation ?? (isT2Lg ? 2.3 : 3.5);
+      const comfortCap =
+        (isT2Lg ? 22 : 145) * Math.max(0.5, fin.league_wealth_tier) * (repClub >= 4.4 ? 1.25 : 1.0);
+      const postTaxCash = fin.balance - profitTaxM;
+      const dividendSweepM =
+        postTaxCash > comfortCap ? Math.round((postTaxCash - comfortCap) * 0.26 * 100) / 100 : 0;
+
+      exp.bonuses_and_taxes = Math.round((perfBonusM + profitTaxM + dividendSweepM) * 100) / 100;
+      fin.balance -= profitTaxM + dividendSweepM;
+
       const totalExp =
         exp.player_wages +
         exp.transfer_fees +
         exp.stadium_maintenance +
         exp.academy_operations +
         (exp.facility_upkeep || 0) +
-        exp.staff_and_admin;
+        exp.staff_and_admin +
+        (exp.bonuses_and_taxes || 0) +
+        (exp.debt_interest || 0);
       fin.net_profit_loss = Math.round((totalRev - totalExp) * 100) / 100;
       fin.balance = Math.round(fin.balance * 100) / 100;
       fin.consecutive_deficit_years =
@@ -6715,11 +7066,99 @@ export function simulateSeason(
     season,
     rng
   );
-  // Sync budgets & cash balances after board facility investments
-  for (const lgInfo of Object.values(db)) {
+  // Sync budgets, cash balances, Lifetime Extremes & Debt Milestones after board facility investments
+  const pushClubDebtEvent = (
+    club: Club,
+    type: 'ENTERED_DEBT' | 'DEBT_SPIRAL' | 'FFP_SANCTION' | 'BAILOUT_RESTRUCTURE' | 'DEBT_CLEARED',
+    severity: 'INFO' | 'WARNING' | 'SEVERE',
+    balanceAfter: number,
+    summary: string
+  ) => {
+    const fin = club.finances;
+    if (!fin) return;
+    fin.debt_events = fin.debt_events || [];
+    fin.debt_events.unshift({
+      year: season,
+      type,
+      severity,
+      balance: Math.round(balanceAfter * 100) / 100,
+      summary,
+    });
+    if (fin.debt_events.length > 60) fin.debt_events = fin.debt_events.slice(0, 60);
+    if (club.board) {
+      club.board.recent_actions = club.board.recent_actions || [];
+      club.board.recent_actions.unshift({ year: season, category: 'DEBT', summary });
+      if (club.board.recent_actions.length > 400) club.board.recent_actions = club.board.recent_actions.slice(0, 400);
+    }
+  };
+
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const isT2Lg = isTier2League(lgCode, lgInfo);
     for (const club of Object.values(lgInfo.clubs)) {
       const fin = club.finances;
       if (!fin) continue;
+      fin.balance = Math.round(fin.balance * 100) / 100;
+      const preInDebt = preSeasonInDebt.get(club) ?? false;
+      fin.debt_events = fin.debt_events || [];
+
+      if (fin.peak_balance_ever === undefined || fin.balance > fin.peak_balance_ever) {
+        fin.peak_balance_ever = fin.balance;
+        fin.peak_balance_year = season;
+      }
+      if (fin.lowest_balance_ever === undefined || fin.balance < fin.lowest_balance_ever) {
+        fin.lowest_balance_ever = fin.balance;
+        fin.lowest_balance_year = season;
+      }
+
+      if (fin.balance < 0) {
+        fin.seasons_in_debt = (fin.seasons_in_debt || 0) + 1;
+        const w = Math.max(0.5, fin.league_wealth_tier);
+        const severeThresh = -(isT2Lg ? 14 : 50) * w;
+        const warnThresh = -(isT2Lg ? 4 : 15) * w;
+        const severity: 'INFO' | 'WARNING' | 'SEVERE' =
+          fin.balance <= severeThresh ? 'SEVERE' : fin.balance <= warnThresh ? 'WARNING' : 'INFO';
+
+        if (!preInDebt) {
+          pushClubDebtEvent(
+            club,
+            'ENTERED_DEBT',
+            severity,
+            fin.balance,
+            `Entered net financial debt ($${fin.balance.toFixed(1)}M cash reserve, $${(fin.season_expenses.debt_interest || 0).toFixed(2)}M interest).`
+          );
+        } else if ((fin.consecutive_deficit_years || 0) >= 3 || fin.balance <= severeThresh) {
+          const bailoutM =
+            Math.round((Math.abs(fin.balance) + (isT2Lg ? 3.5 : 12.0) * w) * 100) / 100;
+          fin.balance = Math.round((fin.balance + bailoutM) * 100) / 100;
+          fin.consecutive_deficit_years = 0;
+          club.reputation = Math.round(Math.max(isT2Lg ? 1.4 : 2.5, (club.reputation ?? 3.0) - 0.08) * 100) / 100;
+          club.morale = Math.round(Math.max(35, (club.morale ?? 75) - 4) * 10) / 10;
+          pushClubDebtEvent(
+            club,
+            'BAILOUT_RESTRUCTURE',
+            'SEVERE',
+            fin.balance,
+            `Emergency owner debt bailout injected +$${bailoutM.toFixed(1)}M to restore solvency; club reputation took a hit.`
+          );
+        } else if ((fin.consecutive_deficit_years || 0) >= 2) {
+          pushClubDebtEvent(
+            club,
+            'DEBT_SPIRAL',
+            severity,
+            fin.balance,
+            `Remained in debt for ${fin.consecutive_deficit_years} consecutive years ($${fin.balance.toFixed(1)}M reserve, $${(fin.season_expenses.debt_interest || 0).toFixed(2)}M interest).`
+          );
+        }
+      } else if (preInDebt && fin.balance >= 0) {
+        pushClubDebtEvent(
+          club,
+          'DEBT_CLEARED',
+          'INFO',
+          fin.balance,
+          `Cleared net debt and returned to positive reserves (+$${fin.balance.toFixed(1)}M).`
+        );
+      }
+
       const lastRev = fin.financial_history?.[fin.financial_history.length - 1]?.total_revenue || 0;
       const refreshed = computeDynamicBudgets(
         fin,

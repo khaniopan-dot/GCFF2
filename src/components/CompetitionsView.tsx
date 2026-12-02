@@ -163,6 +163,7 @@ export function CompetitionsView({
   const [compTab, setCompTab] = useState<CompTab>('leagues');
   const [selectedLeague, setSelectedLeague] = useState<string>(leagueCodes[0] || 'RPL');
   const [selectedWeek, setSelectedWeek] = useState<number>(1);
+  const [matchweekViewMode, setMatchweekViewMode] = useState<'week' | 'derbies'>('week');
   const [cwcGroup, setCwcGroup] = useState<string>('A');
   const [cwcRound, setCwcRound] = useState<string>('FINAL');
   const [cwcGroupWeek, setCwcGroupWeek] = useState<number | 'ALL'>('ALL');
@@ -177,6 +178,15 @@ export function CompetitionsView({
   const leagueWeeks = matchesDb?.leagues?.[activeLg]?.weeks || [];
   const safeWeek = Math.min(Math.max(1, selectedWeek), Math.max(1, leagueWeeks.length));
   const weekMatches = leagueWeeks[safeWeek - 1] || [];
+  const leagueDerbies = useMemo(() => {
+    const out: Array<{ week: number; match: MatchResult }> = [];
+    leagueWeeks.forEach((wk, idx) => {
+      for (const m of wk) {
+        if (m.isDerby) out.push({ week: idx + 1, match: m });
+      }
+    });
+    return out;
+  }, [leagueWeeks]);
 
   const chCup = matchesDb?.champions_cup || null;
   const secCup = matchesDb?.second_champions_cup || null;
@@ -626,51 +636,120 @@ export function CompetitionsView({
 
             {/* Matchweek Browser (5 cols) */}
             <section className="lg:col-span-5 rounded-lg border border-white/10 bg-[#121824] p-4">
-              <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-100">
-                    Matchweek Results
+                    {matchweekViewMode === 'derbies' ? 'League Derbies' : 'Matchweek Results'}
                   </h2>
                   <p className="text-[11px] text-slate-400">
                     Click any match for events, xG, and player ratings
                   </p>
                 </div>
 
-                {leagueWeeks.length > 0 && (
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center rounded border border-white/10 bg-[#0B0F17] p-0.5 text-[11px]">
                     <button
                       type="button"
-                      disabled={safeWeek <= 1}
-                      onClick={() => setSelectedWeek((w) => Math.max(1, w - 1))}
-                      className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.06] disabled:opacity-40"
+                      onClick={() => setMatchweekViewMode('week')}
+                      className={`rounded px-2 py-0.5 whitespace-nowrap shrink-0 ${
+                        matchweekViewMode === 'week'
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      Prev
+                      By Week
                     </button>
-                    <select
-                      value={safeWeek}
-                      onChange={(e) => setSelectedWeek(Number(e.target.value))}
-                      aria-label="Select matchweek"
-                      className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 font-mono text-xs text-amber-400 tabular-nums focus:outline-none"
-                    >
-                      {leagueWeeks.map((_, idx) => (
-                        <option key={idx + 1} value={idx + 1}>
-                          MW {idx + 1}
-                        </option>
-                      ))}
-                    </select>
                     <button
                       type="button"
-                      disabled={safeWeek >= leagueWeeks.length}
-                      onClick={() => setSelectedWeek((w) => Math.min(leagueWeeks.length, w + 1))}
-                      className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.06] disabled:opacity-40"
+                      onClick={() => setMatchweekViewMode('derbies')}
+                      className={`rounded px-2 py-0.5 whitespace-nowrap shrink-0 ${
+                        matchweekViewMode === 'derbies'
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      Next
+                      Derbies ({leagueDerbies.length})
                     </button>
                   </div>
-                )}
+
+                  {matchweekViewMode === 'week' && leagueWeeks.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safeWeek <= 1}
+                        onClick={() => setSelectedWeek((w) => Math.max(1, w - 1))}
+                        className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        Prev
+                      </button>
+                      <select
+                        value={safeWeek}
+                        onChange={(e) => setSelectedWeek(Number(e.target.value))}
+                        aria-label="Select matchweek"
+                        className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 font-mono text-xs text-amber-400 tabular-nums focus:outline-none"
+                      >
+                        {leagueWeeks.map((_, idx) => (
+                          <option key={idx + 1} value={idx + 1}>
+                            MW {idx + 1}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={safeWeek >= leagueWeeks.length}
+                        onClick={() => setSelectedWeek((w) => Math.min(leagueWeeks.length, w + 1))}
+                        className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {weekMatches.length === 0 ? (
+              {matchweekViewMode === 'derbies' ? (
+                leagueDerbies.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-500">
+                    No derby fixtures recorded in {activeLg} this season.
+                  </div>
+                ) : (
+                  <div className="mt-3 max-h-[540px] overflow-y-auto divide-y divide-white/5 pr-1">
+                    {leagueDerbies.map((d, idx) => (
+                      <button
+                        key={`derby-${d.week}-${d.match.h}-${d.match.a}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onInspect({
+                            kind: 'match',
+                            match: d.match,
+                            title: `${activeLg} · MW ${d.week}${d.match.rivalryLabel ? ` · ${d.match.rivalryLabel}` : ''}`,
+                            subtitle: d.match.motm ? `MOTM: ${d.match.motm}` : undefined,
+                          })
+                        }
+                        className="flex w-full items-center justify-between gap-2 py-2.5 px-2 text-left text-xs hover:bg-white/[0.04] rounded transition-colors"
+                      >
+                        <div className="shrink-0 w-24">
+                          <div className="font-mono text-[10px] font-semibold text-amber-400">
+                            MW {d.week} · Derby
+                          </div>
+                          {d.match.rivalryLabel && (
+                            <div className="text-[10px] text-slate-500 truncate">{d.match.rivalryLabel}</div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 text-right truncate font-medium text-slate-200">
+                          {d.match.h}
+                        </div>
+                        <div className="mx-1 rounded bg-[#0B0F17] border border-amber-400/25 px-2 py-0.5 font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                          {d.match.sc}
+                        </div>
+                        <div className="min-w-0 flex-1 truncate font-medium text-slate-200">
+                          {d.match.a}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : weekMatches.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500">
                   No matchweek fixtures recorded for this season yet.
                 </div>
@@ -684,13 +763,21 @@ export function CompetitionsView({
                         onInspect({
                           kind: 'match',
                           match: m,
-                          title: `${activeLg} · Matchweek ${safeWeek}`,
+                          title: `${activeLg} · Matchweek ${safeWeek}${m.isDerby && m.rivalryLabel ? ` · ${m.rivalryLabel}` : ''}`,
                           subtitle: m.motm ? `MOTM: ${m.motm}` : undefined,
                         })
                       }
                       className="flex w-full items-center justify-between gap-2 py-2.5 px-2 text-left text-xs hover:bg-white/[0.04] rounded transition-colors"
                     >
                       <div className="min-w-0 flex-1 text-right truncate font-medium text-slate-200">
+                        {m.isDerby && (
+                          <span
+                            className="mr-1.5 font-mono text-[10px] font-semibold text-amber-400"
+                            title={m.rivalryLabel || 'Derby'}
+                          >
+                            Derby
+                          </span>
+                        )}
                         {m.h}
                       </div>
                       <div className="mx-2 rounded bg-[#0B0F17] border border-white/10 px-2.5 py-1 font-mono font-bold text-amber-400 tabular-nums shrink-0">

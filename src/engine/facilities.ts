@@ -30,7 +30,7 @@ import type {
 export const MAX_COACHES_PER_CLUB = 5;
 export const MAX_MEDICAL_STAFF_PER_CLUB = 5;
 export const DEFAULT_TECH_BASE_YEAR = 2026;
-export const ANNUAL_TECH_OBSOLESCENCE_DRIFT = 1.45;
+export const ANNUAL_TECH_OBSOLESCENCE_DRIFT = 0.65;
 
 export const BOARD_CULTURE_LABELS: Record<BoardCulture, string> = {
   SCOUTING_FIRST: 'Scouting-First Pipeline',
@@ -643,10 +643,10 @@ export function computeMatchdayDemandAndRevenue(
 
   const attendance = Math.round(capacity * fillRate);
   const baseTicketDollars = isTier2
-    ? 22 + stadiumTier * 4 + Math.max(0, hRep - 1.6) * 5
-    : 38 + stadiumTier * 7 + Math.max(0, hRep - 2.5) * 8;
+    ? 16 + stadiumTier * 2.6 + Math.max(0, hRep - 1.6) * 3.2
+    : 25 + stadiumTier * 4.2 + Math.max(0, hRep - 2.5) * 5.0;
   const derbyPriceMult = matchOpts?.isDerby ? 1.12 : 1.0;
-  const avgTicket = baseTicketDollars * derbyPriceMult * Math.pow(Math.max(0.45, wealthTier), 0.72);
+  const avgTicket = baseTicketDollars * derbyPriceMult * Math.pow(Math.max(0.45, wealthTier), 0.68);
   const revenueM = Math.max(0.08, (attendance * avgTicket) / 1_000_000);
 
   return { attendance, fillRate, revenueM };
@@ -690,33 +690,33 @@ export function computeFacilityUpkeepWeeklyM(
   const scouting = abandoned.scouting ? scoutingRaw * 0.1 : scaleOver100(scoutingRaw);
   const medCenter = abandoned.medical_center ? medCenterRaw * 0.1 : scaleOver100(medCenterRaw);
 
-  const tierOpsScale = isTier2 ? 0.52 : 1.0;
+  const tierOpsScale = isTier2 ? 0.54 : 1.16;
 
   const capFactor = cap / 35000;
   const stadiumBase =
-    ((isTier2 ? 0.022 : 0.036) * capFactor + stadiumTier * (isTier2 ? 0.008 : 0.015)) *
+    ((isTier2 ? 0.022 : 0.04) * capFactor + stadiumTier * (isTier2 ? 0.008 : 0.017)) *
     wealthTier *
     weeks *
-    1.12 *
+    1.14 *
     tierOpsScale;
   const stadiumCostM = abandoned.stadium_tier ? stadiumBase * 0.18 : stadiumBase;
 
   const academyCostM =
-    (0.018 + (academy / 100) * 0.115) *
+    (0.018 + (academy / 100) * 0.12) *
     wealthTier *
     weeks *
-    1.1 *
+    1.12 *
     tierOpsScale;
 
   const facilityUpkeepCostM =
-    ((training / 100) * 0.0495 + ((scouting + medCenter) / 200) * 0.042) *
+    ((training / 100) * 0.054 + ((scouting + medCenter) / 200) * 0.046) *
     wealthTier *
     weeks *
     tierOpsScale;
 
   const staffWagesM = (computeStaffWeeklyWageBillK(club) * weeks) / 1000;
   const adminOverheadM =
-    ((isTier2 ? 0.016 : 0.025) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.018 : 0.025)) *
+    ((isTier2 ? 0.016 : 0.028) + Math.max(0, rep - repAnchor) * (isTier2 ? 0.018 : 0.028)) *
     wealthTier *
     weeks *
     tierOpsScale;
@@ -819,8 +819,8 @@ function pushBoardLog(
   if (!club.board) return;
   club.board.recent_actions = club.board.recent_actions || [];
   club.board.recent_actions.unshift({ year, category, summary });
-  if (club.board.recent_actions.length > 12) {
-    club.board.recent_actions = club.board.recent_actions.slice(0, 12);
+  if (club.board.recent_actions.length > 400) {
+    club.board.recent_actions = club.board.recent_actions.slice(0, 400);
   }
   outActions.push({ club: cname, league: lgCode, category, summary });
 }
@@ -1258,8 +1258,8 @@ export function runAnnualBoardGovernance(
             lgCode,
             cname,
             season,
-            'FACILITY',
-            `Upkeep suspended: ${FACILITY_DISPLAY_NAME[targetAbandon]} became unupkept/abandoned (0x effect) due to cash shortfall ($${cash.toFixed(1)}M).`,
+            cash < 0 ? 'DEBT' : 'FACILITY',
+            `Upkeep suspended: ${FACILITY_DISPLAY_NAME[targetAbandon]} became unupkept/abandoned (0x effect) due to ${cash < 0 ? 'club debt' : 'cash shortfall'} ($${cash.toFixed(1)}M).`,
             boardActions
           );
         }
@@ -1366,7 +1366,11 @@ export function runAnnualBoardGovernance(
         isUnderdogChamp ||
         (posDelta >= 4 && netProfit > 0) ||
         netProfit > (isTier2 ? 4.5 : 18) * wealthTier;
-      const cooldownOk = !restoredThisSeason && (yearsSinceUpgrade >= 2 || (windfallTrigger && yearsSinceUpgrade >= 1));
+      const capexPushEarly =
+        club.manager?.season_plan?.financialStance === 'STRATEGIC_UPGRADE' ||
+        club.manager?.season_plan?.financialStance === 'WARCHEST_PUSH';
+      const cooldownOk =
+        !restoredThisSeason && (yearsSinceUpgrade >= 2 || ((windfallTrigger || capexPushEarly) && yearsSinceUpgrade >= 1));
 
       if (
         !isInsolvent &&
@@ -1395,7 +1399,7 @@ export function runAnnualBoardGovernance(
             !abandoned[r.facility] &&
             r.action === 'Upgrade Next' &&
             (r.facility !== 'stadium_tier' ||
-              (fac.stadium_tier < (isTier2 ? 4 : 8) && (club.stadium?.capacity || 0) < (isTier2 ? 40000 : 112000)))
+              (fac.stadium_tier < (isTier2 ? 4 : 7) && (club.stadium?.capacity || 0) < (isTier2 ? 38000 : 96000)))
         )?.facility;
 
         let targetFacility: keyof ClubFacilities | null = laggingFloorKey ?? plannedUrgent ?? plannedNext ?? null;
@@ -1404,8 +1408,8 @@ export function runAnnualBoardGovernance(
           for (const key of priority) {
             if (abandoned[key]) continue;
             if (key === 'stadium_tier') {
-              const capSoftTarget = isTier2 ? 40000 : 112000;
-              const tierSoftTarget = isTier2 ? 4 : 8;
+              const capSoftTarget = isTier2 ? 38000 : 96000;
+              const tierSoftTarget = isTier2 ? 4 : 7;
               if (fac.stadium_tier < tierSoftTarget && (club.stadium?.capacity || 0) < capSoftTarget) {
                 targetFacility = 'stadium_tier';
                 break;
@@ -1454,7 +1458,7 @@ export function runAnnualBoardGovernance(
             }
           } else {
             const oldVal = fac[targetFacility];
-            const gain = windfallTrigger ? rng.randint(5, 8) : rng.randint(3, 6);
+            const gain = windfallTrigger ? rng.randint(5, 8) : rng.randint(4, 7);
             const newVal = oldVal + gain;
             // Escalating cost as clubs push into modern/post-100 frontier
             const over100Mult = oldVal >= 100 ? Math.pow(oldVal / 100, 1.45) : 1.0;

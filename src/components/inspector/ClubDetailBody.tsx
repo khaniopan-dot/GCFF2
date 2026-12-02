@@ -44,9 +44,11 @@ import { getPlayerValuationSignal } from '../../utils/valuationHelpers';
 import { computePlayerOvrForecast } from '../../utils/playerForecast';
 import { computeGlobalClubRankings } from '../../utils/worldAnalytics';
 import type {
+  BoardActionLog,
   ChampionsKnockoutMatch,
   Club,
   ClubFinances,
+  DerbyMatchRecord,
   InspectorTarget,
   ManagerPlayerAction,
   MatchesDatabase,
@@ -76,7 +78,8 @@ type ClubTab = 'overview' | 'squad' | 'strategy' | 'facilities' | 'finances' | '
 type PlanFilter = 'ALL' | 'CORE' | 'YOUTH' | 'CONTRACTS_SALES' | 'CONVERSION_SURPLUS';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg' | 'cond' | 'sharp';
-type CompFilter = 'ALL' | 'League' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
+type CompFilter = 'ALL' | 'Derbies' | 'League' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
+type BoardCatFilter = 'ALL' | BoardActionLog['category'];
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
   const parts = String(km.score || '0-0').split('-');
@@ -129,6 +132,7 @@ export function ClubDetailBody({
   const [sortBy, setSortBy] = useState<SquadSort>('ovr');
   const [formationPhase, setFormationPhase] = useState<'in' | 'out'>('in');
   const [compFilter, setCompFilter] = useState<CompFilter>('ALL');
+  const [boardCatFilter, setBoardCatFilter] = useState<BoardCatFilter>('ALL');
   const [showAllDivHistory, setShowAllDivHistory] = useState(false);
   const [showAllTransfers, setShowAllTransfers] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
@@ -746,10 +750,58 @@ export function ClubDetailBody({
     return list;
   }, [matchesDb, league, name]);
 
-  const filteredClubMatches = useMemo(
-    () => (compFilter === 'ALL' ? clubMatches : clubMatches.filter((m) => m.comp === compFilter)),
-    [clubMatches, compFilter]
-  );
+  const filteredClubMatches = useMemo(() => {
+    if (compFilter === 'ALL') return clubMatches;
+    if (compFilter === 'Derbies') return clubMatches.filter((m) => Boolean(m.match.isDerby));
+    return clubMatches.filter((m) => m.comp === compFilter);
+  }, [clubMatches, compFilter]);
+
+  const derbyHistoryRecords = useMemo(() => {
+    const items: Array<
+      DerbyMatchRecord & {
+        opponent: string;
+        rivalryLabel: string;
+        isHome: boolean;
+        scoreFor: number;
+        scoreAgainst: number;
+        outcome: 'W' | 'D' | 'L';
+        pensLabel: string | null;
+      }
+    > = [];
+    for (const r of club.rivalries || []) {
+      for (const rm of r.recent_matches || []) {
+        const isHome = rm.home === name;
+        const scoreFor = isHome ? rm.hg : rm.ag;
+        const scoreAgainst = isHome ? rm.ag : rm.hg;
+        const outcome: 'W' | 'D' | 'L' = rm.winner
+          ? rm.winner === name
+            ? 'W'
+            : 'L'
+          : scoreFor > scoreAgainst
+          ? 'W'
+          : scoreFor < scoreAgainst
+          ? 'L'
+          : 'D';
+        const pensLabel = rm.pens
+          ? isHome
+            ? `${rm.pens.H}-${rm.pens.A}p`
+            : `${rm.pens.A}-${rm.pens.H}p`
+          : null;
+        items.push({
+          ...rm,
+          opponent: r.opponent,
+          rivalryLabel: r.label,
+          isHome,
+          scoreFor,
+          scoreAgainst,
+          outcome,
+          pensLabel,
+        });
+      }
+    }
+    items.sort((a, b) => b.year - a.year);
+    return items;
+  }, [club.rivalries, name]);
 
   const hist = state.club_histories?.[league]?.[name] || {};
   const sortedHist = useMemo(
@@ -1783,9 +1835,23 @@ export function ClubDetailBody({
                 <div className="rounded-md border border-white/10 bg-[#121824] p-3.5 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                     <span className="font-semibold text-slate-200">Rivalries &amp; Derby Record</span>
-                    <span className="text-[11px] text-slate-400">
-                      +Gate demand &amp; 1.45x derby intensity
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-[11px] text-slate-400">
+                        +Gate demand &amp; 1.45x derby intensity
+                      </span>
+                      {rivalries.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompFilter('Derbies');
+                            setTab('results');
+                          }}
+                          className="text-[11px] font-medium text-amber-400 hover:underline whitespace-nowrap shrink-0"
+                        >
+                          All Derby Matches →
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {rivalries.length === 0 ? (
                     <div className="text-slate-500">
@@ -1795,40 +1861,118 @@ export function ClubDetailBody({
                     <div className="divide-y divide-white/5">
                       {rivalries.map((r) => {
                         const oppLg = findClubLeague(r.opponent);
+                        const seasonMeetings = clubMatches.filter((cm) => cm.opponent === r.opponent);
+                        const archivedMeetings = (r.recent_matches || []).slice(0, 4).map((am) => {
+                          const isHome = am.home === name;
+                          const scoreFor = isHome ? am.hg : am.ag;
+                          const scoreAgainst = isHome ? am.ag : am.hg;
+                          const outcome: 'W' | 'D' | 'L' = am.winner
+                            ? am.winner === name
+                              ? 'W'
+                              : 'L'
+                            : scoreFor > scoreAgainst
+                            ? 'W'
+                            : scoreFor < scoreAgainst
+                            ? 'L'
+                            : 'D';
+                          const pensLabel = am.pens
+                            ? isHome
+                              ? `${am.pens.H}-${am.pens.A}p`
+                              : `${am.pens.A}-${am.pens.H}p`
+                            : null;
+                          return { ...am, isHome, scoreFor, scoreAgainst, outcome, pensLabel };
+                        });
                         return (
-                          <div
-                            key={r.opponent}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onInspect({ kind: 'club', name: r.opponent, league: oppLg })
-                                  }
-                                  className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
-                                >
-                                  {r.opponent}
-                                </button>
-                                <span className="text-[11px] text-slate-400">
-                                  {r.label} · {r.isHistoric ? 'Historic Derby' : 'Dynamic Rivalry'}
-                                </span>
+                          <div key={r.opponent} className="py-2.5 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onInspect({ kind: 'club', name: r.opponent, league: oppLg })
+                                    }
+                                    className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                                  >
+                                    {r.opponent}
+                                  </button>
+                                  <span className="text-[11px] text-slate-400">
+                                    {r.label} · {r.isHistoric ? 'Historic Derby' : 'Dynamic Rivalry'}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-slate-400">
+                                  {r.reason}
+                                </div>
                               </div>
-                              <div className="mt-0.5 text-[11px] text-slate-400">
-                                {r.reason}
+                              <div className="shrink-0 text-right font-mono tabular-nums">
+                                <div className="text-xs font-bold text-amber-400">
+                                  Intensity {r.intensity}/100
+                                </div>
+                                <div className="text-[11px] text-slate-300">
+                                  {(r.matches ?? 0) > 0
+                                    ? `${r.wins ?? 0}W-${r.draws ?? 0}D-${r.losses ?? 0}L (${r.matches} GP)`
+                                    : 'No meetings yet'}
+                                </div>
                               </div>
                             </div>
-                            <div className="shrink-0 text-right font-mono tabular-nums">
-                              <div className="text-xs font-bold text-amber-400">
-                                Intensity {r.intensity}/100
+                            {(seasonMeetings.length > 0 || archivedMeetings.length > 0) && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {seasonMeetings.map((sm, sIdx) => (
+                                  <button
+                                    key={`cur-${sIdx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      onInspect({
+                                        kind: 'match',
+                                        match: sm.match,
+                                        title: `${r.label} · ${sm.comp} (${sm.stage})`,
+                                        subtitle: sm.match.motm ? `MOTM: ${sm.match.motm}` : undefined,
+                                      })
+                                    }
+                                    className="rounded border border-amber-400/30 bg-[#0B0F17] px-2 py-0.5 font-mono text-[10px] text-slate-200 hover:border-amber-400 tabular-nums whitespace-nowrap"
+                                    title={`Inspect ${sm.comp} ${sm.stage}`}
+                                  >
+                                    <span className="text-amber-300">{currentYear}</span>{' '}
+                                    {sm.isHome ? 'vs' : '@'}{' '}
+                                    <span
+                                      className={
+                                        sm.outcome === 'W'
+                                          ? 'text-emerald-400 font-semibold'
+                                          : sm.outcome === 'L'
+                                          ? 'text-rose-400 font-semibold'
+                                          : 'text-slate-300'
+                                      }
+                                    >
+                                      {sm.scoreFor}-{sm.scoreAgainst} {sm.outcome}
+                                    </span>{' '}
+                                    <span className="text-slate-500">({sm.stage})</span>
+                                  </button>
+                                ))}
+                                {archivedMeetings
+                                  .filter((am) => am.year !== currentYear || seasonMeetings.length === 0)
+                                  .map((am, aIdx) => (
+                                    <span
+                                      key={`hist-${aIdx}`}
+                                      className="rounded border border-white/10 bg-[#0B0F17]/70 px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums whitespace-nowrap"
+                                    >
+                                      {am.year} {am.isHome ? 'vs' : '@'}{' '}
+                                      <span
+                                        className={
+                                          am.outcome === 'W'
+                                            ? 'text-emerald-400'
+                                            : am.outcome === 'L'
+                                            ? 'text-rose-400'
+                                            : 'text-slate-300'
+                                        }
+                                      >
+                                        {am.scoreFor}-{am.scoreAgainst} {am.outcome}
+                                      </span>
+                                      {am.pensLabel ? ` (${am.pensLabel})` : ''}
+                                      {am.competition ? ` · ${am.competition}` : ''}
+                                    </span>
+                                  ))}
                               </div>
-                              <div className="text-[11px] text-slate-300">
-                                {(r.matches ?? 0) > 0
-                                  ? `${r.wins ?? 0}W-${r.draws ?? 0}D-${r.losses ?? 0}L (${r.matches} GP)`
-                                  : 'No meetings yet'}
-                              </div>
-                            </div>
+                            )}
                           </div>
                         );
                       })}
@@ -2776,13 +2920,17 @@ export function ClubDetailBody({
           rev.commercial_sponsors +
           rev.player_sales;
         const facilityUpkeep = exp.facility_upkeep ?? 0;
+        const bonusesAndTaxes = exp.bonuses_and_taxes ?? 0;
+        const debtInterest = exp.debt_interest ?? 0;
         const totalExp =
           exp.player_wages +
           exp.transfer_fees +
           exp.stadium_maintenance +
           exp.academy_operations +
           facilityUpkeep +
-          exp.staff_and_admin;
+          exp.staff_and_admin +
+          bonusesAndTaxes +
+          debtInterest;
         const totalInfrastructureUpkeep =
           exp.stadium_maintenance + exp.academy_operations + facilityUpkeep;
         const wageUtilPct = fin.wage_budget > 0 ? Math.min(130, (fin.weekly_wage_bill / fin.wage_budget) * 100) : 0;
@@ -2808,11 +2956,26 @@ export function ClubDetailBody({
           { label: 'Academy Operations', val: exp.academy_operations, color: 'bg-sky-500' },
           { label: 'Facility Upkeep (Training, Scouting & Med)', val: facilityUpkeep, color: 'bg-cyan-400' },
           { label: 'Manager, Staff & Admin', val: exp.staff_and_admin, color: 'bg-slate-400' },
+          ...(bonusesAndTaxes > 0 ? [{ label: 'Bonuses, Profit Tax & Owner Dividends', val: bonusesAndTaxes, color: 'bg-violet-400' }] : []),
+          ...(debtInterest > 0 ? [{ label: 'Debt Interest & Overdraft Charges', val: debtInterest, color: 'bg-red-500' }] : []),
         ];
         const finHist = fin.financial_history || [];
+        const debtEvents = fin.debt_events || [];
+        const peakBal = fin.peak_balance_ever ?? fin.balance;
+        const lowBal = fin.lowest_balance_ever ?? fin.balance;
+        const seasonsInDebt = fin.seasons_in_debt ?? (fin.balance < 0 ? 1 : 0);
 
         return (
           <div className="space-y-5">
+            {fin.balance < 0 && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/45 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>
+                  Club In Net Debt (${fin.balance.toFixed(1)}M cash reserve) — 9% overdraft interest (${debtInterest.toFixed(2)}M this season) and emergency transfer restrictions active.
+                </span>
+              </div>
+            )}
+
             {(fin.consecutive_deficit_years || 0) > 0 && (
               <div className="flex items-center gap-2.5 rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
@@ -2891,6 +3054,58 @@ export function ClubDetailBody({
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
                   Annualized Wages: ${((fin.weekly_wage_bill * 52) / 1000).toFixed(1)}M
+                </div>
+              </div>
+            </div>
+
+            {/* Lifetime Financial Extremes & Debt Track */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+              <div className="rounded-lg border border-white/10 bg-[#121824] px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Peak Balance Ever</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                  ${peakBal.toFixed(1)}M
+                </div>
+                <div className="text-[10px] font-mono text-slate-500">
+                  {fin.peak_balance_year ? `Season ${fin.peak_balance_year}` : 'Current season'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#121824] px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Lowest Balance Ever</div>
+                <div
+                  className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
+                    lowBal < 0 ? 'text-rose-400' : 'text-slate-200'
+                  }`}
+                >
+                  {lowBal < 0 ? `-$${Math.abs(lowBal).toFixed(1)}M` : `$${lowBal.toFixed(1)}M`}
+                </div>
+                <div className="text-[10px] font-mono text-slate-500">
+                  {fin.lowest_balance_year ? `Season ${fin.lowest_balance_year}` : 'Current season'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#121824] px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Seasons in Debt</div>
+                <div
+                  className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
+                    seasonsInDebt > 0 ? 'text-amber-400' : 'text-slate-200'
+                  }`}
+                >
+                  {seasonsInDebt} {seasonsInDebt === 1 ? 'season' : 'seasons'}
+                </div>
+                <div className="text-[10px] font-mono text-slate-500">
+                  {fin.balance < 0 ? 'Currently negative' : 'Historical tally'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#121824] px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Debt &amp; Bailout Events</div>
+                <div
+                  className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
+                    debtEvents.length > 0 ? 'text-rose-300' : 'text-slate-200'
+                  }`}
+                >
+                  {debtEvents.length} logged
+                </div>
+                <div className="text-[10px] font-mono text-slate-500">
+                  {debtEvents[0] ? `Latest: ${debtEvents[0].year}` : 'Solvent record'}
                 </div>
               </div>
             </div>
@@ -2992,19 +3207,29 @@ export function ClubDetailBody({
               ) : (
                 <>
                   {finHist.length >= 2 && (() => {
+                    const minVal = Math.min(0, ...finHist.map((h) => h.balance));
                     const maxVal = Math.max(
                       10,
-                      ...finHist.flatMap((h) => [h.total_revenue, h.total_expenses, Math.abs(h.balance)])
+                      ...finHist.flatMap((h) => [h.total_revenue, h.total_expenses, h.balance])
                     );
+                    const span = Math.max(10, maxVal - minVal);
+                    const yFor = (v: number) => 84 - ((v - minVal) / span) * 70;
                     const toPt = (idx: number, v: number) => {
                       const x = 20 + (idx / Math.max(1, finHist.length - 1)) * 380;
-                      const y = 84 - (Math.max(0, v) / maxVal) * 70;
-                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      return `${x.toFixed(1)},${yFor(v).toFixed(1)}`;
                     };
+                    const zeroY = yFor(0);
                     return (
                       <div className="overflow-x-auto">
                         <svg viewBox="0 0 420 96" className="h-24 w-full max-w-xl">
-                          <line x1="20" y1="84" x2="400" y2="84" stroke="rgba(255,255,255,0.1)" />
+                          <line
+                            x1="20"
+                            y1={zeroY.toFixed(1)}
+                            x2="400"
+                            y2={zeroY.toFixed(1)}
+                            stroke={minVal < 0 ? 'rgba(244,63,94,0.35)' : 'rgba(255,255,255,0.12)'}
+                            strokeDasharray={minVal < 0 ? '2 2' : undefined}
+                          />
                           <polyline
                             fill="none"
                             stroke="#34d399"
@@ -3029,11 +3254,12 @@ export function ClubDetailBody({
                           <span className="text-emerald-400">● Revenue</span>
                           <span className="text-rose-400">● Expenses</span>
                           <span className="text-amber-400">┈ Balance</span>
+                          {minVal < 0 && <span className="text-rose-400/80">┈ $0M Solvency Line</span>}
                         </div>
                       </div>
                     );
                   })()}
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto max-h-80 overflow-y-auto">
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-white/10 text-left text-[11px] uppercase tracking-wider text-slate-500">
@@ -3051,7 +3277,13 @@ export function ClubDetailBody({
                         {[...finHist].reverse().map((fh) => (
                           <tr key={fh.year} className="hover:bg-white/[0.03]">
                             <td className="py-1.5 px-2 text-slate-300">{fh.year}</td>
-                            <td className="py-1.5 px-2 text-right text-amber-400">${fh.balance.toFixed(1)}M</td>
+                            <td
+                              className={`py-1.5 px-2 text-right font-semibold ${
+                                fh.balance < 0 ? 'text-rose-400' : 'text-amber-400'
+                              }`}
+                            >
+                              {fh.balance < 0 ? `-$${Math.abs(fh.balance).toFixed(1)}M` : `$${fh.balance.toFixed(1)}M`}
+                            </td>
                             <td className="py-1.5 px-2 text-right text-emerald-400">
                               ${fh.total_revenue.toFixed(1)}M
                             </td>
@@ -3080,6 +3312,58 @@ export function ClubDetailBody({
                     </table>
                   </div>
                 </>
+              )}
+            </div>
+
+            {/* Debt & Financial Crisis Log */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Debt &amp; Financial Crisis Log ({debtEvents.length})
+                </h3>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Insolvency · Interest · Debt Clearance · Owner Bailouts
+                </span>
+              </div>
+              {debtEvents.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No debt crises, multi-year deficits, or emergency restructures recorded in club history.
+                </p>
+              ) : (
+                <div className="max-h-64 overflow-y-auto divide-y divide-white/5 text-xs">
+                  {debtEvents.map((ev, idx) => (
+                    <div key={`${ev.year}-${ev.type}-${idx}`} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-amber-400 tabular-nums">[{ev.year}]</span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold uppercase ${
+                              ev.type === 'DEBT_CLEARED'
+                                ? 'text-emerald-400'
+                                : ev.severity === 'SEVERE' || ev.type === 'BAILOUT_RESTRUCTURE'
+                                ? 'text-rose-400'
+                                : ev.severity === 'WARNING' || ev.type === 'DEBT_SPIRAL' || ev.type === 'FFP_SANCTION'
+                                ? 'text-amber-300'
+                                : 'text-sky-300'
+                            }`}
+                          >
+                            {ev.type.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-slate-300">{ev.summary}</div>
+                      </div>
+                      <span
+                        className={`shrink-0 font-mono text-xs font-semibold tabular-nums ${
+                          ev.balance < 0 ? 'text-rose-400' : 'text-emerald-400'
+                        }`}
+                      >
+                        {ev.balance < 0
+                          ? `-$${Math.abs(ev.balance).toFixed(1)}M`
+                          : `$${ev.balance.toFixed(1)}M`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -3346,24 +3630,85 @@ export function ClubDetailBody({
                           <div className="mt-0.5 font-bold text-amber-400">{board.last_upgrade_year}</div>
                         </div>
                       </div>
-                      <div className="border-t border-white/10 pt-2">
-                        <div className="text-[11px] font-medium text-slate-400 mb-1.5">
-                          Recent Board Decisions ({recentActions.length})
+                      <div className="border-t border-white/10 pt-2.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-300">
+                            Board Decisions Archive ({recentActions.length})
+                          </span>
+                          {recentActions.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                              {(
+                                [
+                                  ['ALL', 'All'],
+                                  ['FACILITY', 'Facilities'],
+                                  ['DEBT', 'Debt'],
+                                  ['BUDGET', 'Budget'],
+                                  ['STAFF_HIRE', 'Hires'],
+                                  ['STAFF_FIRE', 'Fires'],
+                                  ['PLAYER_ISSUE', 'Squad'],
+                                ] as const
+                              ).map(([catKey, catLbl]) => {
+                                const cnt =
+                                  catKey === 'ALL'
+                                    ? recentActions.length
+                                    : recentActions.filter((a) => a.category === catKey).length;
+                                if (catKey !== 'ALL' && cnt === 0) return null;
+                                return (
+                                  <button
+                                    key={catKey}
+                                    type="button"
+                                    onClick={() => setBoardCatFilter(catKey)}
+                                    className={`rounded border px-1.5 py-0.5 font-mono whitespace-nowrap shrink-0 ${
+                                      boardCatFilter === catKey
+                                        ? 'border-amber-400 bg-amber-400 text-[#0B0F17] font-semibold'
+                                        : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {catLbl} ({cnt})
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                         {recentActions.length === 0 ? (
                           <p className="text-[11px] text-slate-500">
                             No major board interventions logged yet. Investments and audits run at season close.
                           </p>
                         ) : (
-                          <div className="divide-y divide-white/5">
-                            {recentActions.slice(0, 6).map((act, idx) => (
-                              <div key={idx} className="py-1.5 text-[11px] text-slate-300">
-                                <span className="font-mono text-amber-400 mr-1.5 tabular-nums">[{act.year}]</span>
-                                <span className="text-slate-400 mr-1.5">{act.category} ·</span>
-                                <span>{act.summary}</span>
+                          (() => {
+                            const visibleActs =
+                              boardCatFilter === 'ALL'
+                                ? recentActions
+                                : recentActions.filter((a) => a.category === boardCatFilter);
+                            return visibleActs.length === 0 ? (
+                              <p className="text-[11px] text-slate-500 py-2">
+                                No logged decisions in this category.
+                              </p>
+                            ) : (
+                              <div className="max-h-72 overflow-y-auto divide-y divide-white/5 pr-1">
+                                {visibleActs.map((act, idx) => {
+                                  const catCls =
+                                    act.category === 'DEBT'
+                                      ? 'text-rose-400'
+                                      : act.category === 'FACILITY'
+                                      ? 'text-emerald-400'
+                                      : act.category === 'STAFF_FIRE'
+                                      ? 'text-amber-300'
+                                      : act.category === 'BUDGET'
+                                      ? 'text-sky-400'
+                                      : 'text-slate-400';
+                                  return (
+                                    <div key={idx} className="py-1.5 text-[11px] text-slate-300">
+                                      <span className="font-mono text-amber-400 mr-1.5 tabular-nums">[{act.year}]</span>
+                                      <span className={`font-mono mr-1.5 ${catCls}`}>{act.category} ·</span>
+                                      <span>{act.summary}</span>
+                                    </div>
+                                  );
+                                })}
                               </div>
-                            ))}
-                          </div>
+                            );
+                          })()
                         )}
                       </div>
                     </>
@@ -3777,12 +4122,12 @@ export function ClubDetailBody({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1 rounded border border-white/10 bg-[#121824] p-0.5 text-[11px]">
-                  {(['ALL', 'League', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups'] as const).map((cf) => (
+                  {(['ALL', 'Derbies', 'League', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups'] as const).map((cf) => (
                     <button
                       key={cf}
                       type="button"
                       onClick={() => setCompFilter(cf)}
-                      className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                      className={`rounded px-2.5 py-1 font-medium whitespace-nowrap shrink-0 ${
                         compFilter === cf ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -3811,7 +4156,11 @@ export function ClubDetailBody({
               </div>
 
               {filteredClubMatches.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4">No matches played in this competition.</p>
+                <p className="text-xs text-slate-500 py-4">
+                  {compFilter === 'Derbies'
+                    ? `No derby clashes played in Season ${state.meta.year}.`
+                    : 'No matches played in this competition.'}
+                </p>
               ) : (
                 <div className="overflow-x-auto rounded-md border border-white/10 bg-[#121824]">
                   <table className="w-full border-collapse text-left text-xs">
@@ -3841,6 +4190,14 @@ export function ClubDetailBody({
                         >
                           <td className="px-3 py-2 text-slate-300 whitespace-nowrap">
                             {item.comp} · <span className="font-mono text-slate-400">{item.stage}</span>
+                            {item.match.isDerby && (
+                              <span
+                                className="ml-2 font-mono text-[10px] font-semibold text-amber-400"
+                                title={item.match.rivalryLabel || 'Derby'}
+                              >
+                                Derby
+                              </span>
+                            )}
                           </td>
                           <td className="px-2 py-2 font-mono text-slate-400">{item.isHome ? 'H' : 'A'}</td>
                           <td className="px-3 py-2 font-medium text-slate-100">{item.opponent}</td>
@@ -3868,6 +4225,78 @@ export function ClubDetailBody({
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {compFilter === 'Derbies' && (
+                <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                      Multi-Season Derby Match Archive ({derbyHistoryRecords.length})
+                    </h3>
+                    <span className="text-[11px] font-mono text-slate-400">
+                      Persisted historical meetings across seasons
+                    </span>
+                  </div>
+                  {derbyHistoryRecords.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No historical derby match logs saved yet. Advance a season to archive rivalry clashes.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/10 text-slate-400">
+                            <th className="px-2 py-1.5">Year</th>
+                            <th className="px-2 py-1.5">Rivalry</th>
+                            <th className="px-2 py-1.5">H/A</th>
+                            <th className="px-2 py-1.5">Rival</th>
+                            <th className="px-2 py-1.5 text-center">Score</th>
+                            <th className="px-2 py-1.5">Competition</th>
+                            <th className="px-2 py-1.5">MOTM</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                          {derbyHistoryRecords.map((dh, idx) => (
+                            <tr key={`${dh.year}-${dh.opponent}-${idx}`} className="hover:bg-white/[0.03]">
+                              <td className="px-2 py-1.5 text-amber-400 font-bold">{dh.year}</td>
+                              <td className="px-2 py-1.5 font-sans text-slate-300">{dh.rivalryLabel}</td>
+                              <td className="px-2 py-1.5 text-slate-400">{dh.isHome ? 'H' : 'A'}</td>
+                              <td className="px-2 py-1.5 font-sans">
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'club', name: dh.opponent })}
+                                  className="font-medium text-slate-100 hover:text-amber-400 hover:underline"
+                                >
+                                  {dh.opponent}
+                                </button>
+                              </td>
+                              <td className="px-2 py-1.5 text-center">
+                                <span
+                                  className={`font-semibold ${
+                                    dh.outcome === 'W'
+                                      ? 'text-emerald-400'
+                                      : dh.outcome === 'L'
+                                      ? 'text-rose-400'
+                                      : 'text-amber-300'
+                                  }`}
+                                >
+                                  {dh.scoreFor}-{dh.scoreAgainst} {dh.outcome}
+                                  {dh.pensLabel ? ` (${dh.pensLabel})` : ''}
+                                </span>
+                              </td>
+                              <td className="px-2 py-1.5 font-sans text-slate-400">
+                                {dh.competition || '—'}
+                              </td>
+                              <td className="px-2 py-1.5 font-sans text-slate-400">
+                                {dh.motm || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </>

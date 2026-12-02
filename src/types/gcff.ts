@@ -621,6 +621,21 @@ export interface ClubSeasonExpenses {
   academy_operations: number; // $M
   facility_upkeep?: number; // $M (Training Complex, Scouting Network & Medical Center upkeep)
   staff_and_admin: number; // $M (Manager, Coaching, Medical Staff & Admin)
+  bonuses_and_taxes?: number; // $M (Match/trophy bonuses, corporate profit tax & shareholder dividends)
+  debt_interest?: number; // $M (Interest serviced on negative cash balance)
+}
+
+export interface ClubDebtEvent {
+  year: number;
+  type:
+    | 'ENTERED_DEBT'
+    | 'DEBT_SPIRAL'
+    | 'FFP_SANCTION'
+    | 'BAILOUT_RESTRUCTURE'
+    | 'DEBT_CLEARED';
+  severity?: 'INFO' | 'WARNING' | 'SEVERE';
+  balance: number; // $M after event
+  summary: string;
 }
 
 export interface ClubFinancialSnapshot {
@@ -642,6 +657,12 @@ export interface ClubFinances {
   league_wealth_tier: number; // Multiplier (e.g. 1.0..1.5)
   net_profit_loss: number; // Current season net ($M)
   consecutive_deficit_years?: number;
+  peak_balance_ever?: number;
+  peak_balance_year?: number;
+  lowest_balance_ever?: number;
+  lowest_balance_year?: number;
+  seasons_in_debt?: number;
+  debt_events?: ClubDebtEvent[];
   season_revenue: ClubSeasonRevenue;
   season_expenses: ClubSeasonExpenses;
   financial_history: ClubFinancialSnapshot[];
@@ -704,8 +725,20 @@ export interface ClubMedicalStaff {
 
 export interface BoardActionLog {
   year: number;
-  category: 'FACILITY' | 'STAFF_FIRE' | 'STAFF_HIRE' | 'PLAYER_ISSUE' | 'BUDGET';
+  category: 'FACILITY' | 'STAFF_FIRE' | 'STAFF_HIRE' | 'PLAYER_ISSUE' | 'BUDGET' | 'DEBT';
   summary: string;
+}
+
+export interface DerbyMatchRecord {
+  year: number;
+  competition: string;
+  home: string;
+  away: string;
+  hg: number;
+  ag: number;
+  winner?: string;
+  pens?: { H: number; A: number };
+  motm?: string | null;
 }
 
 export interface ClubRivalry {
@@ -719,6 +752,7 @@ export interface ClubRivalry {
   draws?: number;
   losses?: number;
   lastMeetingYear?: number;
+  recent_matches?: DerbyMatchRecord[];
 }
 
 export interface GoldenBoyCandidate {

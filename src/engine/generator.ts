@@ -660,6 +660,8 @@ export function emptySeasonExpenses(): ClubSeasonExpenses {
     academy_operations: 0,
     facility_upkeep: 0,
     staff_and_admin: 0,
+    bonuses_and_taxes: 0,
+    debt_interest: 0,
   };
 }
 
@@ -670,14 +672,14 @@ export function calculateWeeklyWage(
   clubRep = 3.5,
   wealthTier = 1.05
 ): number {
-  const ovrFactor = Math.pow(Math.max(1, ovr - 58) / 10, 2.35) * 8.8;
+  const ovrFactor = Math.pow(Math.max(1, ovr - 58) / 10, 2.35) * 11.4;
   const roleMult =
     role === 'Generational'
-      ? 1.45
+      ? 1.48
       : role === 'Star'
-      ? 1.25
+      ? 1.28
       : role === 'Important'
-      ? 1.1
+      ? 1.12
       : role === 'Starting'
       ? 1.0
       : role === 'Squad'
@@ -688,7 +690,7 @@ export function calculateWeeklyWage(
   const repScale = 0.72 + Math.max(1.5, Math.min(5.0, clubRep)) * 0.11;
   const isLowWealth = wealthTier < 0.85;
   const tierScale = isLowWealth
-    ? Math.pow(Math.max(0.32, wealthTier), 1.35) * 0.92
+    ? Math.pow(Math.max(0.32, wealthTier), 1.32) * 0.95
     : Math.pow(Math.max(0.35, wealthTier), 0.78);
   const floor = isLowWealth ? 2 : 3;
   return Math.max(floor, Math.round(ovrFactor * roleMult * ageMult * repScale * tierScale));
@@ -821,6 +823,10 @@ export function createInitialClubFinances(
     league_wealth_tier: wealthTier,
     net_profit_loss: 0,
     consecutive_deficit_years: 0,
+    peak_balance_ever: balance,
+    lowest_balance_ever: balance,
+    seasons_in_debt: 0,
+    debt_events: [],
     season_revenue: emptySeasonRevenue(),
     season_expenses: emptySeasonExpenses(),
     financial_history: [],
@@ -848,7 +854,7 @@ export function pickNameWithNationality(
     return rng.weightedChoice(NATIONAL_TEAMS_32, weights).name;
   };
 
-  for (let attempt = 0; attempt < 90; attempt++) {
+  for (let attempt = 0; attempt < 110; attempt++) {
     const nat = chooseNation();
     const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
     const first = rng.choice(spec.firstNames);
@@ -860,22 +866,46 @@ export function pickNameWithNationality(
     }
   }
 
-  const nat = chooseNation();
-  const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
-  const baseFirst = rng.choice(spec.firstNames);
-  const baseLast = rng.choice(spec.lastNames);
-  for (const suffix of ['II', 'III', 'IV', 'Jr', 'Jr.', 'V']) {
-    const candidate = `${baseFirst} ${baseLast} ${suffix}`;
+  // Compound surnames or middle given names (~80,000+ unique realistic combinations per nation)
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const nat = chooseNation();
+    const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+    const f1 = rng.choice(spec.firstNames);
+    const f2 = rng.choice(spec.firstNames);
+    const l1 = rng.choice(spec.lastNames);
+    const l2 = rng.choice(spec.lastNames);
+    const candidate =
+      attempt % 2 === 0 && l1 !== l2
+        ? `${f1} ${l1}-${l2}`
+        : f1 !== f2
+        ? `${f1} ${f2} ${l1}`
+        : `${f1} ${l1}-${l2}`;
     if (!usedNames.has(candidate)) {
       usedNames.add(candidate);
       return [candidate, spec.name];
     }
   }
-  let i = 2;
-  while (usedNames.has(`${baseFirst} ${baseLast} ${i}`)) i++;
-  const candidate = `${baseFirst} ${baseLast} ${i}`;
-  usedNames.add(candidate);
-  return [candidate, spec.name];
+
+  // Deterministic exhaustive scan across preferred/random nation before ever adding a Jr.
+  const nat = chooseNation();
+  const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+  for (const f of spec.firstNames) {
+    for (const l1 of spec.lastNames) {
+      const l2 = rng.choice(spec.lastNames);
+      if (l1 === l2) continue;
+      const candidate = `${f} ${l1}-${l2}`;
+      if (!usedNames.has(candidate)) {
+        usedNames.add(candidate);
+        return [candidate, spec.name];
+      }
+    }
+  }
+
+  const baseFirst = rng.choice(spec.firstNames);
+  const baseLast = rng.choice(spec.lastNames);
+  const jrCandidate = `${baseFirst} ${baseLast} Jr.`;
+  usedNames.add(jrCandidate);
+  return [jrCandidate, spec.name];
 }
 
 function applyStyle(attrs: PlayerAttributes, style: string, isGk: boolean): PlayerAttributes {
@@ -1275,7 +1305,28 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
 export function migrateState(rawState: StateFile, seed?: number | null): { state: StateFile; migratedCount: number } {
   resetCustomRegistries();
   const rng = new RNG(seed);
-  const state: StateFile = structuredClone(rawState);
+  const prevEcoVerFast = rawState.meta?.economy_version ?? 0;
+  const prevFacVerFast = rawState.meta?.facilities_version ?? 0;
+  const isModernArchive = prevEcoVerFast >= 3 && prevFacVerFast >= 2;
+  const state: StateFile = isModernArchive
+    ? {
+        meta: structuredClone(rawState.meta),
+        players: structuredClone(rawState.players || {}),
+        records: structuredClone(rawState.records || {}),
+        history: [...(rawState.history || [])],
+        retired_players: [...(rawState.retired_players || [])],
+        club_histories: structuredClone(rawState.club_histories || {}),
+        ...(rawState.cups ? { cups: structuredClone(rawState.cups) } : {}),
+        ...(rawState.custom_formations ? { custom_formations: structuredClone(rawState.custom_formations) } : {}),
+        ...(rawState.custom_tactical_styles ? { custom_tactical_styles: structuredClone(rawState.custom_tactical_styles) } : {}),
+        ...(rawState.nations ? { nations: structuredClone(rawState.nations) } : {}),
+        ...(rawState.international_cycle !== undefined
+          ? { international_cycle: rawState.international_cycle ? structuredClone(rawState.international_cycle) : rawState.international_cycle }
+          : {}),
+        ...(rawState.manager_pool ? { manager_pool: structuredClone(rawState.manager_pool) } : {}),
+        ...(rawState.retired_managers ? { retired_managers: [...rawState.retired_managers] } : {}),
+      }
+    : structuredClone(rawState);
   state.records = state.records || {};
   state.history = state.history || [];
   state.retired_players = state.retired_players || [];
@@ -1670,9 +1721,16 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         club.finances.weekly_wage_bill = calculateSquadWageBill(players, wealthTier);
         club.finances.league_wealth_tier = club.finances.league_wealth_tier ?? wealthTier;
         club.finances.season_revenue = club.finances.season_revenue || emptySeasonRevenue();
-        club.finances.season_expenses = club.finances.season_expenses || emptySeasonExpenses();
+        club.finances.season_expenses = {
+          ...emptySeasonExpenses(),
+          ...(club.finances.season_expenses || {}),
+        };
         club.finances.financial_history = club.finances.financial_history || [];
         club.finances.consecutive_deficit_years = club.finances.consecutive_deficit_years ?? 0;
+        club.finances.peak_balance_ever = club.finances.peak_balance_ever ?? club.finances.balance;
+        club.finances.lowest_balance_ever = club.finances.lowest_balance_ever ?? club.finances.balance;
+        club.finances.seasons_in_debt = club.finances.seasons_in_debt ?? 0;
+        club.finances.debt_events = club.finances.debt_events || [];
         if (needsEconomyRebalance) {
           const rep = club.reputation || (resolvedTier === 2 ? 2.4 : 3.5);
           if (resolvedTier === 2) {
@@ -1736,26 +1794,38 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
     );
   }
 
-  for (const rp of state.retired_players) {
-    const histMax = (rp.career_stats?.season_history || []).reduce(
-      (mx, sh) => (sh.overall > mx ? sh.overall : mx),
-      rp.overall_at_retirement
-    );
-    if (rp.peak_overall === undefined || histMax > rp.peak_overall || rp.overall_at_retirement > rp.peak_overall) {
-      rp.peak_overall = Math.max(rp.peak_overall ?? 0, rp.overall_at_retirement, histMax);
-      rp.peak_club = rp.peak_club ?? rp.club_at_retirement;
+  if (!isModernArchive) {
+    for (const rp of state.retired_players) {
+      const histMax = (rp.career_stats?.season_history || []).reduce(
+        (mx, sh) => (sh.overall > mx ? sh.overall : mx),
+        rp.overall_at_retirement
+      );
+      if (rp.peak_overall === undefined || histMax > rp.peak_overall || rp.overall_at_retirement > rp.peak_overall) {
+        rp.peak_overall = Math.max(rp.peak_overall ?? 0, rp.overall_at_retirement, histMax);
+        rp.peak_club = rp.peak_club ?? rp.club_at_retirement;
+      }
+      if (rp.career_stats && !rp.career_stats.season_history) {
+        rp.career_stats.season_history = [];
+      }
+      rp.nationality = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
     }
-    if (rp.career_stats && !rp.career_stats.season_history) {
-      rp.career_stats.season_history = [];
-    }
-    rp.nationality = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
   }
 
-  const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
-  if (!state.nations || typeof state.nations !== 'object') {
-    state.nations = defaultNations;
-    migratedCount++;
-  } else {
+  if (!state.nations || typeof state.nations !== 'object' || Object.keys(state.nations).length < 32) {
+    const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
+    if (!state.nations || typeof state.nations !== 'object') {
+      state.nations = defaultNations;
+      migratedCount++;
+    } else {
+      for (const [natName, defNat] of Object.entries(defaultNations)) {
+        if (!state.nations[natName]) {
+          state.nations[natName] = defNat;
+          migratedCount++;
+        }
+      }
+    }
+  } else if (!isModernArchive) {
+    const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
     for (const [natName, defNat] of Object.entries(defaultNations)) {
       if (!state.nations[natName]) {
         state.nations[natName] = defNat;

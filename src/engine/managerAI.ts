@@ -102,7 +102,7 @@ export function pickUniqueManagerName(
   usedNames: Set<string>
 ): string {
   const spec = NATIONAL_TEAM_BY_NAME[nationality];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 60; i++) {
     const useNat = spec && rng.random() < 0.55;
     const fn = useNat ? rng.choice(spec.firstNames) : rng.choice(MANAGER_FIRST);
     const ln = useNat ? rng.choice(spec.lastNames) : rng.choice(MANAGER_LAST);
@@ -112,7 +112,18 @@ export function pickUniqueManagerName(
       return full;
     }
   }
-  const fallback = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}`;
+  for (let i = 0; i < 50; i++) {
+    const useNat = spec && rng.random() < 0.6;
+    const fn = useNat ? rng.choice(spec.firstNames) : rng.choice(MANAGER_FIRST);
+    const ln1 = useNat ? rng.choice(spec.lastNames) : rng.choice(MANAGER_LAST);
+    const ln2 = useNat ? rng.choice(spec.lastNames) : rng.choice(MANAGER_LAST);
+    const full = ln1 !== ln2 ? `${fn} ${ln1}-${ln2}` : `${fn} ${rng.choice(MANAGER_FIRST)} ${ln1}`;
+    if (!usedNames.has(full)) {
+      usedNames.add(full);
+      return full;
+    }
+  }
+  const fallback = `${rng.choice(MANAGER_FIRST)} ${rng.choice(MANAGER_LAST)}-${rng.choice(MANAGER_LAST)}`;
   usedNames.add(fallback);
   return fallback;
 }
@@ -962,7 +973,8 @@ export function buildAllClubBlueprints(
   state: StateFile,
   season: number,
   preSeasonPredictions?: Record<string, Record<string, number>>,
-  techBaseYear = DEFAULT_TECH_BASE_YEAR
+  techBaseYear = DEFAULT_TECH_BASE_YEAR,
+  dirtyClubs?: Set<Club>
 ): void {
   const db = state.players || {};
   for (const [lgCode, lg] of Object.entries(db)) {
@@ -972,6 +984,10 @@ export function buildAllClubBlueprints(
       if (!club.manager) continue;
       const pred = preds[cname];
       if (pred) club.manager.expected_league_pos = pred;
+      if (dirtyClubs && !dirtyClubs.has(club) && club.manager.season_plan) {
+        if (pred) club.manager.season_plan.expectedLeaguePos = pred;
+        continue;
+      }
       club.manager.season_plan = buildAdvancedManagerBlueprint(
         club,
         lgCode,
@@ -1245,7 +1261,7 @@ export function runEndOfSeasonManagerLifecycle(
               summary: `Manager ${mgr.name} (${mgr.age}yo) retired after ${mgr.years_at_club} seasons.`,
             },
             ...(board.recent_actions || []),
-          ].slice(0, 12);
+          ].slice(0, 400);
         }
         vacancies.push({ lgCode, cname, club, isTier2, reason: 'RETIRED' });
         continue;
@@ -1298,7 +1314,7 @@ export function runEndOfSeasonManagerLifecycle(
               summary: `Sacked manager ${mgr.name}: ${reasonStr}`,
             },
             ...(board.recent_actions || []),
-          ].slice(0, 12);
+          ].slice(0, 400);
         }
         vacancies.push({ lgCode, cname, club, isTier2, reason: 'SACKED' });
         continue;
@@ -1441,7 +1457,7 @@ export function runEndOfSeasonManagerLifecycle(
           summary: `Appointed manager ${appointed.name} (${appointed.age}yo, ${appointed.rating} RTG, $${newWage}K/wk).`,
         },
         ...(club.board.recent_actions || []),
-      ].slice(0, 12);
+      ].slice(0, 400);
     }
 
     changes.push({
