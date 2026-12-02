@@ -12,19 +12,16 @@ import { TopBar } from './components/TopBar';
 import { UpdatesModal } from './components/UpdatesModal';
 import { WelcomeView } from './components/WelcomeView';
 import { WorkspaceBar } from './components/WorkspaceBar';
-import { SandboxEditorView } from './components/sandbox/SandboxEditorView';
 import { LiveEditorModal } from './components/sandbox/LiveEditorModal';
 import { AskAiModal } from './components/AskAiModal';
 import { runBuildDigest, runGenerateWorld, runSimulateSeason } from './engine/workerClient';
 import { getLeagueWealthTier, isTier2League } from './engine/constants';
 import { computeFacilityUpkeepWeeklyM, getClubMedicalProfile } from './engine/facilities';
 import { clamp } from './engine/generator';
-import { generateWorldFromDatabase } from './engine/sandbox';
 import {
   backfillBundleFromHistory,
   deleteSave,
   getActiveSaveId,
-  getDatabase,
   listSaves,
   loadAiChatMessages,
   loadSeasonBundle,
@@ -42,7 +39,6 @@ import {
 import type {
   AiChatMessage,
   AppSection,
-  CustomDatabase,
   InspectorTarget,
   MatchesDatabase,
   SaveSlot,
@@ -293,6 +289,9 @@ export default function App() {
   const [chatStatusBySave, setChatStatusBySave] = useState<Record<string, string | null>>({});
   const chatSessionsRef = useRef(chatSessions);
   chatSessionsRef.current = chatSessions;
+  const chatLoadingRef = useRef(chatLoadingBySave);
+  chatLoadingRef.current = chatLoadingBySave;
+  const backToTopRef = useRef(false);
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -344,10 +343,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [section, activeSave?.id, showNewWorld]);
 
-  // Show floating Back-to-Top button after scrolling down
+  // Show floating Back-to-Top button after scrolling down (only trigger state on threshold cross)
   useEffect(() => {
     const onScroll = () => {
-      setShowBackToTop(window.scrollY > 420);
+      const next = window.scrollY > 420;
+      if (next !== backToTopRef.current) {
+        backToTopRef.current = next;
+        setShowBackToTop(next);
+      }
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -374,30 +377,17 @@ export default function App() {
   const handleCreateWorld = async (
     saveName: string,
     season: number,
-    seed: number | null,
-    customDbId?: string | null
+    seed: number | null
   ) => {
     setIsWorking(true);
     setErrorMsg(null);
     setProgressText('Initializing universe & rosters...');
     setProgressPct(10);
     try {
-      let payload;
-      if (customDbId) {
-        const customDb = await getDatabase(customDbId);
-        if (!customDb) throw new Error('Selected custom database was not found in storage.');
-        setProgressText(`Building universe from "${customDb.name}"...`);
-        setProgressPct(30);
-        const state = generateWorldFromDatabase(customDb, season, seed);
-        setProgressText('Building database digest & indexes...');
-        setProgressPct(70);
-        payload = await runBuildDigest(state, null);
-      } else {
-        payload = await runGenerateWorld(season, seed, (stage, pct) => {
-          setProgressText(stage);
-          setProgressPct(pct);
-        });
-      }
+      const payload = await runGenerateWorld(season, seed, (stage, pct) => {
+        setProgressText(stage);
+        setProgressPct(pct);
+      });
 
       const saveId = `save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const newBundle: SeasonBundle = {
@@ -416,40 +406,6 @@ export default function App() {
       notify(`Created ${saveName} (${newBundle.year})`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'World generation failed.');
-    } finally {
-      setIsWorking(false);
-      setProgressPct(0);
-    }
-  };
-
-  const handleLaunchWorldFromSandbox = async (customDb: CustomDatabase) => {
-    setIsWorking(true);
-    setErrorMsg(null);
-    setProgressText(`Preparing universe from "${customDb.name}"...`);
-    setProgressPct(20);
-    try {
-      const state = generateWorldFromDatabase(customDb, 2026, null);
-      setProgressText('Building database digest & indexes...');
-      setProgressPct(60);
-      const payload = await runBuildDigest(state, null);
-      const saveId = `save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const saveName = customDb.name || 'Custom Sandbox Universe';
-      const newBundle: SeasonBundle = {
-        saveId,
-        year: payload.state.meta.year,
-        state: payload.state,
-        matchesDb: payload.matchesDb,
-        digest: payload.digest,
-        yearbookText: payload.yearbookText,
-        updatedAt: new Date().toISOString(),
-      };
-      await saveSeasonBundle(saveName, saveId, newBundle);
-      await refreshFromDb(saveId, newBundle.year);
-      setShowNewWorld(false);
-      setSection('overview');
-      notify(`Launched world with custom database "${saveName}" (${newBundle.year})`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Custom universe creation failed.');
     } finally {
       setIsWorking(false);
       setProgressPct(0);
@@ -645,7 +601,7 @@ export default function App() {
     async (prompt: string, isRetry = false) => {
       if (!activeSave || !bundle) return;
       const targetSaveId = activeSave.id;
-      if (chatLoadingBySave[targetSaveId]) return;
+      if (chatLoadingRef.current[targetSaveId]) return;
 
       const textToSend = prompt.trim();
       if (!textToSend) return;
@@ -809,7 +765,7 @@ export default function App() {
         setChatStatusBySave((prev) => ({ ...prev, [targetSaveId]: null }));
       }
     },
-    [activeSave, bundle, chatLoadingBySave, updateChatSession]
+    [activeSave, bundle, updateChatSession]
   );
 
   const handleClearAiChat = useCallback(() => {
@@ -897,7 +853,7 @@ export default function App() {
         }}
       />
 
-      {hasActiveWorld && bundle && activeSave && section !== 'sandbox' && (
+      {hasActiveWorld && bundle && activeSave && (
         <WorkspaceBar
           saves={saves}
           activeSave={activeSave}
@@ -945,13 +901,10 @@ export default function App() {
         <div className="mx-auto max-w-[1440px] px-6 py-16 text-center text-xs text-slate-400">
           Loading GCFF Studio repository...
         </div>
-      ) : section === 'sandbox' ? (
-        <SandboxEditorView onLaunchWorld={handleLaunchWorldFromSandbox} onNotify={notify} />
       ) : !hasActiveWorld || !bundle ? (
         <WelcomeView
           onCreateWorld={handleCreateWorld}
           onImportFiles={(sf, mf, label) => handleImportFiles(sf, mf, 'new', label)}
-          onOpenSandbox={() => setSection('sandbox')}
           hasActiveWorld={Boolean(bundle && activeSave)}
           onCancelNewWorld={() => setShowNewWorld(false)}
           isWorking={isWorking}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FolderPlus,
@@ -74,6 +74,7 @@ export function WorkspaceBar({
   shortlistCount = 0,
 }: WorkspaceBarProps) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [searchFocused, setSearchFocused] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -111,7 +112,7 @@ export function WorkspaceBar({
   }, []);
 
   const quickHits = useMemo<QuickHit[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     if (!q || !state) return [];
     const hits: QuickHit[] = [];
 
@@ -202,7 +203,7 @@ export function WorkspaceBar({
 
     hits.sort((a, b) => (b.ovr ?? 100) - (a.ovr ?? 100));
     return hits.slice(0, 12);
-  }, [query, state]);
+  }, [deferredQuery, state]);
 
   if (!state || !activeSave) return null;
 

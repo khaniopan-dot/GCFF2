@@ -141,12 +141,15 @@ export function OverviewView({
   const bdorWinner = digest.ballonDor?.top_10?.[0] || null;
   const latestHistory = state.history?.[state.history.length - 1];
 
-  const filteredYearbookLines = rawFilter.trim()
-    ? yearbookText
-        .split('\n')
-        .filter((line) => line.toLowerCase().includes(rawFilter.trim().toLowerCase()))
-        .join('\n')
-    : yearbookText;
+  const filteredYearbookLines = useMemo(() => {
+    if (!showRawYearbook) return '';
+    const q = rawFilter.trim().toLowerCase();
+    if (!q) return yearbookText;
+    return yearbookText
+      .split('\n')
+      .filter((line) => line.toLowerCase().includes(q))
+      .join('\n');
+  }, [showRawYearbook, rawFilter, yearbookText]);
 
   const handleCopy = async () => {
     try {
@@ -216,7 +219,6 @@ export function OverviewView({
           { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
           { id: 'ov-ai', label: 'AI Desk & Chat' },
-          { id: 'ov-headlines', label: 'Headlines' },
           { id: 'ov-yearbook', label: 'Plain-Text Yearbook' },
         ].map((anchor) => (
           <button
@@ -1349,49 +1351,6 @@ export function OverviewView({
                 No Season Talk generated for {digest.year} yet — hit <span className="font-semibold text-slate-200">Generate Season Talk</span> to scan all files from this season for the wildest storylines.
               </div>
             )}
-          </div>
-        )}
-      </section>
-
-      {/* Headlines of the Season */}
-      <section id="ov-headlines" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-slate-100">
-              Headlines of the Season
-            </h2>
-            <p className="text-xs text-slate-400">
-              Editorial digest generated from title races, cup runs, breakouts, injuries, and retirements
-            </p>
-          </div>
-          <span className="font-mono text-xs text-slate-400 tabular-nums">
-            {digest.headlines.length} stories
-          </span>
-        </div>
-
-        {digest.headlines.length === 0 ? (
-          <p className="mt-4 text-xs text-slate-500">
-            No season headlines yet — simulate Season {digest.year + 1} to generate league, Champions
-            Cup, and Ballon d&apos;Or narratives.
-          </p>
-        ) : (
-          <div className="mt-4 divide-y divide-white/5">
-            {digest.headlines.map((hl, idx) => {
-              const [lead, ...rest] = hl.split(' — ');
-              return (
-                <div key={idx} className="py-3 text-sm leading-relaxed text-slate-300">
-                  {rest.length > 0 ? (
-                    <>
-                      <span className="font-display font-semibold text-amber-400">{lead}</span>
-                      <span className="text-slate-500"> — </span>
-                      <span>{rest.join(' — ')}</span>
-                    </>
-                  ) : (
-                    <span>{hl}</span>
-                  )}
-                </div>
-              );
-            })}
           </div>
         )}
       </section>

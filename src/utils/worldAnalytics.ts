@@ -100,10 +100,26 @@ export function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
   };
 }
 
+const extractedMatchesWeakCache = new WeakMap<MatchesDatabase, Map<number, NormalizedSeasonMatch[]>>();
+const globalClubRankingsWeakCache = new WeakMap<StateFile, Map<YearbookDigest | null, GlobalClubRankRow[]>>();
+const positionalRankingsWeakCache = new WeakMap<StateFile, Map<string, PositionalRankRow[]>>();
+const worldNationRankingsWeakCache = new WeakMap<StateFile, ReturnType<typeof computeWorldNationRankingsUncached>>();
+const allPlayersCatalogWeakCache = new WeakMap<StateFile, PlayerCatalogItem[]>();
+const intlLeadersWeakCache = new WeakMap<StateFile, ReturnType<typeof computeAllTimeInternationalLeadersUncached>>();
+const miscAwardsWeakCache = new WeakMap<StateFile, MiscAwardEntry[]>();
+const seasonSuperlativesWeakCache = new WeakMap<
+  StateFile,
+  { matchesDb: MatchesDatabase | null; digest: YearbookDigest | null; result: SeasonMatchSuperlatives }
+>();
+const dynastyErasWeakCache = new WeakMap<StateFile, DynastyErasReport>();
+
 export function extractAllMatchesFromDb(
   matchesDb: MatchesDatabase,
   year: number
 ): NormalizedSeasonMatch[] {
+  let byYear = extractedMatchesWeakCache.get(matchesDb);
+  const cached = byYear?.get(year);
+  if (cached) return cached;
   const out: NormalizedSeasonMatch[] = [];
 
   for (const [lgCode, lgData] of Object.entries(matchesDb.leagues || {})) {
@@ -397,6 +413,11 @@ export function extractAllMatchesFromDb(
     }
   }
 
+  if (!byYear) {
+    byYear = new Map();
+    extractedMatchesWeakCache.set(matchesDb, byYear);
+  }
+  byYear.set(year, out);
   return out;
 }
 
@@ -404,6 +425,10 @@ export function computeGlobalClubRankings(
   state: StateFile,
   digest?: YearbookDigest | null
 ): GlobalClubRankRow[] {
+  const digestKey = digest ?? null;
+  let byDigest = globalClubRankingsWeakCache.get(state);
+  const cached = byDigest?.get(digestKey);
+  if (cached) return cached;
   const posLookup: Record<string, number> = {};
   if (digest?.standings) {
     for (const [lgCode, data] of Object.entries(digest.standings)) {
@@ -480,6 +505,11 @@ export function computeGlobalClubRankings(
   rows.forEach((r, idx) => {
     r.rank = idx + 1;
   });
+  if (!byDigest) {
+    byDigest = new Map();
+    globalClubRankingsWeakCache.set(state, byDigest);
+  }
+  byDigest.set(digestKey, rows);
   return rows;
 }
 
@@ -488,6 +518,10 @@ export function computePositionalRankings(
   position: string,
   mode: 'now' | 'oat'
 ): PositionalRankRow[] {
+  const cacheKey = `${position}:${mode}`;
+  let byKey = positionalRankingsWeakCache.get(state);
+  const cached = byKey?.get(cacheKey);
+  if (cached) return cached;
   const rows: PositionalRankRow[] = [];
 
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
@@ -725,6 +759,11 @@ export function computePositionalRankings(
   rows.forEach((r, idx) => {
     r.rank = idx + 1;
   });
+  if (!byKey) {
+    byKey = new Map();
+    positionalRankingsWeakCache.set(state, byKey);
+  }
+  byKey.set(cacheKey, rows);
   return rows;
 }
 
@@ -847,7 +886,7 @@ export function getAlloverLeaguePastWinners(state: StateFile) {
     }));
 }
 
-export function computeWorldNationRankings(state: StateFile) {
+function computeWorldNationRankingsUncached(state: StateFile) {
   const nations = Object.values(state.nations || {});
   const cycle = state.international_cycle?.active ? state.international_cycle : null;
   const enlGroupByNation: Record<string, string> = {};
@@ -896,6 +935,14 @@ export function computeWorldNationRankings(state: StateFile) {
         colors: n.colors,
       };
     });
+}
+
+export function computeWorldNationRankings(state: StateFile) {
+  const cached = worldNationRankingsWeakCache.get(state);
+  if (cached) return cached;
+  const res = computeWorldNationRankingsUncached(state);
+  worldNationRankingsWeakCache.set(state, res);
+  return res;
 }
 
 export function getAwardPastWinners(state: StateFile) {
@@ -1448,6 +1495,8 @@ export interface PlayerCatalogItem {
 }
 
 export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
+  const cached = allPlayersCatalogWeakCache.get(state);
+  if (cached) return cached;
   const out: PlayerCatalogItem[] = [];
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
     for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
@@ -1546,6 +1595,7 @@ export function buildAllPlayersCatalog(state: StateFile): PlayerCatalogItem[] {
     });
   }
   out.sort((a, b) => b.peakOvr - a.peakOvr || b.goals - a.goals);
+  allPlayersCatalogWeakCache.set(state, out);
   return out;
 }
 
@@ -1570,7 +1620,7 @@ export interface InternationalLeaderRow {
   debutAge?: number;
 }
 
-export function computeAllTimeInternationalLeaders(state: StateFile): {
+function computeAllTimeInternationalLeadersUncached(state: StateFile): {
   mostCaps: InternationalLeaderRow[];
   topScorers: InternationalLeaderRow[];
   topAssists: InternationalLeaderRow[];
@@ -1684,6 +1734,14 @@ export function computeAllTimeInternationalLeaders(state: StateFile): {
       .sort((a, b) => b.trophies - a.trophies || b.worldCupWins - a.worldCupWins || b.caps - a.caps)
       .slice(0, 20),
   };
+}
+
+export function computeAllTimeInternationalLeaders(state: StateFile) {
+  const cached = intlLeadersWeakCache.get(state);
+  if (cached) return cached;
+  const res = computeAllTimeInternationalLeadersUncached(state);
+  intlLeadersWeakCache.set(state, res);
+  return res;
 }
 
 export async function scanNationH2H(
@@ -1810,6 +1868,8 @@ export interface MiscAwardEntry {
 }
 
 export function computeMiscAwards(state: StateFile): MiscAwardEntry[] {
+  const cached = miscAwardsWeakCache.get(state);
+  if (cached) return cached;
   interface UnifiedCareerCandidate {
     id: string;
     name: string;
@@ -2244,6 +2304,11 @@ export function computeSeasonMatchSuperlatives(
       bestPerformances: [],
     };
   }
+  const digestRef = digest ?? null;
+  const cached = seasonSuperlativesWeakCache.get(state);
+  if (cached && cached.matchesDb === matchesDb && cached.digest === digestRef) {
+    return cached.result;
+  }
 
   const year = matchesDb.year || state.meta?.year || 2026;
   const allMatches = extractAllMatchesFromDb(matchesDb, year);
@@ -2411,13 +2476,15 @@ export function computeSeasonMatchSuperlatives(
     (a, b) => b.rating - a.rating || b.goals + b.assists - (a.goals + a.assists)
   );
 
-  return {
+  const result: SeasonMatchSuperlatives = {
     totalMatches: allMatches.length,
     biggestUpsets: upsets.slice(0, 4),
     highestScoring: thrillers.slice(0, 4),
     xgHeists: heists.slice(0, 4),
     bestPerformances: perfCandidates.slice(0, 5),
   };
+  seasonSuperlativesWeakCache.set(state, { matchesDb, digest: digestRef, result });
+  return result;
 }
 
 export interface ClubDynastyRow {
@@ -2469,6 +2536,8 @@ export interface DynastyErasReport {
 }
 
 export function computeDynastyEras(state: StateFile): DynastyErasReport {
+  const cached = dynastyErasWeakCache.get(state);
+  if (cached) return cached;
   const hist = [...(state.history || [])].sort((a, b) => a.year - b.year);
 
   const clubPrimaryLeague = new Map<string, string>();
@@ -2737,7 +2806,9 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
 
   eraTimeline.reverse();
 
-  return { clubDynasties, nationDynasties, eraTimeline };
+  const report: DynastyErasReport = { clubDynasties, nationDynasties, eraTimeline };
+  dynastyErasWeakCache.set(state, report);
+  return report;
 }
 
 

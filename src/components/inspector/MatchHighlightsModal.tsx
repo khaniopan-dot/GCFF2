@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FastForward, Loader2, Pause, Play, RotateCcw, Tag, X } from 'lucide-react';
 import {
   evaluateHighlightFrame,
@@ -181,8 +181,10 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
 
   const pitchWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticPitchCacheRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
   const speedRef = useRef(speed);
   const isPlayingRef = useRef(isPlaying);
+  const showNamesRef = useRef(showNames);
   const timeRef = useRef(timeSec);
 
   useEffect(() => {
@@ -192,6 +194,10 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  useEffect(() => {
+    showNamesRef.current = showNames;
+  }, [showNames]);
 
   useEffect(() => {
     timeRef.current = timeSec;
@@ -254,35 +260,6 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
     return () => ro.disconnect();
   }, [script]);
 
-  // 60fps playback loop
-  useEffect(() => {
-    if (!script) return;
-    let rafId = 0;
-    let lastTs = performance.now();
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
-      lastTs = now;
-
-      if (isPlayingRef.current) {
-        const nextT = timeRef.current + dt * speedRef.current * 100;
-        if (nextT >= script.totalDurationSec) {
-          timeRef.current = script.totalDurationSec;
-          setTimeSec(script.totalDurationSec);
-          setIsPlaying(false);
-        } else {
-          timeRef.current = nextT;
-          setTimeSec(nextT);
-        }
-      }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [script]);
-
   const frame: HighlightFrameState | null = useMemo(() => {
     if (!script) return null;
     return evaluateHighlightFrame(script, timeSec);
@@ -311,358 +288,419 @@ export function MatchHighlightsModal({ match, title, state, onClose }: MatchHigh
     return { hFill, hBorder, aFill, aBorder };
   }, [script]);
 
-  // Render exact 105:68 2D pitch + numbered dots + ball + rotated team endlines
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !frame || !script) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  // Direct 60fps 2D pitch renderer using offscreen cached pitch background
+  const drawFrameAt = useCallback(
+    (targetTimeSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas || !script) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.max(240, pitchSize.w);
-    const h = Math.max(155, pitchSize.h);
+      const curFrame = evaluateHighlightFrame(script, targetTimeSec);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(240, pitchSize.w);
+      const h = Math.max(155, pitchSize.h);
 
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
-    }
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
+      const padX = Math.max(20, Math.round(w * 0.055));
+      const padY = Math.max(12, Math.round(h * 0.055));
+      const pw = w - padX * 2;
+      const ph = h - padY * 2;
+      const px = (lx: number) => padX + (lx / 100) * pw;
+      const py = (ly: number) => padY + (ly / 64) * ph;
+      const goalH = (9.8 / 64) * ph;
 
-    const padX = Math.max(20, Math.round(w * 0.055));
-    const padY = Math.max(12, Math.round(h * 0.055));
-    const pw = w - padX * 2;
-    const ph = h - padY * 2;
-    const px = (lx: number) => padX + (lx / 100) * pw;
-    const py = (ly: number) => padY + (ly / 64) * ph;
+      // Build or reuse static pitch canvas
+      const cacheKey = `${w}:${h}:${dpr}:${script.homeShort}:${script.awayShort}:${kitColors.hFill}:${kitColors.aFill}`;
+      let staticEntry = staticPitchCacheRef.current;
+      if (!staticEntry || staticEntry.key !== cacheKey) {
+        const offscreen = document.createElement('canvas');
+        offscreen.width = w * dpr;
+        offscreen.height = h * dpr;
+        const octx = offscreen.getContext('2d');
+        if (octx) {
+          octx.scale(dpr, dpr);
 
-    // Outer grass apron
-    ctx.fillStyle = '#0F452E';
-    ctx.fillRect(0, 0, w, h);
+          // Outer grass apron
+          octx.fillStyle = '#0F452E';
+          octx.fillRect(0, 0, w, h);
 
-    // Mowing stripes across pitch (10 bands)
-    const bandW = pw / 10;
-    for (let i = 0; i < 10; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#113F2B' : '#0E3624';
-      ctx.fillRect(padX + i * bandW, padY, bandW + 0.5, ph);
-    }
+          // Mowing stripes across pitch (10 bands)
+          const bandW = pw / 10;
+          for (let i = 0; i < 10; i++) {
+            octx.fillStyle = i % 2 === 0 ? '#113F2B' : '#0E3624';
+            octx.fillRect(padX + i * bandW, padY, bandW + 0.5, ph);
+          }
 
-    // Rotated endline team codes (Left = Home, Right = Away)
-    ctx.save();
-    ctx.font = `700 ${Math.max(9, Math.round(h * 0.042))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+          // Rotated endline team codes (Left = Home, Right = Away)
+          octx.save();
+          octx.font = `700 ${Math.max(9, Math.round(h * 0.042))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          octx.fillStyle = 'rgba(248, 250, 252, 0.8)';
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
 
-    ctx.save();
-    ctx.translate(padX * 0.48, h / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillText(script.homeShort, 0, 0);
-    ctx.restore();
+          octx.save();
+          octx.translate(padX * 0.48, h / 2);
+          octx.rotate(-Math.PI / 2);
+          octx.fillText(script.homeShort, 0, 0);
+          octx.restore();
 
-    ctx.save();
-    ctx.translate(w - padX * 0.48, h / 2);
-    ctx.rotate(Math.PI / 2);
-    ctx.fillText(script.awayShort, 0, 0);
-    ctx.restore();
-    ctx.restore();
+          octx.save();
+          octx.translate(w - padX * 0.48, h / 2);
+          octx.rotate(Math.PI / 2);
+          octx.fillText(script.awayShort, 0, 0);
+          octx.restore();
+          octx.restore();
 
-    // Pitch markings
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1.3;
-    ctx.strokeRect(padX, padY, pw, ph);
+          // Pitch markings
+          octx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+          octx.lineWidth = 1.3;
+          octx.strokeRect(padX, padY, pw, ph);
 
-    // Halfway line & center circle
-    ctx.beginPath();
-    ctx.moveTo(px(50), padY);
-    ctx.lineTo(px(50), padY + ph);
-    ctx.stroke();
+          // Halfway line & center circle
+          octx.beginPath();
+          octx.moveTo(px(50), padY);
+          octx.lineTo(px(50), padY + ph);
+          octx.stroke();
 
-    const centerR = (9.15 / 64) * ph;
-    ctx.beginPath();
-    ctx.arc(px(50), py(32), centerR, 0, Math.PI * 2);
-    ctx.stroke();
+          const centerR = (9.15 / 64) * ph;
+          octx.beginPath();
+          octx.arc(px(50), py(32), centerR, 0, Math.PI * 2);
+          octx.stroke();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.beginPath();
-    ctx.arc(px(50), py(32), 2.2, 0, Math.PI * 2);
-    ctx.fill();
+          octx.fillStyle = 'rgba(255,255,255,0.6)';
+          octx.beginPath();
+          octx.arc(px(50), py(32), 2.2, 0, Math.PI * 2);
+          octx.fill();
 
-    // Penalty Boxes & 6-Yard Boxes
-    const boxW = (16.5 / 100) * pw;
-    const boxH = (40.3 / 64) * ph;
-    const sixW = (5.5 / 100) * pw;
-    const sixH = (18.3 / 64) * ph;
+          // Penalty Boxes & 6-Yard Boxes
+          const boxW = (16.5 / 100) * pw;
+          const boxH = (40.3 / 64) * ph;
+          const sixW = (5.5 / 100) * pw;
+          const sixH = (18.3 / 64) * ph;
 
-    ctx.strokeRect(padX, py(32) - boxH / 2, boxW, boxH);
-    ctx.strokeRect(padX, py(32) - sixH / 2, sixW, sixH);
-    ctx.beginPath();
-    ctx.arc(px(11), py(32), 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(px(11), py(32), centerR, -0.64, 0.64);
-    ctx.stroke();
+          octx.strokeRect(padX, py(32) - boxH / 2, boxW, boxH);
+          octx.strokeRect(padX, py(32) - sixH / 2, sixW, sixH);
+          octx.beginPath();
+          octx.arc(px(11), py(32), 2, 0, Math.PI * 2);
+          octx.fill();
+          octx.beginPath();
+          octx.arc(px(11), py(32), centerR, -0.64, 0.64);
+          octx.stroke();
 
-    ctx.strokeRect(padX + pw - boxW, py(32) - boxH / 2, boxW, boxH);
-    ctx.strokeRect(padX + pw - sixW, py(32) - sixH / 2, sixW, sixH);
-    ctx.beginPath();
-    ctx.arc(px(89), py(32), 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(px(89), py(32), centerR, Math.PI - 0.64, Math.PI + 0.64);
-    ctx.stroke();
+          octx.strokeRect(padX + pw - boxW, py(32) - boxH / 2, boxW, boxH);
+          octx.strokeRect(padX + pw - sixW, py(32) - sixH / 2, sixW, sixH);
+          octx.beginPath();
+          octx.arc(px(89), py(32), 2, 0, Math.PI * 2);
+          octx.fill();
+          octx.beginPath();
+          octx.arc(px(89), py(32), centerR, Math.PI - 0.64, Math.PI + 0.64);
+          octx.stroke();
 
-    // Goal nets
-    const goalH = (9.8 / 64) * ph;
-    const netDepth = Math.max(6, Math.round(padX * 0.35));
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(padX - netDepth, py(32) - goalH / 2, netDepth, goalH);
-    ctx.strokeRect(padX - netDepth, py(32) - goalH / 2, netDepth, goalH);
-    ctx.fillRect(padX + pw, py(32) - goalH / 2, netDepth, goalH);
-    ctx.strokeRect(padX + pw, py(32) - goalH / 2, netDepth, goalH);
+          // Goal nets
+          const netDepth = Math.max(6, Math.round(padX * 0.35));
+          octx.strokeStyle = 'rgba(255,255,255,0.6)';
+          octx.fillStyle = 'rgba(255,255,255,0.08)';
+          octx.fillRect(padX - netDepth, py(32) - goalH / 2, netDepth, goalH);
+          octx.strokeRect(padX - netDepth, py(32) - goalH / 2, netDepth, goalH);
+          octx.fillRect(padX + pw, py(32) - goalH / 2, netDepth, goalH);
+          octx.strokeRect(padX + pw, py(32) - goalH / 2, netDepth, goalH);
 
-    // Corner kit dots
-    const cornerR = Math.max(5, Math.min(7.5, padX * 0.28));
-    ctx.beginPath();
-    ctx.arc(padX * 0.48, h - padY * 0.72, cornerR, 0, Math.PI * 2);
-    ctx.fillStyle = kitColors.hFill;
-    ctx.fill();
-    ctx.lineWidth = 1.3;
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.stroke();
+          // Corner kit dots
+          const cornerR = Math.max(5, Math.min(7.5, padX * 0.28));
+          octx.beginPath();
+          octx.arc(padX * 0.48, h - padY * 0.72, cornerR, 0, Math.PI * 2);
+          octx.fillStyle = kitColors.hFill;
+          octx.fill();
+          octx.lineWidth = 1.3;
+          octx.strokeStyle = 'rgba(255,255,255,0.75)';
+          octx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(w - padX * 0.48, h - padY * 0.72, cornerR, 0, Math.PI * 2);
-    ctx.fillStyle = kitColors.aFill;
-    ctx.fill();
-    ctx.stroke();
+          octx.beginPath();
+          octx.arc(w - padX * 0.48, h - padY * 0.72, cornerR, 0, Math.PI * 2);
+          octx.fillStyle = kitColors.aFill;
+          octx.fill();
+          octx.stroke();
+        }
+        staticEntry = { key: cacheKey, canvas: offscreen };
+        staticPitchCacheRef.current = staticEntry;
+      }
 
-    // Goal flash glow
-    if (frame.banner?.kind === 'G') {
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
-      ctx.fillRect(
-        frame.banner.side === 'H' ? padX + pw - 20 : padX,
-        py(32) - goalH / 2 - 8,
-        20,
-        goalH + 16
-      );
-    }
-
-    const dotRadius = Math.max(6.5, Math.min(10.5, pw * 0.02));
-    const bx = px(frame.ballX);
-    const by = py(frame.ballY);
-
-    // Draw crisp active pass / cross / throw / shot trajectory & target reticle
-    if (frame.activePass) {
-      const ap = frame.activePass;
-      const fx = px(ap.fromX);
-      const fy = py(ap.fromY);
-      const tx = px(ap.toX);
-      const ty = py(ap.toY);
-      const isShot = ap.kind === 'shot';
-      const lineColor = isShot
-        ? 'rgba(251, 191, 36, 0.92)'
-        : ap.side === 'H'
-        ? 'rgba(248, 250, 252, 0.82)'
-        : 'rgba(56, 189, 248, 0.85)';
-
-      // Dotted full target preview line from ball to receiver
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.lineTo(tx, ty);
-      ctx.strokeStyle = isShot ? 'rgba(251, 191, 36, 0.35)' : 'rgba(255, 255, 255, 0.34)';
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      ctx.restore();
+      ctx.scale(dpr, dpr);
+      ctx.drawImage(staticEntry.canvas, 0, 0, w, h);
 
-      // Solid comet trail from origin to ball
-      const grad = ctx.createLinearGradient(fx, fy, bx, by);
-      grad.addColorStop(0, 'rgba(255,255,255,0.08)');
-      grad.addColorStop(1, lineColor);
-      ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(bx, by);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = isShot ? 2.6 : 2.1;
-      ctx.stroke();
+      // Goal flash glow
+      if (curFrame.banner?.kind === 'G') {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+        ctx.fillRect(
+          curFrame.banner.side === 'H' ? padX + pw - 20 : padX,
+          py(32) - goalH / 2 - 8,
+          20,
+          goalH + 16
+        );
+      }
 
-      // Receiver target ring (for passes/crosses/throws)
-      if (!isShot) {
+      const dotRadius = Math.max(6.5, Math.min(10.5, pw * 0.02));
+      const bx = px(curFrame.ballX);
+      const by = py(curFrame.ballY);
+      const namesVisible = showNamesRef.current;
+
+      // Draw crisp active pass / cross / throw / shot trajectory & target reticle
+      if (curFrame.activePass) {
+        const ap = curFrame.activePass;
+        const fx = px(ap.fromX);
+        const fy = py(ap.fromY);
+        const tx = px(ap.toX);
+        const ty = py(ap.toY);
+        const isShot = ap.kind === 'shot';
+        const lineColor = isShot
+          ? 'rgba(251, 191, 36, 0.92)'
+          : ap.side === 'H'
+          ? 'rgba(248, 250, 252, 0.82)'
+          : 'rgba(56, 189, 248, 0.85)';
+
         ctx.save();
-        ctx.setLineDash([3, 3]);
+        ctx.setLineDash([4, 4]);
         ctx.beginPath();
-        ctx.arc(tx, ty, dotRadius + 4.5, 0, Math.PI * 2);
-        ctx.strokeStyle = lineColor;
-        ctx.lineWidth = 1.4;
+        ctx.moveTo(bx, by);
+        ctx.lineTo(tx, ty);
+        ctx.strokeStyle = isShot ? 'rgba(251, 191, 36, 0.35)' : 'rgba(255, 255, 255, 0.34)';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.restore();
-      }
-    }
 
-    // Draw Referee Dot (active around play / flashing card on fouls)
-    {
-      const rx = px(frame.referee.x);
-      const ry = py(frame.referee.y);
-      const rr = Math.max(4.8, dotRadius * 0.74);
-
-      ctx.beginPath();
-      ctx.arc(rx, ry + 1.2, rr, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(rx, ry, rr, 0, Math.PI * 2);
-      ctx.fillStyle = '#0F172A';
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = frame.referee.whistle ? '#FACC15' : '#CBD5E1';
-      ctx.stroke();
-
-      ctx.font = `700 ${Math.max(6, Math.round(rr * 0.8))}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#FACC15';
-      ctx.fillText('R', rx, ry + 0.4);
-
-      if (frame.referee.card) {
-        ctx.fillStyle = frame.referee.card === 'R' ? '#EF4444' : '#FACC15';
-        ctx.fillRect(rx + rr + 1.5, ry - rr - 4, 5.5, 7.5);
-        ctx.strokeStyle = '#0B0F17';
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(rx + rr + 1.5, ry - rr - 4, 5.5, 7.5);
-      }
-    }
-
-    // Draw 22 numbered player dots scaled proportionally to pitch width
-    for (const dot of frame.dots) {
-      const dx = px(dot.x);
-      const dy = py(dot.y);
-      const isGk = dot.slotPos === 'GK';
-      const fill =
-        dot.side === 'H'
-          ? isGk
-            ? '#9D174D'
-            : kitColors.hFill
-          : isGk
-          ? '#1E293B'
-          : kitColors.aFill;
-      const border =
-        dot.side === 'H'
-          ? isGk
-            ? '#FDE047'
-            : kitColors.hBorder
-          : isGk
-          ? '#38BDF8'
-          : kitColors.aBorder;
-
-      if (dot.hasBall) {
-        // High-visibility dual possession ring + directional chevron
+        const grad = ctx.createLinearGradient(fx, fy, bx, by);
+        grad.addColorStop(0, 'rgba(255,255,255,0.08)');
+        grad.addColorStop(1, lineColor);
         ctx.beginPath();
-        ctx.arc(dx, dy, dotRadius + 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.96)';
-        ctx.lineWidth = 2.1;
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(bx, by);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = isShot ? 2.6 : 2.1;
         ctx.stroke();
 
-        const dirAngle = Math.atan2(dot.vy, dot.vx);
-        const chevR = dotRadius + 8.5;
-        const cxTip = dx + Math.cos(dirAngle) * chevR;
-        const cyTip = dy + Math.sin(dirAngle) * chevR;
+        if (!isShot) {
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(tx, ty, dotRadius + 4.5, 0, Math.PI * 2);
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Draw Referee Dot
+      {
+        const rx = px(curFrame.referee.x);
+        const ry = py(curFrame.referee.y);
+        const rr = Math.max(4.8, dotRadius * 0.74);
+
         ctx.beginPath();
-        ctx.moveTo(cxTip, cyTip);
-        ctx.lineTo(
-          dx + Math.cos(dirAngle - 0.35) * (dotRadius + 5),
-          dy + Math.sin(dirAngle - 0.35) * (dotRadius + 5)
-        );
-        ctx.lineTo(
-          dx + Math.cos(dirAngle + 0.35) * (dotRadius + 5),
-          dy + Math.sin(dirAngle + 0.35) * (dotRadius + 5)
-        );
-        ctx.closePath();
-        ctx.fillStyle = '#FBBF24';
+        ctx.arc(rx, ry + 1.2, rr, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fill();
-      } else if (dot.isReceivingPass) {
+
         ctx.beginPath();
-        ctx.arc(dx, dy, dotRadius + 3.2, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      } else if (dot.justSubbedIn) {
-        ctx.beginPath();
-        ctx.arc(dx, dy, dotRadius + 3, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+        ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+        ctx.fillStyle = '#0F172A';
+        ctx.fill();
         ctx.lineWidth = 1.6;
+        ctx.strokeStyle = curFrame.referee.whistle ? '#FACC15' : '#CBD5E1';
         ctx.stroke();
+
+        ctx.font = `700 ${Math.max(6, Math.round(rr * 0.8))}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#FACC15';
+        ctx.fillText('R', rx, ry + 0.4);
+
+        if (curFrame.referee.card) {
+          ctx.fillStyle = curFrame.referee.card === 'R' ? '#EF4444' : '#FACC15';
+          ctx.fillRect(rx + rr + 1.5, ry - rr - 4, 5.5, 7.5);
+          ctx.strokeStyle = '#0B0F17';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(rx + rr + 1.5, ry - rr - 4, 5.5, 7.5);
+        }
       }
 
-      if (dot.actionTag === 'Y' || dot.actionTag === 'R') {
+      // Draw 22 numbered player dots scaled proportionally to pitch width
+      for (const dot of curFrame.dots) {
+        const dx = px(dot.x);
+        const dy = py(dot.y);
+        const isGk = dot.slotPos === 'GK';
+        const fill =
+          dot.side === 'H'
+            ? isGk
+              ? '#9D174D'
+              : kitColors.hFill
+            : isGk
+            ? '#1E293B'
+            : kitColors.aFill;
+        const border =
+          dot.side === 'H'
+            ? isGk
+              ? '#FDE047'
+              : kitColors.hBorder
+            : isGk
+            ? '#38BDF8'
+            : kitColors.aBorder;
+
+        if (dot.hasBall) {
+          ctx.beginPath();
+          ctx.arc(dx, dy, dotRadius + 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.96)';
+          ctx.lineWidth = 2.1;
+          ctx.stroke();
+
+          const dirAngle = Math.atan2(dot.vy, dot.vx);
+          const chevR = dotRadius + 8.5;
+          const cxTip = dx + Math.cos(dirAngle) * chevR;
+          const cyTip = dy + Math.sin(dirAngle) * chevR;
+          ctx.beginPath();
+          ctx.moveTo(cxTip, cyTip);
+          ctx.lineTo(
+            dx + Math.cos(dirAngle - 0.35) * (dotRadius + 5),
+            dy + Math.sin(dirAngle - 0.35) * (dotRadius + 5)
+          );
+          ctx.lineTo(
+            dx + Math.cos(dirAngle + 0.35) * (dotRadius + 5),
+            dy + Math.sin(dirAngle + 0.35) * (dotRadius + 5)
+          );
+          ctx.closePath();
+          ctx.fillStyle = '#FBBF24';
+          ctx.fill();
+        } else if (dot.isReceivingPass) {
+          ctx.beginPath();
+          ctx.arc(dx, dy, dotRadius + 3.2, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else if (dot.justSubbedIn) {
+          ctx.beginPath();
+          ctx.arc(dx, dy, dotRadius + 3, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        if (dot.actionTag === 'Y' || dot.actionTag === 'R') {
+          ctx.beginPath();
+          ctx.arc(dx, dy, dotRadius + 4.5, 0, Math.PI * 2);
+          ctx.strokeStyle = dot.actionTag === 'R' ? '#EF4444' : '#FACC15';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
         ctx.beginPath();
-        ctx.arc(dx, dy, dotRadius + 4.5, 0, Math.PI * 2);
-        ctx.strokeStyle = dot.actionTag === 'R' ? '#EF4444' : '#FACC15';
-        ctx.lineWidth = 2;
+        ctx.arc(dx, dy + 1.5, dotRadius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(dx, dy, dotRadius, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = border;
         ctx.stroke();
+
+        ctx.font = `700 ${Math.max(7.5, Math.round(dotRadius * 0.92))}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isGk ? '#F8FAFC' : isLightHex(fill) ? '#0B0F17' : '#F8FAFC';
+        ctx.fillText(String(dot.jerseyNum), dx, dy + 0.5);
+
+        if (dot.card === 'Y' || dot.card === 'R') {
+          ctx.fillStyle = dot.card === 'R' ? '#EF4444' : '#FACC15';
+          ctx.fillRect(dx + dotRadius - 2.5, dy - dotRadius - 1.5, 4, 5.5);
+        }
+
+        if (namesVisible || dot.hasBall || dot.isReceivingPass || dot.actionTag) {
+          ctx.font = `${dot.hasBall ? '700' : '600'} ${Math.max(8, Math.round(dotRadius * 0.95))}px ui-sans-serif, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          const label = dot.shortName;
+          const textW = ctx.measureText(label).width;
+          ctx.fillStyle = dot.hasBall ? 'rgba(180, 83, 9, 0.92)' : 'rgba(11, 15, 23, 0.78)';
+          ctx.fillRect(dx - textW / 2 - 2.5, dy + dotRadius + 1.5, textW + 5, 10);
+          ctx.fillStyle = dot.hasBall ? '#FEF3C7' : dot.isReceivingPass ? '#BAE6FD' : '#E2E8F0';
+          ctx.fillText(label, dx, dy + dotRadius + 2);
+        }
       }
 
+      // Draw Soccer Ball with loft shadow separation
+      const ballR = Math.max(3.8, Math.min(4.8, dotRadius * 0.5)) * (1 + curFrame.ballHeight * 0.38);
+      const loftOffset = curFrame.ballHeight * 6.5;
       ctx.beginPath();
-      ctx.arc(dx, dy + 1.5, dotRadius, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.arc(bx + 1.2, by + 2 + loftOffset * 0.85, ballR * 0.9, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0,0,0,${0.48 - curFrame.ballHeight * 0.16})`;
       ctx.fill();
 
       ctx.beginPath();
-      ctx.arc(dx, dy, dotRadius, 0, Math.PI * 2);
-      ctx.fillStyle = fill;
+      ctx.arc(bx, by - loftOffset, ballR, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFFFF';
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = border;
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = '#0F172A';
       ctx.stroke();
 
-      ctx.font = `700 ${Math.max(7.5, Math.round(dotRadius * 0.92))}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = isGk ? '#F8FAFC' : isLightHex(fill) ? '#0B0F17' : '#F8FAFC';
-      ctx.fillText(String(dot.jerseyNum), dx, dy + 0.5);
+      ctx.restore();
+    },
+    [script, kitColors, pitchSize]
+  );
 
-      if (dot.card === 'Y' || dot.card === 'R') {
-        ctx.fillStyle = dot.card === 'R' ? '#EF4444' : '#FACC15';
-        ctx.fillRect(dx + dotRadius - 2.5, dy - dotRadius - 1.5, 4, 5.5);
+  // 60fps direct canvas playback loop with ~13Hz React UI sync
+  useEffect(() => {
+    if (!script) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastUiSyncTs = 0;
+
+    drawFrameAt(timeRef.current);
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+
+      if (isPlayingRef.current) {
+        const nextT = timeRef.current + dt * speedRef.current * 100;
+        if (nextT >= script.totalDurationSec) {
+          timeRef.current = script.totalDurationSec;
+          drawFrameAt(script.totalDurationSec);
+          setTimeSec(script.totalDurationSec);
+          setIsPlaying(false);
+        } else {
+          timeRef.current = nextT;
+          drawFrameAt(nextT);
+          if (now - lastUiSyncTs >= 75) {
+            lastUiSyncTs = now;
+            setTimeSec(nextT);
+          }
+        }
       }
 
-      if (showNames || dot.hasBall || dot.isReceivingPass || dot.actionTag) {
-        ctx.font = `${dot.hasBall ? '700' : '600'} ${Math.max(8, Math.round(dotRadius * 0.95))}px ui-sans-serif, system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const label = dot.shortName;
-        const textW = ctx.measureText(label).width;
-        ctx.fillStyle = dot.hasBall ? 'rgba(180, 83, 9, 0.92)' : 'rgba(11, 15, 23, 0.78)';
-        ctx.fillRect(dx - textW / 2 - 2.5, dy + dotRadius + 1.5, textW + 5, 10);
-        ctx.fillStyle = dot.hasBall ? '#FEF3C7' : dot.isReceivingPass ? '#BAE6FD' : '#E2E8F0';
-        ctx.fillText(label, dx, dy + dotRadius + 2);
-      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [script, drawFrameAt]);
+
+  // Redraw immediately on pause/scrub/resize/name-toggle
+  useEffect(() => {
+    if (!isPlayingRef.current) {
+      drawFrameAt(timeRef.current);
     }
-
-    // Draw Soccer Ball with loft shadow separation for crosses/corners/throws/shots
-    const ballR = Math.max(3.8, Math.min(4.8, dotRadius * 0.5)) * (1 + frame.ballHeight * 0.38);
-    const loftOffset = frame.ballHeight * 6.5;
-    ctx.beginPath();
-    ctx.arc(bx + 1.2, by + 2 + loftOffset * 0.85, ballR * 0.9, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(0,0,0,${0.48 - frame.ballHeight * 0.16})`;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(bx, by - loftOffset, ballR, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.lineWidth = 1.3;
-    ctx.strokeStyle = '#0F172A';
-    ctx.stroke();
-
-    ctx.restore();
-  }, [frame, script, kitColors, showNames, pitchSize]);
+  }, [drawFrameAt, timeSec, showNames]);
 
   const visibleEvents = useMemo(() => {
     if (!script) return [];

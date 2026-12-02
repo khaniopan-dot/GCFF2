@@ -217,19 +217,40 @@ export function CompetitionsView({
   );
 
   const leaguePastWinners = useMemo(
-    () => (activeLg ? getLeaguePastWinners(state, activeLg) : []),
-    [state, activeLg]
+    () => (compTab === 'leagues' && activeLg ? getLeaguePastWinners(state, activeLg) : []),
+    [compTab, state, activeLg]
   );
-  const championsPastWinners = useMemo(() => getChampionsCupPastWinners(state), [state]);
-  const secCupPastWinners = useMemo(() => getSecondChampionsCupPastWinners(state), [state]);
-  const cwcPastWinners = useMemo(() => getCwcPastWinners(state), [state]);
-  const wcPastWinners = useMemo(() => getWorldCupPastWinners(state), [state]);
-  const enlPastWinners = useMemo(() => getNationsLeaguePastWinners(state), [state]);
-  const alloverPastWinners = useMemo(() => getAlloverLeaguePastWinners(state), [state]);
-  const worldNationRanks = useMemo(() => computeWorldNationRankings(state), [state]);
+  const championsPastWinners = useMemo(
+    () => (compTab === 'champions' ? getChampionsCupPastWinners(state) : []),
+    [compTab, state]
+  );
+  const secCupPastWinners = useMemo(
+    () => (compTab === 'second_champions' ? getSecondChampionsCupPastWinners(state) : []),
+    [compTab, state]
+  );
+  const cwcPastWinners = useMemo(
+    () => (compTab === 'cwc' ? getCwcPastWinners(state) : []),
+    [compTab, state]
+  );
+  const wcPastWinners = useMemo(
+    () => (compTab === 'world_cup' ? getWorldCupPastWinners(state) : []),
+    [compTab, state]
+  );
+  const enlPastWinners = useMemo(
+    () => (compTab === 'nations_league' ? getNationsLeaguePastWinners(state) : []),
+    [compTab, state]
+  );
+  const alloverPastWinners = useMemo(
+    () => (compTab === 'allover_league' ? getAlloverLeaguePastWinners(state) : []),
+    [compTab, state]
+  );
+  const worldNationRanks = useMemo(
+    () => (compTab === 'fifa_rankings' ? computeWorldNationRankings(state) : []),
+    [compTab, state]
+  );
   const customCupPastWinners = useMemo(
-    () => (activeCupId ? getCustomCupPastWinners(state, activeCupId) : []),
-    [state, activeCupId]
+    () => (compTab === 'custom_cups' && activeCupId ? getCustomCupPastWinners(state, activeCupId) : []),
+    [compTab, state, activeCupId]
   );
 
   const isFullMatch = (m: unknown): m is MatchResult =>
@@ -1989,7 +2010,7 @@ export function CompetitionsView({
         <div className="space-y-6">
           {customCupIds.length === 0 ? (
             <div className="rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
-              No custom cups are configured in this universe. Create custom cups in the Sandbox Pre-Game Editor and launch a world with that database.
+              No custom cups are configured in this universe.
             </div>
           ) : (
             <>

@@ -30,6 +30,7 @@ import {
   getPairedLeague,
   isAdjacentRoleEquivalent,
   isNaturalWingEquivalent,
+  isRedundantClubTrainedRole,
   normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
@@ -37,6 +38,8 @@ import {
   resolveFormationSlots,
 } from './constants';
 import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './facilities';
+import { hydrateWorldLeadership } from './leadership';
+import { buildAllClubBlueprints, ensureUniverseManagers } from './managerAI';
 import { RNG } from './rng';
 import type {
   BoardCulture,
@@ -655,6 +658,7 @@ export function emptySeasonExpenses(): ClubSeasonExpenses {
     transfer_fees: 0,
     stadium_maintenance: 0,
     academy_operations: 0,
+    facility_upkeep: 0,
     staff_and_admin: 0,
   };
 }
@@ -986,6 +990,7 @@ export function generatePlayer(
     backup_skill,
     club_trained_position: null,
     club_trained_skill: 0,
+    club_trained_by: null,
     position_apps: {
       native: 0,
       backup: 0,
@@ -1240,7 +1245,7 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     }
   }
 
-  return {
+  const worldState: StateFile = {
     meta: {
       year: season,
       generated: new Date().toISOString(),
@@ -1255,7 +1260,13 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     club_histories: {},
     nations: createInitialNationsMap(season, rng),
     international_cycle: null,
+    manager_pool: [],
+    retired_managers: [],
   };
+  ensureUniverseManagers(worldState, season, rng);
+  buildAllClubBlueprints(worldState, season, undefined, season);
+  hydrateWorldLeadership(worldState);
+  return worldState;
 }
 
 /**
@@ -1499,6 +1510,16 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         if (p.club_trained_position === undefined) {
           p.club_trained_position = null;
           p.club_trained_skill = 0;
+          p.club_trained_by = null;
+        } else if (p.club_trained_position && isRedundantClubTrainedRole(p, p.club_trained_position)) {
+          p.club_trained_position = null;
+          p.club_trained_skill = 0;
+          p.club_trained_by = null;
+          p.club_trained_season = undefined;
+          changed = true;
+        } else if (p.club_trained_position && !p.club_trained_by && !(p.career_stats?.transfers?.length)) {
+          p.club_trained_by = cname;
+          changed = true;
         }
         if (!p.position_apps) {
           p.position_apps = { native: 0, backup: 0, club_trained: 0, compat: 0, season_native: 0, season_backup: 0, season_club_trained: 0, season_compat: 0 };
@@ -1701,6 +1722,20 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
     };
   }
 
+  ensureUniverseManagers(state, state.meta?.year || DEFAULT_TECH_BASE_YEAR, rng);
+  // Populate initial blueprints for legacy saves missing advanced manager plans
+  const needsBlueprints = Object.values(state.players || {}).some((lg) =>
+    Object.values(lg.clubs || {}).some((c) => c.manager && !c.manager.season_plan)
+  );
+  if (needsBlueprints) {
+    buildAllClubBlueprints(
+      state,
+      state.meta?.year || DEFAULT_TECH_BASE_YEAR,
+      undefined,
+      state.meta?.tech_base_year ?? DEFAULT_TECH_BASE_YEAR
+    );
+  }
+
   for (const rp of state.retired_players) {
     const histMax = (rp.career_stats?.season_history || []).reduce(
       (mx, sh) => (sh.overall > mx ? sh.overall : mx),
@@ -1759,6 +1794,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
     }
   }
 
+  hydrateWorldLeadership(state);
   return { state, migratedCount };
 }
 

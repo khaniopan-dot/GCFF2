@@ -14,14 +14,71 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-10';
+export const CURRENT_GENERATION = 'Gen-11';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-10',
-    title: '10th Generation: Fixture Congestion, Stamina & Match Sharpness Engine',
+    generation: 'Gen-11',
+    title: '11th Generation: Club Captaincy, U21 Mentorship, Fierce Derbies & Best XI / Golden Boy',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 11 breathes deeper dressing-room authority, heated historic and emerging rivalries, and prestigious seasonal honors into every matchweek: persistent Club Captains & Vice-Captains stabilize big-match composure and penalty shootouts, veteran unit leaders mentor U21 prospects into faster growth, 45+ historic and emergent rivalries ignite matchday atmosphere and ticket demand, and seasonal Best XI (World & Per-League Team of the Season) plus U21 Golden Boy Top 10 honor standout performers across every role.',
+    liveFeatures: [
+      {
+        area: 'Club Captaincy (C) & Vice-Captaincy (VC)',
+        summary:
+          'Every club elects a persistent Captain and Vice-Captain from leadership, seniority, loyalty, age, workrate, and composure with natural incumbency protection. On-pitch leadership boosts defensive/midfield stability, dampens discipline risk, bolsters penalty shootout composure, and cushions morale drops after defeats.',
+      },
+      {
+        area: 'Active U21 Mentorship Pairs',
+        summary:
+          'Veteran unit leaders aged 25+ (capped at 3 mentees each) formally mentor U21 club teammates (mentored_by), accelerating development speed by +18%, increasing breakthrough odds (+4%), fast-tracking Composure, Positioning, Vision & Passing growth, and surfacing live morale & development drivers.',
+      },
+      {
+        area: 'Historic Derbies & Dynamic Rivalries Engine',
+        summary:
+          'Over 45 historic city/classico derbies plus dynamic rivalries forged by tight title races (<= 4 pts), Champions Cup & Second Champions Cup knockouts, and >=$65M marquee intra-league transfers elevate matchday tempo, shot volume, card intensity, morale swings (1.45x), stadium attendance (+8–16%), and gate revenue (+12%).',
+      },
+      {
+        area: 'World Golden Boy (U21 Top 10)',
+        summary:
+          'Role-balanced annual U21 prestige ranking tracking league tier, match ratings, G+A, clean sheets, saves, club trophies, and international output, persisting winner laurels in season history, career trophy totals, and yearbook headlines.',
+      },
+      {
+        area: 'World & Per-League Team of the Season (Best XI)',
+        summary:
+          'Computes a role-fair 4-3-3 World Best XI alongside dedicated Best XIs for every active Tier 1 and Tier 2 division, honoring elite goalkeepers, defenders, midfielders, and forwards across all simulated seasons.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Dressing-Room Leadership & Shootout Poise',
+        summary:
+          'Active Captains and Vice-Captains deliver measurable composure, defensive organization, foul dampening, and knockout penalty poise.',
+      },
+      {
+        area: 'Functional U21 Mentorship Development',
+        summary:
+          'U21 prospects paired with compatible veteran mentors progress significantly faster with explicit morale and tactical mentorship boosts.',
+      },
+      {
+        area: 'Living Rivalries & Derby Economics',
+        summary:
+          'Every derby tracks persistent W-D-L head-to-head tallies, boosts stadium fill rates and gate receipts, and alters tactical intensity on the pitch.',
+      },
+      {
+        area: 'Golden Boy Top 10 & World / League Best XIs',
+        summary:
+          'Dedicated Awards Studio view featuring the U21 Golden Boy leaderboard, 4-3-3 World Team of the Season, and per-league Best XI explorer.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-10',
+    title: '10th Generation: Fixture Congestion, Stamina & Match Sharpness Engine',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
     summary:
       'Generation 10 introduces a complete physical fatigue, match sharpness, and fixture congestion engine across all domestic leagues, continental cups, custom tournaments, and international cycles—forcing smart AI squad rotation during dense two-games-a-week schedules while surfacing live physical readiness, rustiness, and injury-risk alerts across the studio UI.',
     liveFeatures: [

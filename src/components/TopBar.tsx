@@ -1,6 +1,6 @@
 import { History, Sparkles } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
-import { Gen10Logo } from './common/Gen10Logo';
+import { Gen11Logo } from './common/Gen11Logo';
 import type { AppSection } from '../types/gcff';
 
 interface TopBarProps {
@@ -16,13 +16,12 @@ interface TopBarProps {
   onSimulateWeek?: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: AppSection; label: string; alwaysEnabled?: boolean }> = [
+const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'database', label: 'Database' },
   { id: 'competitions', label: 'Competitions' },
   { id: 'awards', label: 'Awards' },
   { id: 'records', label: 'Records' },
-  { id: 'sandbox', label: 'Sandbox', alwaysEnabled: true },
 ];
 
 export function TopBar({
@@ -56,7 +55,7 @@ export function TopBar({
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;
-            const isClickable = item.alwaysEnabled || hasActiveWorld;
+            const isClickable = hasActiveWorld;
             return (
               <button
                 key={item.id}
@@ -94,7 +93,7 @@ export function TopBar({
             >
               <History className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Updates</span>
-              <Gen10Logo size="xs" />
+              <Gen11Logo size="xs" />
             </button>
           )}
           {hasActiveWorld && onOpenAskAi && (

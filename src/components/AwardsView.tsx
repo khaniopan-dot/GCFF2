@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { computeBallonDorFromState } from '../engine/ballonDor';
+import { computeGoldenBoyAndTots } from '../engine/awardsExtra';
 import { getLeagueTier } from '../engine/constants';
 import { formatMarketValue, posSuffix } from '../engine/generator';
 import { NationFlag } from './common/NationFlag';
@@ -38,7 +39,7 @@ interface AwardsViewProps {
   onInspect: (target: InspectorTarget) => void;
 }
 
-type AwardsTab = 'ballon' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners' | 'misc';
+type AwardsTab = 'ballon' | 'tots' | 'leagues' | 'international' | 'transfers' | 'medical' | 'past_winners' | 'misc';
 
 const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 
@@ -72,11 +73,48 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
     ? archiveLeague
     : archiveLeagueOptions[0] || '';
 
-  const pastAwards = useMemo(() => getAwardPastWinners(state), [state]);
-  const secCupPastWinners = useMemo(() => getSecondChampionsCupPastWinners(state), [state]);
+  const deferredTransferSearch = useDeferredValue(transferSearch);
+  const deferredBdorSearch = useDeferredValue(bdorSearch);
+
+  const pastAwards = useMemo(
+    () =>
+      tab === 'past_winners'
+        ? getAwardPastWinners(state)
+        : { ballonDor: [], worldGoldenBoot: [], managerOfSeason: [], leagueHistory: [] },
+    [tab, state]
+  );
+  const secCupPastWinners = useMemo(
+    () => (tab === 'past_winners' ? getSecondChampionsCupPastWinners(state) : []),
+    [tab, state]
+  );
   const miscAwards = useMemo(() => computeMiscAwards(state), [state]);
 
+  const extraAwards = useMemo(() => {
+    if (tab !== 'tots') {
+      return {
+        goldenBoy: digest.goldenBoy || [],
+        worldTots: digest.worldTots || null,
+        leagueTots: digest.leagueTots || {},
+      };
+    }
+    if (digest.goldenBoy?.length && digest.worldTots) {
+      return {
+        goldenBoy: digest.goldenBoy,
+        worldTots: digest.worldTots,
+        leagueTots: digest.leagueTots || {},
+      };
+    }
+    return computeGoldenBoyAndTots(state, matchesDb ?? null);
+  }, [tab, digest.goldenBoy, digest.worldTots, digest.leagueTots, state, matchesDb]);
+
+  const totsLeagueCodes = useMemo(() => Object.keys(extraAwards.leagueTots || {}), [extraAwards.leagueTots]);
+  const [selectedTotsLeague, setSelectedTotsLeague] = useState<string>(leagueCodes[0] || 'RPL');
+  const activeTotsLeague = totsLeagueCodes.includes(selectedTotsLeague)
+    ? selectedTotsLeague
+    : totsLeagueCodes[0] || '';
+
   const bdorPool = useMemo(() => {
+    if (tab !== 'ballon') return [];
     const stored = digest.ballonDor?.top_100;
     if (stored && stored.length > 10) return stored;
     const computed = computeBallonDorFromState(
@@ -90,10 +128,11 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
       return computed.top_100;
     }
     return stored?.length ? stored : digest.ballonDor?.top_10 || [];
-  }, [digest.ballonDor, state, matchesDb]);
+  }, [tab, digest.ballonDor, state, matchesDb]);
 
   const filteredBdor = useMemo(() => {
-    const q = bdorSearch.trim().toLowerCase();
+    if (tab !== 'ballon') return [];
+    const q = deferredBdorSearch.trim().toLowerCase();
     return bdorPool
       .filter((p) => {
         if (bdorPos !== 'ALL' && p.position !== bdorPos) return false;
@@ -107,10 +146,11 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
         return true;
       })
       .slice(0, bdorLimit);
-  }, [bdorPool, bdorPos, bdorSearch, bdorLimit]);
+  }, [tab, bdorPool, bdorPos, deferredBdorSearch, bdorLimit]);
 
   const filteredTransfers = useMemo(() => {
-    const q = transferSearch.trim().toLowerCase();
+    if (tab !== 'transfers') return [];
+    const q = deferredTransferSearch.trim().toLowerCase();
     return digest.thisSeasonTransfers.filter((t) => {
       if (transferFilter === 'bdor' && !(t.bdor_wins_at_transfer > 0)) return false;
       if (
@@ -134,7 +174,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
       }
       return true;
     });
-  }, [digest.thisSeasonTransfers, transferFilter, transferTierFilter, transferSearch, state.players]);
+  }, [tab, digest.thisSeasonTransfers, transferFilter, transferTierFilter, deferredTransferSearch, state.players]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -157,6 +197,15 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             }`}
           >
             Ballon d&apos;Or &amp; xG
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('tots')}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+              tab === 'tots' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            TOTS &amp; Golden Boy
           </button>
           <button
             type="button"
@@ -482,6 +531,338 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
               </table>
             </section>
           </div>
+        </div>
+      )}
+
+      {/* TAB 1B: TEAM OF THE SEASON & WORLD GOLDEN BOY */}
+      {tab === 'tots' && (
+        <div className="space-y-6">
+          {/* World Golden Boy (U21 Top 10) */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-100">
+                  World Golden Boy — U21 Top 10 ({digest.year})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Role-balanced ranking across all divisions for players aged 21 &amp; under combining match rating, G/A, clean sheets, potential, and trophy runs.
+                </p>
+              </div>
+              {extraAwards.goldenBoy[0] && (
+                <div className="text-right text-xs">
+                  <div className="text-slate-400">Winner</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'player',
+                        name: extraAwards.goldenBoy[0].name,
+                        club: extraAwards.goldenBoy[0].club,
+                        league: extraAwards.goldenBoy[0].league,
+                        id: extraAwards.goldenBoy[0].id,
+                      })
+                    }
+                    className="font-semibold text-amber-400 hover:underline"
+                  >
+                    {extraAwards.goldenBoy[0].name} ({extraAwards.goldenBoy[0].position}, {extraAwards.goldenBoy[0].age}yo)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {extraAwards.goldenBoy.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                No qualifying U21 players found for this season yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-2">#</th>
+                      <th className="py-2 pr-3">Player</th>
+                      <th className="py-2 pr-3">Club · League</th>
+                      <th className="py-2 pr-2 text-right">Age</th>
+                      <th className="py-2 pr-2 text-right">OVR / POT</th>
+                      <th className="py-2 pr-2 text-right">Apps</th>
+                      <th className="py-2 pr-2 text-right">G / A / CS</th>
+                      <th className="py-2 pr-2 text-right">Avg Rtg</th>
+                      <th className="py-2 text-right">Score</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {extraAwards.goldenBoy.map((gb) => (
+                      <tr
+                        key={gb.id || gb.name}
+                        className={`hover:bg-white/[0.04] ${gb.rank === 1 ? 'bg-amber-400/[0.06]' : ''}`}
+                      >
+                        <td className="py-2 pr-2 font-mono font-bold tabular-nums text-amber-400">
+                          {gb.rank}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: gb.name,
+                                club: gb.club,
+                                league: gb.league,
+                                id: gb.id,
+                              })
+                            }
+                            className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                          >
+                            {gb.name}
+                          </button>
+                          <div className="text-[11px] text-slate-400">
+                            {gb.position}
+                            {gb.club_trophy ? ` · ${gb.club_trophy}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: gb.club, league: gb.league })
+                            }
+                            className="text-slate-200 hover:text-amber-400 hover:underline"
+                          >
+                            {gb.club}
+                          </button>{' '}
+                          <span className="font-mono text-[11px] text-slate-400">
+                            ({gb.league})
+                          </span>
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300">
+                          {gb.age}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-200">
+                          {gb.overall} / <span className="text-emerald-400">{gb.potential}</span>
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300">
+                          {gb.apps}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-200">
+                          {gb.goals} / {gb.assists} / {gb.clean_sheets}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono font-semibold tabular-nums text-amber-300">
+                          {gb.avg_rating.toFixed(2)}
+                        </td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums text-amber-400">
+                          {gb.score.toFixed(1)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* World Team of the Season (4-3-3) */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-100">
+                  {extraAwards.worldTots?.title || `World Team of the Season (${digest.year})`}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  4-3-3 Role-Fair Best XI selected from top-flight season performance, clean sheets, playmaking &amp; scoring.
+                </p>
+              </div>
+              {extraAwards.worldTots && (
+                <div className="font-mono text-xs text-slate-300 tabular-nums">
+                  XI Avg Rating: <strong className="text-amber-400">{extraAwards.worldTots.avg_rating.toFixed(2)}</strong> ·{' '}
+                  {extraAwards.worldTots.total_goals} Goals
+                </div>
+              )}
+            </div>
+
+            {!extraAwards.worldTots ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                World Team of the Season unavailable for this save state.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {[
+                  { unit: 'Forwards', slots: extraAwards.worldTots.players.slice(8, 11) },
+                  { unit: 'Midfield', slots: extraAwards.worldTots.players.slice(5, 8) },
+                  { unit: 'Defense', slots: extraAwards.worldTots.players.slice(1, 5) },
+                  { unit: 'Goalkeeper', slots: extraAwards.worldTots.players.slice(0, 1) },
+                ].map((line) => (
+                  <div key={line.unit}>
+                    <div className="mb-1.5 text-[11px] font-medium text-slate-400">{line.unit}</div>
+                    <div
+                      className={`grid gap-2.5 ${
+                        line.slots.length === 1
+                          ? 'grid-cols-1 max-w-sm mx-auto'
+                          : line.slots.length === 4
+                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                          : 'grid-cols-1 sm:grid-cols-3'
+                      }`}
+                    >
+                      {line.slots.map((pl, idx) => (
+                        <div
+                          key={`${pl.slot}_${pl.id || pl.name}_${idx}`}
+                          className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-bold text-amber-400">
+                              {pl.slot} · {pl.position}
+                            </span>
+                            <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                              {pl.avg_rating.toFixed(2)} avg
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: pl.name,
+                                club: pl.club,
+                                league: pl.league,
+                                id: pl.id,
+                              })
+                            }
+                            className="mt-1 block truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left w-full"
+                          >
+                            {pl.is_captain ? '[C] ' : ''}
+                            {pl.name}
+                          </button>
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: pl.club, league: pl.league })}
+                              className="truncate hover:text-amber-400"
+                            >
+                              {pl.club} ({pl.league})
+                            </button>
+                            <span className="shrink-0 font-mono tabular-nums text-slate-300">
+                              {pl.overall} OVR
+                            </span>
+                          </div>
+                          <div className="mt-1.5 border-t border-white/10 pt-1.5 font-mono text-[11px] text-slate-300 tabular-nums">
+                            {pl.position === 'GK'
+                              ? `${pl.apps}a · ${pl.clean_sheets} CS · ${pl.saves} saves`
+                              : pl.position === 'CB' || pl.position === 'LB' || pl.position === 'RB'
+                              ? `${pl.apps}a · ${pl.clean_sheets} CS · ${pl.goals}G ${pl.assists}A`
+                              : `${pl.apps}a · ${pl.goals}G · ${pl.assists}A · ${pl.motm} MOTM`}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Per-League Team of the Season Explorer */}
+          <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-100">
+                  League Team of the Season Explorer
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Inspect the 4-3-3 Best XI for every active Tier 1 and Tier 2 division
+                </p>
+              </div>
+              {totsLeagueCodes.length > 0 && (
+                <select
+                  value={activeTotsLeague}
+                  onChange={(e) => setSelectedTotsLeague(e.target.value)}
+                  aria-label="Select League Team of the Season"
+                  className="rounded-md border border-white/15 bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                >
+                  {totsLeagueCodes.map((code) => (
+                    <option key={code} value={code}>
+                      {code} — {state.players?.[code]?.name || code}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {!activeTotsLeague || !extraAwards.leagueTots[activeTotsLeague] ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                No per-league Team of the Season computed for this season yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-2">Slot</th>
+                      <th className="py-2 pr-3">Player</th>
+                      <th className="py-2 pr-3">Club</th>
+                      <th className="py-2 pr-2 text-right">Age</th>
+                      <th className="py-2 pr-2 text-right">OVR</th>
+                      <th className="py-2 pr-2 text-right">Apps</th>
+                      <th className="py-2 pr-2 text-right">Stats</th>
+                      <th className="py-2 text-right">Avg Rtg</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {extraAwards.leagueTots[activeTotsLeague].players.map((pl, idx) => (
+                      <tr key={`${pl.slot}_${pl.id || pl.name}_${idx}`} className="hover:bg-white/[0.04]">
+                        <td className="py-2 pr-2 font-mono font-bold text-amber-400">{pl.slot}</td>
+                        <td className="py-2 pr-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: pl.name,
+                                club: pl.club,
+                                league: pl.league,
+                                id: pl.id,
+                              })
+                            }
+                            className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                          >
+                            {pl.is_captain ? '[C] ' : ''}
+                            {pl.name}
+                          </button>{' '}
+                          <span className="font-mono text-[11px] text-slate-400">({pl.position})</span>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: pl.club, league: pl.league })
+                            }
+                            className="text-slate-300 hover:text-amber-400 hover:underline"
+                          >
+                            {pl.club}
+                          </button>
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300">
+                          {pl.age}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-200">
+                          {pl.overall}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300">
+                          {pl.apps}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300">
+                          {pl.position === 'GK'
+                            ? `${pl.clean_sheets} CS · ${pl.saves} sv`
+                            : `${pl.goals}G · ${pl.assists}A · ${pl.clean_sheets} CS`}
+                        </td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums text-emerald-400">
+                          {pl.avg_rating.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       )}
 

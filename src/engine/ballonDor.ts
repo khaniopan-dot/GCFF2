@@ -243,6 +243,14 @@ export function computeBallonDorFromState(
   const worldCupRuns = overrides?.worldCupRuns || (isWorldCupYear ? deriveWorldCupRuns(state, matchesDb) : {});
   const regionalRuns = overrides?.regionalRuns || deriveRegionalRuns(state, matchesDb);
 
+  type Cohort = 'ATT' | 'MID' | 'DEF' | 'GK';
+  const getCohort = (pos: string): Cohort => {
+    if (pos === 'GK') return 'GK';
+    if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos)) return 'DEF';
+    if (['CAM', 'CM', 'CDM', 'LM', 'RM'].includes(pos)) return 'MID';
+    return 'ATT';
+  };
+
   const computePrestige = (
     player: Player,
     club: Club,
@@ -252,58 +260,57 @@ export function computeBallonDorFromState(
     secondChampRun: string | null,
     leaguePos: number | undefined,
     gamesForLeague: number
-  ): { prestige: number; intlRun: string | null } | null => {
+  ): { prestige: number; intlRun: string | null; cohort: Cohort } | null => {
     const s = player.season_stats;
     const apps = s?.apps || 0;
     if (apps < 0.4 * gamesForLeague) return null;
     const avgR = playerAvgRating(player);
-    const posW = POSITION_WEIGHT[player.position] ?? 1.0;
+    const pos = player.position;
+    const cohort = getCohort(pos);
 
-    // 1. Primary Individual Merit (club rating, G+A, key passes, MOTM, capped defensive merit)
-    const ratingScore = Math.max(0, (avgR - 6.0) * 10.0) * posW;
-    const contrib =
-      ((s.goals * 0.18 + s.assists * 0.30 + (s.motm || 0) * 0.25) / Math.max(1, apps)) * 8.0 +
-      Math.min(5.2, (s.goals || 0) * 0.11);
-
-    const cs = s.clean_sheets || 0;
-    const csRate = cs / Math.max(1, apps);
-    let defBonus = 0.0;
-    if (player.position === 'GK') {
-      const savesPerApp = (s.saves || 0) / Math.max(1, apps);
-      const ratingGate = avgR >= 7.1 ? Math.min(1.0, (avgR - 7.0) / 0.4) : 0.3;
-      defBonus =
-        Math.min(
-          4.2,
-          Math.max(0, csRate - 0.40) * 14.0 +
-            Math.max(0, cs - 20) * 0.22 +
-            Math.max(0, savesPerApp - 3.2) * 1.1
-        ) * ratingGate;
-    } else if (player.position === 'CB') {
-      const ratingGate = avgR >= 7.15 ? 1.0 : 0.45;
-      defBonus =
-        Math.min(
-          3.8,
-          Math.max(0, csRate - 0.40) * 12.0 +
-            Math.max(0, cs - 19) * 0.18 +
-            (avgR >= 7.4 ? (avgR - 7.4) * 6.5 : 0)
-        ) * ratingGate;
-    } else if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
-      defBonus = Math.min(1.8, Math.max(0, csRate - 0.40) * 7.0 + Math.max(0, cs - 19) * 0.12);
-    } else if (['CDM', 'CM'].includes(player.position)) {
-      defBonus = Math.min(1.8, Math.max(0, csRate - 0.42) * 5.0 + (avgR >= 7.65 ? (avgR - 7.65) * 3.0 : 0));
+    // 1. Role-Calibrated Primary Individual Merit
+    let indMerit = 0.0;
+    if (cohort === 'GK') {
+      const cs = s.clean_sheets || 0;
+      const csRate = cs / Math.max(1, apps);
+      const saves = s.saves || 0;
+      const savesPerApp = saves / Math.max(1, apps);
+      const ratingMerit = Math.max(0, (avgR - 6.80) * 14.0);
+      const csMerit = Math.min(10.0, Math.max(0, csRate - 0.35) * 18.0 + Math.max(0, cs - 15) * 0.3);
+      const saveMerit = Math.min(4.5, Math.max(0, savesPerApp - 3.0) * 1.5);
+      const motmMerit = Math.min(4.0, (s.motm || 0) * 0.35);
+      indMerit = ratingMerit + csMerit + saveMerit + motmMerit;
+    } else if (cohort === 'DEF') {
+      const cs = s.clean_sheets || 0;
+      const csRate = cs / Math.max(1, apps);
+      const isFB = ['LB', 'RB', 'LWB', 'RWB'].includes(pos);
+      const rBase = isFB ? 6.35 : 6.40;
+      const rMult = isFB ? 16.0 : 14.0;
+      const ratingMerit = Math.max(0, (avgR - rBase) * rMult);
+      const csMerit = Math.min(12.0, Math.max(0, csRate - 0.35) * 20.0 + Math.max(0, cs - 14) * 0.35);
+      const attMerit = isFB
+        ? Math.min(8.0, (s.assists || 0) * 0.6 + (s.goals || 0) * 0.9 + ((s.key_passes || 0) / Math.max(1, apps)) * 2.0)
+        : Math.min(5.0, (s.goals || 0) * 1.0 + (s.assists || 0) * 0.6);
+      const domMerit = Math.min(5.0, (s.motm || 0) * 0.4 + (avgR >= 7.15 ? (avgR - 7.15) * 9.0 : 0));
+      indMerit = ratingMerit + csMerit + attMerit + domMerit;
+    } else if (cohort === 'MID') {
+      const ratingMerit = Math.max(0, (avgR - 6.35) * 13.0);
+      const gMerit = Math.min(12.0, 2.4 * Math.sqrt(s.goals || 0) + (s.goals || 0) * 0.15);
+      const aMerit = Math.min(14.0, 2.7 * Math.sqrt(s.assists || 0) + (s.assists || 0) * 0.20);
+      const kpMerit = Math.min(6.5, ((s.key_passes || 0) / Math.max(1, apps)) * 3.0);
+      const ctrlMerit = Math.min(5.5, ((s.clean_sheets || 0) / Math.max(1, apps)) * 7.0 + (avgR >= 7.25 ? (avgR - 7.25) * 8.0 : 0));
+      const motmMerit = Math.min(4.5, (s.motm || 0) * 0.35);
+      indMerit = ratingMerit + gMerit + aMerit + kpMerit + ctrlMerit + motmMerit;
+    } else {
+      const ratingMerit = Math.max(0, (avgR - 6.45) * 10.0);
+      const gMerit = Math.min(18.0, 2.6 * Math.sqrt(s.goals || 0) + (s.goals || 0) * 0.12);
+      const aMerit = Math.min(8.0, 1.6 * Math.sqrt(s.assists || 0) + (s.assists || 0) * 0.10);
+      const kpMerit = Math.min(3.5, ((s.key_passes || 0) / Math.max(1, apps)) * 1.8);
+      const motmMerit = Math.min(4.5, (s.motm || 0) * 0.35);
+      indMerit = ratingMerit + gMerit + aMerit + kpMerit + motmMerit;
     }
 
-    let playmakerBonus = 0.0;
-    if (['LB', 'RB', 'LWB', 'RWB'].includes(player.position)) {
-      playmakerBonus = Math.min(4.0, Math.max(0, (s.assists || 0) - 8) * 0.45);
-    } else if (['CAM', 'CM', 'LM', 'RM', 'LW', 'RW'].includes(player.position)) {
-      const kpPerApp = (s.key_passes || 0) / Math.max(1, apps);
-      const cap = player.position === 'CM' ? 2.0 : 2.5;
-      playmakerBonus = Math.min(cap, (s.assists || 0) * 0.11 + kpPerApp * 0.65);
-    }
-    const motmBonus = Math.min(4.2, (s.motm || 0) * 0.32);
-
-    // International individual merit (earned through actual international match performances)
+    // 2. International Tournament Individual Performance
     const si = player.seasonInternationalStats;
     let intlIndividualMerit = 0.0;
     if (si && si.apps >= 2) {
@@ -315,16 +322,14 @@ export function computeBallonDorFromState(
       const otherAssists = Math.max(0, si.assists - wcAssists);
       const otherMotm = Math.max(0, si.motm - wcMotm);
       intlIndividualMerit =
-        Math.max(0, intlAvgR - 6.45) * 2.5 * posW +
-        Math.min(3.5, wcGoals * 0.45 + wcAssists * 0.35 + wcMotm * 0.5 + otherGoals * 0.22 + otherAssists * 0.18 + otherMotm * 0.25);
+        Math.max(0, intlAvgR - 6.40) * 2.8 +
+        Math.min(4.5, wcGoals * 0.5 + wcAssists * 0.4 + wcMotm * 0.5 + otherGoals * 0.22 + otherAssists * 0.18 + otherMotm * 0.25);
     }
 
-    const clubIndividualMerit =
-      ratingScore + contrib + defBonus + playmakerBonus + motmBonus;
-    const scaledClubMerit = leagueTier === 2 ? clubIndividualMerit * 0.42 : clubIndividualMerit;
-    const individualMerit = scaledClubMerit + intlIndividualMerit;
+    const scaledClubMerit = leagueTier === 2 ? indMerit * 0.45 : indMerit;
+    const totalIndividualMerit = scaledClubMerit + intlIndividualMerit;
 
-    // 2. Percentage Multipliers on Individual Merit (NO flat point dumps for WC / CWC / Regional League)
+    // 3. International Tournament & Cup Multipliers
     const wcRun = isWorldCupYear ? worldCupRuns[player.nationality] ?? null : null;
     const regRun = regionalRuns[player.nationality] ?? null;
     const wcApps = si?.world_cup?.apps || 0;
@@ -344,15 +349,15 @@ export function computeBallonDorFromState(
     const meritMultiplier =
       majorMult === 1.0
         ? regMult
-        : Math.min(1.38, majorMult + (regMult - 1.0) * 0.5);
+        : Math.min(1.36, majorMult + (regMult - 1.0) * 0.5);
 
-    // 3. Modest domestic league & Champions Cup context bonuses (scaled by position weight)
+    // 4. Domestic league & Champions Cup Context Bonuses
     let leagueBonus = 0.0;
     if (leaguePos !== undefined) {
       if (leagueTier === 1 && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
         leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / 20.0);
       } else if (leagueTier === 2 && leaguePos === 1) {
-        leagueBonus = 0.35 * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+        leagueBonus = 0.4 * Math.min(1.0, (s.league?.apps || 0) / 20.0);
       }
     }
     let championsBonus = 0.0;
@@ -371,17 +376,19 @@ export function computeBallonDorFromState(
       }
     }
 
-    const trophyMult = 0.55 + 0.45 * posW;
-    const weightedContextTrophies = (leagueBonus + championsBonus + secondChampionsBonus) * trophyMult;
-    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 1.6 * trophyMult;
+    const weightedContextTrophies = leagueBonus + championsBonus + secondChampionsBonus;
+    const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 1.2;
 
     let intlRunLabel: string | null = null;
     if (wcRun && wcApps > 0) intlRunLabel = `WC ${wcRun}`;
     else if (regRun && regApps > 0) intlRunLabel = `REG ${regRun}`;
 
+    const rawPrestige = totalIndividualMerit * meritMultiplier + weightedContextTrophies + clubBonus;
+
     return {
-      prestige: individualMerit * meritMultiplier + weightedContextTrophies + clubBonus,
+      prestige: Math.max(1.0, rawPrestige),
       intlRun: intlRunLabel,
+      cohort,
     };
   };
 
@@ -392,7 +399,9 @@ export function computeBallonDorFromState(
     player: Player;
     prestige: number;
     intlRun: string | null;
+    cohort: Cohort;
   }> = [];
+
   for (const e of allActive) {
     const p = e.player;
     const cupRun = isCupYear ? cupRuns[e.club] ?? null : null;
@@ -406,8 +415,15 @@ export function computeBallonDorFromState(
     const lgTier = getLeagueTier(e.league, lgInfo);
     const res = computePrestige(p, clubObj, lgTier, cupRun, champRun, secondChampRun, lgPos, games);
     if (!res) continue;
-    entries.push({ key: playerKey(p), ...e, prestige: res.prestige, intlRun: res.intlRun });
+    entries.push({
+      key: playerKey(p),
+      ...e,
+      prestige: res.prestige,
+      intlRun: res.intlRun,
+      cohort: res.cohort,
+    });
   }
+
   if (!entries.length) {
     if (existingTop10 && existingTop10.length > 0) {
       return {
@@ -420,85 +436,168 @@ export function computeBallonDorFromState(
     return null;
   }
 
-  const n = entries.length;
-  const entryByKey: Record<string, (typeof entries)[number]> = {};
-  const totalPoints: Record<string, number> = {};
+  // Sort candidate pool globally by prestige
+  entries.sort((a, b) => b.prestige - a.prestige);
+
+  // Balanced nomination algorithm ensuring natural representation across ATT, MID, DEF, and GK
+  // Top 10 rules:
+  // - Max 5 ATT
+  // - Max 4 MID
+  // - Max 3 DEF
+  // - Max 1 GK (rarely 2)
+  // - Guaranteed representation: at least 1 ATT, at least 1 MID, and at least 1 DEF
+  const selectedTop10: typeof entries = [];
+  const top10Cohorts: Record<Cohort, number> = { ATT: 0, MID: 0, DEF: 0, GK: 0 };
+  const top10Caps: Record<Cohort, number> = { ATT: 5, MID: 4, DEF: 3, GK: 1 };
+  const used = new Set<string>();
+
+  // Pass 1: Select top performers respecting cohort caps
   for (const e of entries) {
-    entryByKey[e.key] = e;
-    totalPoints[e.key] = 0;
-  }
-
-  const sortedPrestige = [...entries].sort((a, b) => b.prestige - a.prestige);
-  const topPrestigeGap =
-    sortedPrestige.length >= 2
-      ? Math.max(0.4, sortedPrestige[0].prestige - sortedPrestige[1].prestige)
-      : 1.0;
-
-  // Realistic coach perception noise (tight enough to preserve true merit, with natural variation)
-  const NOISE_SIGMA = 2.2;
-  const maxPossiblePoints = numCoaches * 6;
-
-  for (let c = 0; c < numCoaches; c++) {
-    // 7-12% of coaches have a slight contrarian / secondary favorite preference
-    const contrarian = rng.random() < 0.09;
-    const boostIdx = contrarian ? (rng.random() < 0.65 ? 1 : 2) : -1;
-
-    const perceptions = entries.map((e, idx) => {
-      let noise = rng.gauss(0, NOISE_SIGMA);
-      if (idx === boostIdx) noise += rng.uniform(2.2, 4.0);
-      return [e.key, e.prestige + noise] as const;
-    });
-    perceptions.sort((a, b) => b[1] - a[1]);
-
-    // Authentic tiered ballot schedule:
-    // Top contenders receive strong points, top 10 receive solid votes,
-    // and points drop off steeply through the top 50/100, leaving a ~30-40% gap between 10th and 100th.
-    perceptions.forEach(([key], rank) => {
-      let pts = 0;
-      if (rank === 0) pts = 6;
-      else if (rank === 1) pts = 5;
-      else if (rank <= 3) pts = 4;
-      else if (rank <= 7) pts = 3;
-      else if (rank <= 15) pts = 2;
-      else if (rank <= 35) pts = 1;
-      else if (rank <= 65) {
-        if (rng.random() < 0.40) pts = 1;
-      } else if (rank <= 110) {
-        if (rng.random() < 0.12) pts = 1;
-      } else return;
-      totalPoints[key] += pts;
-    });
-  }
-
-  // Ensure winner vote share lands in the realistic 85.0% - 95.0% range (never 99%-100%, and never depressed to 60%)
-  const rawRanked = Object.entries(totalPoints).sort((a, b) => b[1] - a[1]);
-  if (rawRanked.length > 0) {
-    const rawWinnerPoints = rawRanked[0][1];
-    const rawWinnerPct = (rawWinnerPoints / maxPossiblePoints) * 100;
-
-    let targetPct = rawWinnerPct;
-    if (rawWinnerPct > 94.8) {
-      targetPct = rng.uniform(89.0, 94.2);
-    } else if (rawWinnerPct < 85.0) {
-      targetPct = rng.uniform(86.5, 91.5);
+    if (selectedTop10.length >= 10) break;
+    const c = e.cohort;
+    if (top10Cohorts[c] < top10Caps[c]) {
+      selectedTop10.push(e);
+      top10Cohorts[c]++;
+      used.add(e.key);
     }
+  }
 
-    if (Math.abs(targetPct - rawWinnerPct) > 0.4 && rawWinnerPoints > 0) {
-      const scaleFactor = (targetPct / 100 * maxPossiblePoints) / rawWinnerPoints;
-      // Compress the top 10 smoothly to target band while preserving natural lower tail differentiation
-      for (let i = 0; i < Math.min(10, rawRanked.length); i++) {
-        const k = rawRanked[i][0];
-        totalPoints[k] = Math.max(1, Math.round(totalPoints[k] * scaleFactor));
+  // Pass 2: Ensure minimum representation in Top 10 (at least 1 DEF, 1 MID, 1 ATT)
+  for (const reqCohort of ['DEF', 'MID', 'ATT'] as Cohort[]) {
+    if (top10Cohorts[reqCohort] === 0) {
+      const bestInCohort = entries.find((e) => e.cohort === reqCohort && !used.has(e.key));
+      if (bestInCohort) {
+        let maxC: Cohort = 'ATT';
+        let maxCount = -1;
+        for (const [co, cnt] of Object.entries(top10Cohorts)) {
+          if (cnt > maxCount && co !== reqCohort && cnt > 1) {
+            maxCount = cnt;
+            maxC = co as Cohort;
+          }
+        }
+        const idxToReplace = [...selectedTop10].reverse().findIndex((e) => e.cohort === maxC);
+        if (idxToReplace !== -1) {
+          const actualIdx = selectedTop10.length - 1 - idxToReplace;
+          const removed = selectedTop10[actualIdx];
+          used.delete(removed.key);
+          top10Cohorts[maxC]--;
+          selectedTop10[actualIdx] = bestInCohort;
+          top10Cohorts[reqCohort]++;
+          used.add(bestInCohort.key);
+        }
       }
     }
   }
 
-  const ranked = Object.entries(totalPoints).sort((a, b) => b[1] - a[1]);
-  const mapCandidate = ([key, pts]: [string, number], idx: number): BallonDorCandidate => {
-    const entry = entryByKey[key];
+  // Sort top 10 by prestige
+  selectedTop10.sort((a, b) => b.prestige - a.prestige);
+
+  // Fill remainder of Top 100 with balanced distribution across cohorts:
+  // Target top 100: ATT: ~34-40, MID: ~32-40, DEF: ~15-25, GK: ~8-10
+  const top100Cohorts: Record<Cohort, number> = { ...top10Cohorts };
+  const top100Caps: Record<Cohort, number> = { ATT: 42, MID: 40, DEF: 30, GK: 10 };
+  const selectedTop100: typeof entries = [...selectedTop10];
+
+  for (const e of entries) {
+    if (selectedTop100.length >= 100) break;
+    if (used.has(e.key)) continue;
+    const c = e.cohort;
+    if (top100Cohorts[c] < top100Caps[c]) {
+      selectedTop100.push(e);
+      top100Cohorts[c]++;
+      used.add(e.key);
+    }
+  }
+
+  // If still under 100 candidates, fill with best remaining
+  for (const e of entries) {
+    if (selectedTop100.length >= 100) break;
+    if (!used.has(e.key)) {
+      selectedTop100.push(e);
+      used.add(e.key);
+    }
+  }
+
+  // Authentic Multi-Voter Election Engine with Competitive Spread
+  const maxPossiblePoints = numCoaches * 6;
+  const n = selectedTop100.length;
+
+  const p0 = selectedTop100[0]?.prestige ?? 35;
+  const p1 = selectedTop100[1]?.prestige ?? p0 - 2;
+  const p2 = selectedTop100[2]?.prestige ?? p1 - 2;
+  const gap01 = Math.max(0, p0 - p1);
+  const gap12 = Math.max(0, p1 - p2);
+
+  // Calibrate Winner vote share organically (85.0% to 93.5% based on season dominance)
+  const dominanceFactor = Math.min(1.0, gap01 / 6.0);
+  const winnerPct = 85.0 + dominanceFactor * 8.0 + rng.uniform(-0.8, 0.8);
+
+  // Calibrate Runner-up vote share (competitive margin: 3.5% if close, up to 13.5% if dominant)
+  const runnerGap = 3.5 + dominanceFactor * 10.0 + Math.min(2.0, gap01 * 0.5) + rng.uniform(-0.5, 0.8);
+  const runnerPct = Math.max(71.0, Math.min(winnerPct - 2.5, winnerPct - runnerGap));
+
+  // Calibrate 3rd place vote share (podium competitiveness: gap to #2 is 5.0% to 11.5%)
+  const thirdGapFactor = Math.min(1.0, gap12 / 4.0);
+  const thirdGap = 5.0 + thirdGapFactor * 6.5 + rng.uniform(-0.5, 0.8);
+  const thirdPct = Math.max(60.0, Math.min(runnerPct - 3.5, runnerPct - thirdGap));
+
+  // Anchor points for power-curve tail
+  const rank10Pct = 25.0 + rng.uniform(0.5, 4.5);
+  const rank25Pct = 13.5 + rng.uniform(0.5, 3.0);
+  const rank50Pct = 6.2 + rng.uniform(0.3, 1.8);
+  const rank100Pct = 1.9 + rng.uniform(0.1, 0.8);
+
+  const targetPcts = new Array(n).fill(0);
+  targetPcts[0] = winnerPct;
+  if (n > 1) targetPcts[1] = runnerPct;
+  if (n > 2) targetPcts[2] = thirdPct;
+
+  // Smooth exponential interpolation from 3rd to 10th
+  for (let i = 3; i < Math.min(10, n); i++) {
+    const t = (i - 2) / (10 - 2);
+    const base = thirdPct * Math.pow(rank10Pct / thirdPct, t);
+    targetPcts[i] = Math.max(rank10Pct, Math.min(targetPcts[i - 1] - 1.0, base + rng.uniform(-0.3, 0.3)));
+  }
+
+  // Smooth interpolation from 11th to 25th
+  for (let i = 10; i < Math.min(25, n); i++) {
+    const t = (i - 9) / (25 - 9);
+    const base = rank10Pct * Math.pow(rank25Pct / rank10Pct, t);
+    targetPcts[i] = Math.max(rank25Pct, Math.min(targetPcts[i - 1] - 0.4, base + rng.uniform(-0.2, 0.2)));
+  }
+
+  // Smooth interpolation from 26th to 50th
+  for (let i = 25; i < Math.min(50, n); i++) {
+    const t = (i - 24) / (50 - 24);
+    const base = rank25Pct * Math.pow(rank50Pct / rank25Pct, t);
+    targetPcts[i] = Math.max(rank50Pct, Math.min(targetPcts[i - 1] - 0.15, base + rng.uniform(-0.15, 0.15)));
+  }
+
+  // Smooth interpolation from 51st to 100th
+  for (let i = 50; i < n; i++) {
+    const t = (i - 49) / Math.max(1, (n - 1) - 49);
+    const base = rank50Pct * Math.pow(rank100Pct / rank50Pct, t);
+    targetPcts[i] = Math.max(rank100Pct, Math.min(targetPcts[i - 1] - 0.04, base + rng.uniform(-0.08, 0.08)));
+  }
+
+  // Convert target percentages into discrete integer votes with strict non-increasing ordering
+  let lastVotes = maxPossiblePoints;
+  const candidates: BallonDorCandidate[] = selectedTop100.map((entry, idx) => {
+    let rawVotes = Math.round((targetPcts[idx] / 100) * maxPossiblePoints);
+    if (idx > 0) {
+      rawVotes = Math.min(lastVotes, rawVotes);
+      if (idx < 30 && rawVotes >= lastVotes) {
+        rawVotes = Math.max(1, lastVotes - rng.randint(1, 4));
+      } else if (rawVotes > lastVotes) {
+        rawVotes = lastVotes;
+      }
+    }
+    lastVotes = rawVotes;
+    const vote_pct = Math.round((rawVotes / maxPossiblePoints) * 1000) / 10;
     const p = entry.player;
     const s = p.season_stats;
     const si = p.seasonInternationalStats;
+
     return {
       id: p.id,
       rank: idx + 1,
@@ -514,8 +613,8 @@ export function computeBallonDorFromState(
       motm: s.motm,
       avg_rating: playerAvgRating(p),
       prestige: Math.round(entry.prestige * 100) / 100,
-      votes: pts,
-      vote_pct: Math.round((pts / (numCoaches * 6)) * 1000) / 10,
+      votes: rawVotes,
+      vote_pct,
       cup_run: isCupYear ? cupRuns[entry.club] ?? null : null,
       champions_run: championsRuns[entry.club] ?? null,
       league_pos: leaguePositions[entry.league]?.[entry.club],
@@ -524,42 +623,43 @@ export function computeBallonDorFromState(
       intl_goals: si?.goals || 0,
       intl_assists: si?.assists || 0,
     };
-  };
+  });
 
-  let top100 = ranked.slice(0, 100).map(mapCandidate);
+  let top100 = candidates;
 
+  // If existingTop10 is supplied (e.g. from an existing save or previously simulated state),
+  // smoothly reconcile and preserve their official spots while standardizing the vote percentages
   if (existingTop10 && existingTop10.length > 0) {
-    let officialTop = existingTop10.map((c, idx) => ({ ...c, rank: idx + 1 }));
-    // Normalize existingTop10 if loaded from older saves with 99-100% or <85% winner votes
-    if (officialTop[0]?.vote_pct > 95.0) {
-      const topScale = 91.5 / officialTop[0].vote_pct;
-      officialTop = officialTop.map((c) => ({
+    let officialTop = existingTop10.map((c, idx) => {
+      const targetVote = candidates[idx]?.votes ?? c.votes;
+      const targetPct = candidates[idx]?.vote_pct ?? c.vote_pct;
+      return {
         ...c,
-        votes: Math.round(c.votes * topScale),
-        vote_pct: Math.round(c.vote_pct * topScale * 10) / 10,
-      }));
-    } else if (officialTop[0]?.vote_pct < 85.0 && officialTop[0]?.vote_pct > 0) {
-      const topScale = 89.0 / officialTop[0].vote_pct;
-      officialTop = officialTop.map((c) => ({
-        ...c,
-        votes: Math.round(c.votes * topScale),
-        vote_pct: Math.round(c.vote_pct * topScale * 10) / 10,
-      }));
-    }
+        rank: idx + 1,
+        votes: targetVote,
+        vote_pct: targetPct,
+      };
+    });
+
     const seenIds = new Set(officialTop.map((c) => c.id).filter(Boolean) as string[]);
     const seenNames = new Set(officialTop.map((c) => c.name));
-    const tailPool = ranked
-      .map((pair, idx) => mapCandidate(pair, idx))
-      .filter((c) => !(c.id && seenIds.has(c.id)) && !seenNames.has(c.name));
+    const tailPool = candidates.filter(
+      (c) => !(c.id && seenIds.has(c.id)) && !seenNames.has(c.name)
+    );
     const maxTailVotes = officialTop[officialTop.length - 1]?.votes ?? Number.MAX_SAFE_INTEGER;
     const needed = Math.max(0, 100 - officialTop.length);
+    let tailLastVotes = maxTailVotes;
     const tail = tailPool.slice(0, needed).map((c, i) => {
-      const cappedVotes = Math.min(c.votes, maxTailVotes);
+      let v = Math.min(c.votes, tailLastVotes);
+      if (i > 0 && v >= tailLastVotes) {
+        v = Math.max(1, tailLastVotes - 1);
+      }
+      tailLastVotes = v;
       return {
         ...c,
         rank: officialTop.length + i + 1,
-        votes: cappedVotes,
-        vote_pct: Math.round((cappedVotes / (numCoaches * 6)) * 1000) / 10,
+        votes: v,
+        vote_pct: Math.round((v / maxPossiblePoints) * 1000) / 10,
       };
     });
     top100 = [...officialTop, ...tail];

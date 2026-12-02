@@ -8,6 +8,7 @@ import type {
 } from '../types/gcff';
 import { ClubDetailBody } from './inspector/ClubDetailBody';
 import { LeagueDetailBody } from './inspector/LeagueDetailBody';
+import { ManagerDetailBody } from './inspector/ManagerDetailBody';
 import { MatchDetailBody } from './inspector/MatchDetailBody';
 import { NationDetailBody } from './inspector/NationDetailBody';
 import { ActivePlayerDetailBody, RetiredPlayerDetailBody } from './inspector/PlayerDetailBody';
@@ -110,6 +111,69 @@ export function InspectorDrawer({
       return { kind: 'league' as const, code: target.code };
     }
 
+    if (target.kind === 'manager') {
+      if (target.status !== 'pool' && target.status !== 'retired') {
+        if (target.club && target.league && state.players?.[target.league]?.clubs?.[target.club]?.manager) {
+          const cObj = state.players[target.league].clubs[target.club];
+          return {
+            kind: 'manager' as const,
+            status: 'active' as const,
+            manager: cObj.manager,
+            clubName: target.club,
+            leagueCode: target.league,
+            clubObj: cObj,
+          };
+        }
+        for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+          for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+            const m = cObj.manager;
+            if (!m) continue;
+            if ((target.id && m.id === target.id) || (m.name === target.name && (!target.club || target.club === cname))) {
+              return {
+                kind: 'manager' as const,
+                status: 'active' as const,
+                manager: m,
+                clubName: cname,
+                leagueCode: lgCode,
+                clubObj: cObj,
+              };
+            }
+          }
+        }
+      }
+      if (target.status !== 'retired') {
+        const pm = (state.manager_pool || []).find(
+          (m) => (target.id && m.id === target.id) || m.name === target.name
+        );
+        if (pm) {
+          return { kind: 'manager' as const, status: 'pool' as const, manager: pm };
+        }
+      }
+      const rm = (state.retired_managers || []).find(
+        (m) => (target.id && m.id === target.id) || m.name === target.name
+      );
+      if (rm) {
+        return { kind: 'manager' as const, status: 'retired' as const, manager: rm };
+      }
+      // Fallback check active in case status wasn't exact
+      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+        for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+          const m = cObj.manager;
+          if (m && ((target.id && m.id === target.id) || m.name === target.name)) {
+            return {
+              kind: 'manager' as const,
+              status: 'active' as const,
+              manager: m,
+              clubName: cname,
+              leagueCode: lgCode,
+              clubObj: cObj,
+            };
+          }
+        }
+      }
+      return null;
+    }
+
     return { kind: 'match' as const, match: target.match, title: target.title, subtitle: target.subtitle };
   }, [target, state]);
 
@@ -137,6 +201,8 @@ export function InspectorDrawer({
       ? `nation-${resolved.name}`
       : resolved?.kind === 'league'
       ? `league-${resolved.code}`
+      : resolved?.kind === 'manager'
+      ? `mgr-${resolved.status}-${resolved.manager.id || resolved.manager.name}`
       : resolved?.kind === 'match'
       ? `match-${resolved.title}-${resolved.match.h}-${resolved.match.a}-${resolved.match.sc}`
       : 'missing';
@@ -261,6 +327,12 @@ export function InspectorDrawer({
                 ? 'National Team Dossier'
                 : resolved?.kind === 'league'
                 ? 'League Profile'
+                : resolved?.kind === 'manager'
+                ? resolved.status === 'active'
+                  ? 'Active Manager Dossier'
+                  : resolved.status === 'pool'
+                  ? 'Free-Agent Manager Profile'
+                  : 'Retired Manager Archive'
                 : resolved?.kind === 'match'
                 ? resolved.title
                 : 'Record Not Found'}
@@ -374,6 +446,20 @@ export function InspectorDrawer({
             <LeagueDetailBody
               key={resolvedKey}
               leagueCode={resolved.code}
+              state={state}
+              digest={digest}
+              onInspect={onInspect}
+            />
+          )}
+
+          {resolved?.kind === 'manager' && (
+            <ManagerDetailBody
+              key={resolvedKey}
+              kind={resolved.status}
+              manager={resolved.manager}
+              clubName={resolved.clubName}
+              leagueCode={resolved.leagueCode}
+              clubObj={resolved.clubObj}
               state={state}
               digest={digest}
               onInspect={onInspect}

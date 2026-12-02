@@ -1030,6 +1030,29 @@ export function isAdjacentRoleEquivalent(
   return pos === slot || Boolean(ADJACENT_ROLE_MAP[pos]?.includes(slot));
 }
 
+/**
+ * Returns true if targetPos is invalid or already covered natively, via natural flank
+ * equivalence, adjacent instinct, or the player's backup role.
+ */
+export function isRedundantClubTrainedRole(
+  player: { position: string; backup_position?: string | null },
+  targetPos: string | null | undefined
+): boolean {
+  if (!targetPos || targetPos === 'GK' || player.position === 'GK') return true;
+  if (targetPos === player.position) return true;
+  if (player.backup_position && targetPos === player.backup_position) return true;
+  if (isNaturalWingEquivalent(player.position, targetPos)) return true;
+  if (isAdjacentRoleEquivalent(player.position, targetPos)) return true;
+  if (
+    player.backup_position &&
+    (isNaturalWingEquivalent(player.backup_position, targetPos) ||
+      isAdjacentRoleEquivalent(player.backup_position, targetPos))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export const POSITION_COMPAT: Record<string, string[]> = {
   GK: ['GK'],
   CB: ['CB', 'CDM', 'LB', 'RB'],
@@ -1862,3 +1885,90 @@ export const ATTRIBUTE_GROUPS: Array<{ title: string; keys: Array<{ key: string;
     ],
   },
 ];
+
+export interface HistoricDerbyDef {
+  clubs: [string, string];
+  label: string;
+  intensity: number; // 55..98
+  reason: string;
+}
+
+export const HISTORIC_DERBIES: HistoricDerbyDef[] = [
+  // RPL & RPL2 (Heritage Isles)
+  { clubs: ['Clarence House', 'Highgrove Park'], label: 'Royal Heritage Clasico', intensity: 94, reason: 'Historic estate rivalry contesting Heritage Premier supremacy.' },
+  { clubs: ['Glamis Castle', 'Stirling Castle'], label: 'Scottish Highland Derby', intensity: 88, reason: 'Cross-Highlands fortress clash rooted in centuries of Scottish pride.' },
+  { clubs: ['Alnwick Castle', 'Bamburgh United'], label: 'Northumberland Fortress Derby', intensity: 86, reason: 'Bitter coastal borderland battle separated by 18 miles.' },
+  { clubs: ['Conwy Castle', 'Caernarfon Borough'], label: 'Menai Strait Derby', intensity: 85, reason: 'Fierce North Wales walled-town derby.' },
+  { clubs: ['Conwy Castle', 'Harlech Castle'], label: 'Gwynedd Crown Derby', intensity: 80, reason: 'Regional Welsh pride on the Irish Sea coast.' },
+  { clubs: ['Clarence House', 'Kensington Gate'], label: 'West End Crown Derby', intensity: 87, reason: 'Cross-tier London palace vs. royal quarter showdown.' },
+  { clubs: ['Windsor Mews', 'Hampton Court'], label: 'Thames Royal Derby', intensity: 82, reason: 'Thames Valley heritage derby.' },
+  { clubs: ['Dunfermline Abbey', 'Culzean Bay'], label: 'Firth & Coast Derby', intensity: 76, reason: 'Scottish Division 2 coastal rivalry.' },
+
+  // EPL & EPL2 (English Pyramids)
+  { clubs: ['Yorkshire Dales', 'Lancashire Mills'], label: 'War of the Roses Derby', intensity: 97, reason: 'Fierce cross-Pennines rivalry for Northern English dominance.' },
+  { clubs: ['Durham Colliery', 'Yorkshire Dales'], label: 'Northern Pit & Pennine Clash', intensity: 82, reason: 'Traditional Northern powerhouse clash.' },
+  { clubs: ['Devon Moors', 'Cornwall Clayworks'], label: 'Tamar Bridge Westcountry Derby', intensity: 86, reason: 'Westcountry neighbors divided by the River Tamar.' },
+  { clubs: ['Norfolk Broads', 'Suffolk Wool'], label: 'Old East Anglian Derby', intensity: 89, reason: 'One of England’s fiercest regional bragging-rights derbies.' },
+  { clubs: ['Sussex Downs', 'Surrey Heaths'], label: 'South Downs Derby', intensity: 79, reason: 'Home Counties southern corridor rivalry.' },
+  { clubs: ['Hampshire Forest', 'Dorset Jurassic'], label: 'New Forest Coast Derby', intensity: 77, reason: 'South-coast territorial derby.' },
+  { clubs: ['Berkshire Thames', 'Oxfordshire Vale'], label: 'Upper Thames Derby', intensity: 80, reason: 'Historic cross-tier river valley clash.' },
+  { clubs: ['Cambridgeshire Fens', 'Lincolnshire Wolds'], label: 'Fens & Wolds Derby', intensity: 81, reason: 'Eastern Division 2 promotion & territorial grudge match.' },
+  { clubs: ['Cumbria Lakes', 'Northumberland Coast'], label: 'Hadrian’s Wall Derby', intensity: 80, reason: 'Far-north borderland duel.' },
+  { clubs: ['Derbyshire Peak', 'Staffordshire Potteries'], label: 'Midlands Pottery & Peak Derby', intensity: 78, reason: 'Heartland industrial rivalry.' },
+
+  // EFL & EFL2 (Global / Expensive Pyramids)
+  { clubs: ['Dubai Marina', 'Abu Dhabi Palace'], label: 'Emirates Super Clasico', intensity: 95, reason: 'Towering Gulf rivals vying for billionaire-league prestige.' },
+  { clubs: ['Doha Corniche', 'Riyadh Kingdom'], label: 'Gulf Capital Derby', intensity: 89, reason: 'High-stakes regional powerhouse duel.' },
+  { clubs: ['Geneva Trust', 'Zurich Private'], label: 'Swiss Banking Clasico', intensity: 86, reason: 'Precision vs. flair between Switzerland’s financial capitals.' },
+  { clubs: ['Monaco Royale', 'Monaco Fontvieille'], label: 'Principality Harbour Derby', intensity: 93, reason: 'Cross-harbour Monaco civil war whenever both share a division.' },
+  { clubs: ['Singapore Bay', 'Macau Palace'], label: 'Pacific Harbour Clasico', intensity: 84, reason: 'East Asian mega-club commercial & sporting clash.' },
+  { clubs: ['Athens Acropolis', 'Istanbul Bosphorus'], label: 'Aegean & Bosphorus Derby', intensity: 91, reason: 'Electric Mediterranean atmosphere steeped in cross-sea intensity.' },
+  { clubs: ['Amsterdam Canal', 'Antwerp Diamond'], label: 'Low Countries Scheldt Derby', intensity: 83, reason: 'Classic Dutch-Flemish tactical showdown.' },
+  { clubs: ['Oslo Fjord', 'Stockholm Archipelago'], label: 'Nordic Crown Derby', intensity: 81, reason: 'Scandinavian capital rivalry.' },
+
+  // GNL & GNL2 (German Pyramids)
+  { clubs: ['Berlin Brandenburg', 'Munich Hofbräu'], label: 'Der Klassiker Nord-Süd', intensity: 94, reason: 'German football’s defining capital-vs-Bavaria title rivalry.' },
+  { clubs: ['Munich Hofbräu', 'Augsburg Fugger'], label: 'Bavarian Derby', intensity: 86, reason: 'Fiery southern Bavarian neighbors.' },
+  { clubs: ['Hamburg Speicherstadt', 'Bremen Schnoor'], label: 'Nordderby', intensity: 92, reason: 'Historic Hanseatic North-German clash.' },
+  { clubs: ['Cologne Dom', 'Düsseldorf Altstadt'], label: 'Rheinderby', intensity: 93, reason: 'Unforgiving Rhine carnival-city rivalry.' },
+  { clubs: ['Dortmund Westfalen', 'Essen Zollverein'], label: 'Ruhrpott Revierderby', intensity: 96, reason: 'Coal-belt cauldrons colliding in German football’s loudest derby.' },
+  { clubs: ['Dortmund Westfalen', 'Bochum Ruhr'], label: 'Westfalen-Ruhr Derby', intensity: 88, reason: 'Short-hop industrial Ruhr corridor duel.' },
+  { clubs: ['Duisburg Hafen', 'Essen Zollverein'], label: 'Lower Ruhr Derby', intensity: 83, reason: 'Hard-nosed steel & harbour rivalry.' },
+  { clubs: ['Leipzig Gewandhaus', 'Dresden Elbe'], label: 'Saxon Clasico', intensity: 85, reason: 'East German pride between Saxony’s two giants.' },
+  { clubs: ['Mainz Gutenberg', 'Frankfurt Skyline'], label: 'Rhein-Main Derby', intensity: 82, reason: 'Cross-river Rhine-Main clash.' },
+
+  // FNL & FNL2 (French Pyramids)
+  { clubs: ['Paris Louvre', 'Marseille Vieux Port'], label: 'Le Classique', intensity: 98, reason: 'France’s iconic North-vs-South cultural and sporting war.' },
+  { clubs: ['Lyon Fourvière', 'Saint-Étienne Verts'], label: 'Derby Rhône-Alpes', intensity: 96, reason: 'France’s most bitter neighbourhood derby whenever both meet.' },
+  { clubs: ['Nice Promenade', 'Cannes Croisette'], label: 'Côte d’Azur Derby', intensity: 84, reason: 'French Riviera bragging-rights battle.' },
+  { clubs: ['Nantes Estuaire', 'Rennes Thabor'], label: 'Derby de Bretagne', intensity: 85, reason: 'Historic Breton-Loire territorial pride.' },
+  { clubs: ['Montpellier Comédie', 'Marseille Vieux Port'], label: 'Mediterranean Clash', intensity: 80, reason: 'Tempestuous southern coast fixture.' },
+  { clubs: ['Metz Moselle', 'Nancy Stanislas'], label: 'Derby Lorrain', intensity: 89, reason: 'Historic Lorraine rivalry in French Division 2.' },
+  { clubs: ['Lille Vieux Lille', 'Lens Bollaert'], label: 'Derby du Nord', intensity: 94, reason: 'Flanders vs. mining-basin Northern French classic.' },
+
+  // SFD & SFD2 (Spanish Pyramids)
+  { clubs: ['Madrid Sol', 'Barcelona Gràcia'], label: 'El Clásico Español', intensity: 98, reason: 'Spanish football’s defining superpower confrontation.' },
+  { clubs: ['Madrid Sol', 'Madrid Salamanca'], label: 'Derbi Madrileño', intensity: 95, reason: 'Fierce cross-city Madrid showdown whenever Salamanca rises.' },
+  { clubs: ['Bilbao Casco', 'San Sebastián Parte Vieja'], label: 'Euskal Derbia (Basque)', intensity: 93, reason: 'Passionate Basque country derby uniting craft and grit.' },
+  { clubs: ['Sevilla Triana', 'Málaga Costa'], label: 'Andalusian Clasico', intensity: 84, reason: 'Southern Spanish flair and heated Andalusian pride.' },
+  { clubs: ['Sevilla Triana', 'Córdoba Patios'], label: 'Guadalquivir Derby', intensity: 81, reason: 'Historic Andalusian river rivalry.' },
+  { clubs: ['A Coruña Torre', 'Vigo Ría'], label: 'O Noso Derbi (Galician)', intensity: 91, reason: 'Atlantic Galicia’s loudest coastal feud.' },
+  { clubs: ['Tenerife Teide', 'Las Palmas Canteras'], label: 'Derbi Canario', intensity: 90, reason: 'Inter-island Canary Islands classic.' },
+  { clubs: ['Valencia Fallas', 'Alicante Explanada'], label: 'Comunitat Valenciana Derby', intensity: 82, reason: 'Levante Mediterranean regional clash.' },
+];
+
+const HISTORIC_DERBY_MAP: Map<string, HistoricDerbyDef> = (() => {
+  const map = new Map<string, HistoricDerbyDef>();
+  for (const d of HISTORIC_DERBIES) {
+    const [a, b] = d.clubs;
+    map.set(`${a}::${b}`, d);
+    map.set(`${b}::${a}`, d);
+  }
+  return map;
+})();
+
+export function findHistoricDerby(clubA: string, clubB: string): HistoricDerbyDef | null {
+  if (!clubA || !clubB || clubA === clubB) return null;
+  return HISTORIC_DERBY_MAP.get(`${clubA}::${clubB}`) ?? null;
+}
+
