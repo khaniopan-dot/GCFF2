@@ -593,6 +593,17 @@ export function scanSeasonFilesForTalk(
         }
       }
     }
+    if (matchesDb.domestic_cups) {
+      for (const dCup of Object.values(matchesDb.domestic_cups)) {
+        const label = dCup.shortName || dCup.name;
+        for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
+          for (const km of kms) {
+            const parsed = knockoutToScanMatch(km);
+            if (parsed) scanMatch(`${label} · ${roundName}`, parsed);
+          }
+        }
+      }
+    }
   }
 
   xgRobberies.sort((a, b) => {

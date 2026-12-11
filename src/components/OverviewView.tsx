@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Calendar,
+  Compass,
   Copy,
   Check,
   Download,
@@ -10,9 +11,11 @@ import {
   Globe,
   MessageSquare,
   Newspaper,
+  Pin,
   Play,
   RefreshCw,
   Sparkles,
+  Star,
   TrendingDown,
   TrendingUp,
   Trophy,
@@ -50,6 +53,7 @@ import {
   computeSeasonMatchSuperlatives,
   computeWorldNationRankings,
 } from '../utils/worldAnalytics';
+import { buildTrackRadar, type TrackRadarCategory } from '../utils/trackRadar';
 
 interface OverviewViewProps {
   state: StateFile;
@@ -74,6 +78,10 @@ interface OverviewViewProps {
   onOpenSeasonEnd?: () => void;
   isSimulating?: boolean;
   isViewingPastSnapshot?: boolean;
+  bookmarks?: Array<{ type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }>;
+  shortlist?: string[];
+  onToggleBookmark?: (item: { type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }) => void;
+  onToggleShortlist?: (playerIdOrName: string) => void;
 }
 
 export function OverviewView({
@@ -99,6 +107,10 @@ export function OverviewView({
   onOpenSeasonEnd,
   isSimulating = false,
   isViewingPastSnapshot = false,
+  bookmarks = [],
+  shortlist = [],
+  onToggleBookmark,
+  onToggleShortlist,
 }: OverviewViewProps) {
   const [showRawYearbook, setShowRawYearbook] = useState(false);
   const [rawFilter, setRawFilter] = useState('');
@@ -109,13 +121,26 @@ export function OverviewView({
   const [raceLimit, setRaceLimit] = useState<10 | 25>(10);
   const [pressureTab, setPressureTab] = useState<'under' | 'over'>('under');
   const [matchCompFilter, setMatchCompFilter] = useState<string>('ALL');
+  const [showAllWeekMatches, setShowAllWeekMatches] = useState(false);
   const [matchCenterTab, setMatchCenterTab] = useState<'results' | 'upcoming'>('results');
   const [upcomingLgFilter, setUpcomingLgFilter] = useState<string>('ALL');
   const [showWeekbook, setShowWeekbook] = useState(false);
   const [weekbookFilter, setWeekbookFilter] = useState('');
   const [weekbookCopied, setWeekbookCopied] = useState(false);
+  const [radarFilter, setRadarFilter] = useState<TrackRadarCategory>('ALL');
 
   const live = state.live_season ?? null;
+  const trackItems = useMemo(
+    () => buildTrackRadar(state, matchesDb, digest),
+    [state, matchesDb, digest]
+  );
+  const filteredTrackItems = useMemo(
+    () =>
+      radarFilter === 'ALL'
+        ? trackItems
+        : trackItems.filter((item) => item.category === radarFilter),
+    [trackItems, radarFilter]
+  );
   const underperformers = useMemo(
     () => (live ? computeLiveUnderperformers(state, live) : []),
     [state, live]
@@ -290,13 +315,35 @@ export function OverviewView({
     return list;
   }, [live?.thisWeekMatches]);
 
+  const hasDomesticCupThisWeek = useMemo(() => {
+    return (live?.thisWeekMatches || []).some((m) =>
+      m.competition.toLowerCase().includes('cup') ||
+      m.competition.includes('·')
+    );
+  }, [live?.thisWeekMatches]);
+
   const filteredMatches = useMemo(() => {
     if (!live?.thisWeekMatches?.length) return [];
+    if (matchCompFilter === 'DOMESTIC_CUPS') {
+      return live.thisWeekMatches.filter((m) =>
+        m.competition.toLowerCase().includes('cup') ||
+        m.competition.includes('·')
+      );
+    }
     if (matchCompFilter === 'ALL' || !matchComps.includes(matchCompFilter)) {
-      return live.thisWeekMatches.slice(0, 32);
+      if (showAllWeekMatches) return live.thisWeekMatches;
+      const cupMatches = live.thisWeekMatches.filter((m) =>
+        m.competition.toLowerCase().includes('cup') ||
+        m.competition.includes('·')
+      );
+      if (cupMatches.length > 0) {
+        const leagueMatches = live.thisWeekMatches.filter((m) => !cupMatches.includes(m));
+        return [...cupMatches, ...leagueMatches.slice(0, Math.max(16, 40 - cupMatches.length))];
+      }
+      return live.thisWeekMatches.slice(0, 36);
     }
     return live.thisWeekMatches.filter((m) => m.competition === matchCompFilter);
-  }, [live?.thisWeekMatches, matchCompFilter, matchComps]);
+  }, [live?.thisWeekMatches, matchCompFilter, matchComps, showAllWeekMatches]);
 
   const upcomingSlate = useMemo(() => {
     if (!live || live.seasonEnded) return null;
@@ -635,6 +682,8 @@ export function OverviewView({
                     [
                       ['all', 'All'],
                       ['transfer', 'Transfers'],
+                      ['loan', 'Loans'],
+                      ['cup', 'Cups'],
                       ['match', 'Matches'],
                       ['manager', 'Managers'],
                       ['injury', 'Injuries'],
@@ -669,6 +718,10 @@ export function OverviewView({
                     const catTone =
                       ev.category === 'transfer'
                         ? 'border-sky-400/35 text-sky-300'
+                        : ev.category === 'loan'
+                        ? 'border-emerald-400/35 text-emerald-300'
+                        : ev.category === 'cup'
+                        ? 'border-amber-400/40 text-amber-300'
                         : ev.category === 'manager'
                         ? 'border-violet-400/35 text-violet-300'
                         : ev.category === 'injury'
@@ -781,19 +834,36 @@ export function OverviewView({
                 </div>
 
                 {matchCenterTab === 'results' && matchComps.length > 1 && (
-                  <select
-                    value={matchCompFilter}
-                    onChange={(e) => setMatchCompFilter(e.target.value)}
-                    aria-label="Filter matches by competition"
-                    className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="ALL">All Competitions ({live.thisWeekMatches.length})</option>
-                    {matchComps.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={matchCompFilter}
+                      onChange={(e) => {
+                        setMatchCompFilter(e.target.value);
+                        setShowAllWeekMatches(false);
+                      }}
+                      aria-label="Filter matches by competition"
+                      className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200 focus:border-amber-400 focus:outline-none"
+                    >
+                      <option value="ALL">All Competitions ({live.thisWeekMatches.length})</option>
+                      {hasDomesticCupThisWeek && (
+                        <option value="DOMESTIC_CUPS">★ Domestic Cup Ties (All)</option>
+                      )}
+                      {matchComps.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    {live.thisWeekMatches.length > 36 && matchCompFilter === 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllWeekMatches((v) => !v)}
+                        className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono text-[10px] text-amber-400 hover:border-amber-400/50"
+                      >
+                        {showAllWeekMatches ? 'Show Curated' : `Show All ${live.thisWeekMatches.length}`}
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {matchCenterTab === 'upcoming' && upcomingSlate && (
@@ -889,6 +959,11 @@ export function OverviewView({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
                           <span className="truncate">{item.competition}</span>
+                          {(item.competition.toLowerCase().includes('cup') || item.competition.includes('·')) && (
+                            <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1 font-mono text-[9px] text-amber-300">
+                              CUP
+                            </span>
+                          )}
                           {item.match.isDerby && (
                             <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300">
                               DERBY
@@ -942,6 +1017,7 @@ export function OverviewView({
                         className="shrink-0 rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums hover:border-amber-400/50"
                       >
                         {item.match.sc}
+                        {item.match.pens ? ` (${item.match.pens.H}-${item.match.pens.A}p)` : item.match.et ? ' AET' : ''}
                       </button>
                     </div>
                   ))
@@ -1206,6 +1282,146 @@ export function OverviewView({
         </section>
       )}
 
+      {/* You Might Want to Track — Storyline & Scouting Radar */}
+      {trackItems.length > 0 && (
+        <section id="ov-radar" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-100">
+                <Compass className="h-4 w-4 text-amber-400" />
+                <span>You Might Want to Track</span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                Standout wonderkids, breakout loanees, tight title/relegation races, cup giant-killings &amp; record chases
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['ALL', 'All'],
+                  ['wonderkid', 'Wonderkids'],
+                  ['loanee', 'Loanees'],
+                  ['title_race', 'Title Races'],
+                  ['relegation', 'Relegation'],
+                  ['giant_killing', 'Upsets'],
+                  ['record_chase', 'Records'],
+                  ['contract', 'Expiring'],
+                  ['manager', 'Managers'],
+                ] as const
+              )
+                .filter(([cat]) => cat === 'ALL' || trackItems.some((it) => it.category === cat))
+                .map(([cat, lbl]) => {
+                  const count =
+                    cat === 'ALL' ? trackItems.length : trackItems.filter((it) => it.category === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setRadarFilter(cat)}
+                      className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        radarFilter === cat
+                          ? 'border-amber-400 bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {lbl} ({count})
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+            {filteredTrackItems.slice(0, 8).map((item) => {
+              const accentCls =
+                item.accent === 'amber'
+                  ? 'border-amber-400/35 bg-amber-400/10 text-amber-300'
+                  : item.accent === 'emerald'
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                  : item.accent === 'sky'
+                  ? 'border-sky-400/35 bg-sky-500/10 text-sky-300'
+                  : item.accent === 'rose'
+                  ? 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                  : 'border-violet-400/35 bg-violet-500/10 text-violet-300';
+              const isShortlisted = Boolean(item.shortlistId && shortlist.includes(item.shortlistId));
+              const isBookmarked = Boolean(
+                item.bookmarkItem &&
+                  bookmarks.some((b) => b.type === item.bookmarkItem!.type && b.id === item.bookmarkItem!.id)
+              );
+              return (
+                <div
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onInspect(item.inspectTarget)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onInspect(item.inspectTarget);
+                    }
+                  }}
+                  className="group flex cursor-pointer flex-col justify-between rounded-md border border-white/10 bg-[#0B0F17]/75 p-3.5 text-left transition-colors hover:border-amber-400/40"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${accentCls}`}>
+                        {item.badge}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {item.shortlistId && onToggleShortlist && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleShortlist(item.shortlistId!);
+                            }}
+                            title={isShortlisted ? 'Remove from shortlist' : 'Add to shortlist'}
+                            className={`rounded border p-1 transition-colors ${
+                              isShortlisted
+                                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                                : 'border-white/10 text-slate-500 hover:text-slate-200'
+                            }`}
+                          >
+                            <Pin className="h-3 w-3" />
+                          </button>
+                        )}
+                        {item.bookmarkItem && onToggleBookmark && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleBookmark(item.bookmarkItem!);
+                            }}
+                            title={isBookmarked ? 'Remove bookmark' : 'Bookmark'}
+                            className={`rounded border p-1 transition-colors ${
+                              isBookmarked
+                                ? 'border-amber-400/45 bg-amber-400/15 text-amber-300'
+                                : 'border-white/10 text-slate-500 hover:text-slate-200'
+                            }`}
+                          >
+                            <Star className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-2 font-display text-sm font-bold text-slate-100 group-hover:text-amber-300 truncate">
+                      {item.title}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">{item.subtitle}</div>
+                    <div className="mt-1.5 font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                      {item.metric}
+                    </div>
+                  </div>
+                  <div className="mt-2 border-t border-white/5 pt-2 text-[11px] text-slate-400 line-clamp-2">
+                    {item.reason}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* 4-Column KPI Strip */}
       <div id="ov-kpis" className="scroll-mt-28 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
@@ -1219,13 +1435,13 @@ export function OverviewView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-          <div className="text-xs text-slate-400">Transfers &amp; Youth Intake</div>
+          <div className="text-xs text-slate-400">Transfers, Loans &amp; Youth</div>
           <div className="mt-2 font-mono text-2xl font-bold text-slate-100 tabular-nums">
             {digest.thisSeasonTransfers.length}{' '}
             <span className="text-sm font-normal text-slate-400">moves</span>
-            {(digest.rejectedTransfers?.length || 0) > 0 && (
-              <span className="ml-2 text-xs font-normal text-slate-400">
-                · {digest.rejectedTransfers!.length} collapsed
+            {((digest.thisSeasonLoans?.length || live?.seasonLoans?.length || 0) > 0) && (
+              <span className="ml-2 text-xs font-normal text-emerald-300">
+                · {(digest.thisSeasonLoans?.length || live?.seasonLoans?.length || 0)} loans
               </span>
             )}
           </div>
@@ -1289,7 +1505,13 @@ export function OverviewView({
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Champions Cup &amp; Records</span>
+            <button
+              type="button"
+              onClick={() => onInspect({ kind: 'competition', compType: 'champions_cup' })}
+              className="hover:text-amber-300 hover:underline text-left"
+            >
+              Champions Cup &amp; Records →
+            </button>
             <CompetitionLogo competition="champions_cup" size="xs" />
           </div>
           {championsWinner ? (
@@ -1676,7 +1898,13 @@ export function OverviewView({
 
             <div className="py-3">
               <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>Club World Cup ({digest.isCupYear ? 'Active' : 'Next in ' + (digest.year + (4 - (digest.year % 4)))})</span>
+                <button
+                  type="button"
+                  onClick={() => onInspect({ kind: 'competition', compType: 'cwc' })}
+                  className="hover:text-emerald-300 hover:underline text-left"
+                >
+                  Club World Cup ({digest.isCupYear ? 'Active' : 'Next in ' + (digest.year + (4 - (digest.year % 4)))}) →
+                </button>
                 <CompetitionLogo competition="club_world_cup" size="xs" />
               </div>
               {cwcWinner ? (
@@ -1717,7 +1945,13 @@ export function OverviewView({
             {(secondChampionsWinner || latestHistory?.second_champions_cup_champion) && (
               <div className="py-3">
                 <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>Second Champions Cup</span>
+                  <button
+                    type="button"
+                    onClick={() => onInspect({ kind: 'competition', compType: 'second_champions_cup' })}
+                    className="hover:text-teal-300 hover:underline text-left"
+                  >
+                    Second Champions Cup →
+                  </button>
                   <CompetitionLogo competition="second_champions_cup" size="xs" />
                 </div>
                 <div className="mt-1 flex items-baseline justify-between gap-2">
@@ -1773,6 +2007,61 @@ export function OverviewView({
                 <div className="mt-1 text-xs text-slate-500">—</div>
               )}
             </div>
+
+            {(() => {
+              const cupsFromAwards = digest.domesticCupAwards && Object.keys(digest.domesticCupAwards).length > 0 ? digest.domesticCupAwards : null;
+              const cupsFromDb = matchesDb?.domestic_cups && Object.keys(matchesDb.domestic_cups).length > 0 ? matchesDb.domestic_cups : null;
+              const cupsFromLive = live?.live_domestic_cups && Object.keys(live.live_domestic_cups).length > 0 ? live.live_domestic_cups : null;
+              const activeCups = cupsFromAwards || cupsFromDb || cupsFromLive;
+              if (!activeCups || Object.keys(activeCups).length === 0) return null;
+
+              return (
+                <div className="pt-3">
+                  <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
+                    <span>National Domestic Cups</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('competitions')}
+                      className="text-[11px] text-amber-400 hover:underline"
+                    >
+                      Brackets →
+                    </button>
+                  </div>
+                  <div className="space-y-1 text-xs">
+                    {Object.entries(activeCups).map(([key, item]) => {
+                      const cfg = 'config' in item ? item.config : item;
+                      const champ = 'champion' in item ? item.champion : null;
+                      const short = cfg.shortName || cfg.name || key;
+                      const t1 = cfg.tier1Code || key;
+                      return (
+                        <div key={key} className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'competition', compType: 'domestic_cup', id: t1 })
+                            }
+                            className="truncate text-slate-300 hover:text-amber-300 hover:underline text-left"
+                          >
+                            {short}
+                          </button>
+                          {champ && champ !== 'TBD' ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: champ })}
+                              className="font-mono font-semibold text-emerald-300 hover:underline shrink-0"
+                            >
+                              {champ}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-amber-400/80 shrink-0">In Progress</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </section>
       </div>
@@ -2244,10 +2533,14 @@ export function OverviewView({
       <div id="ov-intl" className="scroll-mt-28 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400">
+            <button
+              type="button"
+              onClick={() => onInspect({ kind: 'competition', compType: 'world_cup' })}
+              className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400 hover:underline"
+            >
               <CompetitionLogo competition="world_cup" size="xs" />
-              <span>International Cycle ({digest.year})</span>
-            </div>
+              <span>International Cycle ({digest.year}) →</span>
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('competitions')}
@@ -2293,7 +2586,13 @@ export function OverviewView({
           )}
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-xs">
             <div>
-              <div className="text-[10px] text-slate-500">Nations League</div>
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'competition', compType: 'nations_league' })}
+                className="text-[10px] text-slate-500 hover:text-sky-300 hover:underline"
+              >
+                Nations League →
+              </button>
               {intlStatus.enlChampion ? (
                 <button
                   type="button"
@@ -2304,11 +2603,17 @@ export function OverviewView({
                   <span>{intlStatus.enlChampion}</span>
                 </button>
               ) : (
-                <span className="text-slate-400">Group Cycle</span>
+                <span className="block text-slate-400">Group Cycle</span>
               )}
             </div>
             <div>
-              <div className="text-[10px] text-slate-500">Allover League</div>
+              <button
+                type="button"
+                onClick={() => onInspect({ kind: 'competition', compType: 'allover_league' })}
+                className="text-[10px] text-slate-500 hover:text-emerald-300 hover:underline"
+              >
+                Allover League →
+              </button>
               {intlStatus.alloverChampion ? (
                 <button
                   type="button"
@@ -2319,7 +2624,7 @@ export function OverviewView({
                   <span>{intlStatus.alloverChampion}</span>
                 </button>
               ) : (
-                <span className="text-slate-400">Group Cycle</span>
+                <span className="block text-slate-400">Group Cycle</span>
               )}
             </div>
           </div>

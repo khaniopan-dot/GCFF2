@@ -95,6 +95,7 @@ export interface UniverseFacts {
     leagueTier: 1 | 2;
     leagueTitles: number;
     tier2Titles: number;
+    domesticCupTitles: number;
     championsCupTitles: number;
     secondChampionsCupTitles: number;
     cwcTitles: number;
@@ -128,6 +129,7 @@ export interface UniverseFacts {
     nationsLeague?: string | null;
     alloverLeague?: string | null;
     customCupChampions?: Record<string, string>;
+    domesticCupChampions?: Record<string, string>;
     promotionsRelegations?: Record<string, PromotionRelegationSummary>;
     leagueWinners: Record<string, string>;
   }>;
@@ -142,6 +144,7 @@ export interface UniverseFacts {
     nationsLeague?: string | null;
     alloverLeague?: string | null;
     customCupChampions?: Record<string, string>;
+    domesticCupChampions?: Record<string, string>;
     promotionsRelegations?: Record<string, PromotionRelegationSummary>;
     leagueWinners: Record<string, string>;
   }>;
@@ -265,6 +268,20 @@ export interface UniverseFacts {
       shortName: string;
       champion: string;
       runnerUp: string;
+    }>;
+    domesticCups?: Array<{
+      tier1Code: string;
+      name: string;
+      champion: string;
+      runnerUp: string;
+    }>;
+    seasonLoansCount?: number;
+    notableLoans?: Array<{
+      player: string;
+      from: string;
+      to: string;
+      window: string;
+      status: string;
     }>;
     earlyInternationalRetirements?: YearbookDigest['internationalRetirements'];
   };
@@ -467,6 +484,7 @@ export function buildUniverseFacts(
     .map((c) => {
       const lt = c.trophies.league_titles || 0;
       const t2 = c.trophies.tier2_titles || 0;
+      const dc = c.trophies.domestic_cup_titles || 0;
       const cc = c.trophies.champions_cup_titles || 0;
       const scc = c.trophies.second_champions_cup_titles || 0;
       const cwc = c.trophies.cwc_titles || 0;
@@ -477,10 +495,11 @@ export function buildUniverseFacts(
         leagueTier: c.leagueTier,
         leagueTitles: lt,
         tier2Titles: t2,
+        domesticCupTitles: dc,
         championsCupTitles: cc,
         secondChampionsCupTitles: scc,
         cwcTitles: cwc,
-        totalTrophies: lt + t2 + cc + scc + cwc + custom,
+        totalTrophies: lt + t2 + dc + cc + scc + cwc + custom,
         reputation: c.rep,
       };
     })
@@ -541,6 +560,7 @@ export function buildUniverseFacts(
     nationsLeague: h.nations_league_champion ?? null,
     alloverLeague: h.allover_league_champion ?? null,
     customCupChampions: h.custom_cup_champions,
+    domesticCupChampions: h.domestic_cup_champions,
     promotionsRelegations: h.promotions_relegations,
     leagueWinners: h.league_champions || {},
   }));
@@ -615,6 +635,7 @@ export function buildUniverseFacts(
       trophies:
         (c.trophies.league_titles || 0) +
         (c.trophies.tier2_titles || 0) +
+        (c.trophies.domestic_cup_titles || 0) +
         (c.trophies.champions_cup_titles || 0) +
         (c.trophies.second_champions_cup_titles || 0) +
         (c.trophies.cwc_titles || 0) +
@@ -686,6 +707,22 @@ export function buildUniverseFacts(
           runnerUp: c.runner_up,
         }))
       : undefined,
+    domesticCups: digest?.domesticCupAwards
+      ? Object.values(digest.domesticCupAwards).map((c) => ({
+          tier1Code: c.tier1Code,
+          name: c.name,
+          champion: c.champion,
+          runnerUp: c.runner_up,
+        }))
+      : undefined,
+    seasonLoansCount: digest?.thisSeasonLoans?.length ?? state.live_season?.seasonLoans?.length ?? 0,
+    notableLoans: (digest?.thisSeasonLoans || state.live_season?.seasonLoans || []).slice(0, 12).map((l) => ({
+      player: l.playerName,
+      from: l.from,
+      to: l.to,
+      window: l.window,
+      status: l.status,
+    })),
     earlyInternationalRetirements: (digest?.internationalRetirements || []).slice(0, 10),
   };
 
@@ -915,6 +952,7 @@ export function buildQueryEntityDossiers(
       potential: p.potential,
       squadRole: String(p.squad_role),
       marketValue: formatMarketValue(p.market_value),
+      loanInfo: p.loan_info?.active ? { parentClub: p.loan_info.parentClub, parentLeague: p.loan_info.parentLeague, wageSplitPct: p.loan_info.wageSplitPct, optionToBuyM: p.loan_info.optionToBuyM ?? null } : undefined,
       traits: p.traits || [],
       topAttributes: topAttrs,
       seasonStats: {

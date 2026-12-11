@@ -1,9 +1,10 @@
 import { careerWithSeason, playerAvgRating } from '../engine/generator';
-import { getLeagueTier, normalizeNationality } from '../engine/constants';
+import { getDomesticCupConfig, getLeagueTier, normalizeNationality } from '../engine/constants';
 import { loadSeasonBundle } from '../storage/db';
 import type {
   ChampionsKnockoutMatch,
   Club,
+  CompetitionProfileKind,
   MatchesDatabase,
   MatchResult,
   Player,
@@ -63,7 +64,7 @@ export interface PositionalRankRow {
 export interface NormalizedSeasonMatch {
   year: number;
   compLabel: string;
-  compKind: 'league' | 'champions' | 'second_champions' | 'cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
+  compKind: 'league' | 'champions' | 'second_champions' | 'cup' | 'domestic_cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
   stage: string;
   match: MatchResult;
 }
@@ -304,6 +305,21 @@ export function extractAllMatchesFromDb(
     }
   }
 
+  for (const dCup of Object.values(matchesDb.domestic_cups || {})) {
+    const label = dCup.shortName || dCup.name;
+    for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
+      for (const km of kms || []) {
+        out.push({
+          year,
+          compLabel: label,
+          compKind: 'domestic_cup',
+          stage: roundName,
+          match: knockoutToMatch(km),
+        });
+      }
+    }
+  }
+
   if (matchesDb.world_cup) {
     const wc = matchesDb.world_cup;
     for (const [letter, weeks] of Object.entries(wc.group_results || {})) {
@@ -457,6 +473,7 @@ export function computeGlobalClubRankings(
       const trophiesTotal =
         (club.trophies?.league_titles || 0) +
         (club.trophies?.tier2_titles || 0) +
+        (club.trophies?.domestic_cup_titles || 0) +
         (club.trophies?.champions_cup_titles || 0) +
         (club.trophies?.second_champions_cup_titles || 0) +
         (club.trophies?.cwc_titles || 0) +
@@ -884,6 +901,152 @@ export function getAlloverLeaguePastWinners(state: StateFile) {
       champion: h.allover_league_champion!,
       awards: h.award_winners?.allover_league_awards || null,
     }));
+}
+
+export function getDomesticCupPastWinners(state: StateFile, cupIdOrTier1: string) {
+  const upper = cupIdOrTier1.toUpperCase();
+  const cfg = getDomesticCupConfig(upper, state.players?.[upper]);
+  const keys = Array.from(new Set([cupIdOrTier1, cfg.id, cfg.tier1Code, upper]));
+  return [...(state.history || [])]
+    .reverse()
+    .map((h) => {
+      let champ: string | undefined;
+      let runner: string | undefined;
+      for (const k of keys) {
+        if (h.domestic_cup_champions?.[k]) {
+          champ = h.domestic_cup_champions[k];
+          runner = h.domestic_cup_runners_up?.[k];
+          break;
+        }
+      }
+      if (!champ) return null;
+      return {
+        year: h.year,
+        champion: champ,
+        runnerUp: runner || null,
+      };
+    })
+    .filter((x): x is { year: number; champion: string; runnerUp: string | null } => Boolean(x));
+}
+
+export interface CompetitionRollOfHonor {
+  pastEditions: Array<{
+    year: number;
+    champion: string;
+    runnerUp: string | null;
+    extra?: string;
+  }>;
+  leaderboard: Array<{
+    name: string;
+    titles: number;
+    finals: number;
+    years: number[];
+  }>;
+}
+
+export function getCompetitionRollOfHonor(
+  state: StateFile,
+  compType: CompetitionProfileKind,
+  id?: string
+): CompetitionRollOfHonor {
+  const pastEditions: CompetitionRollOfHonor['pastEditions'] = [];
+
+  if (compType === 'champions_cup') {
+    for (const e of getChampionsCupPastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: e.runnerUp,
+        extra: e.goldenBoot ? `Boot: ${e.goldenBoot.name} (${e.goldenBoot.g})` : undefined,
+      });
+    }
+  } else if (compType === 'second_champions_cup') {
+    for (const e of getSecondChampionsCupPastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: e.runnerUp,
+        extra: e.goldenBoot ? `Boot: ${e.goldenBoot.name} (${e.goldenBoot.g})` : undefined,
+      });
+    }
+  } else if (compType === 'cwc') {
+    for (const e of getCwcPastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: e.runnerUp,
+        extra: e.goldenBoot ? `Boot: ${e.goldenBoot.name} (${e.goldenBoot.g})` : undefined,
+      });
+    }
+  } else if (compType === 'world_cup') {
+    for (const e of getWorldCupPastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: e.runnerUp,
+        extra: e.awards?.golden_ball ? `Golden Ball: ${e.awards.golden_ball.name}` : undefined,
+      });
+    }
+  } else if (compType === 'nations_league') {
+    for (const e of getNationsLeaguePastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: null,
+        extra: e.awards?.mvp ? `MVP: ${e.awards.mvp.name}` : undefined,
+      });
+    }
+  } else if (compType === 'allover_league') {
+    for (const e of getAlloverLeaguePastWinners(state)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: null,
+        extra: e.awards?.mvp ? `MVP: ${e.awards.mvp.name}` : undefined,
+      });
+    }
+  } else if (compType === 'domestic_cup') {
+    const key = id || 'EPL';
+    for (const e of getDomesticCupPastWinners(state, key)) {
+      pastEditions.push({
+        year: e.year,
+        champion: e.champion,
+        runnerUp: e.runnerUp,
+      });
+    }
+  }
+
+  const acc = new Map<string, { titles: number; finals: number; years: number[] }>();
+  const touch = (name: string) => {
+    let row = acc.get(name);
+    if (!row) {
+      row = { titles: 0, finals: 0, years: [] };
+      acc.set(name, row);
+    }
+    return row;
+  };
+
+  for (const ed of pastEditions) {
+    const c = touch(ed.champion);
+    c.titles++;
+    c.finals++;
+    c.years.push(ed.year);
+    if (ed.runnerUp) {
+      touch(ed.runnerUp).finals++;
+    }
+  }
+
+  const leaderboard = [...acc.entries()]
+    .map(([name, d]) => ({
+      name,
+      titles: d.titles,
+      finals: d.finals,
+      years: [...d.years].sort((a, b) => a - b),
+    }))
+    .filter((r) => r.titles > 0)
+    .sort((a, b) => b.titles - a.titles || b.finals - a.finals || a.name.localeCompare(b.name));
+
+  return { pastEditions, leaderboard };
 }
 
 function computeWorldNationRankingsUncached(state: StateFile) {
@@ -2492,6 +2655,7 @@ export interface ClubDynastyRow {
   league: string;
   leagueTitles: number;
   tier2Titles: number;
+  domesticCups: number;
   championsCups: number;
   secondChCups: number;
   cwcTitles: number;
@@ -2551,6 +2715,7 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
     league: string;
     leagueTitles: number;
     tier2Titles: number;
+    domesticCups: number;
     championsCups: number;
     secondChCups: number;
     cwcTitles: number;
@@ -2570,6 +2735,7 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
         league: lgHint || clubPrimaryLeague.get(name) || '',
         leagueTitles: 0,
         tier2Titles: 0,
+        domesticCups: 0,
         championsCups: 0,
         secondChCups: 0,
         cwcTitles: 0,
@@ -2648,6 +2814,12 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
       acc.customCups++;
       acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
     }
+    for (const dcClub of Object.values(h.domestic_cup_champions || {})) {
+      if (!dcClub) continue;
+      const acc = ensureClub(dcClub);
+      acc.domesticCups++;
+      acc.trophiesByYear.set(h.year, (acc.trophiesByYear.get(h.year) || 0) + 1);
+    }
 
     for (const c of wonLeagueThisYear) {
       if (wonContThisYear.has(c)) {
@@ -2701,6 +2873,7 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
     const totalMajor =
       acc.leagueTitles +
       acc.tier2Titles +
+      acc.domesticCups +
       acc.championsCups +
       acc.secondChCups +
       acc.cwcTitles +
@@ -2754,6 +2927,7 @@ export function computeDynastyEras(state: StateFile): DynastyErasReport {
       league: acc.league,
       leagueTitles: acc.leagueTitles,
       tier2Titles: acc.tier2Titles,
+      domesticCups: acc.domesticCups,
       championsCups: acc.championsCups,
       secondChCups: acc.secondChCups,
       cwcTitles: acc.cwcTitles,

@@ -845,16 +845,11 @@ function resolveListenPort(): number {
   const cliPort = Number(getCliArg('port'));
   if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
 
-  const envPort = Number(process.env.PORT);
-  const nginxPort = Number(process.env.NGINX_PORT);
-  if (
-    process.env.NODE_ENV !== 'production' &&
-    nginxPort > 0 &&
-    envPort === nginxPort
-  ) {
-    return Number(process.env.DEFAULT_APP_PORT) || 3000;
+  // In AI Studio development, the app must listen on port 3000
+  if (process.env.NODE_ENV !== 'production') {
+    return 3000;
   }
-  return envPort || Number(process.env.DEFAULT_APP_PORT) || 3000;
+  return Number(process.env.PORT) || 3000;
 }
 
 startServer().catch((err) => {

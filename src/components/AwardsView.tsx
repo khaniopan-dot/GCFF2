@@ -1152,6 +1152,84 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             </section>
           )}
 
+          {digest.domesticCupAwards && Object.keys(digest.domesticCupAwards).length > 0 && (
+            <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-amber-300">
+                    National Domestic Cups — Season {digest.year}
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    All-tier knockout cup champions, Golden Boots, MVPs, and Golden Gloves
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 text-xs">
+                {Object.entries(digest.domesticCupAwards).map(([key, dc]) => (
+                  <div
+                    key={key}
+                    className="rounded border border-white/10 bg-[#0B0F17]/75 p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({ kind: 'competition', compType: 'domestic_cup', id: dc.tier1Code || key })
+                        }
+                        className="font-semibold text-amber-300 hover:underline text-left truncate"
+                      >
+                        {dc.name}
+                      </button>
+                      <span className="font-mono text-[10px] text-slate-500">{dc.tier1Code}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Winner</span>
+                      {dc.champion && dc.champion !== 'TBD' ? (
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: dc.champion! })}
+                          className="font-semibold text-emerald-300 hover:underline"
+                        >
+                          {dc.champion}
+                        </button>
+                      ) : (
+                        <span className="text-slate-500">In Progress</span>
+                      )}
+                    </div>
+                    {dc.golden_boot && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Golden Boot</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: dc.golden_boot!.name, club: dc.golden_boot!.club })
+                          }
+                          className="text-slate-200 hover:text-amber-400 hover:underline tabular-nums truncate max-w-[65%]"
+                        >
+                          {dc.golden_boot.name} ({dc.golden_boot.g}G)
+                        </button>
+                      </div>
+                    )}
+                    {dc.mvp && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">MVP</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: dc.mvp!.name, club: dc.mvp!.club })
+                          }
+                          className="text-slate-200 hover:text-amber-400 hover:underline tabular-nums truncate max-w-[65%]"
+                        >
+                          {dc.mvp.name} ({dc.mvp.r.toFixed(2)})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {Object.entries(digest.leagueAwards).length === 0 ? (
               <div className="lg:col-span-2 rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
@@ -1468,6 +1546,109 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
               </div>
             </section>
           )}
+
+          {/* Loan Deals Ledger */}
+          {(() => {
+            const seasonLoans = digest.thisSeasonLoans || state.live_season?.seasonLoans || [];
+            if (seasonLoans.length === 0) return null;
+            const q = deferredTransferSearch.trim().toLowerCase();
+            const filteredLoans = seasonLoans.filter((l) => {
+              if (!q) return true;
+              return (
+                l.playerName.toLowerCase().includes(q) ||
+                l.from.toLowerCase().includes(q) ||
+                l.to.toLowerCase().includes(q) ||
+                (l.reason || '').toLowerCase().includes(q)
+              );
+            });
+            return (
+              <section className="rounded-lg border border-emerald-400/25 bg-[#121824] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-emerald-300">
+                      Loan Deals — Season {digest.year} ({filteredLoans.length})
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      Development, depth &amp; austerity loans with wage splits, fees, and option-to-buy clauses
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3 max-h-[340px] overflow-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 z-10 bg-[#121824]">
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2">Player</th>
+                        <th className="py-2">Window</th>
+                        <th className="py-2">Loan Move</th>
+                        <th className="py-2 text-right">Terms</th>
+                        <th className="py-2 text-right">Loan Output</th>
+                        <th className="py-2 pl-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {filteredLoans.map((l) => (
+                        <tr key={l.id} className="hover:bg-white/[0.04]">
+                          <td className="py-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: l.playerName,
+                                  club: l.to,
+                                  league: l.to_lg,
+                                  id: l.playerId,
+                                })
+                              }
+                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                            >
+                              {l.playerName}
+                            </button>
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {l.position} · {l.age}yo · {l.ovr}/{l.potential}
+                            </div>
+                          </td>
+                          <td className="py-2 text-slate-400">{l.window}</td>
+                          <td className="py-2">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: l.from, league: l.from_lg })}
+                              className="text-slate-300 hover:text-amber-400 hover:underline"
+                            >
+                              {l.from} ({l.from_lg})
+                            </button>{' '}
+                            <span className="text-slate-500">→</span>{' '}
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: l.to, league: l.to_lg })}
+                              className="font-medium text-emerald-300 hover:text-amber-400 hover:underline"
+                            >
+                              {l.to} ({l.to_lg})
+                            </button>
+                            <div className="text-[10px] text-slate-500">{l.reason}</div>
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums text-slate-300">
+                            {l.wageSplitPct}% wage
+                            {l.loanFeeM > 0 ? ` · $${l.loanFeeM.toFixed(1)}M` : ''}
+                            {l.optionToBuyM != null ? ` · Opt $${l.optionToBuyM.toFixed(1)}M` : ''}
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums text-slate-300">
+                            {l.appsAtLoanClub}a · {l.goalsAtLoanClub}G/{l.assistsAtLoanClub}A · OVR{' '}
+                            <span className={(l.ovrDelta ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                              {(l.ovrDelta ?? 0) >= 0 ? `+${l.ovrDelta ?? 0}` : l.ovrDelta}
+                            </span>
+                          </td>
+                          <td className="py-2 pl-3 font-mono text-[11px] text-amber-300">
+                            {l.status.replace(/_/g, ' ')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Transfer List */}
           <section className="rounded-lg border border-white/10 bg-[#121824] p-5">

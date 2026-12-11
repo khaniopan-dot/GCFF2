@@ -129,6 +129,7 @@ export function blankSeasonStats(): SeasonStats {
     cup: blankCompetitionStats(),
     champions: blankCompetitionStats(),
     second_champions: blankCompetitionStats(),
+    domestic_cup: blankCompetitionStats(),
   };
 }
 
@@ -144,10 +145,12 @@ export function blankCareerStats(): CareerStats {
     saves: 0,
     seasons: 0,
     transfers: [],
+    loan_spells: [],
     champions_cup_apps: 0,
     champions_cup_wins: 0,
     second_champions_cup_apps: 0,
     second_champions_cup_wins: 0,
+    domestic_cup_wins: 0,
     xg: 0.0,
     ballon_dor_wins: 0,
     ballon_dor_runner_ups: 0,
@@ -169,6 +172,8 @@ export function blankClubTrophies(): ClubTrophies {
     second_champions_cup_titles: 0,
     second_champions_cup_finals: 0,
     cwc_titles: 0,
+    domestic_cup_titles: 0,
+    domestic_cup_finals: 0,
     custom_cups_titles: {},
   };
 }
@@ -359,7 +364,7 @@ export function playerAvgRating(p: Player): number {
 
 export function competitionAvgRating(
   p: Player,
-  competition: 'league' | 'cup' | 'champions' | 'second_champions'
+  competition: 'league' | 'cup' | 'domestic_cup' | 'champions' | 'second_champions'
 ): number {
   const stats = p.season_stats?.[competition];
   if (!stats) return 0;
@@ -1395,6 +1400,8 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         club.trophies.second_champions_cup_titles = club.trophies.second_champions_cup_titles ?? 0;
         club.trophies.second_champions_cup_finals = club.trophies.second_champions_cup_finals ?? 0;
         club.trophies.cwc_titles = club.trophies.cwc_titles ?? 0;
+        club.trophies.domestic_cup_titles = club.trophies.domestic_cup_titles ?? 0;
+        club.trophies.domestic_cup_finals = club.trophies.domestic_cup_finals ?? 0;
         club.trophies.custom_cups_titles = club.trophies.custom_cups_titles ?? {};
       }
       if (!club.division_history) {
@@ -1599,10 +1606,12 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           changed = true;
         } else {
           p.career_stats.transfers = p.career_stats.transfers ?? [];
+          p.career_stats.loan_spells = p.career_stats.loan_spells ?? [];
           p.career_stats.champions_cup_apps = p.career_stats.champions_cup_apps ?? 0;
           p.career_stats.champions_cup_wins = p.career_stats.champions_cup_wins ?? 0;
           p.career_stats.second_champions_cup_apps = p.career_stats.second_champions_cup_apps ?? 0;
           p.career_stats.second_champions_cup_wins = p.career_stats.second_champions_cup_wins ?? 0;
+          p.career_stats.domestic_cup_wins = p.career_stats.domestic_cup_wins ?? 0;
           p.career_stats.xg = p.career_stats.xg ?? 0.0;
           p.career_stats.ballon_dor_wins = p.career_stats.ballon_dor_wins ?? 0;
           p.career_stats.ballon_dor_runner_ups = p.career_stats.ballon_dor_runner_ups ?? 0;
@@ -1617,7 +1626,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
           changed = true;
         } else {
           const defSeason = blankSeasonStats();
-          for (const bucketName of ['league', 'cup', 'champions', 'second_champions'] as const) {
+          for (const bucketName of ['league', 'cup', 'champions', 'second_champions', 'domestic_cup'] as const) {
             const bucket = sOrEmpty(p.season_stats[bucketName]);
             if (!p.season_stats[bucketName] || typeof p.season_stats[bucketName] !== 'object') {
               p.season_stats[bucketName] = bucket;
@@ -1633,7 +1642,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             }
           }
           for (const [k, v] of Object.entries(defSeason)) {
-            if (k !== 'league' && k !== 'cup' && k !== 'champions' && k !== 'second_champions') {
+            if (k !== 'league' && k !== 'cup' && k !== 'champions' && k !== 'second_champions' && k !== 'domestic_cup') {
               if ((p.season_stats as unknown as Record<string, unknown>)[k] === undefined) {
                 (p.season_stats as unknown as Record<string, unknown>)[k] = v;
                 changed = true;

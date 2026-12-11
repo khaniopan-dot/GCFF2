@@ -48,6 +48,34 @@ export function SeasonEndModal({
     .sort((a, b) => (b.peak_overall ?? b.overall) - (a.peak_overall ?? a.overall) || b.career_apps - a.career_apps)
     .slice(0, 6);
 
+  const domesticCupWinners = (() => {
+    const list: Array<{ name: string; shortName: string; champion: string; runnerUp?: string }> = [];
+    if (matchesDb?.domestic_cups) {
+      for (const dc of Object.values(matchesDb.domestic_cups)) {
+        if (dc.champion && dc.champion !== 'TBD') {
+          list.push({
+            name: dc.name,
+            shortName: dc.shortName || dc.name,
+            champion: dc.champion,
+            runnerUp: dc.runner_up !== 'TBD' ? dc.runner_up : undefined,
+          });
+        }
+      }
+    } else if (digest?.domesticCupAwards) {
+      for (const dc of Object.values(digest.domesticCupAwards)) {
+        if (dc.champion && dc.champion !== 'TBD') {
+          list.push({
+            name: dc.name,
+            shortName: dc.shortName || dc.name,
+            champion: dc.champion,
+            runnerUp: dc.runner_up !== 'TBD' ? dc.runner_up : undefined,
+          });
+        }
+      }
+    }
+    return list;
+  })();
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
       <div className="my-6 w-full max-w-2xl rounded-lg border border-amber-400/35 bg-[#121824] shadow-2xl overflow-hidden">
@@ -159,6 +187,31 @@ export function SeasonEndModal({
               ))}
             </div>
           </div>
+
+          {/* National Domestic Cup Winners */}
+          {domesticCupWinners.length > 0 && (
+            <div className="py-4 space-y-2">
+              <div className="font-semibold text-slate-200">National Domestic Cup Winners</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {domesticCupWinners.map((dc) => (
+                  <div
+                    key={dc.name}
+                    className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#0B0F17]/65 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] text-amber-400">{dc.shortName}</div>
+                      <div className="truncate font-semibold text-slate-100">{dc.champion}</div>
+                    </div>
+                    {dc.runnerUp && (
+                      <span className="text-[10px] text-slate-500 truncate shrink-0 max-w-[90px]">
+                        ru: {dc.runnerUp}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Promotion / Relegation */}
           {promoRel.length > 0 && (

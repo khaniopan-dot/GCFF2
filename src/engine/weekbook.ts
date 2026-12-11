@@ -192,6 +192,17 @@ export function renderWeekbookText(
       }`
     );
   }
+  if (matchesDb?.domestic_cups && Object.keys(matchesDb.domestic_cups).length) {
+    w();
+    w('  Domestic National Cups:');
+    for (const dc of Object.values(matchesDb.domestic_cups)) {
+      w(
+        `    · ${dc.shortName} (${dc.tier1Code}): ${
+          dc.champion && dc.champion !== 'TBD' ? `Winner — ${dc.champion}` : 'Bracket Active (Final Week 40)'
+        }`
+      );
+    }
+  }
   w();
   bar();
   return L.join('\n');

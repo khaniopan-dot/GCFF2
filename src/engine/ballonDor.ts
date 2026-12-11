@@ -242,6 +242,7 @@ export function computeBallonDorFromState(
   const cupRuns = overrides?.cupRuns || (isCupYear ? deriveCupRuns(matchesDb) : {});
   const worldCupRuns = overrides?.worldCupRuns || (isWorldCupYear ? deriveWorldCupRuns(state, matchesDb) : {});
   const regionalRuns = overrides?.regionalRuns || deriveRegionalRuns(state, matchesDb);
+  const domChampSet = new Set(Object.values(matchesDb?.domestic_cups || {}).map((dc) => dc.champion));
 
   type Cohort = 'ATT' | 'MID' | 'DEF' | 'GK';
   const getCohort = (pos: string): Cohort => {
@@ -259,7 +260,8 @@ export function computeBallonDorFromState(
     championsRun: string | null,
     secondChampRun: string | null,
     leaguePos: number | undefined,
-    gamesForLeague: number
+    gamesForLeague: number,
+    isDomesticCupWinner = false
   ): { prestige: number; intlRun: string | null; cohort: Cohort } | null => {
     const s = player.season_stats;
     const apps = s?.apps || 0;
@@ -376,7 +378,13 @@ export function computeBallonDorFromState(
       }
     }
 
-    const weightedContextTrophies = leagueBonus + championsBonus + secondChampionsBonus;
+    let domesticCupBonus = 0.0;
+    const domApps = s.domestic_cup?.apps || 0;
+    if (domApps >= 2 && isDomesticCupWinner) {
+      domesticCupBonus = 0.65;
+    }
+
+    const weightedContextTrophies = leagueBonus + championsBonus + secondChampionsBonus + domesticCupBonus;
     const clubBonus = ((club.reputation ?? 3.5) - 3.5) * 1.2;
 
     let intlRunLabel: string | null = null;
@@ -413,7 +421,7 @@ export function computeBallonDorFromState(
     const clubObj = lgInfo?.clubs?.[e.club];
     if (!clubObj) continue;
     const lgTier = getLeagueTier(e.league, lgInfo);
-    const res = computePrestige(p, clubObj, lgTier, cupRun, champRun, secondChampRun, lgPos, games);
+    const res = computePrestige(p, clubObj, lgTier, cupRun, champRun, secondChampRun, lgPos, games, domChampSet.has(e.club));
     if (!res) continue;
     entries.push({
       key: playerKey(p),

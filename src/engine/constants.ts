@@ -1,4 +1,4 @@
-import type { Confederation, TacticalProfile } from '../types/gcff';
+import type { Confederation, DomesticCupConfig, LeagueEntry, TacticalProfile } from '../types/gcff';
 
 export const SIM_VERSION = '2.0';
 export const MATCH_MINUTES = 90;
@@ -2311,6 +2311,166 @@ const HISTORIC_DERBY_MAP: Map<string, HistoricDerbyDef> = (() => {
 
 export function findHistoricDerby(clubA: string, clubB: string): HistoricDerbyDef | null {
   if (!clubA || !clubB || clubA === clubB) return null;
-  return HISTORIC_DERBY_MAP.get(`${clubA}::${clubB}`) ?? null;
+  return HISTORIC_DERBY_MAP.get(`${clubA}::${bKey(clubB)}`) ?? null;
 }
+
+function bKey(clubB: string): string {
+  return clubB;
+}
+
+export const DOMESTIC_CUP_CONFIGS: Record<string, DomesticCupConfig> = {
+  EPL: {
+    id: 'cup_epl',
+    name: 'The Sovereign FA Challenge Cup',
+    shortName: 'Sovereign FA Cup',
+    country: 'England',
+    tier1Code: 'EPL',
+    tier2Code: 'EPL2',
+    color: '#F59E0B',
+    ruleVariant: 'OPEN_DRAW_ET_PENS',
+    rulesHeadline: 'All-32 Open Draw · Single-Leg ET + Pens',
+    ruleSummary:
+      'All 32 clubs from EPL & EPL2 enter together in the Round of 32 with an unseeded open draw. Single-leg knockouts throughout with 30-minute Extra Time and Penalties if level.',
+    hasPreliminaryRound: false,
+    twoLeggedSemis: false,
+    straightToPensEarly: false,
+    lowerTierHomeAdvantage: false,
+    seedTopTeams: false,
+    winnerPrizeM: 4.5,
+    runnerUpPrizeM: 2.2,
+  },
+  SFD: {
+    id: 'cup_sfd',
+    name: 'Copa de la Corona',
+    shortName: 'Copa Corona',
+    country: 'Spain',
+    tier1Code: 'SFD',
+    tier2Code: 'SFD2',
+    color: '#EF4444',
+    ruleVariant: 'PRELIM_TWO_LEG_SEMIS',
+    rulesHeadline: 'T2 Preliminary · Staggered T1 Entry · 2-Leg Semis',
+    ruleSummary:
+      'All 16 SFD2 clubs contest a Preliminary Round first. The 8 survivors meet lower-ranked SFD sides in the Round of 24 before the top 8 SFD seeds enter at Round of 16. Semi-Finals are played over two legs (Home & Away).',
+    hasPreliminaryRound: true,
+    twoLeggedSemis: true,
+    straightToPensEarly: false,
+    lowerTierHomeAdvantage: true,
+    seedTopTeams: false,
+    winnerPrizeM: 4.2,
+    runnerUpPrizeM: 2.0,
+  },
+  GNL: {
+    id: 'cup_gnl',
+    name: 'DFB-Meisterpokal',
+    shortName: 'Meisterpokal',
+    country: 'Germany',
+    tier1Code: 'GNL',
+    tier2Code: 'GNL2',
+    color: '#EAB308',
+    ruleVariant: 'UNDERDOG_HOME_STRAIGHT_PENS_EARLY',
+    rulesHeadline: 'All-32 Entry · T2 Hosts T1 · Early Straight Pens',
+    ruleSummary:
+      'All 32 clubs from GNL & GNL2 enter in Round of 32. Tier 2 clubs always receive home advantage when drawn against Tier 1 opponents, and drawn R32/R16 ties go straight to penalties after 90 minutes (ET returns from QF onward).',
+    hasPreliminaryRound: false,
+    twoLeggedSemis: false,
+    straightToPensEarly: true,
+    lowerTierHomeAdvantage: true,
+    seedTopTeams: false,
+    winnerPrizeM: 4.0,
+    runnerUpPrizeM: 1.9,
+  },
+  RPL: {
+    id: 'cup_rpl',
+    name: "Coppa d'Italia Reale",
+    shortName: 'Coppa Reale',
+    country: 'Italy',
+    tier1Code: 'RPL',
+    tier2Code: 'RPL2',
+    color: '#38BDF8',
+    ruleVariant: 'PRELIM_SEEDED_BRACKET',
+    rulesHeadline: 'T2 Preliminary · Seeded R16 Bye · Top Seed Hosts',
+    ruleSummary:
+      '16 RPL2 clubs battle in a Preliminary Round before joining bottom-half RPL teams in the Round of 24. The Top 8 RPL clubs receive automatic byes into Round of 16 with seeded home advantage.',
+    hasPreliminaryRound: true,
+    twoLeggedSemis: false,
+    straightToPensEarly: false,
+    lowerTierHomeAdvantage: false,
+    seedTopTeams: true,
+    winnerPrizeM: 3.9,
+    runnerUpPrizeM: 1.85,
+  },
+  FNL: {
+    id: 'cup_fnl',
+    name: 'Coupe de la République',
+    shortName: 'Coupe Rép.',
+    country: 'France',
+    tier1Code: 'FNL',
+    tier2Code: 'FNL2',
+    color: '#3B82F6',
+    ruleVariant: 'OPEN_STRAIGHT_PENS',
+    rulesHeadline: 'All-32 Open Draw · Straight to Penalties (No ET pre-Final)',
+    ruleSummary:
+      'All 32 clubs from FNL & FNL2 enter an unseeded open draw from Round of 32. Level ties in every round prior to the Final skip Extra Time and go directly to a dramatic penalty shootout.',
+    hasPreliminaryRound: false,
+    twoLeggedSemis: false,
+    straightToPensEarly: true,
+    lowerTierHomeAdvantage: false,
+    seedTopTeams: false,
+    winnerPrizeM: 3.7,
+    runnerUpPrizeM: 1.75,
+  },
+  EFL: {
+    id: 'cup_efl',
+    name: "Custodian's Royal Shield",
+    shortName: 'Royal Shield',
+    country: 'Saudi Arabia',
+    tier1Code: 'EFL',
+    tier2Code: 'EFL2',
+    color: '#10B981',
+    ruleVariant: 'SEEDED_TWO_LEG_SEMIS',
+    rulesHeadline: 'All-32 Seeded Bracket · 2-Leg Semi-Finals',
+    ruleSummary:
+      'All 32 clubs from EFL & EFL2 enter a reputation-seeded Round of 32 bracket (#1 vs #32). Single-leg ties through the Quarter-Finals, followed by Two-Legged Semi-Finals and a neutral Final.',
+    hasPreliminaryRound: false,
+    twoLeggedSemis: true,
+    straightToPensEarly: false,
+    lowerTierHomeAdvantage: false,
+    seedTopTeams: true,
+    winnerPrizeM: 5.4,
+    runnerUpPrizeM: 2.6,
+  },
+};
+
+export function getDomesticCupConfig(
+  tier1Code: string,
+  tier1Entry?: LeagueEntry | null,
+  tier2Code?: string
+): DomesticCupConfig {
+  if (DOMESTIC_CUP_CONFIGS[tier1Code]) {
+    const cfg = DOMESTIC_CUP_CONFIGS[tier1Code];
+    return tier2Code && cfg.tier2Code !== tier2Code ? { ...cfg, tier2Code } : cfg;
+  }
+  const country = LEAGUE_NATION_MAP[tier1Code] || tier1Entry?.name || tier1Code;
+  const resolvedT2 = tier2Code ?? getPairedLeague(tier1Code, tier1Entry);
+  return {
+    id: `cup_${tier1Code.toLowerCase()}`,
+    name: `${country} Grand Challenge Trophy`,
+    shortName: `${tier1Code} Trophy`,
+    country,
+    tier1Code,
+    tier2Code: resolvedT2,
+    color: '#A78BFA',
+    ruleVariant: 'OPEN_DRAW_ET_PENS',
+    rulesHeadline: 'All-Clubs Open Draw · Single-Leg ET + Pens',
+    ruleSummary: `All ${tier1Code}${resolvedT2 ? ` & ${resolvedT2}` : ''} clubs compete in an annual open knockout tournament with Extra Time and Penalties.`,
+    hasPreliminaryRound: false,
+    twoLeggedSemis: false,
+    straightToPensEarly: false,
+    lowerTierHomeAdvantage: false,
+    seedTopTeams: false,
+    winnerPrizeM: 3.5,
+    runnerUpPrizeM: 1.6,
+  };
+}
+
 

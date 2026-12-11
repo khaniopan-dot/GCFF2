@@ -24,6 +24,24 @@ import { computeBallonDorFromState } from './ballonDor';
 import { simulateCustomCup } from './cupSimulator';
 import { buildYearbookDigest, computePreSeasonPredictions, renderYearbookText } from './digest';
 import {
+  DOMESTIC_CUP_FINAL_WEEK,
+  DOMESTIC_CUP_OPENING_WEEK,
+  DOMESTIC_CUP_PRELIM_WEEK,
+  DOMESTIC_CUP_QF_WEEK,
+  DOMESTIC_CUP_R16_WEEK,
+  DOMESTIC_CUP_SF1_WEEK,
+  DOMESTIC_CUP_SF2_WEEK,
+  advanceDomesticCupWeek,
+  finalizeDomesticCupsData,
+  initLiveDomesticCupsForSeason,
+} from './domesticCup';
+import {
+  buildLoanNewsEvent,
+  evaluateWinterLoanRecalls,
+  resolveEndOfSeasonLoans,
+  runLoanMarketWindow,
+} from './loanEngine';
+import {
   DEFAULT_TECH_BASE_YEAR,
   coachMatchesPosition,
   computeFacilityReputationDelta,
@@ -309,9 +327,29 @@ export function describeWeekPhase(
   if (week <= 0) {
     return { phase: 'PRESEASON_SUMMER_WINDOW', phaseLabel: 'Pre-Season Ready' };
   }
+  const domCupLabel =
+    week === DOMESTIC_CUP_PRELIM_WEEK
+      ? 'Dom. Cup Prelims'
+      : week === DOMESTIC_CUP_OPENING_WEEK
+        ? 'Dom. Cup Opening'
+        : week === DOMESTIC_CUP_R16_WEEK
+          ? 'Dom. Cup R16'
+          : week === DOMESTIC_CUP_QF_WEEK
+            ? 'Dom. Cup Quarters'
+            : week === DOMESTIC_CUP_SF1_WEEK
+              ? 'Dom. Cup SF Leg 1'
+              : week === DOMESTIC_CUP_SF2_WEEK
+                ? 'Dom. Cup Semis'
+                : null;
   if (week >= SUMMER_WINDOW_START && week <= SUMMER_WINDOW_END) {
     if (week === SUMMER_WINDOW_END) {
       return { phase: 'PRESEASON_SUMMER_WINDOW', phaseLabel: 'Summer Deadline Day' };
+    }
+    if (leagueMwMap[week] && domCupLabel) {
+      return {
+        phase: 'PRESEASON_SUMMER_WINDOW',
+        phaseLabel: `League MW${leagueMwMap[week]} · ${domCupLabel}`,
+      };
     }
     return {
       phase: 'PRESEASON_SUMMER_WINDOW',
@@ -332,7 +370,7 @@ export function describeWeekPhase(
     return { phase: 'SEASON_ROLLUP', phaseLabel: 'League Finale Settlement' };
   }
   if (week >= CUSTOM_CUPS_WEEK && week <= INTL_FINALS_WEEK) {
-    if (week === CUSTOM_CUPS_WEEK) return { phase: 'CUPS_WINDOW', phaseLabel: 'Domestic & Custom Cups' };
+    if (week === CUSTOM_CUPS_WEEK) return { phase: 'CUPS_WINDOW', phaseLabel: 'Domestic Cup Finals & Cups' };
     if (week === CWC_RUN_WEEK && season % 4 === 0) return { phase: 'CUPS_WINDOW', phaseLabel: 'Club World Cup' };
     if (week === WORLD_CUP_WEEK && season % 4 === 2) return { phase: 'CUPS_WINDOW', phaseLabel: 'FIFA World Cup' };
     if (week === INTL_FINALS_WEEK && season % 2 === 0) return { phase: 'CUPS_WINDOW', phaseLabel: 'International Finals' };
@@ -359,7 +397,13 @@ export function describeWeekPhase(
     };
   }
   if (leagueMwMap[week]) {
-    return { phase: week >= 30 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: `League Matchweek ${leagueMwMap[week]}` };
+    const mwLabel = domCupLabel
+      ? `League MW${leagueMwMap[week]} · ${domCupLabel}`
+      : `League Matchweek ${leagueMwMap[week]}`;
+    return { phase: week >= 30 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: mwLabel };
+  }
+  if (domCupLabel) {
+    return { phase: week >= 30 ? 'LATE_SEASON' : 'CUPS_WINDOW', phaseLabel: domCupLabel };
   }
   return { phase: week >= 30 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: 'Midweek Calendar' };
 }
@@ -397,7 +441,13 @@ export function buildCalendarMilestones(
     },
     { week: LEAGUE_SETTLEMENT_WEEK, label: 'League Settlement', category: 'league' },
     { week: CHAMPIONS_FINAL_WEEK, label: 'Champions Finals', category: 'europe' },
-    { week: CUSTOM_CUPS_WEEK, label: 'Domestic & Custom Cups', category: 'cups' },
+    { week: DOMESTIC_CUP_PRELIM_WEEK, label: 'Dom. Cup Prelims', category: 'cups' },
+    { week: DOMESTIC_CUP_OPENING_WEEK, label: 'Dom. Cup Opening', category: 'cups' },
+    { week: DOMESTIC_CUP_R16_WEEK, label: 'Dom. Cup R16', category: 'cups' },
+    { week: DOMESTIC_CUP_QF_WEEK, label: 'Dom. Cup Quarters', category: 'cups' },
+    { week: DOMESTIC_CUP_SF1_WEEK, label: 'Dom. Cup SF Leg 1', category: 'cups' },
+    { week: DOMESTIC_CUP_SF2_WEEK, label: 'Dom. Cup Semis', category: 'cups' },
+    { week: CUSTOM_CUPS_WEEK, label: 'Dom. Cup Finals & Cups', category: 'cups' },
   ];
   if (season % 4 === 0) {
     milestones.push({ week: CWC_RUN_WEEK, label: 'Club World Cup', category: 'cups' });
@@ -1149,6 +1199,10 @@ function buildMatchesDbFromLive(
       ? existingMatchesDb.allover_league
       : intlSnap?.alloverLeague ?? existingMatchesDb?.allover_league ?? null;
 
+  const domesticFinal = live.live_domestic_cups
+    ? finalizeDomesticCupsData(live.live_domestic_cups, state)
+    : null;
+
   return {
     year: live.season,
     leagues: leagueData,
@@ -1157,6 +1211,10 @@ function buildMatchesDbFromLive(
       buildChampionsDataFromLive(live.live_second_champions) ?? existingMatchesDb?.second_champions_cup ?? null,
     cup: existingMatchesDb?.cup ?? null,
     custom_cups: existingMatchesDb?.custom_cups,
+    domestic_cups:
+      domesticFinal && Object.keys(domesticFinal.domesticCupsDb).length
+        ? domesticFinal.domesticCupsDb
+        : existingMatchesDb?.domestic_cups,
     world_cup: existingMatchesDb?.world_cup ?? null,
     nations_league: nationsLeagueOut,
     allover_league: alloverLeagueOut,
@@ -1176,10 +1234,20 @@ function buildLiveDigestAndText(
     secondChampionsAwards: YearbookDigest['secondChampionsAwards'];
     cupAwards: YearbookDigest['cupAwards'];
     customCupAwards: YearbookDigest['customCupAwards'];
+    domesticCupAwards: YearbookDigest['domesticCupAwards'];
     managerOfSeason: YearbookDigest['managerOfSeason'];
     worldHealth: WorldHealthStats;
   }>
 ): { digest: YearbookDigest; yearbookText: string } {
+  const domesticAwardsFromLive =
+    extra?.domesticCupAwards ??
+    (live.live_domestic_cups
+      ? (() => {
+          const fin = finalizeDomesticCupsData(live.live_domestic_cups, state);
+          return Object.keys(fin.awards).length ? fin.awards : undefined;
+        })()
+      : undefined);
+
   const digest = buildYearbookDigest(state, matchesDb, {
     retiredThisYear: live.retiredThisYear,
     internationalRetirements: live.internationalRetirements,
@@ -1187,6 +1255,7 @@ function buildLiveDigestAndText(
     preSeasonPredictions: live.preSeasonPredictions,
     promotionsRelegations: live.promotionsRelegations,
     rejectedTransfers: live.rejectedTransfers,
+    thisSeasonLoans: live.seasonLoans,
     allHattricks: live.allHattricks,
     championsHattricks: live.championsHattricks,
     secondChampionsHattricks: live.secondChampionsHattricks,
@@ -1200,6 +1269,7 @@ function buildLiveDigestAndText(
     boardActions: live.boardActions,
     managerChanges: live.managerChanges,
     ...extra,
+    ...(domesticAwardsFromLive ? { domesticCupAwards: domesticAwardsFromLive } : {}),
   });
   const yearbookText = renderYearbookText(state, matchesDb, digest);
   return { digest, yearbookText };
@@ -1322,6 +1392,8 @@ export function initializeLiveSeason(
     preAgreedTransfers: [],
     nextSummerPreAgreed: [],
     preAgreedExecutedThisWindow: 0,
+    seasonLoans: [],
+    live_domestic_cups: initLiveDomesticCupsForSeason(state, season, rng, preSeasonPredictions),
     allHattricks: [],
     championsHattricks: [],
     secondChampionsHattricks: [],
@@ -1643,7 +1715,7 @@ export function simulateSingleWeek(
       if (!target) continue;
 
       target.pending_transfer = null;
-      if (target.career_ending_injury || target.retiring_at_contract_end) continue;
+      if (target.career_ending_injury || target.retiring_at_contract_end || target.loan_info?.active) continue;
       if ((target.career_stats?.transfers || []).some((t) => t.season === season)) continue;
       if (sellerFound.club.players.length <= minKeep || buyerFound.club.players.length >= 28) continue;
 
@@ -1748,6 +1820,43 @@ export function simulateSingleWeek(
       );
     }
 
+    live.seasonLoans = live.seasonLoans || [];
+    if (!isSummer && nextWeek === WINTER_WINDOW_START + 1) {
+      evaluateWinterLoanRecalls(db, season, 6, {
+        seasonLoansLog: live.seasonLoans,
+        touchedClubsOut: touched,
+        onRecalled: (ev) => {
+          weekNews.push({
+            id: `loan_rec_${season}_${nextWeek}_${playerKey(ev.player)}`,
+            week: nextWeek,
+            season,
+            category: 'loan',
+            importance: ev.player.overall >= 76 ? 'major' : 'standard',
+            title: `Loan Recalled: ${ev.player.name} returns to ${ev.parentClub}`,
+            detail: `${ev.parentClub} recalled ${ev.player.position} (${ev.player.overall} OVR) from ${ev.loanClub} (${ev.reason}).`,
+            entityType: 'player',
+            entityName: ev.player.name,
+            secondaryClub: ev.parentClub,
+          });
+        },
+      });
+    }
+
+    runLoanMarketWindow(db, season, windowState.windowName, nextWeek, rng, {
+      maxLoans: isSummer
+        ? windowState.isDeadlineDay
+          ? 8
+          : 4
+        : windowState.isDeadlineDay
+        ? 5
+        : 3,
+      seasonLoansLog: live.seasonLoans,
+      touchedClubsOut: touched,
+      onLoanExecuted: (ev) => {
+        weekNews.push(buildLoanNewsEvent(ev, season, nextWeek));
+      },
+    });
+
     // On Summer Deadline Day close, remaining unpoached 0-yr free agents sign 1-year survival extensions
     if (isSummer && windowState.isDeadlineDay) {
       for (const [lgCode, lg] of Object.entries(db)) {
@@ -1761,7 +1870,7 @@ export function simulateSingleWeek(
                 (club.finances.consecutive_deficit_years || 0) >= 1)
           );
           for (const p of club.players) {
-            if ((p.contract_years_remaining ?? 1) <= 0) {
+            if (!p.loan_info?.active && (p.contract_years_remaining ?? 1) <= 0) {
               p.contract_years_remaining = 1;
               const baseMarket = calculateWeeklyWage(
                 p.overall,
@@ -1886,7 +1995,7 @@ export function simulateSingleWeek(
           if (sellerEntry.club.players.length - (pendingOutByClub[sellerEntry.cname] || 0) <= 19) continue;
 
           for (const p of sellerEntry.club.players) {
-            if (p.position !== weakestPos || p.pending_transfer) continue;
+            if (p.position !== weakestPos || p.pending_transfer || p.loan_info?.active) continue;
             if (p.retiring_at_contract_end || p.career_ending_injury) continue;
             if ((p.season_stats?.injured_weeks || 0) >= 16) continue;
             if (isOneClubLoyal(p, sellerEntry.club)) continue;
@@ -2355,6 +2464,33 @@ export function simulateSingleWeek(
     };
     if (live.live_champions) playFinal(live.live_champions, false);
     if (live.live_second_champions) playFinal(live.live_second_champions, true);
+  }
+
+  // 5b. All-Tier Domestic Cups Progression
+  const domCupWeeks = [
+    DOMESTIC_CUP_PRELIM_WEEK,
+    DOMESTIC_CUP_OPENING_WEEK,
+    DOMESTIC_CUP_R16_WEEK,
+    DOMESTIC_CUP_QF_WEEK,
+    DOMESTIC_CUP_SF1_WEEK,
+    DOMESTIC_CUP_SF2_WEEK,
+    DOMESTIC_CUP_FINAL_WEEK,
+  ];
+  if (domCupWeeks.includes(nextWeek)) {
+    if (!live.live_domestic_cups) {
+      live.live_domestic_cups = initLiveDomesticCupsForSeason(state, season, rng, live.preSeasonPredictions);
+    }
+    advanceDomesticCupWeek(
+      state,
+      live.live_domestic_cups,
+      nextWeek,
+      season,
+      rng,
+      simulateMatch,
+      weekNews,
+      thisWeekMatches,
+      live.allHattricks
+    );
   }
 
   // 6. International Breaks (Weeks 10, 17, 26)
@@ -2935,6 +3071,11 @@ export function simulateSingleWeek(
     const champWinClub = live.live_champions?.champion;
     const scWinClub = live.live_second_champions?.champion;
     const cwcWinClub = prevMatches.cup?.champion;
+    const domCupWinClubs = new Set(
+      Object.values(live.live_domestic_cups || {})
+        .map((c) => c.champion)
+        .filter((c): c is string => Boolean(c))
+    );
     for (const [lgCode, lgInfo] of Object.entries(db)) {
       const isT2Lg = isTier2League(lgCode, lgInfo);
       const table = standingsNow[lgCode]?.table || [];
@@ -2961,6 +3102,7 @@ export function simulateSingleWeek(
         let trophyBonusPct = 0;
         if (lgPos === 1 || champWinClub === cname) trophyBonusPct += 0.035;
         else if (lgPos <= 4 || scWinClub === cname) trophyBonusPct += 0.015;
+        if (domCupWinClubs.has(cname)) trophyBonusPct += 0.015;
         if (isCupYear && cwcWinClub === cname) trophyBonusPct += 0.025;
         trophyBonusPct = Math.min(0.06, trophyBonusPct);
         const perfBonusM = Math.round(exp.player_wages * trophyBonusPct * 100) / 100;
@@ -3135,6 +3277,11 @@ export function simulateSingleWeek(
     }
     const cupRuns: Record<string, string> = {};
     if (prevMatches.cup?.champion) cupRuns[prevMatches.cup.champion] = 'CHAMPION';
+    const domCupWinnerSet = new Set(
+      Object.values(live.live_domestic_cups || {})
+        .map((c) => c.champion)
+        .filter((c): c is string => Boolean(c))
+    );
 
     for (const [lgCode, data] of Object.entries(standingsNow)) {
       const nClubs = data.table.length;
@@ -3155,6 +3302,7 @@ export function simulateSingleWeek(
         if (chRuns[row.club] === 'WINNER') delta += 0.08;
         else if (chRuns[row.club] === 'RUNNER-UP') delta += 0.04;
         if (scRuns[row.club] === 'WINNER') delta += 0.04;
+        if (domCupWinnerSet.has(row.club)) delta += 0.025;
         if (isCupYear && cupRuns[row.club] === 'CHAMPION') delta += 0.05;
         delta += computeFacilityReputationDelta(club, lgTier === 2, season, techBaseYear);
         delta -= (old - targetRep) * 0.015;
@@ -3419,11 +3567,12 @@ export function simulateSingleWeek(
       for (const [cname, club] of Object.entries(lgInfo.clubs)) {
         const survivors: Player[] = [];
         for (const p of club.players || []) {
+          const isOnLoan = Boolean(p.loan_info?.active);
           const isContractEnd = (p.contract_years_remaining ?? 0) <= 0;
-          let shouldRetireNow = Boolean(p.retiring_at_contract_end && isContractEnd);
+          let shouldRetireNow = !isOnLoan && Boolean(p.retiring_at_contract_end && isContractEnd);
 
           // Natural retirement check happens at contract end (or 42+ longevity threshold)
-          if (!shouldRetireNow && (isContractEnd || p.age >= 42)) {
+          if (!isOnLoan && !shouldRetireNow && (isContractEnd || p.age >= 42)) {
             const verdict = evaluateRetirement(p, rng, p.season_stats, p.previous_season_overall);
             shouldRetireNow = verdict.retire;
             if (shouldRetireNow) {
@@ -3491,8 +3640,8 @@ export function simulateSingleWeek(
               });
             }
           } else {
-            // Expiring player not retiring: attempt renewal or let enter Bosman 0yr pool
-            if ((p.contract_years_remaining ?? 1) <= 1) {
+            // Expiring player not retiring (and not on loan): attempt renewal or let enter Bosman 0yr pool
+            if (!isOnLoan && (p.contract_years_remaining ?? 1) <= 1) {
               const marketWage = calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age, club.reputation ?? 3.5, wealthTier);
               const fin = club.finances;
               const isStrained = Boolean(
@@ -3618,6 +3767,21 @@ export function simulateSingleWeek(
         ),
       };
 
+      const domCupSummary = matchesDb.domestic_cups
+        ? Object.fromEntries(
+            Object.entries(matchesDb.domestic_cups)
+              .filter(([, dc]) => dc.champion && dc.champion !== 'TBD')
+              .map(([cid, dc]) => [cid, dc.champion])
+          )
+        : undefined;
+      const domCupRuSummary = matchesDb.domestic_cups
+        ? Object.fromEntries(
+            Object.entries(matchesDb.domestic_cups)
+              .filter(([, dc]) => dc.runner_up && dc.runner_up !== 'TBD')
+              .map(([cid, dc]) => [cid, dc.runner_up])
+          )
+        : undefined;
+
       state.history.push({
         year: season,
         league_champions: leagueChamps,
@@ -3626,6 +3790,8 @@ export function simulateSingleWeek(
         second_champions_cup_champion: matchesDb.second_champions_cup?.champion ?? null,
         second_champions_cup_runner_up: matchesDb.second_champions_cup?.runner_up ?? null,
         cup_champion: matchesDb.cup?.champion ?? null,
+        domestic_cup_champions: domCupSummary && Object.keys(domCupSummary).length ? domCupSummary : undefined,
+        domestic_cup_runners_up: domCupRuSummary && Object.keys(domCupRuSummary).length ? domCupRuSummary : undefined,
         world_cup_champion: matchesDb.world_cup?.champion ?? null,
         world_cup_runner_up: matchesDb.world_cup?.runner_up ?? null,
         nations_league_champion: matchesDb.nations_league?.champion ?? null,
@@ -3763,6 +3929,11 @@ export function startNextSeasonFromWeek52(
   const techBaseYear = state.meta.tech_base_year ?? DEFAULT_TECH_BASE_YEAR;
   const db = state.players;
   const promotionsRelegations = state.live_season?.promotionsRelegations || {};
+
+  // 0. Resolve End-of-Season Player Loans (returns to parent club or exercises option to buy) BEFORE promo/relegation swaps
+  resolveEndOfSeasonLoans(db, finishedSeason, rng, {
+    seasonLoansLog: state.live_season?.seasonLoans,
+  });
 
   // 1. Execute Promotion & Relegation Club Swaps
   for (const pr of Object.values(promotionsRelegations)) {

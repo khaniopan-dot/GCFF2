@@ -122,6 +122,12 @@ import {
   seedClubHistoricRivalries,
   updateDynamicRivalries,
 } from './leadership';
+import { simulateAllDomesticCupsSeason } from './domesticCup';
+import {
+  evaluateWinterLoanRecalls,
+  resolveEndOfSeasonLoans,
+  runLoanMarketWindow,
+} from './loanEngine';
 import {
   buildAllClubBlueprints,
   ensureUniverseManagers,
@@ -139,6 +145,7 @@ import type {
   DynamicCupData,
   GoalType,
   LeagueEntry,
+  LoanAgreementRecord,
   ManagerPlayerPlan,
   ManagerSeasonBlueprint,
   MatchesDatabase,
@@ -1452,7 +1459,7 @@ export function runTransferWindow(
 
   const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
     if (movedKeys.has(playerKey(p))) return false;
-    if (p.pending_transfer) return false;
+    if (p.pending_transfer || p.loan_info?.active) return false;
     if (p.career_ending_injury || (p.season_stats?.injured_weeks || 0) >= 20) return false;
     const isFree = (p.contract_years_remaining ?? 2) <= 0;
     const transfers = p.career_stats?.transfers || [];
@@ -2012,7 +2019,7 @@ function selectStartingXi(
   formation: string,
   rng: RNG,
   seasonPlan?: ManagerSeasonBlueprint | null,
-  matchContext?: { isCup?: boolean; isKnockout?: boolean }
+  matchContext?: { isCup?: boolean; isKnockout?: boolean; excludeLoanFromClub?: string }
 ): [Array<[string, Player]>, Player[]] {
   if (!roster.length) return [[], []];
   const planByKey = getCachedXiPlanMap(seasonPlan);
@@ -2021,6 +2028,19 @@ function selectStartingXi(
   const isAusterity = financialStance === 'FFP_AUSTERITY';
   const isWarchest = financialStance === 'WARCHEST_PUSH';
   const isCup = Boolean(matchContext?.isCup);
+  const excludeParent = matchContext?.excludeLoanFromClub;
+
+  let eligibleCount = 0;
+  for (let i = 0; i < roster.length; i++) {
+    const p = roster[i];
+    if (
+      !p.career_ending_injury &&
+      !(excludeParent && p.loan_info?.active && p.loan_info.parentClub === excludeParent && !p.loan_info.canPlayAgainstParent)
+    ) {
+      eligibleCount++;
+    }
+  }
+  const enforceLoanBlock = Boolean(excludeParent && eligibleCount >= 11);
 
   const fitGks: Player[] = [];
   const fitOut: Player[] = [];
@@ -2036,6 +2056,14 @@ function selectStartingXi(
   for (let i = 0; i < roster.length; i++) {
     const p = roster[i];
     if (!ignoreCareerInjury && p.career_ending_injury) continue;
+    if (
+      enforceLoanBlock &&
+      p.loan_info?.active &&
+      p.loan_info.parentClub === excludeParent &&
+      !p.loan_info.canPlayAgainstParent
+    ) {
+      continue;
+    }
     const injWeeks = p.season_stats?.injured_weeks || 0;
     if (injWeeks <= 0) {
       if (p.position === 'GK') fitGks.push(p);
@@ -2878,7 +2906,15 @@ export function simulateMatch(
   aInfo: Club,
   rng: RNG,
   isKnockout = false,
-  bucket: 'league' | 'cup' | 'champions' | 'second_champions' | 'world_cup' | 'nations_league' | 'allover_league' = 'league',
+  bucket:
+    | 'league'
+    | 'cup'
+    | 'domestic_cup'
+    | 'champions'
+    | 'second_champions'
+    | 'world_cup'
+    | 'nations_league'
+    | 'allover_league' = 'league',
   matchLabel?: string,
   matchOpts?: {
     allowExtraTime?: boolean;
@@ -2901,12 +2937,14 @@ export function simulateMatch(
   const baseAStyle = aInfo.playing_style || 'Balanced';
 
   const [hPairs, hBench] = selectStartingXi(hInfo.players || [], baseHInForm, rng, hInfo.manager?.season_plan, {
-    isCup: bucket === 'cup',
+    isCup: bucket === 'cup' || bucket === 'domestic_cup',
     isKnockout,
+    excludeLoanFromClub: isClubMatch ? awayName : undefined,
   });
   const [aPairs, aBench] = selectStartingXi(aInfo.players || [], baseAInForm, rng, aInfo.manager?.season_plan, {
-    isCup: bucket === 'cup',
+    isCup: bucket === 'cup' || bucket === 'domestic_cup',
     isKnockout,
+    excludeLoanFromClub: isClubMatch ? homeName : undefined,
   });
   const hXi = hPairs.map(([, p]) => p);
   const aXi = aPairs.map(([, p]) => p);
@@ -3760,7 +3798,9 @@ export function simulateMatch(
     const sideGoals = side === 'H' ? homeGoals : awayGoals;
     const oppGoals = side === 'H' ? awayGoals : homeGoals;
     const preferYoungRotation =
-      (sideClub.manager?.season_plan?.financialStance === 'ACADEMY_PIPELINE' || bucket === 'cup') &&
+      (sideClub.manager?.season_plan?.financialStance === 'ACADEMY_PIPELINE' ||
+        bucket === 'cup' ||
+        bucket === 'domestic_cup') &&
       sideGoals >= oppGoals;
     const { player: replacement } = pickBestFitBenchPlayer(side, [outgoingSlot], { preferYoungRotation });
     if (!replacement) return false;
@@ -4907,6 +4947,7 @@ export function simulateSeason(
   seedClubHistoricRivalries(db);
   ensureUniverseLeadership(db);
   resetSeasonInternationalStatsForNewSeason(state);
+  resolveEndOfSeasonLoans(db, season - 1, rng);
   progressAndRetireReserves(state, season, rng);
 
   const preSeasonInDebt = new Map<Club, boolean>();
@@ -5139,8 +5180,14 @@ export function simulateSeason(
 
   onProgress?.('Summer Transfer Window', 16);
   const rejectedTransfers: RejectedTransferRecord[] = [];
+  const seasonLoans: LoanAgreementRecord[] = [];
   const summerTouchedClubs = new Set<Club>();
   runTransferWindow(db, season, rng, 'Summer', undefined, rejectedTransfers, summerTouchedClubs);
+  runLoanMarketWindow(db, season, 'Summer', 6, rng, {
+    maxLoans: 26,
+    seasonLoansLog: seasonLoans,
+    touchedClubsOut: summerTouchedClubs,
+  });
 
   // Any remaining expired free-agent (0 yrs) who was not poached signs a 1-year survival extension at their club
   for (const [lgCode, lg] of Object.entries(db)) {
@@ -5228,7 +5275,16 @@ export function simulateSeason(
     const mwNum = mwIdx + 1;
     if (!winterWindowRan && mwNum === winterWindowWeek + 1) {
       const winterTouched = new Set<Club>();
+      evaluateWinterLoanRecalls(db, season, 6, {
+        seasonLoansLog: seasonLoans,
+        touchedClubsOut: winterTouched,
+      });
       runTransferWindow(db, season, rng, 'Winter', 38, rejectedTransfers, winterTouched);
+      runLoanMarketWindow(db, season, 'Winter', 22, rng, {
+        maxLoans: 16,
+        seasonLoansLog: seasonLoans,
+        touchedClubsOut: winterTouched,
+      });
       for (const c of winterTouched) {
         if (c.finances) {
           c.finances.weekly_wage_bill = calculateSquadWageBill(c.players || [], c.finances.league_wealth_tier);
@@ -6408,6 +6464,28 @@ export function simulateSeason(
   }
 
   // ==================================================
+  // ALL-TIER DOMESTIC CUPS (Tier 1 + Tier 2 Per Nation)
+  // ==================================================
+  onProgress?.('Domestic National Cups', 75);
+  currentMatchweekPlayedPlayers.clear();
+  const domesticCupsSim = simulateAllDomesticCupsSeason(
+    state,
+    season,
+    rng,
+    simulateMatch,
+    recoverInjuries,
+    () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers),
+    preSeasonPredictions
+  );
+  allHattricks.push(...domesticCupsSim.hattricks);
+  for (const dc of Object.values(domesticCupsSim.domesticCupsDb)) {
+    for (const rMatches of Object.values(dc.rounds || {})) {
+      for (const km of rMatches) knockoutMatchesForHealth.push(km);
+    }
+  }
+  const domesticCupWinnerClubs = new Set(Object.values(domesticCupsSim.champions));
+
+  // ==================================================
   // INTERNATIONAL TOURNAMENTS (ENL / Allover Finals + Summer World Cup)
   // ==================================================
   let nationsLeagueData: NationsLeagueSeasonData | null = null;
@@ -6606,6 +6684,7 @@ export function simulateSeason(
     champions_cup: championsData,
     second_champions_cup: secondChampionsData,
     cup: cupData,
+    domestic_cups: Object.keys(domesticCupsSim.domesticCupsDb).length ? domesticCupsSim.domesticCupsDb : undefined,
     custom_cups: Object.keys(customCupsDb).length ? customCupsDb : undefined,
     world_cup: worldCupData,
     nations_league: nationsLeagueData,
@@ -6937,6 +7016,7 @@ export function simulateSeason(
       if (scRun === 'WINNER') delta += 0.04;
       else if (scRun === 'RUNNER-UP') delta += 0.02;
       if (isCupYear && cupRuns[row.club] === 'CHAMPION') delta += 0.05;
+      if (domesticCupWinnerClubs.has(row.club)) delta += 0.025;
       delta += computeFacilityReputationDelta(club, lgTier === 2, season, techBaseYear);
       delta -= (old - targetRep) * 0.015;
       const updated = Math.round(Math.max(minRep, Math.min(maxRep, old + delta)) * 100) / 100;
@@ -7015,6 +7095,7 @@ export function simulateSeason(
       if (lgPos === 1 || championsRuns[cname] === 'WINNER') trophyBonusPct += 0.035;
       else if (lgPos <= 4 || secondChampionsRuns[cname] === 'WINNER') trophyBonusPct += 0.015;
       if (isCupYear && cupRuns[cname] === 'CHAMPION') trophyBonusPct += 0.025;
+      if (domesticCupWinnerClubs.has(cname)) trophyBonusPct += 0.015;
       trophyBonusPct = Math.min(0.06, trophyBonusPct);
       const perfBonusM = Math.round(exp.player_wages * trophyBonusPct * 100) / 100;
 
@@ -7292,6 +7373,7 @@ export function simulateSeason(
     champions_cup: championsData,
     second_champions_cup: secondChampionsData,
     cup: cupData,
+    domestic_cups: Object.keys(domesticCupsSim.domesticCupsDb).length ? domesticCupsSim.domesticCupsDb : undefined,
     custom_cups: Object.keys(customCupsDb).length ? customCupsDb : undefined,
     world_cup: worldCupData,
     nations_league: nationsLeagueData,
@@ -7376,6 +7458,7 @@ export function simulateSeason(
       preSeasonPredictions,
       championsAwards,
       secondChampionsAwards,
+      domesticCupAwards: Object.keys(domesticCupsSim.awards).length ? domesticCupsSim.awards : undefined,
       customCupAwards: Object.keys(customCupAwards).length ? customCupAwards : undefined,
       promotionsRelegations: Object.keys(promotionsRelegations).length ? promotionsRelegations : undefined,
       ballonDor,
@@ -7392,6 +7475,7 @@ export function simulateSeason(
       worldHealth,
       repChanges,
       rejectedTransfers,
+      thisSeasonLoans: seasonLoans.length ? seasonLoans : undefined,
       facilityUpgrades: governanceSummary.facilityUpgrades,
       facilityDowngrades: governanceSummary.facilityDowngrades,
       abandonedFacilitiesCount: governanceSummary.abandonedFacilitiesCount,
@@ -7468,6 +7552,8 @@ export function simulateSeason(
     allover_league_champion: alloverLeagueData?.champion ?? null,
     custom_cup_champions: Object.keys(customCupChampions).length ? customCupChampions : undefined,
     custom_cup_runners_up: Object.keys(customCupRunnersUp).length ? customCupRunnersUp : undefined,
+    domestic_cup_champions: Object.keys(domesticCupsSim.champions).length ? domesticCupsSim.champions : undefined,
+    domestic_cup_runners_up: Object.keys(domesticCupsSim.runnersUp).length ? domesticCupsSim.runnersUp : undefined,
     promotions_relegations: Object.keys(promotionsRelegations).length ? promotionsRelegations : undefined,
     ballon_dor: ballonDor?.winner ?? null,
     golden_boy: extraAwards.goldenBoy[0]?.name ?? null,
@@ -7505,6 +7591,9 @@ export function simulateSeason(
   };
 
   const yearbookText = renderYearbookText(stateOut, matchesDb, digest);
+
+  // Resolve end-of-season player loans back to parent clubs (or exercise buy options) BEFORE promo/rel wage adjustments
+  resolveEndOfSeasonLoans(db, season, rng, { seasonLoansLog: seasonLoans });
 
   // Execute Promotion & Relegation Club Swaps for Next Season (AFTER yearbook/digest compilation!)
   for (const pr of Object.values(promotionsRelegations)) {

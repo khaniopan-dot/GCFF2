@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { posSuffix } from '../engine/generator';
-import { getLeagueTier } from '../engine/constants';
+import { DOMESTIC_CUP_CONFIGS, getLeagueTier } from '../engine/constants';
 import { NationFlag } from './common/NationFlag';
 import { StudioIcon } from './common/StudioIcon';
 import {
@@ -574,6 +574,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                     <th className="px-3 py-2.5">League</th>
                     <th className="px-3 py-2.5 text-right">League Titles</th>
                     {hasTier2 && <th className="px-3 py-2.5 text-right">T2 Titles</th>}
+                    <th className="px-3 py-2.5 text-right">Dom Cups</th>
                     <th className="px-3 py-2.5 text-right">Champions Cup</th>
                     {hasTier2 && <th className="px-3 py-2.5 text-right">2nd ChCup</th>}
                     <th className="px-3 py-2.5 text-right">ChCup Finals</th>
@@ -601,6 +602,9 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                           {c.tier2_titles ?? 0}
                         </td>
                       )}
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-300">
+                        {c.domestic_cups ?? 0}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-sky-400">
                         {c.champions}
                       </td>
@@ -749,6 +753,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                     <tr className="border-b border-white/10 bg-white/[0.02] text-slate-400">
                       <th className="px-4 py-2.5">Year</th>
                       <th className="px-3 py-2.5">League Champions</th>
+                      <th className="px-3 py-2.5">Domestic Cups</th>
                       <th className="px-3 py-2.5">Champions Cup</th>
                       {hasTier2 && <th className="px-3 py-2.5">2nd ChCup</th>}
                       <th className="px-3 py-2.5">CWC</th>
@@ -789,6 +794,47 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                                 </span>
                               ))}
                           </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-300">
+                          {h.domestic_cup_champions && Object.keys(h.domestic_cup_champions).length > 0 ? (
+                            <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+                              {Object.entries(h.domestic_cup_champions).map(([cupKey, club]) => {
+                                const cleanCode = cupKey.replace(/^cup_/, '').toUpperCase();
+                                const cfg =
+                                  DOMESTIC_CUP_CONFIGS[cleanCode] ||
+                                  Object.values(DOMESTIC_CUP_CONFIGS).find(
+                                    (c) => c.id.toUpperCase() === cleanCode || c.id === cupKey
+                                  );
+                                const label = cfg?.shortName || cleanCode;
+                                return (
+                                  <span key={cupKey}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onInspect({
+                                          kind: 'competition',
+                                          compType: 'domestic_cup',
+                                          id: cfg?.tier1Code || cleanCode,
+                                        })
+                                      }
+                                      className="font-mono text-slate-400 hover:text-amber-400 hover:underline"
+                                    >
+                                      {label}:
+                                    </button>{' '}
+                                    <button
+                                      type="button"
+                                      onClick={() => onInspect({ kind: 'club', name: club })}
+                                      className="hover:text-amber-400 hover:underline"
+                                    >
+                                      {club}
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-sky-400 font-medium">
                           {h.champions_cup_champion ? (

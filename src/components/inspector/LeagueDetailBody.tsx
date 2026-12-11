@@ -5,6 +5,7 @@ import {
   getLeagueTier,
   getLeagueWealthTier,
   getPairedLeague,
+  getDomesticCupConfig,
   LEAGUE_POS_BASE_PRIZE_MLN,
   normalizeNationality,
 } from '../../engine/constants';
@@ -208,6 +209,23 @@ export function LeagueDetailBody({
                     </button>
                   </>
                 )}
+                {(() => {
+                  const t1Code = leagueTier === 2 ? pairedCode || leagueCode : leagueCode;
+                  const cupCfg = getDomesticCupConfig(t1Code, state.players?.[t1Code]);
+                  return (
+                    <>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        onClick={() => onInspect({ kind: 'competition', compType: 'domestic_cup', id: t1Code })}
+                        className="inline-flex items-center gap-1 font-mono text-amber-300 hover:underline"
+                      >
+                        <Trophy className="h-3 w-3" />
+                        <span>{cupCfg.shortName}</span>
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

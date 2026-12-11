@@ -123,6 +123,7 @@ type ManagerSortKey = 'rating' | 'age' | 'wage' | 'confidence' | 'win_pct' | 'tr
 type MatchCompFilter =
   | 'ALL'
   | 'league'
+  | 'domestic_cup'
   | 'champions'
   | 'second_champions'
   | 'cup'
@@ -184,6 +185,9 @@ interface FlatPlayerRow {
   contractYears?: number;
   releaseClause?: number | null;
   hasCareerInjury?: boolean;
+  isLoaned?: boolean;
+  loanParent?: string;
+  loanParentLeague?: string;
   valuationSignal?: MarketValueSignal;
   searchText: string;
   rawActive?: Player;
@@ -214,6 +218,7 @@ interface FlatClubRow {
   weeklyWageBill: number;
   netProfitLoss: number;
   transferSpend: number;
+  domesticCups: number;
   trophiesTotal: number;
   leaguePos: number;
   hasAbandonedFacility?: boolean;
@@ -248,6 +253,7 @@ interface FlatMatchRow {
   order: number;
   competition:
     | 'league'
+    | 'domestic_cup'
     | 'champions'
     | 'second_champions'
     | 'cup'
@@ -392,6 +398,7 @@ export function DatabaseView({
   const [playerLens, setPlayerLens] = useState<
     | 'ALL'
     | 'shortlisted'
+    | 'on_loan'
     | 'wonderkids'
     | 'generational'
     | 'club_trained'
@@ -527,8 +534,11 @@ export function DatabaseView({
             contractYears: p.contract_years_remaining,
             releaseClause: p.release_clause ?? null,
             hasCareerInjury: Boolean(p.career_ending_injury),
+            isLoaned: Boolean(p.loan_info?.active),
+            loanParent: p.loan_info?.active ? p.loan_info.parentClub : undefined,
+            loanParentLeague: p.loan_info?.active ? p.loan_info.parentLeague : undefined,
             valuationSignal: getPlayerValuationSignal(p),
-            searchText: `${p.name} ${cname} ${p.id} ${normNat} ${p.backup_position || ''} ${p.club_trained_position || ''} ${(p.traits || []).join(' ')}`.toLowerCase(),
+            searchText: `${p.name} ${cname} ${p.id} ${normNat} ${p.backup_position || ''} ${p.club_trained_position || ''} ${p.loan_info?.active ? `loan ${p.loan_info.parentClub}` : ''} ${(p.traits || []).join(' ')}`.toLowerCase(),
             rawActive: p,
           });
         }
@@ -604,6 +614,9 @@ export function DatabaseView({
         return false;
       }
       if (shortlistSet && (p.status !== 'active' || !shortlistSet.has(p.id || p.name))) {
+        return false;
+      }
+      if (playerLens === 'on_loan' && (p.status !== 'active' || !p.isLoaned)) {
         return false;
       }
       if (playerLens === 'wonderkids' && (p.status !== 'active' || p.age > 21 || p.potential < 86)) {
@@ -752,9 +765,11 @@ export function DatabaseView({
         const transferSpend = fin.season_expenses?.transfer_fees ?? 0;
         const t = club.trophies;
         const customCupCount = Object.values(t?.custom_cups_titles || {}).reduce((a, b) => a + b, 0);
+        const domesticCups = t?.domestic_cup_titles || 0;
         const trophiesTotal =
           (t?.league_titles || 0) +
           (t?.tier2_titles || 0) +
+          domesticCups +
           (t?.champions_cup_titles || 0) +
           (t?.second_champions_cup_titles || 0) +
           (t?.cwc_titles || 0) +
@@ -783,6 +798,7 @@ export function DatabaseView({
           weeklyWageBill,
           netProfitLoss: fin.net_profit_loss ?? 0,
           transferSpend,
+          domesticCups,
           trophiesTotal,
           leaguePos: posLookup[`${lgCode}::${cname}`] ?? 99,
           hasAbandonedFacility: Boolean(
@@ -1197,6 +1213,9 @@ export function DatabaseView({
       for (const gms of Object.values(cupData.group_results || {})) total += (gms || []).length;
       for (const kms of Object.values(cupData.rounds || {})) total += (kms || []).length;
     }
+    for (const dcData of Object.values(matchesDb.domestic_cups || {})) {
+      for (const kms of Object.values(dcData.rounds || {})) total += (kms || []).length;
+    }
     return total;
   }, [matchesDb]);
 
@@ -1480,6 +1499,15 @@ export function DatabaseView({
       for (const [roundName, kms] of Object.entries(cupData.rounds || {})) {
         for (const km of kms || []) {
           pushRow(knockoutToMatch(km), 'custom', label, null, roundName, true, false);
+        }
+      }
+    }
+
+    for (const dcData of Object.values(matchesDb.domestic_cups || {})) {
+      const label = dcData.shortName || dcData.name;
+      for (const [roundName, kms] of Object.entries(dcData.rounds || {})) {
+        for (const km of kms || []) {
+          pushRow(knockoutToMatch(km), 'domestic_cup', label, dcData.tier1Code, roundName, true, false);
         }
       }
     }
@@ -2471,6 +2499,7 @@ export function DatabaseView({
               >
                 <option value="ALL">Scout Lens: All</option>
                 <option value="shortlisted">Shortlisted Players ({shortlist.length})</option>
+                <option value="on_loan">On Loan Currently</option>
                 <option value="wonderkids">Wonderkids (≤21 · 86+ POT)</option>
                 <option value="generational">Generational (94+ POT)</option>
                 <option value="club_trained">Club-Trained Hybrids</option>
@@ -2635,6 +2664,7 @@ export function DatabaseView({
               >
                 <option value="ALL">All Competitions</option>
                 <option value="league">Domestic Leagues</option>
+                <option value="domestic_cup">Domestic Cups</option>
                 <option value="champions">Champions Cup</option>
                 <option value="second_champions">2nd Champions Cup</option>
                 <option value="cup">Club World Cup</option>
@@ -2922,6 +2952,11 @@ export function DatabaseView({
                         >
                           {p.league} · T{p.leagueTier}
                         </button>
+                        {p.isLoaned && (
+                          <div className="mt-0.5 font-mono text-[10px] text-emerald-300">
+                            ON LOAN{p.loanParent ? ` from ${p.loanParent}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
                         <div>
@@ -3669,6 +3704,8 @@ export function DatabaseView({
                               className={`font-mono font-semibold ${
                                 m.competition === 'champions' || m.competition === 'world_cup'
                                   ? 'text-amber-400'
+                                  : m.competition === 'domestic_cup'
+                                  ? 'text-amber-300'
                                   : m.competition === 'second_champions'
                                   ? 'text-sky-300'
                                   : m.competition === 'cup' || m.competition === 'allover_league'

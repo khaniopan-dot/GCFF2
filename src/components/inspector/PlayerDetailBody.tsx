@@ -109,7 +109,7 @@ interface RetiredPlayerDetailProps {
 
 type ActivePlayerTab = 'overview' | 'attributes' | 'career' | 'compare' | 'international';
 type RetiredPlayerTab = 'summary' | 'international' | 'legacy';
-type CompSplit = 'total' | 'league' | 'cup' | 'champions' | 'second_champions';
+type CompSplit = 'total' | 'league' | 'cup' | 'domestic_cup' | 'champions' | 'second_champions';
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
   const parts = String(km.score || '0-0').split('-');
@@ -134,6 +134,7 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     ratings: km.ratings ?? {},
     pens: km.pens ?? undefined,
     winner: km.winner,
+    ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
 
@@ -1115,6 +1116,10 @@ export function ActivePlayerDetailBody({
       ? s?.second_champions?.rating_count
         ? (s.second_champions.rating_sum || 0) / s.second_champions.rating_count
         : 0
+      : compSplit === 'domestic_cup'
+      ? s?.domestic_cup?.rating_count
+        ? (s.domestic_cup.rating_sum || 0) / s.domestic_cup.rating_count
+        : 0
       : competitionAvgRating(player, compSplit);
 
   const clubObj = state.players?.[league]?.clubs?.[club];
@@ -1334,6 +1339,13 @@ export function ActivePlayerDetailBody({
         for (const m of gms || []) checkMatch(label, `Grp ${grp}`, m);
       }
       for (const [roundName, kms] of Object.entries(cupData.rounds || {})) {
+        for (const km of kms || []) checkMatch(label, roundName, knockoutToMatch(km));
+      }
+    }
+
+    for (const dCup of Object.values(matchesDb.domestic_cups || {})) {
+      const label = dCup.shortName || dCup.name;
+      for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
         for (const km of kms || []) checkMatch(label, roundName, knockoutToMatch(km));
       }
     }
@@ -1758,6 +1770,33 @@ export function ActivePlayerDetailBody({
                 : `$${player.pending_transfer.feeM.toFixed(1)}M fee`}{' '}
               · ${player.pending_transfer.wageK}K/wk (agreed Wk {player.pending_transfer.agreedWeek}, S
               {player.pending_transfer.agreedSeason}).
+            </div>
+          )}
+          {player.loan_info?.active && (
+            <div className="mt-2 rounded border border-emerald-400/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-200">
+              <span className="font-mono font-semibold uppercase text-emerald-300">ON LOAN:</span>{' '}
+              Loaned from{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  onInspect({
+                    kind: 'club',
+                    name: player.loan_info!.parentClub,
+                    league: player.loan_info!.parentLeague,
+                  })
+                }
+                className="font-semibold text-amber-300 hover:underline"
+              >
+                {player.loan_info.parentClub}
+              </button>{' '}
+              ({player.loan_info.parentLeague}) · {player.loan_info.window} S{player.loan_info.startSeason}–S
+              {player.loan_info.endSeason} · Wage split {player.loan_info.wageSplitPct}%
+              {player.loan_info.loanFeeM > 0 ? ` · Fee $${player.loan_info.loanFeeM.toFixed(1)}M` : ''}
+              {player.loan_info.optionToBuyM != null
+                ? ` · Buy option $${player.loan_info.optionToBuyM.toFixed(1)}M`
+                : ''}
+              {player.loan_info.recallEligible ? ' · Recallable' : ''}
+              {!player.loan_info.canPlayAgainstParent ? ' · Parent-match barred' : ''}
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-slate-300">
@@ -2403,6 +2442,7 @@ export function ActivePlayerDetailBody({
                   [
                     ['total', 'All'],
                     ['league', 'League'],
+                    ['domestic_cup', 'Dom. Cup'],
                     ['champions', 'ChCup'],
                     ...(leagueTier === 2 || (s?.second_champions?.apps ?? 0) > 0
                       ? ([['second_champions', '2nd ChCup']] as const)
@@ -3454,6 +3494,12 @@ export function ActivePlayerDetailBody({
                       {combinedCareer.second_champions_cup_apps || 0} / {combinedCareer.second_champions_cup_wins || 0}
                     </div>
                   </div>
+                  <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                    <div className="text-[11px] text-amber-400/90">Domestic Cup Titles</div>
+                    <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                      {combinedCareer.domestic_cup_wins || 0}
+                    </div>
+                  </div>
                 </div>
               );
             })()}
@@ -3654,6 +3700,52 @@ export function ActivePlayerDetailBody({
               </div>
             )}
           </section>
+
+          {/* Career Loan Spells History */}
+          {player.career_stats?.loan_spells && player.career_stats.loan_spells.length > 0 && (
+            <section className="border-t border-white/10 pt-4">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Loan Spells History ({player.career_stats.loan_spells.length})
+              </h3>
+              <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
+                {player.career_stats.loan_spells.map((ls) => (
+                  <div key={ls.id} className="py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-slate-100">
+                        S{ls.season} ({ls.window}) ·{' '}
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: ls.from, league: ls.from_lg })}
+                          className="text-sky-400 hover:underline"
+                        >
+                          {ls.from}
+                        </button>{' '}
+                        <span className="font-mono text-[10px] text-slate-500">({ls.from_lg})</span> →{' '}
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: ls.to, league: ls.to_lg })}
+                          className="text-emerald-300 hover:underline"
+                        >
+                          {ls.to}
+                        </button>{' '}
+                        <span className="font-mono text-[10px] text-slate-500">({ls.to_lg})</span>
+                      </div>
+                      <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {ls.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                      {ls.appsAtLoanClub} apps · {ls.goalsAtLoanClub}G {ls.assistsAtLoanClub}A ·{' '}
+                      {ls.avgRatingAtLoanClub ? `${ls.avgRatingAtLoanClub.toFixed(2)} avg` : '— avg'} · OVR{' '}
+                      {(ls.ovrDelta ?? 0) >= 0 ? `+${ls.ovrDelta ?? 0}` : ls.ovrDelta}
+                      {ls.optionToBuyM != null ? ` · Option $${ls.optionToBuyM.toFixed(1)}M` : ''}
+                      {ls.reason ? ` · ${ls.reason}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Season Injury Log */}
           {player.season_stats.injury_log?.length > 0 && (
@@ -4909,6 +5001,12 @@ export function RetiredPlayerDetailBody({
                   <div className="text-[11px] text-slate-400">2nd ChCup Apps / Titles</div>
                   <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
                     {c.second_champions_cup_apps || 0} / {c.second_champions_cup_wins || 0}
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-amber-400/90">Domestic Cup Titles</div>
+                  <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                    {c.domestic_cup_wins || 0}
                   </div>
                 </div>
               </div>

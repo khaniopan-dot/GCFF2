@@ -30,6 +30,7 @@ import {
   getChampionsCupPastWinners,
   getCustomCupPastWinners,
   getCwcPastWinners,
+  getDomesticCupPastWinners,
   getLeaguePastWinners,
   getNationsLeaguePastWinners,
   getPlayerPositionalRanks,
@@ -766,6 +767,8 @@ async function execGetPlayerProfile(ctx: UniverseToolContext, args: Record<strin
       preferredFoot: p.preferred_foot,
       contractYearsRemaining: p.contract_years_remaining,
       marketValue: formatMarketValue(p.market_value),
+      loanInfo: p.loan_info?.active ? p.loan_info : null,
+      loanSpells: p.career_stats?.loan_spells || [],
       overall: p.overall,
       potential: p.potential,
       peakOverall: p.peak_overall ?? p.overall,
@@ -1087,6 +1090,14 @@ async function execGetMatchdayMatches(ctx: UniverseToolContext, args: Record<str
       groups: c.groups,
       rounds: Object.keys(c.rounds || {}),
     })),
+    domesticCups: Object.values(db.domestic_cups || {}).map((c) => ({
+      id: c.id,
+      name: c.name,
+      tier1Code: c.tier1Code,
+      champion: c.champion,
+      runnerUp: c.runner_up,
+      rounds: Object.keys(c.rounds || {}),
+    })),
   };
 
   const clubMatchesFilter = (m: MatchResult) =>
@@ -1294,6 +1305,29 @@ async function execGetMatchdayMatches(ctx: UniverseToolContext, args: Record<str
         }
       }
       for (const [roundName, kms] of Object.entries(cupData.rounds || {})) {
+        if (stageNorm && !norm(roundName).includes(stageNorm)) continue;
+        for (const km of kms || []) {
+          const mr = knockoutToMatch(km);
+          if (clubMatchesFilter(mr)) {
+            collected.push({ year: resolved.year, comp: label, stage: roundName, match: mr });
+          }
+        }
+      }
+    }
+  }
+
+  if ((competition === 'domestic_cup' || competition === 'domestic' || competition === 'all') && db.domestic_cups) {
+    for (const dCup of Object.values(db.domestic_cups)) {
+      const label = dCup.shortName || dCup.name;
+      if (
+        leagueCode &&
+        leagueCode !== 'ALL' &&
+        dCup.tier1Code.toUpperCase() !== leagueCode &&
+        dCup.tier2Code?.toUpperCase() !== leagueCode
+      ) {
+        continue;
+      }
+      for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
         if (stageNorm && !norm(roundName).includes(stageNorm)) continue;
         for (const km of kms || []) {
           const mr = knockoutToMatch(km);
@@ -1861,6 +1895,8 @@ async function execGetSeasonStandingsAndAwards(ctx: UniverseToolContext, args: R
         })()
       : d?.alloverLeagueSummary || null,
     fifaRankings: computeWorldNationRankings(resolved.state),
+    domesticCupAwards: d?.domesticCupAwards || null,
+    seasonLoans: d?.thisSeasonLoans || resolved.state.live_season?.seasonLoans || undefined,
     customCupAwards: d?.customCupAwards || null,
     customCups: resolved.matchesDb?.custom_cups
       ? Object.values(resolved.matchesDb.custom_cups).map((cc) => ({
@@ -2160,6 +2196,9 @@ function execGetRecordsAndRankings(ctx: UniverseToolContext, args: Record<string
       ) {
         return { competition: cupDef.name, winners: getCustomCupPastWinners(ctx.state, cupId) };
       }
+    }
+    if (lower.startsWith('cup_') || nComp.includes('domestic cup') || nComp.includes('pokal') || nComp.includes('copa') || nComp.includes('coupe') || nComp.includes('coppa') || nComp.includes('shield')) {
+      return { competition: comp, winners: getDomesticCupPastWinners(ctx.state, comp) };
     }
     return {
       allSeasons: [...(ctx.state.history || [])].reverse(),

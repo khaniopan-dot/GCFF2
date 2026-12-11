@@ -78,7 +78,7 @@ type ClubTab = 'overview' | 'squad' | 'strategy' | 'facilities' | 'finances' | '
 type PlanFilter = 'ALL' | 'CORE' | 'YOUTH' | 'CONTRACTS_SALES' | 'CONVERSION_SURPLUS';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg' | 'cond' | 'sharp';
-type CompFilter = 'ALL' | 'Derbies' | 'League' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
+type CompFilter = 'ALL' | 'Derbies' | 'League' | 'Domestic Cup' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
 type BoardCatFilter = 'ALL' | BoardActionLog['category'];
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
@@ -104,6 +104,7 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     ratings: km.ratings ?? {},
     pens: km.pens ?? undefined,
     winner: km.winner,
+    ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
 
@@ -139,6 +140,21 @@ export function ClubDetailBody({
   const [selectedFacToUpgrade, setSelectedFacToUpgrade] = useState<'academy' | 'training_complex' | 'scouting' | 'medical_center'>('academy');
 
   const roster = useMemo(() => club.players || [], [club.players]);
+
+  const loanActivity = useMemo(() => {
+    const loanedIn = roster.filter((p) => Boolean(p.loan_info?.active));
+    const loanedOut: Array<{ player: (typeof roster)[number]; currentClub: string; currentLeague: string }> = [];
+    for (const [lgCode, lgObj] of Object.entries(state.players || {})) {
+      for (const [cName, cObj] of Object.entries(lgObj.clubs || {})) {
+        for (const p of cObj.players || []) {
+          if (p.loan_info?.active && p.loan_info.parentClub === name) {
+            loanedOut.push({ player: p, currentClub: cName, currentLeague: lgCode });
+          }
+        }
+      }
+    }
+    return { loanedIn, loanedOut };
+  }, [roster, state.players, name]);
 
   const worldRankInfo = useMemo(() => {
     const all = computeGlobalClubRankings(state, digest);
@@ -747,6 +763,17 @@ export function ClubDetailBody({
       }
     }
 
+    for (const dCup of Object.values(matchesDb.domestic_cups || {})) {
+      const label = dCup.shortName || dCup.name;
+      for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
+        for (const km of kms || []) {
+          if (km.home === name || km.away === name) {
+            pushMatch('Domestic Cup', `${label} · ${roundName}`, knockoutToMatch(km));
+          }
+        }
+      }
+    }
+
     return list;
   }, [matchesDb, league, name]);
 
@@ -996,12 +1023,27 @@ export function ClubDetailBody({
       if (cd.champion === name) runs.push({ comp: cd.shortName || cd.name, stage: 'Champion' });
       else if (cd.runner_up === name) runs.push({ comp: cd.shortName || cd.name, stage: 'Runner-Up' });
     }
+    for (const dCup of Object.values(matchesDb?.domestic_cups || {})) {
+      const label = dCup.shortName || dCup.name;
+      if (dCup.champion === name) runs.push({ comp: label, stage: 'Champion' });
+      else if (dCup.runner_up === name) runs.push({ comp: label, stage: 'Runner-Up' });
+      else {
+        const order = ['SF Leg 2', 'SF', 'SF Leg 1', 'QF', 'R16', 'R32', 'R24', 'Prelim'];
+        for (const r of order) {
+          if ((dCup.rounds?.[r] || []).some((m) => m.home === name || m.away === name)) {
+            runs.push({ comp: label, stage: r.replace('Leg ', 'L') });
+            break;
+          }
+        }
+      }
+    }
     return runs;
   }, [matchesDb, name]);
 
   const clubSilverwareAndSummary = useMemo(() => {
     const leagueYears: number[] = [];
     const tier2Years: number[] = [];
+    const domesticCupYears: number[] = [];
     const chCupYears: number[] = [];
     const secChCupYears: number[] = [];
     const cwcYears: number[] = [];
@@ -1013,6 +1055,9 @@ export function ClubDetailBody({
         } else {
           leagueYears.push(h.year);
         }
+      }
+      for (const [, champName] of Object.entries(h.domestic_cup_champions || {})) {
+        if (champName === name) domesticCupYears.push(h.year);
       }
       if (h.champions_cup_champion === name) chCupYears.push(h.year);
       if (h.second_champions_cup_champion === name) secChCupYears.push(h.year);
@@ -1075,6 +1120,7 @@ export function ClubDetailBody({
     return {
       leagueYears,
       tier2Years,
+      domesticCupYears,
       chCupYears,
       secChCupYears,
       cwcYears,
@@ -1491,21 +1537,52 @@ export function ClubDetailBody({
 
           {/* Trophy Cabinet */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
               {[
-                ['League Titles (T1)', club.trophies?.league_titles ?? 0],
-                ['Tier 2 Titles', club.trophies?.tier2_titles ?? 0],
-                ['Champions Cup', club.trophies?.champions_cup_titles ?? 0],
-                ['2nd ChCup', club.trophies?.second_champions_cup_titles ?? 0],
-                [
-                  'Cont. Finals',
-                  (club.trophies?.champions_cup_finals ?? 0) + (club.trophies?.second_champions_cup_finals ?? 0),
-                ],
-                ['Club World Cup', club.trophies?.cwc_titles ?? 0],
-              ].map(([label, val]) => (
-                <div key={String(label)} className="rounded border border-white/10 bg-[#121824] p-3 text-center">
-                  <div className="text-[11px] text-slate-400">{label}</div>
-                  <div className="mt-1 font-mono text-lg font-bold text-amber-400 tabular-nums">{val}</div>
+                { label: 'League Titles (T1)', val: club.trophies?.league_titles ?? 0 },
+                { label: 'Tier 2 Titles', val: club.trophies?.tier2_titles ?? 0 },
+                {
+                  label: 'Domestic Cups',
+                  val: club.trophies?.domestic_cup_titles ?? 0,
+                  onClick: () =>
+                    onInspect({
+                      kind: 'competition',
+                      compType: 'domestic_cup',
+                      id:
+                        getLeagueTier(league, state.players?.[league]) === 2
+                          ? getPairedLeague(league, state.players?.[league]) || league
+                          : league,
+                    }),
+                },
+                {
+                  label: 'Champions Cup',
+                  val: club.trophies?.champions_cup_titles ?? 0,
+                  onClick: () => onInspect({ kind: 'competition', compType: 'champions_cup' }),
+                },
+                {
+                  label: '2nd ChCup',
+                  val: club.trophies?.second_champions_cup_titles ?? 0,
+                  onClick: () => onInspect({ kind: 'competition', compType: 'second_champions_cup' }),
+                },
+                {
+                  label: 'Cont. Finals',
+                  val: (club.trophies?.champions_cup_finals ?? 0) + (club.trophies?.second_champions_cup_finals ?? 0),
+                },
+                {
+                  label: 'Club World Cup',
+                  val: club.trophies?.cwc_titles ?? 0,
+                  onClick: () => onInspect({ kind: 'competition', compType: 'cwc' }),
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  onClick={item.onClick}
+                  className={`rounded border border-white/10 bg-[#121824] p-3 text-center ${
+                    item.onClick ? 'cursor-pointer hover:border-amber-400/40 transition-colors' : ''
+                  }`}
+                >
+                  <div className="text-[11px] text-slate-400">{item.label}</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-amber-400 tabular-nums">{item.val}</div>
                 </div>
               ))}
             </div>
@@ -1803,6 +1880,108 @@ export function ClubDetailBody({
               </section>
             );
           })()}
+
+          {/* Active Loan Deals (In & Out) */}
+          {(loanActivity.loanedIn.length > 0 || loanActivity.loanedOut.length > 0) && (
+            <section className="border-t border-white/10 pt-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-emerald-300">
+                  Active Loans ({loanActivity.loanedIn.length} In · {loanActivity.loanedOut.length} Out)
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  Season-end return &amp; buy-option clauses resolved in June
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                {loanActivity.loanedIn.map((p) => (
+                  <div
+                    key={`lin-${p.id}`}
+                    className="flex items-center justify-between gap-2 rounded border border-emerald-400/25 bg-emerald-500/[0.06] px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-emerald-400">IN</span>
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'player', name: p.name, club: name, league, id: p.id })}
+                          className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                        >
+                          {p.name}
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          ({p.position} · {p.overall})
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                        From{' '}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'club',
+                              name: p.loan_info!.parentClub,
+                              league: p.loan_info!.parentLeague,
+                            })
+                          }
+                          className="text-sky-300 hover:underline"
+                        >
+                          {p.loan_info!.parentClub}
+                        </button>{' '}
+                        ({p.loan_info!.parentLeague}) · Wage {p.loan_info!.wageSplitPct}%
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] text-emerald-300 tabular-nums">
+                      {p.loan_info!.optionToBuyM != null ? `Opt $${p.loan_info!.optionToBuyM.toFixed(1)}M` : 'Dry Loan'}
+                    </span>
+                  </div>
+                ))}
+                {loanActivity.loanedOut.map(({ player: p, currentClub, currentLeague }) => (
+                  <div
+                    key={`lout-${p.id}`}
+                    className="flex items-center justify-between gap-2 rounded border border-sky-400/25 bg-sky-500/[0.06] px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-sky-400">OUT</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: p.name,
+                              club: currentClub,
+                              league: currentLeague,
+                              id: p.id,
+                            })
+                          }
+                          className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                        >
+                          {p.name}
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          ({p.position} · {p.overall}/{p.potential})
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                        At{' '}
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: currentClub, league: currentLeague })}
+                          className="text-amber-300 hover:underline"
+                        >
+                          {currentClub}
+                        </button>{' '}
+                        ({currentLeague}) · {p.season_stats?.apps || 0} apps ({p.season_stats?.goals || 0}G)
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] text-sky-300 tabular-nums">
+                      {p.loan_info?.optionToBuyM != null ? `Opt $${p.loan_info.optionToBuyM.toFixed(1)}M` : 'Development'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Squad Unit Strengths & Future Outlook */}
           <section className="border-t border-white/10 pt-4 space-y-3">
@@ -2427,7 +2606,17 @@ export function ClubDetailBody({
                           className="cursor-pointer hover:bg-white/[0.04]"
                         >
                           <td className="px-3 py-2">
-                            <div className="font-medium text-slate-100">{p.name}</div>
+                            <div className="flex items-center gap-1.5 font-medium text-slate-100">
+                              <span>{p.name}</span>
+                              {p.loan_info?.active && (
+                                <span
+                                  title={`On loan from ${p.loan_info.parentClub} (${p.loan_info.parentLeague})`}
+                                  className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1 py-0.2 font-mono text-[9px] font-semibold text-emerald-300"
+                                >
+                                  LOAN
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1">
                               <button
                                 type="button"
@@ -4318,7 +4507,7 @@ export function ClubDetailBody({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1 rounded border border-white/10 bg-[#121824] p-0.5 text-[11px]">
-                  {(['ALL', 'Derbies', 'League', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups'] as const).map((cf) => (
+                  {(['ALL', 'Derbies', 'League', 'Domestic Cup', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups'] as const).map((cf) => (
                     <button
                       key={cf}
                       type="button"
@@ -4544,6 +4733,12 @@ export function ClubDetailBody({
                 <div className="font-mono text-slate-300 tabular-nums">
                   <span className="font-sans text-sky-400 font-medium">Tier 2 Division Titles:</span>{' '}
                   {clubSilverwareAndSummary.tier2Years.join(', ')}
+                </div>
+              )}
+              {clubSilverwareAndSummary.domesticCupYears.length > 0 && (
+                <div className="font-mono text-slate-300 tabular-nums">
+                  <span className="font-sans text-amber-400 font-medium">Domestic Cup Titles:</span>{' '}
+                  {clubSilverwareAndSummary.domesticCupYears.join(', ')}
                 </div>
               )}
               {clubSilverwareAndSummary.chCupYears.length > 0 && (

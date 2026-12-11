@@ -118,8 +118,57 @@ export interface SeasonStats {
   injury_log: InjuryLogEntry[];
   league: CompetitionStats;
   cup: CompetitionStats;
+  domestic_cup?: CompetitionStats;
   champions: CompetitionStats;
   second_champions?: CompetitionStats;
+}
+
+export interface PlayerLoanInfo {
+  active: boolean;
+  parentClub: string;
+  parentLeague: string;
+  loanClub: string;
+  loanLeague: string;
+  startSeason: number;
+  startWeek: number;
+  endSeason: number;
+  window: 'Summer' | 'Winter';
+  wageSplitPct: number; // e.g. 0.65 paid by loan club
+  originalWeeklyWage: number; // $K/wk restored upon return
+  loanFeeM: number;
+  optionToBuyM?: number | null;
+  recallEligible?: boolean;
+  canPlayAgainstParent?: boolean;
+  reason?: string;
+}
+
+export interface LoanAgreementRecord {
+  id: string;
+  season: number;
+  window: 'Summer' | 'Winter';
+  playerId: string;
+  playerName: string;
+  position: string;
+  ovr: number;
+  potential: number;
+  age: number;
+  from: string;
+  from_lg: string;
+  from_tier?: 1 | 2;
+  to: string;
+  to_lg: string;
+  to_tier?: 1 | 2;
+  wageSplitPct: number;
+  loanFeeM: number;
+  optionToBuyM?: number | null;
+  reason?: string;
+  appsAtLoanClub?: number;
+  goalsAtLoanClub?: number;
+  assistsAtLoanClub?: number;
+  avgRatingAtLoanClub?: number;
+  ovrDelta?: number;
+  status: 'ACTIVE' | 'RETURNED' | 'RECALLED' | 'OPTION_EXERCISED';
+  returnedSeason?: number;
 }
 
 export interface TransferRecord {
@@ -181,6 +230,7 @@ export interface CareerStats {
   champions_cup_wins: number;
   second_champions_cup_apps?: number;
   second_champions_cup_wins?: number;
+  domestic_cup_wins?: number;
   xg: number;
   ballon_dor_wins: number;
   ballon_dor_runner_ups?: number;
@@ -190,6 +240,7 @@ export interface CareerStats {
   injured_weeks?: number;
   goal_types?: Partial<Record<GoalType, number>>;
   season_history?: PlayerSeasonSnapshot[];
+  loan_spells?: LoanAgreementRecord[];
   captain_seasons?: number;
   golden_boy_wins?: number;
   tots_selections?: number;
@@ -334,6 +385,7 @@ export interface Player {
   _milestones_seen?: Record<string, boolean>;
   _dev_acc?: number;
   retiring_at_contract_end?: boolean;
+  loan_info?: PlayerLoanInfo | null;
   pending_transfer?: {
     to: string;
     toLg: string;
@@ -380,6 +432,8 @@ export interface RetiredPlayer {
 export interface ClubTrophies {
   league_titles: number;
   tier2_titles?: number;
+  domestic_cup_titles?: number;
+  domestic_cup_finals?: number;
   champions_cup_titles: number;
   champions_cup_finals: number;
   second_champions_cup_titles?: number;
@@ -991,6 +1045,8 @@ export interface SeasonHistoryEntry {
   allover_league_champion?: string | null;
   custom_cup_champions?: Record<string, string>;
   custom_cup_runners_up?: Record<string, string>;
+  domestic_cup_champions?: Record<string, string>;
+  domestic_cup_runners_up?: Record<string, string>;
   promotions_relegations?: Record<string, PromotionRelegationSummary>;
   ballon_dor?: string | null;
   golden_boy?: string | null;
@@ -1095,7 +1151,7 @@ export interface WeeklyNewsEvent {
   id: string;
   week: number;
   season: number;
-  category: 'transfer' | 'match' | 'injury' | 'retirement' | 'manager' | 'finance' | 'award' | 'contract';
+  category: 'transfer' | 'loan' | 'match' | 'cup' | 'injury' | 'retirement' | 'manager' | 'finance' | 'award' | 'contract';
   importance: 'major' | 'standard';
   title: string;
   detail: string;
@@ -1238,6 +1294,103 @@ export interface LiveSeasonSchedule {
   preAgreedTransfers?: PreAgreedTransfer[];
   nextSummerPreAgreed?: PreAgreedTransfer[];
   preAgreedExecutedThisWindow?: number;
+  seasonLoans?: LoanAgreementRecord[];
+  live_domestic_cups?: Record<string, LiveDomesticCupState>;
+}
+
+export type DomesticCupRuleVariant =
+  | 'OPEN_DRAW_ET_PENS'
+  | 'PRELIM_TWO_LEG_SEMIS'
+  | 'UNDERDOG_HOME_STRAIGHT_PENS_EARLY'
+  | 'PRELIM_SEEDED_BRACKET'
+  | 'OPEN_STRAIGHT_PENS'
+  | 'SEEDED_TWO_LEG_SEMIS';
+
+export interface DomesticCupConfig {
+  id: string;
+  name: string;
+  shortName: string;
+  country: string;
+  tier1Code: string;
+  tier2Code?: string;
+  color: string;
+  ruleVariant: DomesticCupRuleVariant;
+  ruleSummary: string;
+  rulesHeadline?: string;
+  hasPreliminaryRound: boolean;
+  twoLeggedSemis: boolean;
+  straightToPensEarly: boolean;
+  lowerTierHomeAdvantage: boolean;
+  seedTopTeams: boolean;
+  winnerPrizeM: number;
+  runnerUpPrizeM: number;
+}
+
+export interface DomesticCupGiantKilling {
+  round: string;
+  winner: string;
+  winnerTier: number;
+  loser: string;
+  loserTier: number;
+  score: string;
+  pens?: string | null;
+}
+
+export interface DomesticCupData {
+  id: string;
+  name: string;
+  shortName: string;
+  country: string;
+  tier1Code: string;
+  tier2Code?: string;
+  color: string;
+  ruleVariant: DomesticCupRuleVariant;
+  ruleSummary: string;
+  rounds: Record<string, ChampionsKnockoutMatch[]>;
+  champion: string;
+  runner_up: string;
+  golden_boot?: { name: string; club: string; g: number } | null;
+  mvp?: { name: string; club: string; r: number } | null;
+  golden_glove?: { name: string; club: string; cs: number } | null;
+  giant_killings?: DomesticCupGiantKilling[];
+}
+
+export interface LiveDomesticCupState {
+  config: DomesticCupConfig;
+  clubTierMap: Record<string, 1 | 2>;
+  clubSeedMap: Record<string, number>;
+  prelimPool: string[];
+  prelimByes: string[];
+  midTier1Queue: string[];
+  topTier1Byes: string[];
+  r32Byes: string[];
+  activeTeams: string[];
+  semiLeg1Pairs: Array<[string, string]>;
+  semiLeg1Matches: MatchResult[];
+  rounds: Record<string, ChampionsKnockoutMatch[]>;
+  giantKillings: DomesticCupGiantKilling[];
+  prelimDone: boolean;
+  openingDone: boolean;
+  r16Done: boolean;
+  qfDone: boolean;
+  sfLeg1Done: boolean;
+  sfDone: boolean;
+  finalDone: boolean;
+  champion: string | null;
+  runnerUp: string | null;
+}
+
+export interface DomesticCupAwardSummary {
+  name: string;
+  shortName: string;
+  tier1Code: string;
+  country: string;
+  champion: string;
+  runner_up: string;
+  golden_boot?: { name: string; club: string; g: number } | null;
+  mvp?: { name: string; club: string; r: number } | null;
+  golden_glove?: { name: string; club: string; cs: number } | null;
+  color: string;
 }
 
 export interface PreAgreedTransfer {
@@ -1369,6 +1522,9 @@ export interface ChampionsKnockoutMatch {
   };
   ev?: MatchEventTuple[];
   ratings?: Record<string, number>;
+  isDerby?: boolean;
+  rivalryLabel?: string;
+  rivalryIntensity?: number;
 }
 
 export interface ChampionsData {
@@ -1451,6 +1607,7 @@ export interface MatchesDatabase {
   second_champions_cup?: ChampionsData | null;
   cup: CupData | null;
   custom_cups?: Record<string, DynamicCupData>;
+  domestic_cups?: Record<string, DomesticCupData>;
   world_cup?: WorldCupData | null;
   nations_league?: NationsLeagueSeasonData | null;
   allover_league?: AlloverLeagueSeasonData | null;
@@ -1654,6 +1811,8 @@ export interface YearbookDigest {
       color: string;
     }
   >;
+  domesticCupAwards?: Record<string, DomesticCupAwardSummary>;
+  thisSeasonLoans?: LoanAgreementRecord[];
   leagueAwards: Record<string, LeagueAwardBlock>;
   globalBoot: { name: string; club: string; league: string; goals: number; assists: number } | null;
   managerOfSeason: {
@@ -1709,6 +1868,7 @@ export interface YearbookDigest {
     league: string;
     league_titles: number;
     tier2_titles?: number;
+    domestic_cups?: number;
     champions: number;
     champions_finals: number;
     second_champions?: number;
@@ -1808,12 +1968,22 @@ export interface SaveSlot {
 
 export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records';
 
+export type CompetitionProfileKind =
+  | 'champions_cup'
+  | 'second_champions_cup'
+  | 'cwc'
+  | 'world_cup'
+  | 'nations_league'
+  | 'allover_league'
+  | 'domestic_cup';
+
 export type InspectorTarget =
   | { kind: 'player'; name: string; club?: string; league?: string; retired?: boolean; id?: string }
   | { kind: 'club'; name: string; league?: string }
   | { kind: 'manager'; id?: string; name: string; club?: string; league?: string; status?: 'active' | 'pool' | 'retired' }
   | { kind: 'nation'; name: string }
   | { kind: 'league'; code: string }
+  | { kind: 'competition'; compType: CompetitionProfileKind; id?: string; seasonYear?: number }
   | { kind: 'match'; match: MatchResult; title: string; subtitle?: string };
 
 export interface AiChatMessage {

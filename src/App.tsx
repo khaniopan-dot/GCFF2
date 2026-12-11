@@ -1198,6 +1198,10 @@ export default function App() {
               onOpenSeasonEnd={() => setSeasonEndModalOpen(true)}
               isSimulating={isWorking}
               isViewingPastSnapshot={isViewingPastWeek}
+              bookmarks={bookmarks}
+              shortlist={shortlist}
+              onToggleBookmark={handleToggleBookmark}
+              onToggleShortlist={handleToggleShortlist}
             />
           )}
 

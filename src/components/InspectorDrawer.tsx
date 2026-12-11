@@ -7,6 +7,7 @@ import type {
   YearbookDigest,
 } from '../types/gcff';
 import { ClubDetailBody } from './inspector/ClubDetailBody';
+import { CompetitionDetailBody } from './inspector/CompetitionDetailBody';
 import { LeagueDetailBody } from './inspector/LeagueDetailBody';
 import { ManagerDetailBody } from './inspector/ManagerDetailBody';
 import { MatchDetailBody } from './inspector/MatchDetailBody';
@@ -111,6 +112,10 @@ export function InspectorDrawer({
       return { kind: 'league' as const, code: target.code };
     }
 
+    if (target.kind === 'competition') {
+      return { kind: 'competition' as const, compType: target.compType, id: target.id };
+    }
+
     if (target.kind === 'manager') {
       if (target.status !== 'pool' && target.status !== 'retired') {
         if (target.club && target.league && state.players?.[target.league]?.clubs?.[target.club]?.manager) {
@@ -201,6 +206,8 @@ export function InspectorDrawer({
       ? `nation-${resolved.name}`
       : resolved?.kind === 'league'
       ? `league-${resolved.code}`
+      : resolved?.kind === 'competition'
+      ? `comp-${resolved.compType}-${resolved.id || 'default'}`
       : resolved?.kind === 'manager'
       ? `mgr-${resolved.status}-${resolved.manager.id || resolved.manager.name}`
       : resolved?.kind === 'match'
@@ -353,6 +360,8 @@ export function InspectorDrawer({
                 ? 'National Team Dossier'
                 : resolved?.kind === 'league'
                 ? 'League Profile'
+                : resolved?.kind === 'competition'
+                ? 'Competition Profile'
                 : resolved?.kind === 'manager'
                 ? resolved.status === 'active'
                   ? 'Active Manager Dossier'
@@ -474,6 +483,18 @@ export function InspectorDrawer({
               key={resolvedKey}
               leagueCode={resolved.code}
               state={state}
+              digest={digest}
+              onInspect={onInspect}
+            />
+          )}
+
+          {resolved?.kind === 'competition' && (
+            <CompetitionDetailBody
+              key={resolvedKey}
+              compType={resolved.compType}
+              id={resolved.id}
+              state={state}
+              matchesDb={matchesDb}
               digest={digest}
               onInspect={onInspect}
             />
