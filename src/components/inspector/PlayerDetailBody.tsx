@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Activity, AlertTriangle, ArrowLeftRight, Award, Calendar, CheckCircle2, DollarSign, Flag, Globe, Lock, Shield, Tag, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
-import { ADJACENT_ROLE_MAP, ATTRIBUTE_GROUPS, NATURAL_WING_PAIR, getLeagueTier, isNaturalWingEquivalent, normalizeNationality } from '../../engine/constants';
+import { ADJACENT_ROLE_MAP, ATTRIBUTE_GROUPS, NATURAL_WING_PAIR, getLeagueTier, isNaturalWingEquivalent, isRedundantClubTrainedRole, normalizeNationality } from '../../engine/constants';
 import {
   careerWithSeason,
   competitionAvgRating,
@@ -33,11 +33,14 @@ import {
   computePlayerTacticalFit,
   type PlayerOvrForecast,
 } from '../../utils/playerForecast';
+import { computePlayerMoraleProfile } from '../../utils/moraleHelpers';
+import { buildAdvancedManagerBlueprint } from '../../engine/managerAI';
 import type {
   CareerInternationalStats,
   ChampionsKnockoutMatch,
   Club,
   InspectorTarget,
+  ManagerPlayerAction,
   MatchesDatabase,
   MatchResult,
   Player,
@@ -943,21 +946,68 @@ export function ActivePlayerDetailBody({
   const [compSplit, setCompSplit] = useState<CompSplit>('total');
   const [showAllMatchLog, setShowAllMatchLog] = useState(false);
   const [drillMessage, setDrillMessage] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
-  const [selectedTrainedPos, setSelectedTrainedPos] = useState<string>(
-    player.club_trained_position || (player.position === 'CAM' ? 'CM' : 'CAM')
+  const validClubTrainedOptions = useMemo(
+    () =>
+      [
+        'CB', 'LB', 'RB',
+        'CDM', 'CM', 'CAM', 'LM', 'RM',
+        'LW', 'RW', 'ST',
+      ].filter((p) => !isRedundantClubTrainedRole(player, p)),
+    [player]
   );
+  const [selectedTrainedPos, setSelectedTrainedPos] = useState<string>(() => {
+    if (player.club_trained_position && !isRedundantClubTrainedRole(player, player.club_trained_position)) {
+      return player.club_trained_position;
+    }
+    return validClubTrainedOptions[0] || '';
+  });
   const [selectedDrillAttr, setSelectedDrillAttr] = useState<'Positioning' | 'Workrate' | 'Off_the_Ball' | 'Reflexes' | 'Stamina' | 'Moral'>('Positioning');
 
   const clubCoaches = useMemo(() => {
     return state.players?.[league]?.clubs?.[club]?.coaches || [];
   }, [state, league, club]);
 
+  const trainedByInfo = useMemo(() => {
+    if (!player.club_trained_position) return null;
+    const trainerName =
+      player.club_trained_by ||
+      (!(player.career_stats?.transfers?.length) ? club : null);
+    let trainerLeague: string | null = null;
+    if (trainerName && state.players) {
+      if (state.players[league]?.clubs?.[trainerName]) {
+        trainerLeague = league;
+      } else {
+        for (const [lgCode, lgObj] of Object.entries(state.players)) {
+          if (lgObj.clubs?.[trainerName]) {
+            trainerLeague = lgCode;
+            break;
+          }
+        }
+      }
+    }
+    return {
+      name: trainerName || 'Prior Club',
+      league: trainerLeague,
+      season: player.club_trained_season,
+      clickable: Boolean(trainerName && trainerLeague),
+    };
+  }, [
+    player.club_trained_position,
+    player.club_trained_by,
+    player.club_trained_season,
+    player.career_stats?.transfers?.length,
+    club,
+    league,
+    state.players,
+  ]);
+
   const handleAssignClubTrainedPosition = (newPos: string) => {
     if (!onUpdateState) return;
-    if (isNaturalWingEquivalent(player.position, newPos) || isNaturalWingEquivalent(player.backup_position, newPos)) {
-      const matchedKind = isNaturalWingEquivalent(player.position, newPos) ? 'native' : 'backup';
+    if (!newPos || isRedundantClubTrainedRole(player, newPos)) {
       setDrillMessage({
-        text: `Cannot assign ${newPos} as club-trained: it is already covered by ${player.name}'s ${matchedKind} flank instinct.`,
+        text: player.position === 'GK'
+          ? 'Goalkeepers cannot be retrained into outfield roles.'
+          : `Cannot assign ${newPos || 'that role'} as club-trained: it is already covered by ${player.name}'s native or backup instinct.`,
         tone: 'error',
       });
       return;
@@ -992,6 +1042,8 @@ export function ActivePlayerDetailBody({
 
     targetPlayer.club_trained_position = newPos;
     targetPlayer.club_trained_skill = initSkill;
+    targetPlayer.club_trained_by = club;
+    targetPlayer.club_trained_season = state.meta?.year;
     if (!targetPlayer.position_apps) {
       targetPlayer.position_apps = { native: 0, backup: 0, club_trained: 0 };
     }
@@ -1030,6 +1082,15 @@ export function ActivePlayerDetailBody({
     targetPlayer.attributes.Moral = Math.min(99, currentMoral + 2);
 
     const attrLabel = attrKey.replace(/_/g, ' ');
+    const nextDrivers = (targetPlayer.morale_drivers || []).filter((d) => d.id !== 'intensive_drill');
+    nextDrivers.push({
+      id: 'intensive_drill',
+      label: 'Intensive Training Boost',
+      delta: 2,
+      impact: 'positive',
+      detail: `Completed intensive ${attrLabel} drill (+2 morale confidence).`,
+    });
+    targetPlayer.morale_drivers = nextDrivers;
 
     onUpdateState(newState);
     setDrillMessage({
@@ -1057,6 +1118,46 @@ export function ActivePlayerDetailBody({
       : competitionAvgRating(player, compSplit);
 
   const clubObj = state.players?.[league]?.clubs?.[club];
+  const leagueEntry = state.players?.[league];
+  const standingRow = useMemo(
+    () => digest?.standings?.[league]?.table?.find((r) => r.club === club) ?? null,
+    [digest, league, club]
+  );
+  const totalClubsInLeague = Object.keys(leagueEntry?.clubs || {}).length || 16;
+  const predictedPos = digest?.preSeasonPredictions?.[league]?.[club];
+  const clubBlueprint = useMemo(() => {
+    if (!clubObj) return null;
+    if (clubObj.manager?.season_plan) return clubObj.manager.season_plan;
+    return buildAdvancedManagerBlueprint(
+      clubObj,
+      league,
+      leagueEntry,
+      state.meta?.year || 2026,
+      state.meta?.tech_base_year,
+      {
+        predictedPos,
+        actualPos: standingRow?.pos,
+        totalClubs: totalClubsInLeague,
+      }
+    );
+  }, [clubObj, league, leagueEntry, state.meta?.year, state.meta?.tech_base_year, predictedPos, standingRow?.pos, totalClubsInLeague]);
+  const playerManagerPlan = useMemo(
+    () =>
+      clubBlueprint?.playerPlans.find(
+        (pp) => (player.id && pp.playerId === player.id) || pp.playerName === player.name
+      ) ?? null,
+    [clubBlueprint, player.id, player.name]
+  );
+  const moraleProfile = useMemo(
+    () =>
+      computePlayerMoraleProfile(player, clubObj, {
+        standingPos: standingRow?.pos,
+        totalClubs: totalClubsInLeague,
+        predictedPos,
+        managerPlan: playerManagerPlan,
+      }),
+    [player, clubObj, standingRow?.pos, totalClubsInLeague, predictedPos, playerManagerPlan]
+  );
   const forecast = useMemo(
     () => computePlayerOvrForecast(player, state.meta?.year || 2026, clubObj, state.meta?.tech_base_year),
     [player, state.meta?.year, state.meta?.tech_base_year, clubObj]
@@ -1416,7 +1517,19 @@ export function ActivePlayerDetailBody({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
         <div>
-          <h2 className="font-display text-2xl font-bold text-slate-100">{player.name}</h2>
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <h2 className="font-display text-2xl font-bold text-slate-100">{player.name}</h2>
+            {player.is_captain && (
+              <span className="font-mono text-xs font-bold text-amber-400" title="Club Captain">
+                [C] Captain
+              </span>
+            )}
+            {!player.is_captain && player.is_vice_captain && (
+              <span className="font-mono text-xs font-semibold text-sky-300" title="Club Vice-Captain">
+                [VC] Vice-Captain
+              </span>
+            )}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
             {state.players?.[league]?.clubs?.[club] ? (
               <button
@@ -1513,7 +1626,10 @@ export function ActivePlayerDetailBody({
               <>
                 <span>·</span>
                 <span>
-                  Moral <span className="font-mono text-sky-400 tabular-nums">{player.attributes.Moral}</span>
+                  Moral{' '}
+                  <span className={`font-mono font-semibold tabular-nums ${moraleProfile.textClass}`}>
+                    {moraleProfile.value} ({moraleProfile.statusLabel})
+                  </span>
                 </span>
               </>
             )}
@@ -1534,11 +1650,73 @@ export function ActivePlayerDetailBody({
               Club-Trained{' '}
               <span className="font-mono text-emerald-400">
                 {player.club_trained_position
-                  ? `${player.club_trained_position} (${Math.round(player.club_trained_skill ?? 45)})`
+                  ? `${player.club_trained_position} (${Math.round(player.club_trained_skill ?? 45)})${trainedByInfo ? ` · ${trainedByInfo.name}` : ''}`
                   : 'None'}
               </span>
             </span>
           </div>
+          {(() => {
+            const clubRoster = state.players?.[league]?.clubs?.[club]?.players || [];
+            const mentees = clubRoster.filter(
+              (pl) => pl.mentored_by?.mentorId === player.id || pl.mentored_by?.mentorName === player.name
+            );
+            const mentorObj = player.mentored_by
+              ? clubRoster.find(
+                  (pl) => pl.id === player.mentored_by?.mentorId || pl.name === player.mentored_by?.mentorName
+                )
+              : null;
+            if (!player.mentored_by && mentees.length === 0) return null;
+            return (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+                {player.mentored_by && (
+                  <span>
+                    Mentored by{' '}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: player.mentored_by!.mentorName,
+                          club,
+                          league,
+                          id: mentorObj?.id ?? player.mentored_by!.mentorId,
+                        })
+                      }
+                      className="font-medium text-emerald-400 hover:text-amber-400 hover:underline"
+                    >
+                      {player.mentored_by.mentorName}
+                    </button>{' '}
+                    <span className="text-[11px] text-slate-500">(+18% dev speed)</span>
+                  </span>
+                )}
+                {mentees.length > 0 && (
+                  <span>
+                    Mentoring{' '}
+                    {mentees.map((mt, idx) => (
+                      <span key={mt.id || mt.name}>
+                        {idx > 0 ? ', ' : ''}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: mt.name,
+                              club,
+                              league,
+                              id: mt.id,
+                            })
+                          }
+                          className="font-medium text-sky-300 hover:text-amber-400 hover:underline"
+                        >
+                          {mt.name} ({mt.age}yo)
+                        </button>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
           {player.traits.length > 0 && (
             <div className="mt-1.5 text-xs text-sky-400">
               Traits: <span className="text-slate-300">{player.traits.join(' · ')}</span>
@@ -1548,6 +1726,38 @@ export function ActivePlayerDetailBody({
             <div className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-200">
               <span className="font-semibold text-red-300">CAREER-ENDING INJURY:</span>{' '}
               {player.career_ending_injury.diagnosis} ({player.career_ending_injury.competition}) — ruled out for the season and set to retire at season end.
+            </div>
+          )}
+          {player.retiring_at_contract_end && (
+            <div className="mt-2 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-200">
+              <span className="font-mono font-semibold uppercase text-amber-300">RETIRING AT CONTRACT END:</span>{' '}
+              Set to retire upon contract expiry at the conclusion of Season {state.meta?.year} (Week 51).
+            </div>
+          )}
+          {player.pending_transfer && (
+            <div className="mt-2 rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-200">
+              <span className="font-mono font-semibold uppercase text-sky-300">AGREED FUTURE MOVE:</span>{' '}
+              Joins{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  onInspect({
+                    kind: 'club',
+                    name: player.pending_transfer!.to,
+                    league: player.pending_transfer!.toLg,
+                  })
+                }
+                className="font-semibold text-amber-300 hover:underline"
+              >
+                {player.pending_transfer.to}
+              </button>{' '}
+              ({player.pending_transfer.toLg}) · Effective {player.pending_transfer.effectiveWindow} S
+              {player.pending_transfer.effectiveSeason} ·{' '}
+              {player.pending_transfer.isFreeAgent
+                ? 'Bosman Free Transfer'
+                : `$${player.pending_transfer.feeM.toFixed(1)}M fee`}{' '}
+              · ${player.pending_transfer.wageK}K/wk (agreed Wk {player.pending_transfer.agreedWeek}, S
+              {player.pending_transfer.agreedSeason}).
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-slate-300">
@@ -1653,6 +1863,11 @@ export function ActivePlayerDetailBody({
             </div>
             <div className="text-[10px] font-mono text-slate-400 tabular-nums">
               Next ~{forecast.points[0]?.expected ?? player.overall}
+              {state.live_season && player._dev_acc !== undefined && Math.abs(player._dev_acc) >= 0.05 && (
+                <span className={player._dev_acc >= 0 ? 'ml-1 text-emerald-400' : 'ml-1 text-rose-400'}>
+                  ({player._dev_acc >= 0 ? '+' : ''}{player._dev_acc.toFixed(1)})
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -1793,6 +2008,199 @@ export function ActivePlayerDetailBody({
               </section>
             );
           })()}
+
+          {/* Clubhouse Morale Breakdown & Manager Multi-Season Plan */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Morale Breakdown Card */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className={`h-4 w-4 ${moraleProfile.textClass}`} />
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Player Morale &amp; Clubhouse Drivers
+                  </h3>
+                </div>
+                <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${moraleProfile.badgeClass}`}>
+                  <span>{moraleProfile.value}/100 · {moraleProfile.statusLabel}</span>
+                </span>
+              </div>
+
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full transition-all ${moraleProfile.barClass}`}
+                  style={{ width: `${moraleProfile.value}%` }}
+                />
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {moraleProfile.summary}
+              </p>
+
+              <div className="space-y-1.5">
+                {moraleProfile.drivers.map((drv) => {
+                  const sign = drv.delta > 0 ? '+' : '';
+                  const toneCls =
+                    drv.impact === 'positive'
+                      ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-300'
+                      : drv.impact === 'negative'
+                      ? 'border-rose-500/25 bg-rose-500/[0.06] text-rose-300'
+                      : 'border-white/10 bg-[#0B0F17] text-slate-300';
+                  return (
+                    <div key={drv.id} className={`rounded-md border px-2.5 py-2 text-xs ${toneCls}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">{drv.label}</span>
+                        <span className="font-mono font-bold tabular-nums shrink-0">
+                          {drv.delta === 0 ? 'Neutral' : `${sign}${drv.delta}`}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">{drv.detail}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Manager's Long-Term Role & Blueprint Card */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-amber-400" />
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Manager&apos;s Multi-Season Plan
+                  </h3>
+                </div>
+                {clubObj?.manager && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        kind: 'manager',
+                        id: clubObj.manager.id,
+                        name: clubObj.manager.name,
+                        club,
+                        league,
+                        status: 'active',
+                      })
+                    }
+                    className="text-[11px] font-medium text-amber-400 hover:text-amber-300"
+                  >
+                    {clubObj.manager.name} ({clubObj.manager.rating ?? 70} OVR) →
+                  </button>
+                )}
+              </div>
+
+              {playerManagerPlan ? (() => {
+                const actionMeta: Record<ManagerPlayerAction, { label: string; cls: string }> = {
+                  CORNERSTONE: { label: 'Franchise Cornerstone', cls: 'border-amber-400/45 bg-amber-400/15 text-amber-300' },
+                  KEY_STARTER: { label: 'Key First-XI Starter', cls: 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300' },
+                  WONDERKID_FAST_TRACK: { label: 'Wonderkid Fast-Track', cls: 'border-sky-400/45 bg-sky-500/15 text-sky-300' },
+                  SUCCESSION_HEIR: { label: 'Succession Heir', cls: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300' },
+                  ROTATION_BRIDGE: { label: 'Rotation Bridge', cls: 'border-slate-400/35 bg-white/5 text-slate-200' },
+                  EXTEND_URGENT: { label: 'Urgent Renewal Target', cls: 'border-violet-400/45 bg-violet-500/15 text-violet-300' },
+                  SELL_HIGH: { label: 'Sell at Peak Value', cls: 'border-orange-400/45 bg-orange-500/15 text-orange-300' },
+                  EXPIRING_CASHOUT: { label: 'Expiring Cash-Out', cls: 'border-rose-400/45 bg-rose-500/15 text-rose-300' },
+                  POSITION_CONVERSION: { label: 'Position Conversion', cls: 'border-indigo-400/45 bg-indigo-500/15 text-indigo-300' },
+                  SURPLUS_OFFLOAD: { label: 'Surplus / Offload', cls: 'border-red-500/45 bg-red-500/15 text-red-300' },
+                  TWILIGHT_MENTOR: { label: 'Senior Locker Mentor', cls: 'border-teal-400/45 bg-teal-500/15 text-teal-300' },
+                };
+                const meta = actionMeta[playerManagerPlan.action] || {
+                  label: playerManagerPlan.action,
+                  cls: 'border-white/15 bg-white/5 text-slate-300',
+                };
+                const dirCls =
+                  playerManagerPlan.contractDirective === 'Lock Long-Term'
+                    ? 'text-emerald-300'
+                    : playerManagerPlan.contractDirective === 'Sell Before Expiry' ||
+                      playerManagerPlan.contractDirective === 'Let Expire / Offload'
+                    ? 'text-rose-300'
+                    : 'text-sky-300';
+
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`inline-flex items-center rounded border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${meta.cls}`}>
+                        {meta.label}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        Priority: <strong className="text-slate-200">{playerManagerPlan.priority}</strong>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="rounded-md border border-white/10 bg-[#0B0F17] p-2.5">
+                        <div className="text-[11px] text-slate-400">Target Share of Minutes</div>
+                        <div className="mt-1 font-mono text-base font-bold text-amber-400 tabular-nums">
+                          {playerManagerPlan.targetMinutesPct}%
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-white/10 bg-[#0B0F17] p-2.5">
+                        <div className="text-[11px] text-slate-400">Contract Directive</div>
+                        <div className={`mt-1 font-mono text-xs font-bold ${dirCls}`}>
+                          {playerManagerPlan.contractDirective}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(playerManagerPlan.trainingFocus || playerManagerPlan.conversionTarget) && (
+                      <div className="rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs">
+                        <div className="text-[11px] text-slate-400">Development &amp; Tactical Focus</div>
+                        <div className="mt-0.5 text-slate-200">
+                          {playerManagerPlan.trainingFocus || 'Maintain match sharpness & role cohesion'}
+                          {playerManagerPlan.conversionTarget && (
+                            <span className="ml-1.5 font-mono text-indigo-300">
+                              → Retraining to {playerManagerPlan.conversionTarget}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {playerManagerPlan.successionPair && (
+                      <div className="rounded-md border border-cyan-500/30 bg-cyan-500/[0.06] px-3 py-2 text-xs flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] text-cyan-300 font-semibold">
+                            Succession Pairing ({playerManagerPlan.successionPair.role} · {playerManagerPlan.successionPair.position})
+                          </div>
+                          <div className="text-slate-300">
+                            {playerManagerPlan.successionPair.role === 'Heir'
+                              ? 'Prepared to succeed '
+                              : 'Mentoring next-in-line '}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: playerManagerPlan.successionPair!.counterpartName,
+                                  club,
+                                  league,
+                                })
+                              }
+                              className="font-semibold text-amber-300 hover:underline"
+                            >
+                              {playerManagerPlan.successionPair.counterpartName}
+                            </button>{' '}
+                            <span className="font-mono text-slate-400">
+                              ({playerManagerPlan.successionPair.counterpartOvr} OVR)
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-4">
+                      {playerManagerPlan.reasoning.map((r, i) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })() : (
+                <div className="rounded-md border border-white/10 bg-[#0B0F17] p-3 text-xs text-slate-400">
+                  Attached to a national reserve pool without a club blueprint. Assign player to a league club to generate multi-season role planning.
+                </div>
+              )}
+            </section>
+          </div>
 
           {/* Dynamic Market Valuation & Drivers */}
           {(() => {
@@ -2436,10 +2844,29 @@ export function ActivePlayerDetailBody({
                   <div className="rounded-md border border-white/10 bg-[#121824] p-3">
                     <div className="text-[11px] text-slate-400">Club-Trained Role (Coach Drilled)</div>
                     <div className="mt-1 font-mono text-sm font-bold text-emerald-300 tabular-nums">
-                      {player.club_trained_position
+                      {player.club_trained_position && !isRedundantClubTrainedRole(player, player.club_trained_position)
                         ? `${player.club_trained_position} · Skill ${Math.round(player.club_trained_skill ?? 45)} · ${pa?.club_trained ?? 0} apps`
                         : 'None'}
                     </div>
+                    {player.club_trained_position && !isRedundantClubTrainedRole(player, player.club_trained_position) && trainedByInfo && (
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        Trained by{' '}
+                        {trainedByInfo.clickable ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: trainedByInfo.name, league: trainedByInfo.league! })}
+                            className="font-medium text-emerald-300 hover:text-emerald-200 underline decoration-emerald-400/40 underline-offset-2"
+                          >
+                            {trainedByInfo.name}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-slate-300">{trainedByInfo.name}</span>
+                        )}
+                        {trainedByInfo.season ? (
+                          <span className="font-mono text-slate-500"> ({trainedByInfo.season})</span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                   {compatApps > 0 && (
                     <div className="rounded-md border border-white/10 bg-[#121824] p-3">
@@ -2716,8 +3143,11 @@ export function ActivePlayerDetailBody({
                 {player.backup_position && (
                   <> · Backup <strong className="text-sky-300">{player.backup_position}</strong></>
                 )}
-                {player.club_trained_position && (
-                  <> · Trained <strong className="text-emerald-300">{player.club_trained_position}</strong></>
+                {player.club_trained_position && !isRedundantClubTrainedRole(player, player.club_trained_position) && (
+                  <>
+                    {' '}· Trained <strong className="text-emerald-300">{player.club_trained_position}</strong>
+                    {trainedByInfo ? <span className="text-slate-400"> ({trainedByInfo.name})</span> : null}
+                  </>
                 )}
               </div>
             </div>
@@ -2757,8 +3187,8 @@ export function ActivePlayerDetailBody({
                     <span>Assign Club-Trained Position</span>
                   </span>
                   <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
-                    {player.club_trained_position
-                      ? `Active: ${player.club_trained_position} (${Math.round(player.club_trained_skill ?? 45)} skl)`
+                    {player.club_trained_position && !isRedundantClubTrainedRole(player, player.club_trained_position)
+                      ? `Active: ${player.club_trained_position} (${Math.round(player.club_trained_skill ?? 45)} skl${trainedByInfo ? ` · ${trainedByInfo.name}` : ''})`
                       : 'Unassigned'}
                   </span>
                 </div>
@@ -2769,24 +3199,23 @@ export function ActivePlayerDetailBody({
                   <select
                     value={selectedTrainedPos}
                     onChange={(e) => setSelectedTrainedPos(e.target.value)}
-                    className="flex-1 rounded border border-white/15 bg-[#121824] px-2.5 py-1 text-xs text-slate-200"
+                    disabled={validClubTrainedOptions.length === 0}
+                    className="flex-1 rounded border border-white/15 bg-[#121824] px-2.5 py-1 text-xs text-slate-200 disabled:opacity-50"
                   >
-                    {[
-                      'GK', 'CB', 'LB', 'RB', 'LWB', 'RWB',
-                      'CDM', 'CM', 'CAM', 'LM', 'RM',
-                      'LW', 'RW', 'CF', 'ST'
-                    ]
-                      .filter((p) => p !== player.position && p !== player.backup_position)
-                      .map((p) => (
+                    {validClubTrainedOptions.length === 0 ? (
+                      <option value="">No eligible outfield retraining roles</option>
+                    ) : (
+                      validClubTrainedOptions.map((p) => (
                         <option key={p} value={p}>
                           {p} (Target Role)
                         </option>
-                      ))}
+                      ))
+                    )}
                   </select>
                   <button
                     type="button"
                     onClick={() => handleAssignClubTrainedPosition(selectedTrainedPos)}
-                    disabled={!onUpdateState}
+                    disabled={!onUpdateState || !selectedTrainedPos || validClubTrainedOptions.length === 0}
                     className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1 text-xs font-medium text-white transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
                   >
                     Drill Role
@@ -2953,6 +3382,33 @@ export function ActivePlayerDetailBody({
                     }`}
                   >
                     {val}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-3 gap-2.5 text-xs">
+              {[
+                {
+                  lbl: 'Captain Seasons',
+                  val: combinedCareer.captain_seasons || 0,
+                  tone: (combinedCareer.captain_seasons || 0) > 0 ? 'text-amber-300' : 'text-slate-100',
+                },
+                {
+                  lbl: 'Golden Boy Wins',
+                  val: combinedCareer.golden_boy_wins || 0,
+                  tone: (combinedCareer.golden_boy_wins || 0) > 0 ? 'text-emerald-400' : 'text-slate-100',
+                },
+                {
+                  lbl: 'World TOTS Selections',
+                  val: combinedCareer.tots_selections || 0,
+                  tone: (combinedCareer.tots_selections || 0) > 0 ? 'text-sky-300' : 'text-slate-100',
+                },
+              ].map((item) => (
+                <div key={item.lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-slate-400">{item.lbl}</div>
+                  <div className={`mt-0.5 font-mono text-xs font-bold tabular-nums ${item.tone}`}>
+                    {item.val}
                   </div>
                 </div>
               ))}

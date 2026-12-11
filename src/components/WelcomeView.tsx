@@ -1,15 +1,12 @@
-import { useState, useEffect, type DragEvent } from 'react';
-import { Database, Play, Upload, FileJson, Sliders, ArrowLeft } from 'lucide-react';
-import type { CustomDatabase } from '../types/gcff';
-import { listDatabases } from '../storage/db';
+import { useState, type DragEvent } from 'react';
+import { Database, Play, Upload, FileJson, ArrowLeft } from 'lucide-react';
 import { Gen10Logo } from './common/Gen10Logo';
 import { LeagueLogo } from './common/LeagueLogo';
 import { CompetitionLogo } from './common/CompetitionLogo';
 
 interface WelcomeViewProps {
-  onCreateWorld: (saveName: string, season: number, seed: number | null, customDbId?: string | null) => void;
+  onCreateWorld: (saveName: string, season: number, seed: number | null) => void;
   onImportFiles: (stateFile: File, matchesFile: File | null, saveName: string) => void;
-  onOpenSandbox?: () => void;
   hasActiveWorld?: boolean;
   onCancelNewWorld?: () => void;
   isWorking: boolean;
@@ -21,7 +18,6 @@ interface WelcomeViewProps {
 export function WelcomeView({
   onCreateWorld,
   onImportFiles,
-  onOpenSandbox,
   hasActiveWorld = false,
   onCancelNewWorld,
   isWorking,
@@ -32,28 +28,11 @@ export function WelcomeView({
   const [saveName, setSaveName] = useState('GCFF Universe 2026');
   const [startYear, setStartYear] = useState(2026);
   const [seedInput, setSeedInput] = useState('');
-  const [dbMode, setDbMode] = useState<'default' | 'custom'>('default');
-  const [customDatabases, setCustomDatabases] = useState<CustomDatabase[]>([]);
-  const [selectedCustomDbId, setSelectedCustomDbId] = useState<string>('');
 
   const [stateFile, setStateFile] = useState<File | null>(null);
   const [matchesFile, setMatchesFile] = useState<File | null>(null);
   const [importSaveName, setImportSaveName] = useState('Imported Colab Save');
   const [dragActive, setDragActive] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const dbs = await listDatabases();
-        setCustomDatabases(dbs);
-        if (dbs.length > 0) {
-          setSelectedCustomDbId(dbs[0].id);
-        }
-      } catch (err) {
-        console.error('Failed to list custom databases:', err);
-      }
-    })();
-  }, []);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -64,19 +43,6 @@ export function WelcomeView({
       else setStateFile(f);
     }
   };
-
-  const selectedDbObj = customDatabases.find((d) => d.id === selectedCustomDbId);
-  let customStats = { leagues: 0, clubs: 0, players: 0, cups: 0 };
-  if (selectedDbObj) {
-    const lgs = Object.values(selectedDbObj.leagues || {});
-    customStats.leagues = lgs.length;
-    customStats.cups = Object.keys(selectedDbObj.cups || {}).length;
-    for (const lg of lgs) {
-      const cls = Object.values(lg.clubs || {});
-      customStats.clubs += cls.length;
-      for (const c of cls) customStats.players += (c.players || []).length;
-    }
-  }
 
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-12">
@@ -96,7 +62,7 @@ export function WelcomeView({
       <div className="mb-10 max-w-3xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-medium text-amber-400">
-            Interactive Simulation Studio &amp; Sandbox Almanac
+            Interactive Simulation Studio &amp; Football Almanac
           </p>
           <Gen10Logo size="md" />
         </div>
@@ -104,11 +70,11 @@ export function WelcomeView({
           Simulate your football universe or explore any saved season state
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
-          Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid or your own custom leagues, clubs, and cups created in the Sandbox Pre-Game Editor. Run full seasons with fixture congestion &amp; squad rotation, promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, custom cups, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
+          Launch a universe using the official 192-club (12 Tier 1 &amp; Tier 2 divisions) &amp; 32-nation GCFF pyramid. Run full seasons with fixture congestion &amp; squad rotation, promotion &amp; relegation, Champions Cup, Second Champions Cup, 192-club Club World Cup, FIFA World Cup, European Nations League, Allover World League, transfers, youth intake, H2H archives, and 500-coach Ballon d&apos;Or voting.
         </p>
 
         {/* Official Showcase Strip */}
-        <div className="mt-5 rounded-lg border border-white/10 bg-[#121824]/80 p-3.5 backdrop-blur-sm">
+        <div className="mt-5 rounded-lg border border-white/10 bg-[#121824] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2 text-[11px] text-slate-400">
             <span className="font-semibold text-slate-300">Official Pyramid Divisions &amp; Honors</span>
             <span className="font-mono text-emerald-400">GEN-10 Football Studio Engine</span>
@@ -177,19 +143,9 @@ export function WelcomeView({
                 <Database className="h-4 w-4 text-amber-400" />
                 <h2 className="font-display text-lg font-semibold">Generate Football Universe</h2>
               </div>
-              {onOpenSandbox && (
-                <button
-                  type="button"
-                  onClick={onOpenSandbox}
-                  className="inline-flex items-center gap-1 rounded bg-white/5 border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-white/10"
-                >
-                  <Sliders className="h-3 w-3 text-amber-400" />
-                  <span>Sandbox Editor</span>
-                </button>
-              )}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Select which database template to populate your world with.
+              Initialize a fresh 6 Tier 1 + 6 Tier 2 pyramid with 192 clubs, ~3,840 players, and 32 national teams.
             </p>
 
             <div className="mt-6 space-y-4">
@@ -204,93 +160,6 @@ export function WelcomeView({
                   onChange={(e) => setSaveName(e.target.value)}
                   className="mt-1.5 w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 focus:border-amber-400 focus:outline-none"
                 />
-              </div>
-
-              {/* Database Choice: Official vs Custom Sandbox */}
-              <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3 space-y-3">
-                <label className="block text-xs font-semibold text-slate-200">
-                  Select Database to Initialize
-                </label>
-
-                <div className="space-y-2">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="db-mode"
-                      checked={dbMode === 'default'}
-                      onChange={() => setDbMode('default')}
-                      className="mt-0.5 accent-amber-400 cursor-pointer"
-                    />
-                    <div>
-                      <div className="text-xs font-medium text-slate-100">
-                        GCFF Official Default Database
-                      </div>
-                      <div className="text-[11px] text-slate-400 leading-tight">
-                        6 Tier 1 + 6 Tier 2 paired leagues (Heritage, English, Expensive, German, French, Spanish pyramids), 192 clubs, ~3,840 players, pro/rel &amp; 2nd ChCup.
-                      </div>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="db-mode"
-                      checked={dbMode === 'custom'}
-                      onChange={() => setDbMode('custom')}
-                      className="mt-0.5 accent-amber-400 cursor-pointer"
-                    />
-                    <div>
-                      <div className="text-xs font-medium text-slate-100">
-                        Custom Sandbox Database
-                      </div>
-                      <div className="text-[11px] text-slate-400 leading-tight">
-                        Use your own custom leagues, clubs, players, formations, and tactical sliders.
-                      </div>
-                    </div>
-                  </label>
-                </div>
-
-                {dbMode === 'custom' && (
-                  <div className="pt-2 border-t border-white/10 space-y-2">
-                    {customDatabases.length === 0 ? (
-                      <div className="text-xs text-slate-400">
-                        No custom databases saved yet.{' '}
-                        {onOpenSandbox && (
-                          <button
-                            type="button"
-                            onClick={onOpenSandbox}
-                            className="text-amber-400 underline font-medium hover:text-amber-300"
-                          >
-                            Open Sandbox Editor
-                          </button>
-                        )}{' '}
-                        to create one.
-                      </div>
-                    ) : (
-                      <>
-                        <label className="block text-[11px] text-slate-400 font-medium">
-                          Choose Saved Database:
-                        </label>
-                        <select
-                          value={selectedCustomDbId}
-                          onChange={(e) => setSelectedCustomDbId(e.target.value)}
-                          className="w-full rounded border border-white/15 bg-[#121824] px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:border-amber-400 focus:outline-none"
-                        >
-                          {customDatabases.map((db) => (
-                            <option key={db.id} value={db.id}>
-                              {db.name}
-                            </option>
-                          ))}
-                        </select>
-                        {selectedDbObj && (
-                          <div className="text-[11px] text-slate-400">
-                            {customStats.leagues} leagues · {customStats.clubs} clubs · {customStats.players} custom players · {customStats.cups} custom cups (only loaded when selected here or launched from Sandbox)
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -331,14 +200,12 @@ export function WelcomeView({
             </span>
             <button
               type="button"
-              disabled={isWorking || (dbMode === 'custom' && !selectedCustomDbId)}
+              disabled={isWorking}
               onClick={() => {
-                const targetDbId = dbMode === 'custom' ? selectedCustomDbId : null;
                 onCreateWorld(
                   saveName.trim() || `GCFF Universe ${startYear}`,
                   startYear,
-                  seedInput.trim() ? Number(seedInput) : null,
-                  targetDbId
+                  seedInput.trim() ? Number(seedInput) : null
                 );
               }}
               className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-4 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-50 transition-colors whitespace-nowrap"

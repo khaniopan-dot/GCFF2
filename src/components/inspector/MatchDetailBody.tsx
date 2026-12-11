@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight, Play } from 'lucide-react';
 import { getNationalTeamClubProxy } from '../../engine/international';
+import { getMatchRivalryInfo } from '../../engine/leadership';
 import {
   isNationalTeamName,
   resolveNationalTeamState,
@@ -287,10 +288,34 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
     return keys.map((k) => ({ type: k, h: hMap[k] || 0, a: aMap[k] || 0 }));
   }, [match.goalTypes, match.ev]);
 
+  const rivalryMeta = useMemo(() => {
+    if (homeIsNation || awayIsNation) return null;
+    if (match.isDerby) {
+      return {
+        isDerby: true,
+        label: match.rivalryLabel || 'Fierce Derby',
+        intensity: match.rivalryIntensity ?? 80,
+        isHistoric: false,
+      };
+    }
+    const resolved = getMatchRivalryInfo(match.h, match.a, homeClub ?? undefined, awayClub ?? undefined);
+    return resolved.isDerby ? resolved : null;
+  }, [match.isDerby, match.rivalryLabel, match.rivalryIntensity, match.h, match.a, homeClub, awayClub, homeIsNation, awayIsNation]);
+
   return (
     <div className="space-y-5">
       {/* Match Scoreboard Banner */}
       <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+        {rivalryMeta && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 pb-2 text-xs">
+            <span className="font-semibold text-amber-400">
+              {rivalryMeta.label || 'Fierce Derby'}
+            </span>
+            <span className="font-mono text-[11px] text-slate-300 tabular-nums">
+              Intensity {rivalryMeta.intensity}/100 · High-Tempo Derby Atmosphere
+            </span>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-4">
           <button
             type="button"
@@ -366,6 +391,44 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
           {hasTelemetry && (
             <span className="font-mono text-slate-400 tabular-nums">
               xG {match.xg[0].toFixed(2)} – {match.xg[1].toFixed(2)}
+            </span>
+          )}
+          {(match.homeCaptain || match.awayCaptain) && (
+            <span className="text-slate-400">
+              Captains:{' '}
+              {match.homeCaptain && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onInspect({
+                      kind: 'player',
+                      name: match.homeCaptain!,
+                      club: homeIsNation ? undefined : match.h,
+                      league: homeLeague || undefined,
+                    })
+                  }
+                  className="text-slate-200 hover:text-amber-400 hover:underline"
+                >
+                  {match.homeCaptain} (H)
+                </button>
+              )}
+              {match.homeCaptain && match.awayCaptain ? ' · ' : ''}
+              {match.awayCaptain && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onInspect({
+                      kind: 'player',
+                      name: match.awayCaptain!,
+                      club: awayIsNation ? undefined : match.a,
+                      league: awayLeague || undefined,
+                    })
+                  }
+                  className="text-slate-200 hover:text-amber-400 hover:underline"
+                >
+                  {match.awayCaptain} (A)
+                </button>
+              )}
             </span>
           )}
         </div>

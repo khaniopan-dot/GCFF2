@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { AwardsView } from './components/AwardsView';
 import { CompetitionsView } from './components/CompetitionsView';
@@ -7,30 +7,42 @@ import { ImportModal } from './components/ImportModal';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { OverviewView } from './components/OverviewView';
 import { RecordsView } from './components/RecordsView';
+import { SeasonEndModal } from './components/SeasonEndModal';
 import { SimModal } from './components/SimModal';
 import { TopBar } from './components/TopBar';
 import { UpdatesModal } from './components/UpdatesModal';
 import { WelcomeView } from './components/WelcomeView';
 import { WorkspaceBar } from './components/WorkspaceBar';
-import { SandboxEditorView } from './components/sandbox/SandboxEditorView';
 import { LiveEditorModal } from './components/sandbox/LiveEditorModal';
 import { AskAiModal } from './components/AskAiModal';
-import { runBuildDigest, runGenerateWorld, runSimulateSeason } from './engine/workerClient';
-import { getLeagueWealthTier, isTier2League } from './engine/constants';
-import { computeFacilityUpkeepWeeklyM, getClubMedicalProfile } from './engine/facilities';
-import { clamp } from './engine/generator';
-import { generateWorldFromDatabase } from './engine/sandbox';
 import {
-  backfillBundleFromHistory,
+  runAdvanceWeeks,
+  runBuildDigest,
+  runGenerateWorld,
+  runInitWeeklySeason,
+  runRolloverSeason,
+  runSimulateSeason,
+  runSimulateWeek,
+} from './engine/workerClient';
+import type { WeeklyAdvanceMode } from './engine/weeklySimulator';
+import {
   deleteSave,
   getActiveSaveId,
-  getDatabase,
+  getCachedSeasonBundle,
   listSaves,
+  listWeeksForYear,
   loadAiChatMessages,
+  loadAndPrepareSeasonBundle,
   loadSeasonBundle,
+  loadWeekSnapshot,
+  prefetchAdjacentSeasons,
+  prefetchAdjacentWeeks,
+  renameSave,
   saveAiChatMessages,
   saveSeasonBundle,
+  saveWeekSnapshotsBatch,
   setActiveSaveId,
+  truncateWeeksAfter,
 } from './storage/db';
 import { scanSeasonFilesForTalk } from './utils/seasonScanner';
 import { buildQueryEntityDossiers, buildUniverseFacts } from './utils/universeContext';
@@ -42,7 +54,6 @@ import {
 import type {
   AiChatMessage,
   AppSection,
-  CustomDatabase,
   InspectorTarget,
   MatchesDatabase,
   SaveSlot,
@@ -208,59 +219,126 @@ export default function App() {
 
   const handleSimulateWeek = async () => {
     if (!activeSave || !bundle || isWorking) return;
+    if (isViewingPastWeek) {
+      notify('Viewing a past snapshot — click Jump to Live or Resume from Week first.');
+      return;
+    }
+    const isFinished =
+      Boolean(bundle.state.live_season?.seasonEnded) ||
+      Boolean(bundle.state.meta?.seasonEnded) ||
+      (!bundle.state.live_season && (bundle.state.history || []).some((h) => h.year === bundle.year));
+    if (isFinished) {
+      await handleStartNextSeason();
+      return;
+    }
+
     setIsWorking(true);
-    setProgressText('Simulating next 1 week...');
-    setProgressPct(20);
+    setErrorMsg(null);
+    const curWk = bundle.state.live_season?.currentWeek ?? bundle.state.meta?.currentWeek ?? 0;
+    const targetWk = Math.min(52, curWk + 1);
+    setProgressText(`Simulating Season ${bundle.year} · Week ${targetWk}/52...`);
+    setProgressPct(45);
     try {
-      const state = JSON.parse(JSON.stringify(bundle.state)) as StateFile;
-      const currentWk = (state.meta as any).currentWeek || 0;
-      const nextWk = currentWk + 1;
-      (state.meta as any).currentWeek = nextWk;
-
-      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
-        const wealthTier = getLeagueWealthTier(lgCode, lgInfo);
-        const isTier2 = isTier2League(lgCode, lgInfo);
-        for (const club of Object.values(lgInfo.clubs || {})) {
-          const med = getClubMedicalProfile(club);
-          if (club.finances) {
-            const weeklyWageM = ((club.finances.weekly_wage_bill || 50) * 1) / 1000;
-            const { stadiumCostM, academyCostM, staffAdminCostM } = computeFacilityUpkeepWeeklyM(
-              club,
-              wealthTier,
-              isTier2,
-              1
-            );
-            club.finances.balance -= weeklyWageM + stadiumCostM + academyCostM + staffAdminCostM;
-            club.finances.season_expenses.player_wages += weeklyWageM;
-            club.finances.season_expenses.stadium_maintenance += stadiumCostM;
-            club.finances.season_expenses.academy_operations += academyCostM;
-            club.finances.season_expenses.staff_and_admin += staffAdminCostM;
-          }
-          for (const p of club.players || []) {
-            p.condition = clamp((p.condition ?? 100) + 25, 20, 100);
-            p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
-            if (p.season_stats && (p.season_stats.injured_weeks || 0) > 0) {
-              p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
-              if (p.season_stats.injured_weeks > 0 && Math.random() < med.extraRecoveryChance) {
-                p.season_stats.injured_weeks = Math.max(0, p.season_stats.injured_weeks - 1);
-              }
-            }
-          }
-        }
-      }
-
-      setProgressPct(80);
-      const updatedBundle: SeasonBundle = {
-        ...bundle,
-        state,
-        updatedAt: new Date().toISOString(),
-      };
-      await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
-      setBundle(updatedBundle);
+      const nextBundle = await runSimulateWeek(bundle);
+      const updatedSlot = await saveSeasonBundle(activeSave.name, activeSave.id, nextBundle);
+      const savedWk = nextBundle.state.live_season?.currentWeek ?? nextBundle.state.meta?.currentWeek ?? targetWk;
+      const weeks = await listWeeksForYear(activeSave.id, nextBundle.year);
+      setActiveSave(updatedSlot);
+      setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
+      setBundle(nextBundle);
+      setActiveWeek(savedWk);
+      setAvailableWeeks(weeks.length ? weeks : [savedWk]);
       setProgressPct(100);
-      notify(`Advanced week ${nextWk} successfully! (Finances, injuries & fitness updated)`);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to simulate week');
+      const phase = nextBundle.state.live_season?.phaseLabel || `Week ${savedWk}`;
+      notify(`Week ${savedWk}/52 complete · ${phase}`);
+      if (savedWk >= 52 || nextBundle.state.live_season?.seasonEnded) {
+        setSeasonEndModalOpen(true);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to simulate week.');
+    } finally {
+      setIsWorking(false);
+      setProgressText('');
+      setProgressPct(0);
+    }
+  };
+
+  const handleAdvanceWeeks = async (mode: WeeklyAdvanceMode, count?: number) => {
+    if (!activeSave || !bundle || isWorking) return;
+    if (isViewingPastWeek) {
+      notify('Viewing a past snapshot — click Jump to Live or Resume from Week first.');
+      return;
+    }
+    setIsWorking(true);
+    setErrorMsg(null);
+    setProgressText('Simulating weekly calendar...');
+    setProgressPct(5);
+    try {
+      const output = await runAdvanceWeeks(bundle, mode, count, null, (stage, pct) => {
+        setProgressText(stage);
+        setProgressPct(pct);
+      });
+      const finalBundle = output.finalBundle;
+      const finalWk = finalBundle.state.live_season?.currentWeek ?? finalBundle.state.meta?.currentWeek ?? 0;
+      const updatedSlot = await saveWeekSnapshotsBatch(
+        activeSave.name,
+        activeSave.id,
+        finalBundle.year,
+        output.snapshots,
+        finalBundle
+      );
+      const weeks = await listWeeksForYear(activeSave.id, finalBundle.year);
+      setActiveSave(updatedSlot);
+      setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
+      setBundle(finalBundle);
+      setActiveWeek(finalWk);
+      setAvailableWeeks(weeks.length ? weeks : [finalWk]);
+      const stepsCount = output.snapshots.length;
+      notify(
+        stepsCount > 0
+          ? `Advanced ${stepsCount} week${stepsCount === 1 ? '' : 's'} → Wk ${finalWk}/52 (${finalBundle.state.live_season?.phaseLabel || 'Ready'})`
+          : `Season ${finalBundle.year} already at Week ${finalWk}`
+      );
+      if (finalWk >= 52 || finalBundle.state.live_season?.seasonEnded) {
+        setSeasonEndModalOpen(true);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to advance weeks.');
+    } finally {
+      setIsWorking(false);
+      setProgressText('');
+      setProgressPct(0);
+    }
+  };
+
+  const handleStartNextSeason = async () => {
+    if (!activeSave || !bundle || isWorking) return;
+    setIsWorking(true);
+    setErrorMsg(null);
+    const nextYear = (bundle.state.meta?.year || bundle.year) + 1;
+    setProgressText(`Rolling over to Season ${nextYear} (Week 0)...`);
+    setProgressPct(35);
+    try {
+      let nextBundle: SeasonBundle;
+      if (bundle.state.live_season) {
+        nextBundle = await runRolloverSeason(bundle);
+      } else {
+        // Legacy or batch-completed state: year Y stats/age already rolled up in simulateSeason
+        nextBundle = await runInitWeeklySeason(bundle.state, nextYear);
+        nextBundle.saveId = activeSave.id;
+      }
+      const updatedSlot = await saveSeasonBundle(activeSave.name, activeSave.id, nextBundle);
+      const allSaves = await listSaves();
+      setSaves(allSaves);
+      setActiveSave(allSaves.find((s) => s.id === activeSave.id) || updatedSlot);
+      setBundle(nextBundle);
+      setActiveWeek(0);
+      setAvailableWeeks([0]);
+      setSeasonEndModalOpen(false);
+      setSection('overview');
+      notify(`Season ${nextBundle.year} ready! Click Sim Week 1 to open the Summer Window.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to start next season.');
     } finally {
       setIsWorking(false);
       setProgressText('');
@@ -275,11 +353,22 @@ export default function App() {
       state: newState,
       updatedAt: new Date().toISOString(),
     };
-    await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
+    const updatedSlot = await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
+    setActiveSave(updatedSlot);
+    setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
     setBundle(updatedBundle);
   };
 
   const [isWorking, setIsWorking] = useState(false);
+  const [simStopRequested, setSimStopRequested] = useState(false);
+  const simAbortRef = useRef(false);
+  const [switchingYear, setSwitchingYear] = useState<number | null>(null);
+  const [switchingWeek, setSwitchingWeek] = useState(false);
+  const [activeWeek, setActiveWeek] = useState<number | null>(null);
+  const [availableWeeks, setAvailableWeeks] = useState<number[]>([]);
+  const [seasonEndModalOpen, setSeasonEndModalOpen] = useState(false);
+  const selectYearSeqRef = useRef(0);
+  const selectWeekSeqRef = useRef(0);
   const [progressText, setProgressText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -293,6 +382,9 @@ export default function App() {
   const [chatStatusBySave, setChatStatusBySave] = useState<Record<string, string | null>>({});
   const chatSessionsRef = useRef(chatSessions);
   chatSessionsRef.current = chatSessions;
+  const chatLoadingRef = useRef(chatLoadingBySave);
+  chatLoadingRef.current = chatLoadingBySave;
+  const backToTopRef = useRef(false);
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -307,6 +399,8 @@ export default function App() {
     if (allSaves.length === 0) {
       setActiveSave(null);
       setBundle(null);
+      setActiveWeek(null);
+      setAvailableWeeks([]);
       setActiveSaveId(null);
       return;
     }
@@ -319,11 +413,17 @@ export default function App() {
       preferredYear && targetSave.years.includes(preferredYear)
         ? preferredYear
         : targetSave.latestYear;
-    const loadedRaw = await loadSeasonBundle(targetSave.id, targetYear);
-    const loaded = loadedRaw
-      ? await backfillBundleFromHistory(targetSave.id, targetSave.name, loadedRaw)
-      : null;
+    const loaded = await loadAndPrepareSeasonBundle(targetSave.id, targetSave.name, targetYear);
     setBundle(loaded);
+    if (loaded) {
+      const wks = await listWeeksForYear(targetSave.id, loaded.year);
+      const resolvedWk = loaded.state.live_season?.currentWeek ?? loaded.state.meta?.currentWeek ?? null;
+      setActiveWeek(resolvedWk);
+      setAvailableWeeks(wks.length ? wks : resolvedWk !== null ? [resolvedWk] : []);
+    } else {
+      setActiveWeek(null);
+      setAvailableWeeks([]);
+    }
   }, []);
 
   useEffect(() => {
@@ -339,15 +439,28 @@ export default function App() {
     })();
   }, [refreshFromDb]);
 
+  // Warm adjacent seasons & weeks in RAM during idle time for instant stepper clicks
+  useEffect(() => {
+    if (!activeSave || !bundle) return;
+    prefetchAdjacentSeasons(activeSave.id, activeSave.name, activeSave.years, bundle.year);
+    if (availableWeeks.length > 1 && activeWeek !== null) {
+      prefetchAdjacentWeeks(activeSave.id, bundle.year, availableWeeks, activeWeek);
+    }
+  }, [activeSave, bundle, availableWeeks, activeWeek]);
+
   // Always open Overview (and other sections/saves) cleanly at the top of the page
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [section, activeSave?.id, showNewWorld]);
 
-  // Show floating Back-to-Top button after scrolling down
+  // Show floating Back-to-Top button after scrolling down (only trigger state on threshold cross)
   useEffect(() => {
     const onScroll = () => {
-      setShowBackToTop(window.scrollY > 420);
+      const next = window.scrollY > 420;
+      if (next !== backToTopRef.current) {
+        backToTopRef.current = next;
+        setShowBackToTop(next);
+      }
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -356,48 +469,135 @@ export default function App() {
   const handleSelectSave = async (saveId: string) => {
     setErrorMsg(null);
     setSeasonTalkError(null);
+    setSwitchingYear(null);
+    setSwitchingWeek(false);
+    setSeasonEndModalOpen(false);
+    selectYearSeqRef.current += 1;
+    selectWeekSeqRef.current += 1;
     await refreshFromDb(saveId);
     setShowNewWorld(false);
   };
 
   const handleSelectYear = async (year: number) => {
     if (!activeSave) return;
+    if (bundle?.year === year && switchingYear === null && activeWeek === (bundle.state.live_season?.currentWeek ?? bundle.state.meta?.currentWeek ?? null)) {
+      return;
+    }
+    const seq = ++selectYearSeqRef.current;
+    selectWeekSeqRef.current += 1;
     setErrorMsg(null);
     setSeasonTalkError(null);
-    const loaded = await loadSeasonBundle(activeSave.id, year);
-    if (loaded) {
-      const repaired = await backfillBundleFromHistory(activeSave.id, activeSave.name, loaded);
-      setBundle(repaired);
+
+    const cached = getCachedSeasonBundle(activeSave.id, year);
+    if (cached) {
+      setSwitchingYear(null);
+      const wks = await listWeeksForYear(activeSave.id, year);
+      if (seq !== selectYearSeqRef.current) return;
+      const wk = cached.state.live_season?.currentWeek ?? cached.state.meta?.currentWeek ?? null;
+      startTransition(() => {
+        setBundle(cached);
+        setActiveWeek(wk);
+        setAvailableWeeks(wks.length ? wks : wk !== null ? [wk] : []);
+      });
+      return;
+    }
+
+    setSwitchingYear(year);
+    try {
+      const prepared = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, year);
+      const wks = await listWeeksForYear(activeSave.id, year);
+      if (seq !== selectYearSeqRef.current) return;
+      if (prepared) {
+        const wk = prepared.state.live_season?.currentWeek ?? prepared.state.meta?.currentWeek ?? null;
+        startTransition(() => {
+          setBundle(prepared);
+          setActiveWeek(wk);
+          setAvailableWeeks(wks.length ? wks : wk !== null ? [wk] : []);
+          setSwitchingYear(null);
+        });
+      } else {
+        setSwitchingYear(null);
+      }
+    } catch (err) {
+      if (seq === selectYearSeqRef.current) {
+        setSwitchingYear(null);
+        setErrorMsg(err instanceof Error ? err.message : `Failed to load Season ${year}.`);
+      }
+    }
+  };
+
+  const handleSelectWeek = async (week: number) => {
+    if (!activeSave || !bundle) return;
+    if (activeWeek === week && !switchingWeek) return;
+    const seq = ++selectWeekSeqRef.current;
+    setErrorMsg(null);
+    setSwitchingWeek(true);
+    try {
+      const snap = await loadWeekSnapshot(activeSave.id, bundle.year, week);
+      if (seq !== selectWeekSeqRef.current) return;
+      if (snap) {
+        startTransition(() => {
+          setBundle(snap);
+          setActiveWeek(week);
+          setSwitchingWeek(false);
+        });
+      } else {
+        setSwitchingWeek(false);
+        notify(`Week ${week} snapshot unavailable.`);
+      }
+    } catch (err) {
+      if (seq === selectWeekSeqRef.current) {
+        setSwitchingWeek(false);
+        setErrorMsg(err instanceof Error ? err.message : `Failed to load Week ${week}.`);
+      }
+    }
+  };
+
+  const handleJumpToLive = async () => {
+    if (!activeSave) return;
+    setErrorMsg(null);
+    await refreshFromDb(activeSave.id, activeSave.latestYear);
+    notify(`Returned to live week (${activeSave.latestYear}${activeSave.currentWeek !== undefined ? ` · Wk ${activeSave.currentWeek}` : ''})`);
+  };
+
+  const handleResumeFromWeek = async () => {
+    if (!activeSave || !bundle || activeWeek === null || isWorking) return;
+    setIsWorking(true);
+    setErrorMsg(null);
+    try {
+      const updatedSlot = await truncateWeeksAfter(
+        activeSave.name,
+        activeSave.id,
+        bundle.year,
+        activeWeek,
+        bundle
+      );
+      const wks = await listWeeksForYear(activeSave.id, bundle.year);
+      setActiveSave(updatedSlot);
+      setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
+      setAvailableWeeks(wks.length ? wks : [activeWeek]);
+      notify(`Timeline rewound to Season ${bundle.year} Week ${activeWeek}. Ready to simulate forward.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to rewind timeline.');
+    } finally {
+      setIsWorking(false);
     }
   };
 
   const handleCreateWorld = async (
     saveName: string,
     season: number,
-    seed: number | null,
-    customDbId?: string | null
+    seed: number | null
   ) => {
     setIsWorking(true);
     setErrorMsg(null);
     setProgressText('Initializing universe & rosters...');
     setProgressPct(10);
     try {
-      let payload;
-      if (customDbId) {
-        const customDb = await getDatabase(customDbId);
-        if (!customDb) throw new Error('Selected custom database was not found in storage.');
-        setProgressText(`Building universe from "${customDb.name}"...`);
-        setProgressPct(30);
-        const state = generateWorldFromDatabase(customDb, season, seed);
-        setProgressText('Building database digest & indexes...');
-        setProgressPct(70);
-        payload = await runBuildDigest(state, null);
-      } else {
-        payload = await runGenerateWorld(season, seed, (stage, pct) => {
-          setProgressText(stage);
-          setProgressPct(pct);
-        });
-      }
+      const payload = await runGenerateWorld(season, seed, (stage, pct) => {
+        setProgressText(stage);
+        setProgressPct(pct);
+      });
 
       const saveId = `save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const newBundle: SeasonBundle = {
@@ -422,53 +622,23 @@ export default function App() {
     }
   };
 
-  const handleLaunchWorldFromSandbox = async (customDb: CustomDatabase) => {
-    setIsWorking(true);
-    setErrorMsg(null);
-    setProgressText(`Preparing universe from "${customDb.name}"...`);
-    setProgressPct(20);
-    try {
-      const state = generateWorldFromDatabase(customDb, 2026, null);
-      setProgressText('Building database digest & indexes...');
-      setProgressPct(60);
-      const payload = await runBuildDigest(state, null);
-      const saveId = `save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const saveName = customDb.name || 'Custom Sandbox Universe';
-      const newBundle: SeasonBundle = {
-        saveId,
-        year: payload.state.meta.year,
-        state: payload.state,
-        matchesDb: payload.matchesDb,
-        digest: payload.digest,
-        yearbookText: payload.yearbookText,
-        updatedAt: new Date().toISOString(),
-      };
-      await saveSeasonBundle(saveName, saveId, newBundle);
-      await refreshFromDb(saveId, newBundle.year);
-      setShowNewWorld(false);
-      setSection('overview');
-      notify(`Launched world with custom database "${saveName}" (${newBundle.year})`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Custom universe creation failed.');
-    } finally {
-      setIsWorking(false);
-      setProgressPct(0);
-    }
-  };
-
   const handleRunSimulation = async (seasonsCount: number, seed: number | null) => {
     if (!activeSave) return;
     setIsWorking(true);
+    setSimStopRequested(false);
+    simAbortRef.current = false;
     setErrorMsg(null);
+    let completedCount = 0;
+    let lastYear = activeSave.latestYear;
     try {
-      const latestBundleRaw = await loadSeasonBundle(activeSave.id, activeSave.latestYear);
-      if (!latestBundleRaw) throw new Error('Could not load latest season state.');
-      const latestBundle = await backfillBundleFromHistory(activeSave.id, activeSave.name, latestBundleRaw);
+      const latestBundle = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, activeSave.latestYear);
+      if (!latestBundle) throw new Error('Could not load latest season state.');
 
       let currentState = latestBundle.state;
-      let lastYear = currentState.meta.year;
+      lastYear = currentState.meta.year;
 
       for (let i = 0; i < seasonsCount; i++) {
+        if (i > 0 && simAbortRef.current) break;
         const targetYear = currentState.meta.year + 1;
         const stepSeed = seed !== null ? seed + i : null;
         const res = await runSimulateSeason(currentState, targetYear, stepSeed, (stage, pct) => {
@@ -488,20 +658,27 @@ export default function App() {
         await saveSeasonBundle(activeSave.name, activeSave.id, newBundle);
         currentState = res.state;
         lastYear = res.state.meta.year;
+        completedCount++;
       }
 
       await refreshFromDb(activeSave.id, lastYear);
       setSimModalOpen(false);
       setSection('overview');
-      notify(
-        seasonsCount === 1
-          ? `Season ${lastYear} simulation complete`
-          : `Simulated ${seasonsCount} seasons through ${lastYear}`
-      );
+      if (simAbortRef.current && completedCount < seasonsCount) {
+        notify(`Stopped early after ${completedCount} season${completedCount === 1 ? '' : 's'} (saved through ${lastYear})`);
+      } else {
+        notify(
+          seasonsCount === 1
+            ? `Season ${lastYear} simulation complete`
+            : `Simulated ${seasonsCount} seasons through ${lastYear}`
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Season simulation failed.');
     } finally {
       setIsWorking(false);
+      setSimStopRequested(false);
+      simAbortRef.current = false;
       setProgressPct(0);
     }
   };
@@ -594,6 +771,15 @@ export default function App() {
     }
   };
 
+  const handleRenameSave = async (saveId: string, newName: string) => {
+    await renameSave(saveId, newName);
+    const updated = await listSaves();
+    setSaves(updated);
+    const matched = updated.find((s) => s.id === saveId);
+    if (matched) setActiveSave(matched);
+    notify(`Renamed universe to "${newName}"`);
+  };
+
   const handleDeleteSave = async (saveId: string) => {
     await deleteSave(saveId);
     setChatSessions((prev) => {
@@ -645,7 +831,7 @@ export default function App() {
     async (prompt: string, isRetry = false) => {
       if (!activeSave || !bundle) return;
       const targetSaveId = activeSave.id;
-      if (chatLoadingBySave[targetSaveId]) return;
+      if (chatLoadingRef.current[targetSaveId]) return;
 
       const textToSend = prompt.trim();
       if (!textToSend) return;
@@ -809,7 +995,7 @@ export default function App() {
         setChatStatusBySave((prev) => ({ ...prev, [targetSaveId]: null }));
       }
     },
-    [activeSave, bundle, chatLoadingBySave, updateChatSession]
+    [activeSave, bundle, updateChatSession]
   );
 
   const handleClearAiChat = useCallback(() => {
@@ -866,6 +1052,22 @@ export default function App() {
   };
 
   const hasActiveWorld = Boolean(bundle && activeSave && !showNewWorld);
+  const currentLiveWeek = bundle
+    ? (activeWeek ?? bundle.state.live_season?.currentWeek ?? bundle.state.meta?.currentWeek ?? 0)
+    : 0;
+  const isSeasonEnded = Boolean(
+    bundle &&
+      (bundle.state.live_season?.seasonEnded ||
+        bundle.state.meta?.seasonEnded ||
+        (!bundle.state.live_season && (bundle.state.history || []).some((h) => h.year === bundle.year)) ||
+        currentLiveWeek >= 52)
+  );
+  const isViewingPastWeek = Boolean(
+    activeSave &&
+      bundle &&
+      (bundle.year < activeSave.latestYear ||
+        (activeSave.currentWeek !== undefined && currentLiveWeek < activeSave.currentWeek))
+  );
 
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100">
@@ -882,12 +1084,17 @@ export default function App() {
           }
         }}
         hasActiveWorld={hasActiveWorld}
-        currentYear={activeSave?.latestYear ?? null}
+        currentYear={bundle?.year ?? activeSave?.latestYear ?? null}
+        currentWeek={currentLiveWeek}
+        seasonEnded={isSeasonEnded}
+        isViewingPastSnapshot={isViewingPastWeek}
         isSimulating={isWorking}
         onOpenLiveEditor={() => setLiveEditorOpen(true)}
         onOpenAskAi={() => setAskAiOpen(true)}
         onOpenUpdates={() => setUpdatesOpen(true)}
         onSimulateWeek={handleSimulateWeek}
+        onAdvanceWeeks={handleAdvanceWeeks}
+        onStartNextSeason={handleStartNextSeason}
         onPrimaryAction={() => {
           if (hasActiveWorld) {
             setSimModalOpen(true);
@@ -897,16 +1104,25 @@ export default function App() {
         }}
       />
 
-      {hasActiveWorld && bundle && activeSave && section !== 'sandbox' && (
+      {hasActiveWorld && bundle && activeSave && (
         <WorkspaceBar
           saves={saves}
           activeSave={activeSave}
-          activeYear={bundle.year}
+          activeYear={switchingYear ?? bundle.year}
+          activeWeek={activeWeek ?? currentLiveWeek}
+          availableWeeks={availableWeeks}
+          isSwitchingYear={switchingYear !== null}
+          isSwitchingWeek={switchingWeek}
+          isViewingPastSnapshot={isViewingPastWeek}
           state={bundle.state}
           matchesDb={bundle.matchesDb}
           yearbookText={bundle.yearbookText}
           onSelectSave={handleSelectSave}
           onSelectYear={handleSelectYear}
+          onSelectWeek={handleSelectWeek}
+          onJumpToLive={handleJumpToLive}
+          onResumeFromWeek={handleResumeFromWeek}
+          onRenameSave={handleRenameSave}
           onOpenNewWorld={() => setShowNewWorld(true)}
           onOpenImport={() => setImportModalOpen(true)}
           onDeleteSave={handleDeleteSave}
@@ -945,13 +1161,10 @@ export default function App() {
         <div className="mx-auto max-w-[1440px] px-6 py-16 text-center text-xs text-slate-400">
           Loading GCFF Studio repository...
         </div>
-      ) : section === 'sandbox' ? (
-        <SandboxEditorView onLaunchWorld={handleLaunchWorldFromSandbox} onNotify={notify} />
       ) : !hasActiveWorld || !bundle ? (
         <WelcomeView
           onCreateWorld={handleCreateWorld}
           onImportFiles={(sf, mf, label) => handleImportFiles(sf, mf, 'new', label)}
-          onOpenSandbox={() => setSection('sandbox')}
           hasActiveWorld={Boolean(bundle && activeSave)}
           onCancelNewWorld={() => setShowNewWorld(false)}
           isWorking={isWorking}
@@ -979,6 +1192,12 @@ export default function App() {
               onInspect={(t) => setInspector(t)}
               onNavigate={(sec) => setSection(sec)}
               onOpenSimModal={() => setSimModalOpen(true)}
+              onSimulateWeek={handleSimulateWeek}
+              onAdvanceWeeks={handleAdvanceWeeks}
+              onStartNextSeason={handleStartNextSeason}
+              onOpenSeasonEnd={() => setSeasonEndModalOpen(true)}
+              isSimulating={isWorking}
+              isViewingPastSnapshot={isViewingPastWeek}
             />
           )}
 
@@ -1056,13 +1275,40 @@ export default function App() {
         <SimModal
           open={simModalOpen}
           latestYear={activeSave.latestYear}
+          currentWeek={activeSave.currentWeek ?? currentLiveWeek}
+          leaguesCount={bundle ? Object.keys(bundle.state.players || {}).length : 12}
+          clubsCount={
+            bundle
+              ? Object.values(bundle.state.players || {}).reduce(
+                  (acc, lg) => acc + Object.keys(lg.clubs || {}).length,
+                  0
+                )
+              : 192
+          }
           isSimulating={isWorking}
+          stopRequested={simStopRequested}
           progressText={progressText}
           progressPct={progressPct}
           onClose={() => setSimModalOpen(false)}
           onRunSimulation={handleRunSimulation}
+          onFinishCurrentSeason={() => {
+            setSimModalOpen(false);
+            void handleAdvanceWeeks('season_end');
+          }}
+          onRequestStop={() => {
+            simAbortRef.current = true;
+            setSimStopRequested(true);
+          }}
         />
       )}
+
+      <SeasonEndModal
+        open={seasonEndModalOpen}
+        bundle={bundle}
+        isWorking={isWorking}
+        onStartNextSeason={() => void handleStartNextSeason()}
+        onClose={() => setSeasonEndModalOpen(false)}
+      />
 
       <ImportModal
         open={importModalOpen}

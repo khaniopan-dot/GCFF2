@@ -190,6 +190,9 @@ export interface CareerStats {
   injured_weeks?: number;
   goal_types?: Partial<Record<GoalType, number>>;
   season_history?: PlayerSeasonSnapshot[];
+  captain_seasons?: number;
+  golden_boy_wins?: number;
+  tots_selections?: number;
 }
 
 export type Confederation =
@@ -285,6 +288,8 @@ export interface Player {
   backup_skill?: number; // 0-100 secondary position instinct
   club_trained_position?: string | null; // Optional coach-drilled role (most players have none)
   club_trained_skill?: number; // 0-100 club-trained positional instinct
+  club_trained_by?: string | null; // Club that coached/drilled the club-trained position
+  club_trained_season?: number; // Season year when the club-trained position was drilled
   position_apps?: {
     native: number;
     backup: number;
@@ -317,7 +322,38 @@ export interface Player {
     diagnosis: string;
     age: number;
   } | null;
+  morale_drivers?: PlayerMoraleDriver[];
+  morale_summary?: string;
+  is_captain?: boolean;
+  is_vice_captain?: boolean;
+  mentored_by?: {
+    mentorId: string;
+    mentorName: string;
+    roleScore?: number;
+  } | null;
   _milestones_seen?: Record<string, boolean>;
+  _dev_acc?: number;
+  retiring_at_contract_end?: boolean;
+  pending_transfer?: {
+    to: string;
+    toLg: string;
+    effectiveWindow: 'Summer' | 'Winter';
+    effectiveSeason: number;
+    feeM: number;
+    wageK: number;
+    agreedWeek: number;
+    agreedSeason: number;
+    kind: 'ambition' | 'surplus' | 'peer' | 'youth';
+    isFreeAgent: boolean;
+  } | null;
+}
+
+export interface PlayerMoraleDriver {
+  id: string;
+  label: string;
+  delta: number;
+  impact: 'positive' | 'negative' | 'neutral';
+  detail: string;
 }
 
 export interface RetiredPlayer {
@@ -393,13 +429,195 @@ export interface TacticalDNA {
   mentality_tendency: TacticalMentalityTendency;
 }
 
+export type ManagerPlayerAction =
+  | 'CORNERSTONE'
+  | 'KEY_STARTER'
+  | 'WONDERKID_FAST_TRACK'
+  | 'SUCCESSION_HEIR'
+  | 'ROTATION_BRIDGE'
+  | 'EXTEND_URGENT'
+  | 'SELL_HIGH'
+  | 'EXPIRING_CASHOUT'
+  | 'POSITION_CONVERSION'
+  | 'SURPLUS_OFFLOAD'
+  | 'TWILIGHT_MENTOR';
+
+export interface ManagerPlayerPlan {
+  playerId: string;
+  playerName: string;
+  position: string;
+  age: number;
+  overall: number;
+  potential: number;
+  action: ManagerPlayerAction;
+  priority: 'Critical' | 'High' | 'Medium' | 'Low';
+  targetMinutesPct: number;
+  contractDirective:
+    | 'Lock Long-Term'
+    | 'Renew Fairly'
+    | 'Sell Before Expiry'
+    | 'Let Expire / Offload'
+    | 'Monitor';
+  successionPair?: {
+    role: 'Mentor' | 'Heir';
+    counterpartName: string;
+    counterpartOvr: number;
+    position: string;
+  };
+  trainingFocus?: string;
+  conversionTarget?: string;
+  reasoning: string[];
+}
+
+export interface ManagerFacilityPlanItem {
+  facility: keyof ClubFacilities;
+  label: string;
+  currentRaw: number;
+  currentEffective: number;
+  targetLevel: number;
+  priority: 'Critical' | 'High' | 'Medium' | 'Maintenance';
+  action:
+    | 'Restore Abandoned'
+    | 'Urgent Tech Defense'
+    | 'Expand Capacity'
+    | 'Upgrade Next'
+    | 'Hold & Maintain'
+    | 'Scale Back';
+  estimatedCostM: number;
+  rationale: string;
+}
+
+export interface ManagerStaffingPlan {
+  desiredCoaches: number;
+  currentCoaches: number;
+  missingCoachSpecialties: CoachSpecialty[];
+  desiredMedics: number;
+  currentMedics: number;
+  missingMedicRoles: MedicalRole[];
+  notes: string;
+}
+
+export type FinancialStance =
+  | 'WARCHEST_PUSH'
+  | 'STRATEGIC_UPGRADE'
+  | 'BALANCED_GROWTH'
+  | 'ACADEMY_PIPELINE'
+  | 'FFP_AUSTERITY';
+
+export interface ManagerSeasonBlueprint {
+  season: number;
+  horizonLabel: string;
+  clubObjective: string;
+  expectedLeaguePos: number;
+  tacticalMandate: string;
+  financialStance: FinancialStance;
+  financialDirective: string;
+  recruitmentPriorities: Array<{
+    position: string;
+    urgency: 'Critical' | 'High' | 'Monitor';
+    minOvrTarget: number;
+    rationale: string;
+  }>;
+  academyDirective: string;
+  facilityRoadmap: ManagerFacilityPlanItem[];
+  staffingPlan: ManagerStaffingPlan;
+  playerPlans: ManagerPlayerPlan[];
+}
+
+export interface ManagerClubSpell {
+  club: string;
+  league: string;
+  from_year: number;
+  to_year?: number;
+  exit_reason?: string;
+}
+
+export interface ManagerCareerStats {
+  seasons: number;
+  matches: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  league_titles: number;
+  tier2_titles: number;
+  champions_cups: number;
+  second_champions_cups?: number;
+  cwc_titles: number;
+  manager_of_season_awards: number;
+  promotions: number;
+  relegations: number;
+  times_sacked: number;
+  clubs_managed: ManagerClubSpell[];
+}
+
 export interface ClubManager {
+  id?: string;
   name: string;
   age: number;
+  nationality?: string;
   preferred_style: string;
+  rating?: number; // 0..100 managerial rating
+  reputation?: number; // 1.0..5.0
+  weekly_wage?: number; // $K per week
+  contract_years_remaining?: number;
+  years_at_club?: number;
+  tenure_start_year?: number;
+  board_confidence?: number; // 0..100
+  expected_league_pos?: number;
   tactic_bonus: { att: number; mid: number; def: number };
   tactical_dna?: TacticalDNA;
   adaptability?: number; // 1..20
+  career_stats?: ManagerCareerStats;
+  season_plan?: ManagerSeasonBlueprint;
+}
+
+export interface PoolManager extends ClubManager {
+  id: string;
+  nationality: string;
+  rating: number;
+  reputation: number;
+  weekly_wage: number;
+  last_club?: string;
+  last_league?: string;
+  unemployed_since?: number;
+  availability_reason?: string;
+}
+
+export type ManagerRetirementReason =
+  | 'NATURAL_AGE'
+  | 'VETERAN_LONGEVITY'
+  | 'BURNOUT_AFTER_SACK'
+  | 'STEPPED_DOWN_ON_HIGH';
+
+export interface RetiredManager {
+  id: string;
+  name: string;
+  nationality: string;
+  age_at_retirement: number;
+  retired_year: number;
+  last_club?: string;
+  last_league?: string;
+  rating: number;
+  reputation: number;
+  preferred_style: string;
+  tactical_dna?: TacticalDNA;
+  adaptability?: number;
+  retirement_reason: ManagerRetirementReason;
+  career_stats: ManagerCareerStats;
+}
+
+export interface ManagerChangeEvent {
+  year: number;
+  type: 'RETIRED' | 'SACKED' | 'HIRED' | 'POACHED' | 'CONTRACT_RENEWED';
+  club?: string;
+  league?: string;
+  managerName: string;
+  managerAge: number;
+  managerRating: number;
+  replacementName?: string;
+  replacementAge?: number;
+  replacementRating?: number;
+  reason: string;
 }
 
 export interface ClubSeasonRevenue {
@@ -415,7 +633,23 @@ export interface ClubSeasonExpenses {
   transfer_fees: number; // $M
   stadium_maintenance: number; // $M
   academy_operations: number; // $M
-  staff_and_admin: number; // $M
+  facility_upkeep?: number; // $M (Training Complex, Scouting Network & Medical Center upkeep)
+  staff_and_admin: number; // $M (Manager, Coaching, Medical Staff & Admin)
+  bonuses_and_taxes?: number; // $M (Match/trophy bonuses, corporate profit tax & shareholder dividends)
+  debt_interest?: number; // $M (Interest serviced on negative cash balance)
+}
+
+export interface ClubDebtEvent {
+  year: number;
+  type:
+    | 'ENTERED_DEBT'
+    | 'DEBT_SPIRAL'
+    | 'FFP_SANCTION'
+    | 'BAILOUT_RESTRUCTURE'
+    | 'DEBT_CLEARED';
+  severity?: 'INFO' | 'WARNING' | 'SEVERE';
+  balance: number; // $M after event
+  summary: string;
 }
 
 export interface ClubFinancialSnapshot {
@@ -437,6 +671,12 @@ export interface ClubFinances {
   league_wealth_tier: number; // Multiplier (e.g. 1.0..1.5)
   net_profit_loss: number; // Current season net ($M)
   consecutive_deficit_years?: number;
+  peak_balance_ever?: number;
+  peak_balance_year?: number;
+  lowest_balance_ever?: number;
+  lowest_balance_year?: number;
+  seasons_in_debt?: number;
+  debt_events?: ClubDebtEvent[];
   season_revenue: ClubSeasonRevenue;
   season_expenses: ClubSeasonExpenses;
   financial_history: ClubFinancialSnapshot[];
@@ -499,8 +739,84 @@ export interface ClubMedicalStaff {
 
 export interface BoardActionLog {
   year: number;
-  category: 'FACILITY' | 'STAFF_FIRE' | 'STAFF_HIRE' | 'PLAYER_ISSUE' | 'BUDGET';
+  category: 'FACILITY' | 'STAFF_FIRE' | 'STAFF_HIRE' | 'PLAYER_ISSUE' | 'BUDGET' | 'DEBT';
   summary: string;
+}
+
+export interface DerbyMatchRecord {
+  year: number;
+  competition: string;
+  home: string;
+  away: string;
+  hg: number;
+  ag: number;
+  winner?: string;
+  pens?: { H: number; A: number };
+  motm?: string | null;
+}
+
+export interface ClubRivalry {
+  opponent: string;
+  intensity: number; // 1..100
+  label: string;
+  reason: string;
+  isHistoric?: boolean;
+  matches?: number;
+  wins?: number;
+  draws?: number;
+  losses?: number;
+  lastMeetingYear?: number;
+  recent_matches?: DerbyMatchRecord[];
+}
+
+export interface GoldenBoyCandidate {
+  rank: number;
+  id: string;
+  name: string;
+  club: string;
+  league: string;
+  league_tier?: 1 | 2;
+  position: string;
+  age: number;
+  overall: number;
+  potential: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  clean_sheets: number;
+  avg_rating: number;
+  motm: number;
+  score: number;
+  club_trophy?: string | null;
+}
+
+export interface TeamOfTheSeasonPlayer {
+  slot: string;
+  id: string;
+  name: string;
+  club: string;
+  league: string;
+  league_tier?: 1 | 2;
+  position: string;
+  age: number;
+  overall: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  clean_sheets: number;
+  saves: number;
+  avg_rating: number;
+  motm: number;
+  tots_score: number;
+  is_captain?: boolean;
+}
+
+export interface TeamOfTheSeasonXI {
+  title: string;
+  formation: string;
+  players: TeamOfTheSeasonPlayer[];
+  avg_rating: number;
+  total_goals: number;
 }
 
 export interface ClubBoard {
@@ -532,6 +848,9 @@ export interface Club {
   finances?: ClubFinances;
   squad_size?: number;
   morale?: number;
+  captain_id?: string | null;
+  vice_captain_id?: string | null;
+  rivalries?: ClubRivalry[];
   players: Player[];
 }
 
@@ -637,6 +956,14 @@ export interface SeasonAwardWinnersSummary {
     position: string;
     vote_pct: number;
   }>;
+  golden_boy?: {
+    name: string;
+    club: string;
+    league: string;
+    age: number;
+    position: string;
+    avg_rating: number;
+  } | null;
   league_awards?: Record<
     string,
     {
@@ -666,6 +993,7 @@ export interface SeasonHistoryEntry {
   custom_cup_runners_up?: Record<string, string>;
   promotions_relegations?: Record<string, PromotionRelegationSummary>;
   ballon_dor?: string | null;
+  golden_boy?: string | null;
   world?: WorldHealthStats;
   award_winners?: SeasonAwardWinnersSummary;
 }
@@ -735,6 +1063,203 @@ export interface TacticalProfile {
   overlapUnderlap: boolean;
 }
 
+export type SeasonWeekPhase =
+  | 'PRESEASON_SUMMER_WINDOW'
+  | 'LEAGUE_ACTION'
+  | 'INTL_BREAK'
+  | 'CHAMPIONS_WEEK'
+  | 'WINTER_WINDOW'
+  | 'LATE_SEASON'
+  | 'CUPS_WINDOW'
+  | 'AWARDS_CEREMONY'
+  | 'SEASON_ROLLUP'
+  | 'SEASON_ENDED';
+
+export interface TransferWindowState {
+  windowName: 'Summer' | 'Winter';
+  open: boolean;
+  opensWeek: number;
+  closesWeek: number;
+  isDeadlineDay: boolean;
+}
+
+export interface CalendarMilestone {
+  week: number;
+  label: string;
+  category: 'window' | 'league' | 'europe' | 'intl' | 'cups' | 'awards' | 'finance' | 'season_end';
+  done: boolean;
+  current: boolean;
+}
+
+export interface WeeklyNewsEvent {
+  id: string;
+  week: number;
+  season: number;
+  category: 'transfer' | 'match' | 'injury' | 'retirement' | 'manager' | 'finance' | 'award' | 'contract';
+  importance: 'major' | 'standard';
+  title: string;
+  detail: string;
+  entityType?: 'player' | 'club' | 'manager' | 'nation';
+  entityName?: string;
+  secondaryClub?: string;
+  match?: MatchResult;
+}
+
+export interface LiveBallonDorContender {
+  rank: number;
+  prevRank?: number;
+  delta?: number;
+  id: string;
+  name: string;
+  club: string;
+  league: string;
+  position: string;
+  age: number;
+  overall: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  clean_sheets: number;
+  avg_rating: number;
+  score: number;
+}
+
+export interface LiveUnderperformerEntry {
+  club: string;
+  league: string;
+  tier: 1 | 2;
+  actualPos: number;
+  expectedPos: number;
+  delta: number;
+  points: number;
+  played: number;
+  managerName: string;
+  managerConfidence: number;
+  morale: number;
+  status: 'CRISIS' | 'UNDERPERFORMING' | 'OVERACHIEVING';
+}
+
+export interface LiveChampionsGroupMeta {
+  teams: string[];
+  table: Record<string, Omit<StandingRow, 'pos' | 'club'>>;
+  pairs: Array<[string, string]>;
+  matchRecords: MatchResult[];
+  mdPlayed: number;
+}
+
+export interface LiveChampionsCupState {
+  isSecondTier: boolean;
+  entries: Array<{ club: string; league: string; pot: number }>;
+  groupMeta: Record<string, LiveChampionsGroupMeta>;
+  semisPlayed: boolean;
+  finalPlayed: boolean;
+  sfTeams: Array<[string, string]>;
+  sfWinners: string[];
+  semis: MatchResult[];
+  finalMatch: MatchResult | null;
+  allMatches: MatchResult[];
+  champion: string | null;
+  runnerUp: string | null;
+}
+
+export interface LiveSeasonSchedule {
+  season: number;
+  currentWeek: number; // 0..52
+  seasonEnded: boolean;
+  phase: SeasonWeekPhase;
+  phaseLabel: string;
+  windowState: TransferWindowState | null;
+  league_fixtures: Record<string, Array<Array<[string, string]>>>;
+  league_tables: Record<string, Record<string, Omit<StandingRow, 'pos' | 'club'>>>;
+  league_mw_played: number;
+  league_mw_week_map: Record<number, number>;
+  champions_cup_qualifiers: Array<{ club: string; league: string; pot: number }>;
+  second_champions_cup_qualifiers: Array<{ club: string; league: string; pot: number }>;
+  live_champions?: LiveChampionsCupState | null;
+  live_second_champions?: LiveChampionsCupState | null;
+  preSeasonPredictions: Record<string, Record<string, number>>;
+  preSeasonInDebt: Record<string, boolean>;
+  retiredThisYear: YearbookDigest['retiredThisYear'];
+  internationalRetirements: NonNullable<YearbookDigest['internationalRetirements']>;
+  totalNewgens: number;
+  rejectedTransfers: RejectedTransferRecord[];
+  allHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  championsHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  secondChampionsHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  notableMatches: YearbookDigest['notableMatches'];
+  newRecords: YearbookDigest['newRecords'];
+  seasonMilestones: YearbookDigest['seasonMilestones'];
+  managerChanges: ManagerChangeEvent[];
+  repChanges: RepChangeEntry[];
+  facilityUpgrades: NonNullable<YearbookDigest['facilityUpgrades']>;
+  facilityDowngrades: NonNullable<YearbookDigest['facilityDowngrades']>;
+  abandonedFacilitiesCount: number;
+  boardActions: NonNullable<YearbookDigest['boardActions']>;
+  promotionsRelegations?: Record<string, PromotionRelegationSummary>;
+  liveBallonDorRace: LiveBallonDorContender[];
+  prevBallonDorRanks: Record<string, number>;
+  awardsCeremonyCompleted: boolean;
+  rollupCompleted: boolean;
+  weeklyNews: WeeklyNewsEvent[];
+  weekEvents: Record<number, WeeklyNewsEvent[]>;
+  upcomingMilestones: CalendarMilestone[];
+  thisWeekMatches: Array<{ competition: string; league?: string; match: MatchResult }>;
+  preAgreedTransfers?: PreAgreedTransfer[];
+  nextSummerPreAgreed?: PreAgreedTransfer[];
+  preAgreedExecutedThisWindow?: number;
+}
+
+export interface PreAgreedTransfer {
+  id: string;
+  agreedSeason: number;
+  agreedWeek: number;
+  effectiveSeason: number;
+  effectiveWindow: 'Summer' | 'Winter';
+  kind: 'ambition' | 'surplus' | 'peer' | 'youth';
+  playerId: string;
+  playerName: string;
+  playerPos: string;
+  playerOvr: number;
+  from: string;
+  fromLg: string;
+  to: string;
+  toLg: string;
+  feeM: number;
+  wageK: number;
+  isFreeAgent: boolean;
+}
+
 export interface StateFile {
   meta: {
     year: number;
@@ -744,6 +1269,10 @@ export interface StateFile {
     economy_version?: number;
     facilities_version?: number;
     tech_base_year?: number;
+    backfill_version?: number;
+    currentWeek?: number;
+    seasonEnded?: boolean;
+    sim_mode?: 'weekly' | 'season';
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;
@@ -764,6 +1293,9 @@ export interface StateFile {
   >;
   nations?: Record<string, NationalTeamState>;
   international_cycle?: InternationalCycleState | null;
+  manager_pool?: PoolManager[];
+  retired_managers?: RetiredManager[];
+  live_season?: LiveSeasonSchedule | null;
 }
 
 export type MatchEventTuple =
@@ -797,6 +1329,11 @@ export interface MatchResult {
   et?: boolean;
   pens?: { H: number; A: number };
   winner?: string;
+  isDerby?: boolean;
+  rivalryLabel?: string;
+  rivalryIntensity?: number;
+  homeCaptain?: string | null;
+  awayCaptain?: string | null;
 }
 
 export interface StandingRow {
@@ -1129,6 +1666,9 @@ export interface YearbookDigest {
     style: string;
   } | null;
   ballonDor: BallonDorResult | null;
+  goldenBoy?: GoldenBoyCandidate[];
+  worldTots?: TeamOfTheSeasonXI | null;
+  leagueTots?: Record<string, TeamOfTheSeasonXI>;
   topScorers: Array<{
     name: string;
     club: string;
@@ -1226,6 +1766,7 @@ export interface YearbookDigest {
     category: BoardActionLog['category'];
     summary: string;
   }>;
+  managerChanges?: ManagerChangeEvent[];
 }
 
 export interface SeasonTalkTake {
@@ -1259,15 +1800,18 @@ export interface SaveSlot {
   name: string;
   years: number[];
   latestYear: number;
+  currentWeek?: number;
+  weeksByYear?: Record<number, number[]>;
   createdAt: string;
   updatedAt: string;
 }
 
-export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records' | 'sandbox';
+export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records';
 
 export type InspectorTarget =
   | { kind: 'player'; name: string; club?: string; league?: string; retired?: boolean; id?: string }
   | { kind: 'club'; name: string; league?: string }
+  | { kind: 'manager'; id?: string; name: string; club?: string; league?: string; status?: 'active' | 'pool' | 'retired' }
   | { kind: 'nation'; name: string }
   | { kind: 'league'; code: string }
   | { kind: 'match'; match: MatchResult; title: string; subtitle?: string };
@@ -1352,6 +1896,7 @@ export interface CustomPlayerTemplate {
   backup_skill?: number;
   club_trained_position?: string | null;
   club_trained_skill?: number;
+  club_trained_by?: string | null;
   attributes: PlayerAttributes;
 }
 

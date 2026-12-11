@@ -14,14 +14,138 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-10';
+export const CURRENT_GENERATION = 'Gen-12';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-10',
-    title: '10th Generation: Fixture Congestion, Stamina & Match Sharpness Engine',
+    generation: 'Gen-12',
+    title: '12th Generation: Live 52-Week Simulation, Dynamic Transfer Windows & Living Football Calendar',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 12 fundamentally transforms GCFF Studio from batch year-by-year processing into a living 52-week football universe. Every transfer window, league matchweek, Champions Cup round, international break, weekly cashflow swing, player attribute growth/decline tick, injury recovery, contract-end retirement announcement, mid-season manager sacking, and Ballon d\'Or suspense shift unfolds live week by week—with full week-and-season time travel.',
+    liveFeatures: [
+      {
+        area: 'Week-by-Week Primary Simulation & Fast-Forward Controls',
+        summary:
+          'Advance one week at a time with Sim Week N or jump cleanly to +4 Weeks, Next Major Event, Summer/Winter Deadline Day, or End of Season—while preserving batch Season Sim as a secondary fast-forward tool.',
+      },
+      {
+        area: 'Live Transfer Windows & Deadline Days',
+        summary:
+          'Summer (Weeks 1–6) and Winter (Weeks 20–23) windows open and close dynamically with Deadline Day intensity multipliers, immediate mid-season squad integration, and live collapse/fee reporting.',
+      },
+      {
+        area: '52-Week Living Calendar & Live Command Hub',
+        summary:
+          'Tracks all 30 domestic league matchweeks, Champions Cup & 2nd Champions Cup draws/groups/knockouts, 3 international breaks, CWC, World Cup, Custom Cups, Ceremony Night (Wk 49), and Season Review.',
+      },
+      {
+        area: 'Weekly Attribute Physics, Finance & Contract-End Retirements',
+        summary:
+          'Player OVR development and decline accumulate fractionally every week, wages/TV/commercial/facility upkeep settle weekly, career-ending injuries trigger immediate retirement, and aging veterans announce contract-end retirements retiring at Week 51.',
+      },
+      {
+        area: 'Mid-Season Manager Pressure, Ballon d\'Or Race & Underperformers',
+        summary:
+          'Tracks weekly Ballon d\'Or Top 25 contender momentum with ▲/▼ deltas before Week 49 Ceremony Night, monitors club expectations vs table reality (Crisis / Underperforming / Overachieving), and executes live mid-season manager sackings & hires.',
+      },
+      {
+        area: 'Week & Season Time-Travel Snapshots + Season End Rollover',
+        summary:
+          'Browse any historical week snapshot (< Prev / Next > or Week dropdown), return to Live with one click, or rewind and resume simulation from any earlier week. Week 52 opens a Season End Review modal to launch Season Y+1.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Live Week-by-Week Universe',
+        summary:
+          'Matches, transfers, finances, injuries, and manager confidence all evolve live week by week across a full 52-week calendar.',
+      },
+      {
+        area: 'Ballon d\'Or Suspense & Hot-Seat Watch',
+        summary:
+          'Follow weekly Top 25 Ballon d\'Or shifts and underperforming clubs fighting off mid-season sackings.',
+      },
+      {
+        area: 'Full Snapshot Time Travel',
+        summary:
+          'Step back to any saved week or season in IndexedDB and even branch/resume from an earlier week.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-11',
+    title: '11th Generation: Club Captaincy, U21 Mentorship, Fierce Derbies & Best XI / Golden Boy',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
+    summary:
+      'Generation 11 breathes deeper dressing-room authority, heated historic and emerging rivalries, and prestigious seasonal honors into every matchweek: persistent Club Captains & Vice-Captains stabilize big-match composure and penalty shootouts, veteran unit leaders mentor U21 prospects into faster growth, 45+ historic and emergent rivalries ignite matchday atmosphere and ticket demand, and seasonal Best XI (World & Per-League Team of the Season) plus U21 Golden Boy Top 10 honor standout performers across every role.',
+    liveFeatures: [
+      {
+        area: 'Club Captaincy (C) & Vice-Captaincy (VC)',
+        summary:
+          'Every club elects a persistent Captain and Vice-Captain from leadership, seniority, loyalty, age, workrate, and composure with natural incumbency protection. On-pitch leadership boosts defensive/midfield stability, dampens discipline risk, bolsters penalty shootout composure, and cushions morale drops after defeats.',
+      },
+      {
+        area: 'Active U21 Mentorship Pairs',
+        summary:
+          'Veteran unit leaders aged 25+ (capped at 3 mentees each) formally mentor U21 club teammates (mentored_by), accelerating development speed by +18%, increasing breakthrough odds (+4%), fast-tracking Composure, Positioning, Vision & Passing growth, and surfacing live morale & development drivers.',
+      },
+      {
+        area: 'Historic Derbies & Dynamic Rivalries Engine',
+        summary:
+          'Over 45 historic city/classico derbies plus dynamic rivalries forged by tight title races (<= 4 pts), Champions Cup & Second Champions Cup knockouts, and >=$65M marquee intra-league transfers elevate matchday tempo, shot volume, card intensity, morale swings (1.45x), stadium attendance (+8–16%), and gate revenue (+12%).',
+      },
+      {
+        area: 'World Golden Boy (U21 Top 10)',
+        summary:
+          'Role-balanced annual U21 prestige ranking tracking league tier, match ratings, G+A, clean sheets, saves, club trophies, and international output, persisting winner laurels in season history, career trophy totals, and yearbook headlines.',
+      },
+      {
+        area: 'World & Per-League Team of the Season (Best XI)',
+        summary:
+          'Computes a role-fair 4-3-3 World Best XI alongside dedicated Best XIs for every active Tier 1 and Tier 2 division, honoring elite goalkeepers, defenders, midfielders, and forwards across all simulated seasons.',
+      },
+      {
+        area: 'Economy v4, Multi-Decade Stability & Debt Ledgers',
+        summary:
+          'Recalibrated star valuations ($70M–$115M top range) and dynamic transfer-budget caps so wealthy clubs stay competitive without multi-billion hoarding, eliminated Roman-numeral name suffixes across 50-year runs, added lifetime balance extremes & debt/bailout tracking, and exposed full filterable board decision & derby logs.',
+      },
+      {
+        area: 'Studio Quality-of-Life & Scouting Suite',
+        summary:
+          'Indexes free-agent & retired managers in global keyboard-navigable search, adds Season < / > archive steppers and inline universe renaming, adds Max Value ($M), Shortlisted-only filters, contract/release-clause previews, filtered CSV exports, Overview Season Pulse highlights, and graceful mid-run simulation stopping.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Dressing-Room Leadership & Shootout Poise',
+        summary:
+          'Active Captains and Vice-Captains deliver measurable composure, defensive organization, foul dampening, and knockout penalty poise.',
+      },
+      {
+        area: 'Functional U21 Mentorship Development',
+        summary:
+          'U21 prospects paired with compatible veteran mentors progress significantly faster with explicit morale and tactical mentorship boosts.',
+      },
+      {
+        area: 'Living Rivalries, Debt Ledgers & Economy v4',
+        summary:
+          'Every derby tracks persistent W-D-L head-to-head tallies and matchday logs, clubs track lifetime balance extremes/bailouts and full board archives, and transfer budgets stay balanced over 50+ seasons.',
+      },
+      {
+        area: 'Scouting Filters, CSV Exports & Archive Navigation',
+        summary:
+          'Instant manager/player search with arrow keys, season archive < / > steppers, universe renaming, Max $M scouting, CSV exports, and graceful multi-year simulation stop.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-10',
+    title: '10th Generation: Fixture Congestion, Stamina & Match Sharpness Engine',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
     summary:
       'Generation 10 introduces a complete physical fatigue, match sharpness, and fixture congestion engine across all domestic leagues, continental cups, custom tournaments, and international cycles—forcing smart AI squad rotation during dense two-games-a-week schedules while surfacing live physical readiness, rustiness, and injury-risk alerts across the studio UI.',
     liveFeatures: [

@@ -30,6 +30,7 @@ import {
   getPairedLeague,
   isAdjacentRoleEquivalent,
   isNaturalWingEquivalent,
+  isRedundantClubTrainedRole,
   normalizeNationality,
   registerCustomFormation,
   registerCustomTacticalStyle,
@@ -37,6 +38,8 @@ import {
   resolveFormationSlots,
 } from './constants';
 import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './facilities';
+import { hydrateWorldLeadership } from './leadership';
+import { buildAllClubBlueprints, ensureUniverseManagers } from './managerAI';
 import { RNG } from './rng';
 import type {
   BoardCulture,
@@ -407,19 +410,19 @@ export function calculateBaseMarketValue(
   role: string
 ): number {
   const ovrSpan = Math.max(0, ovr - 59);
-  const base = Math.pow(ovrSpan, 2.62) * 7_200;
+  const base = Math.pow(ovrSpan, 2.52) * 6_600;
   const potGap = Math.max(0, potential - ovr);
-  const upside = potGap * (260_000 + Math.max(0, ovr - 66) * 85_000);
+  const upside = potGap * (215_000 + Math.max(0, ovr - 66) * 64_000);
   let ageMult = 0.22;
-  if (age <= 20) ageMult = 1.42;
-  else if (age <= 23) ageMult = 1.25;
-  else if (age <= 26) ageMult = 1.02;
+  if (age <= 20) ageMult = 1.34;
+  else if (age <= 23) ageMult = 1.2;
+  else if (age <= 26) ageMult = 1.0;
   else if (age <= 29) ageMult = 0.76;
   else if (age <= 32) ageMult = 0.46;
   let value = (base + upside) * ageMult;
-  if (role === 'Generational') value *= 1.6;
-  else if (role === 'Star') value *= 1.32;
-  else if (role === 'Important') value *= 1.15;
+  if (role === 'Generational') value *= 1.5;
+  else if (role === 'Star') value *= 1.28;
+  else if (role === 'Important') value *= 1.14;
   return Math.max(300_000, Math.round(value / 100_000) * 100_000);
 }
 
@@ -543,7 +546,7 @@ export function getMarketValuationBreakdownFromParts(
   else if (momentumMultiplier <= 0.93) momentumLabel = 'Cooling Momentum';
 
   const totalMultiplier =
-    Math.round(clampFloat(formMultiplier * contractInfo.multiplier * momentumMultiplier, 0.32, 1.85) * 1000) / 1000;
+    Math.round(clampFloat(formMultiplier * contractInfo.multiplier * momentumMultiplier, 0.32, 1.62) * 1000) / 1000;
   const finalValue = Math.max(300_000, Math.round((baseValue * totalMultiplier) / 100_000) * 100_000);
   const netDeltaPct = Math.round(((finalValue - baseValue) / Math.max(1, baseValue)) * 100);
 
@@ -655,7 +658,10 @@ export function emptySeasonExpenses(): ClubSeasonExpenses {
     transfer_fees: 0,
     stadium_maintenance: 0,
     academy_operations: 0,
+    facility_upkeep: 0,
     staff_and_admin: 0,
+    bonuses_and_taxes: 0,
+    debt_interest: 0,
   };
 }
 
@@ -666,14 +672,14 @@ export function calculateWeeklyWage(
   clubRep = 3.5,
   wealthTier = 1.05
 ): number {
-  const ovrFactor = Math.pow(Math.max(1, ovr - 58) / 10, 2.35) * 8.8;
+  const ovrFactor = Math.pow(Math.max(1, ovr - 58) / 10, 2.35) * 11.4;
   const roleMult =
     role === 'Generational'
-      ? 1.45
+      ? 1.48
       : role === 'Star'
-      ? 1.25
+      ? 1.28
       : role === 'Important'
-      ? 1.1
+      ? 1.12
       : role === 'Starting'
       ? 1.0
       : role === 'Squad'
@@ -684,7 +690,7 @@ export function calculateWeeklyWage(
   const repScale = 0.72 + Math.max(1.5, Math.min(5.0, clubRep)) * 0.11;
   const isLowWealth = wealthTier < 0.85;
   const tierScale = isLowWealth
-    ? Math.pow(Math.max(0.32, wealthTier), 1.35) * 0.92
+    ? Math.pow(Math.max(0.32, wealthTier), 1.32) * 0.95
     : Math.pow(Math.max(0.35, wealthTier), 0.78);
   const floor = isLowWealth ? 2 : 3;
   return Math.max(floor, Math.round(ovrFactor * roleMult * ageMult * repScale * tierScale));
@@ -701,12 +707,12 @@ export function calculateReleaseClause(
   const valMln = Math.max(1.5, marketValDollars / 1_000_000);
   const mult =
     role === 'Generational'
-      ? 2.2
+      ? 1.72
       : role === 'Star'
-      ? 1.9
+      ? 1.58
       : role === 'Important'
-      ? 1.7
-      : 1.5;
+      ? 1.46
+      : 1.36;
   const raw = Math.max(3.0, valMln * mult);
   return Math.round(raw * 2) / 2;
 }
@@ -760,30 +766,38 @@ export function computeDynamicBudgets(
   const desiredWageBudget = Math.max(revBasedWeeklyCap, Math.round(wageBill * headroomMult));
   const wage_budget = Math.max(minFloor, Math.min(maxCeiling, desiredWageBudget));
 
-  const reserveFloor = isTier2 ? 2.5 : 8.0;
-  const cashCap = sustainableRev * 0.75;
+  const reserveFloor = isTier2 ? 2.0 : 6.0;
+  const cashCap = sustainableRev * 1.25;
   const spendableCash = Math.max(0, finances.balance - reserveFloor);
   const cappedCash = Math.min(spendableCash, cashCap);
   const excessCash = Math.max(0, spendableCash - cashCap);
   const balancePower =
-    cappedCash * (isTier2 ? (deficits >= 1 ? 0.14 : 0.24) : deficits >= 2 ? 0.14 : 0.24) +
-    excessCash * 0.06;
+    cappedCash * (isTier2 ? (deficits >= 1 ? 0.16 : 0.34) : deficits >= 2 ? 0.16 : 0.38) +
+    excessCash * (deficits >= 1 ? 0.08 : 0.32);
   const revenueShare =
-    sustainableRev * (isTier2 ? (deficits >= 1 ? 0.06 : 0.12) : deficits >= 2 ? 0.12 : 0.22);
+    sustainableRev * (isTier2 ? (deficits >= 1 ? 0.07 : 0.14) : deficits >= 2 ? 0.12 : 0.24);
   const ffpScale = deficits >= 3 ? 0.45 : deficits === 2 ? 0.65 : deficits === 1 ? 0.82 : 1.0;
   const cultureBudgetMult =
     boardCulture === 'GALACTICO_SPENDERS'
-      ? 1.12
+      ? 1.18
       : boardCulture === 'SCOUTING_FIRST'
-      ? 1.05
+      ? 1.06
       : boardCulture === 'INFRASTRUCTURE_FIRST' || boardCulture === 'ACADEMY_FACTORY'
       ? 0.94
       : 1.0;
-  const ffpMax = sustainableRev * (isTier2 ? (deficits >= 1 ? 0.22 : 0.36) : deficits >= 2 ? 0.35 : 0.65);
+  const cashBackedCeiling =
+    deficits === 0 ? spendableCash * 0.72 + revenueShare * 0.95 : sustainableRev * (isTier2 ? 0.24 : 0.36);
+  const ffpMax =
+    deficits >= 1
+      ? sustainableRev * (isTier2 ? 0.24 : deficits >= 2 ? 0.35 : 0.52)
+      : Math.max(
+          sustainableRev * (isTier2 ? 0.48 : 0.82),
+          Math.min(cashBackedCeiling, sustainableRev * (isTier2 ? 0.65 : 1.05) + excessCash * 0.38)
+        );
   const floor =
     finances.balance <= reserveFloor || deficits >= 2
       ? 0
-      : Math.max(isTier2 ? 0.6 : 1.5, Math.round(rep * (isTier2 ? 0.8 : 1.5) * wealthTier * 10) / 10);
+      : Math.max(isTier2 ? 0.7 : 1.8, Math.round(rep * (isTier2 ? 0.85 : 1.6) * wealthTier * 10) / 10);
   const rawBudget = (balancePower + revenueShare) * ffpScale * cultureBudgetMult;
   const transfer_budget =
     finances.balance <= (isTier2 ? 1.0 : 2.0)
@@ -817,6 +831,10 @@ export function createInitialClubFinances(
     league_wealth_tier: wealthTier,
     net_profit_loss: 0,
     consecutive_deficit_years: 0,
+    peak_balance_ever: balance,
+    lowest_balance_ever: balance,
+    seasons_in_debt: 0,
+    debt_events: [],
     season_revenue: emptySeasonRevenue(),
     season_expenses: emptySeasonExpenses(),
     financial_history: [],
@@ -844,7 +862,7 @@ export function pickNameWithNationality(
     return rng.weightedChoice(NATIONAL_TEAMS_32, weights).name;
   };
 
-  for (let attempt = 0; attempt < 90; attempt++) {
+  for (let attempt = 0; attempt < 110; attempt++) {
     const nat = chooseNation();
     const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
     const first = rng.choice(spec.firstNames);
@@ -856,22 +874,46 @@ export function pickNameWithNationality(
     }
   }
 
-  const nat = chooseNation();
-  const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
-  const baseFirst = rng.choice(spec.firstNames);
-  const baseLast = rng.choice(spec.lastNames);
-  for (const suffix of ['II', 'III', 'IV', 'Jr', 'Jr.', 'V']) {
-    const candidate = `${baseFirst} ${baseLast} ${suffix}`;
+  // Compound surnames or middle given names (~80,000+ unique realistic combinations per nation)
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const nat = chooseNation();
+    const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+    const f1 = rng.choice(spec.firstNames);
+    const f2 = rng.choice(spec.firstNames);
+    const l1 = rng.choice(spec.lastNames);
+    const l2 = rng.choice(spec.lastNames);
+    const candidate =
+      attempt % 2 === 0 && l1 !== l2
+        ? `${f1} ${l1}-${l2}`
+        : f1 !== f2
+        ? `${f1} ${f2} ${l1}`
+        : `${f1} ${l1}-${l2}`;
     if (!usedNames.has(candidate)) {
       usedNames.add(candidate);
       return [candidate, spec.name];
     }
   }
-  let i = 2;
-  while (usedNames.has(`${baseFirst} ${baseLast} ${i}`)) i++;
-  const candidate = `${baseFirst} ${baseLast} ${i}`;
-  usedNames.add(candidate);
-  return [candidate, spec.name];
+
+  // Deterministic exhaustive scan across preferred/random nation before ever adding a Jr.
+  const nat = chooseNation();
+  const spec = NATIONAL_TEAM_BY_NAME[nat] || NATIONAL_TEAMS_32[0];
+  for (const f of spec.firstNames) {
+    for (const l1 of spec.lastNames) {
+      const l2 = rng.choice(spec.lastNames);
+      if (l1 === l2) continue;
+      const candidate = `${f} ${l1}-${l2}`;
+      if (!usedNames.has(candidate)) {
+        usedNames.add(candidate);
+        return [candidate, spec.name];
+      }
+    }
+  }
+
+  const baseFirst = rng.choice(spec.firstNames);
+  const baseLast = rng.choice(spec.lastNames);
+  const jrCandidate = `${baseFirst} ${baseLast} Jr.`;
+  usedNames.add(jrCandidate);
+  return [jrCandidate, spec.name];
 }
 
 function applyStyle(attrs: PlayerAttributes, style: string, isGk: boolean): PlayerAttributes {
@@ -986,6 +1028,7 @@ export function generatePlayer(
     backup_skill,
     club_trained_position: null,
     club_trained_skill: 0,
+    club_trained_by: null,
     position_apps: {
       native: 0,
       backup: 0,
@@ -1240,11 +1283,11 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     }
   }
 
-  return {
+  const worldState: StateFile = {
     meta: {
       year: season,
       generated: new Date().toISOString(),
-      economy_version: 3,
+      economy_version: 4,
       facilities_version: 2,
       tech_base_year: season,
     },
@@ -1255,7 +1298,13 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     club_histories: {},
     nations: createInitialNationsMap(season, rng),
     international_cycle: null,
+    manager_pool: [],
+    retired_managers: [],
   };
+  ensureUniverseManagers(worldState, season, rng);
+  buildAllClubBlueprints(worldState, season, undefined, season);
+  hydrateWorldLeadership(worldState);
+  return worldState;
 }
 
 /**
@@ -1264,7 +1313,28 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
 export function migrateState(rawState: StateFile, seed?: number | null): { state: StateFile; migratedCount: number } {
   resetCustomRegistries();
   const rng = new RNG(seed);
-  const state: StateFile = structuredClone(rawState);
+  const prevEcoVerFast = rawState.meta?.economy_version ?? 0;
+  const prevFacVerFast = rawState.meta?.facilities_version ?? 0;
+  const isModernArchive = prevEcoVerFast >= 4 && prevFacVerFast >= 2;
+  const state: StateFile = isModernArchive
+    ? {
+        meta: structuredClone(rawState.meta),
+        players: structuredClone(rawState.players || {}),
+        records: structuredClone(rawState.records || {}),
+        history: [...(rawState.history || [])],
+        retired_players: [...(rawState.retired_players || [])],
+        club_histories: structuredClone(rawState.club_histories || {}),
+        ...(rawState.cups ? { cups: structuredClone(rawState.cups) } : {}),
+        ...(rawState.custom_formations ? { custom_formations: structuredClone(rawState.custom_formations) } : {}),
+        ...(rawState.custom_tactical_styles ? { custom_tactical_styles: structuredClone(rawState.custom_tactical_styles) } : {}),
+        ...(rawState.nations ? { nations: structuredClone(rawState.nations) } : {}),
+        ...(rawState.international_cycle !== undefined
+          ? { international_cycle: rawState.international_cycle ? structuredClone(rawState.international_cycle) : rawState.international_cycle }
+          : {}),
+        ...(rawState.manager_pool ? { manager_pool: structuredClone(rawState.manager_pool) } : {}),
+        ...(rawState.retired_managers ? { retired_managers: [...rawState.retired_managers] } : {}),
+      }
+    : structuredClone(rawState);
   state.records = state.records || {};
   state.history = state.history || [];
   state.retired_players = state.retired_players || [];
@@ -1292,7 +1362,8 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
 
   let migratedCount = 0;
   const prevEcoVer = state.meta?.economy_version ?? 0;
-  const needsEconomyRebalance = prevEcoVer < 3;
+  const needsLegacyCashRebalance = prevEcoVer < 3;
+  const needsEconomyRebalance = prevEcoVer < 4;
   for (const [lgCode, lg] of Object.entries(state.players || {})) {
     const resolvedTier = getLeagueTier(lgCode, lg);
     if (lg.tier === undefined) {
@@ -1441,7 +1512,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             changed = true;
           }
         }
-        if (p.weekly_wage === undefined || needsEconomyRebalance) {
+        if (p.weekly_wage === undefined || needsLegacyCashRebalance) {
           const updatedWage = calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age || 24, club.reputation || 3.5, wealthTier);
           if (p.weekly_wage !== updatedWage) {
             p.weekly_wage = updatedWage;
@@ -1499,6 +1570,16 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         if (p.club_trained_position === undefined) {
           p.club_trained_position = null;
           p.club_trained_skill = 0;
+          p.club_trained_by = null;
+        } else if (p.club_trained_position && isRedundantClubTrainedRole(p, p.club_trained_position)) {
+          p.club_trained_position = null;
+          p.club_trained_skill = 0;
+          p.club_trained_by = null;
+          p.club_trained_season = undefined;
+          changed = true;
+        } else if (p.club_trained_position && !p.club_trained_by && !(p.career_stats?.transfers?.length)) {
+          p.club_trained_by = cname;
+          changed = true;
         }
         if (!p.position_apps) {
           p.position_apps = { native: 0, backup: 0, club_trained: 0, compat: 0, season_native: 0, season_backup: 0, season_club_trained: 0, season_compat: 0 };
@@ -1649,29 +1730,38 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         club.finances.weekly_wage_bill = calculateSquadWageBill(players, wealthTier);
         club.finances.league_wealth_tier = club.finances.league_wealth_tier ?? wealthTier;
         club.finances.season_revenue = club.finances.season_revenue || emptySeasonRevenue();
-        club.finances.season_expenses = club.finances.season_expenses || emptySeasonExpenses();
+        club.finances.season_expenses = {
+          ...emptySeasonExpenses(),
+          ...(club.finances.season_expenses || {}),
+        };
         club.finances.financial_history = club.finances.financial_history || [];
         club.finances.consecutive_deficit_years = club.finances.consecutive_deficit_years ?? 0;
+        club.finances.peak_balance_ever = club.finances.peak_balance_ever ?? club.finances.balance;
+        club.finances.lowest_balance_ever = club.finances.lowest_balance_ever ?? club.finances.balance;
+        club.finances.seasons_in_debt = club.finances.seasons_in_debt ?? 0;
+        club.finances.debt_events = club.finances.debt_events || [];
         if (needsEconomyRebalance) {
           const rep = club.reputation || (resolvedTier === 2 ? 2.4 : 3.5);
-          if (resolvedTier === 2) {
-            // Rescale legacy inflated Tier 2 staff payrolls onto sustainable Tier 2 scale
-            for (const co of club.coaches || []) {
-              co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.56));
+          if (needsLegacyCashRebalance) {
+            if (resolvedTier === 2) {
+              // Rescale legacy inflated Tier 2 staff payrolls onto sustainable Tier 2 scale
+              for (const co of club.coaches || []) {
+                co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.56));
+              }
+              for (const me of club.medical_staff || []) {
+                me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.56));
+              }
+              // Rescue Tier 2 clubs pushed underwater by the pre-v3 over-inflated Tier 2 wage formula
+              if (club.finances.balance < 2.5) {
+                club.finances.balance = Math.round(Math.max(3.5, rep * 1.8) * wealthTier * 10) / 10;
+                club.finances.consecutive_deficit_years = 0;
+              }
             }
-            for (const me of club.medical_staff || []) {
-              me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.56));
+            const targetCashCap = (18 + Math.pow(rep, 2.2) * 3.0) * wealthTier;
+            if (club.finances.balance > targetCashCap) {
+              club.finances.balance =
+                Math.round((targetCashCap + (club.finances.balance - targetCashCap) * 0.25) * 10) / 10;
             }
-            // Rescue Tier 2 clubs pushed underwater by the pre-v3 over-inflated Tier 2 wage formula
-            if (club.finances.balance < 2.5) {
-              club.finances.balance = Math.round(Math.max(3.5, rep * 1.8) * wealthTier * 10) / 10;
-              club.finances.consecutive_deficit_years = 0;
-            }
-          }
-          const targetCashCap = (18 + Math.pow(rep, 2.2) * 3.0) * wealthTier;
-          if (club.finances.balance > targetCashCap) {
-            club.finances.balance =
-              Math.round((targetCashCap + (club.finances.balance - targetCashCap) * 0.25) * 10) / 10;
           }
           const lastRev =
             club.finances.financial_history[club.finances.financial_history.length - 1]?.total_revenue;
@@ -1695,32 +1785,58 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
   if (needsEconomyRebalance || (state.meta?.facilities_version ?? 0) < 2 || !state.meta?.tech_base_year) {
     state.meta = {
       ...(state.meta || { year: DEFAULT_TECH_BASE_YEAR, generated: new Date().toISOString() }),
-      economy_version: 3,
+      economy_version: 4,
       facilities_version: 2,
       tech_base_year: state.meta?.tech_base_year ?? Math.max(DEFAULT_TECH_BASE_YEAR, earliestYear),
     };
   }
 
-  for (const rp of state.retired_players) {
-    const histMax = (rp.career_stats?.season_history || []).reduce(
-      (mx, sh) => (sh.overall > mx ? sh.overall : mx),
-      rp.overall_at_retirement
+  ensureUniverseManagers(state, state.meta?.year || DEFAULT_TECH_BASE_YEAR, rng);
+  // Populate initial blueprints for legacy saves missing advanced manager plans
+  const needsBlueprints = Object.values(state.players || {}).some((lg) =>
+    Object.values(lg.clubs || {}).some((c) => c.manager && !c.manager.season_plan)
+  );
+  if (needsBlueprints) {
+    buildAllClubBlueprints(
+      state,
+      state.meta?.year || DEFAULT_TECH_BASE_YEAR,
+      undefined,
+      state.meta?.tech_base_year ?? DEFAULT_TECH_BASE_YEAR
     );
-    if (rp.peak_overall === undefined || histMax > rp.peak_overall || rp.overall_at_retirement > rp.peak_overall) {
-      rp.peak_overall = Math.max(rp.peak_overall ?? 0, rp.overall_at_retirement, histMax);
-      rp.peak_club = rp.peak_club ?? rp.club_at_retirement;
-    }
-    if (rp.career_stats && !rp.career_stats.season_history) {
-      rp.career_stats.season_history = [];
-    }
-    rp.nationality = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
   }
 
-  const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
-  if (!state.nations || typeof state.nations !== 'object') {
-    state.nations = defaultNations;
-    migratedCount++;
-  } else {
+  if (!isModernArchive) {
+    for (const rp of state.retired_players) {
+      const histMax = (rp.career_stats?.season_history || []).reduce(
+        (mx, sh) => (sh.overall > mx ? sh.overall : mx),
+        rp.overall_at_retirement
+      );
+      if (rp.peak_overall === undefined || histMax > rp.peak_overall || rp.overall_at_retirement > rp.peak_overall) {
+        rp.peak_overall = Math.max(rp.peak_overall ?? 0, rp.overall_at_retirement, histMax);
+        rp.peak_club = rp.peak_club ?? rp.club_at_retirement;
+      }
+      if (rp.career_stats && !rp.career_stats.season_history) {
+        rp.career_stats.season_history = [];
+      }
+      rp.nationality = normalizeNationality(rp.nationality, rp.league_at_retirement, rp.id || rp.name);
+    }
+  }
+
+  if (!state.nations || typeof state.nations !== 'object' || Object.keys(state.nations).length < 32) {
+    const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
+    if (!state.nations || typeof state.nations !== 'object') {
+      state.nations = defaultNations;
+      migratedCount++;
+    } else {
+      for (const [natName, defNat] of Object.entries(defaultNations)) {
+        if (!state.nations[natName]) {
+          state.nations[natName] = defNat;
+          migratedCount++;
+        }
+      }
+    }
+  } else if (!isModernArchive) {
+    const defaultNations = createInitialNationsMap(state.meta?.year || 2026, rng);
     for (const [natName, defNat] of Object.entries(defaultNations)) {
       if (!state.nations[natName]) {
         state.nations[natName] = defNat;
@@ -1759,6 +1875,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
     }
   }
 
+  hydrateWorldLeadership(state);
   return { state, migratedCount };
 }
 

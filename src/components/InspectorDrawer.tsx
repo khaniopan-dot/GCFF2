@@ -8,6 +8,7 @@ import type {
 } from '../types/gcff';
 import { ClubDetailBody } from './inspector/ClubDetailBody';
 import { LeagueDetailBody } from './inspector/LeagueDetailBody';
+import { ManagerDetailBody } from './inspector/ManagerDetailBody';
 import { MatchDetailBody } from './inspector/MatchDetailBody';
 import { NationDetailBody } from './inspector/NationDetailBody';
 import { ActivePlayerDetailBody, RetiredPlayerDetailBody } from './inspector/PlayerDetailBody';
@@ -110,6 +111,69 @@ export function InspectorDrawer({
       return { kind: 'league' as const, code: target.code };
     }
 
+    if (target.kind === 'manager') {
+      if (target.status !== 'pool' && target.status !== 'retired') {
+        if (target.club && target.league && state.players?.[target.league]?.clubs?.[target.club]?.manager) {
+          const cObj = state.players[target.league].clubs[target.club];
+          return {
+            kind: 'manager' as const,
+            status: 'active' as const,
+            manager: cObj.manager,
+            clubName: target.club,
+            leagueCode: target.league,
+            clubObj: cObj,
+          };
+        }
+        for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+          for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+            const m = cObj.manager;
+            if (!m) continue;
+            if ((target.id && m.id === target.id) || (m.name === target.name && (!target.club || target.club === cname))) {
+              return {
+                kind: 'manager' as const,
+                status: 'active' as const,
+                manager: m,
+                clubName: cname,
+                leagueCode: lgCode,
+                clubObj: cObj,
+              };
+            }
+          }
+        }
+      }
+      if (target.status !== 'retired') {
+        const pm = (state.manager_pool || []).find(
+          (m) => (target.id && m.id === target.id) || m.name === target.name
+        );
+        if (pm) {
+          return { kind: 'manager' as const, status: 'pool' as const, manager: pm };
+        }
+      }
+      const rm = (state.retired_managers || []).find(
+        (m) => (target.id && m.id === target.id) || m.name === target.name
+      );
+      if (rm) {
+        return { kind: 'manager' as const, status: 'retired' as const, manager: rm };
+      }
+      // Fallback check active in case status wasn't exact
+      for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+        for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+          const m = cObj.manager;
+          if (m && ((target.id && m.id === target.id) || m.name === target.name)) {
+            return {
+              kind: 'manager' as const,
+              status: 'active' as const,
+              manager: m,
+              clubName: cname,
+              leagueCode: lgCode,
+              clubObj: cObj,
+            };
+          }
+        }
+      }
+      return null;
+    }
+
     return { kind: 'match' as const, match: target.match, title: target.title, subtitle: target.subtitle };
   }, [target, state]);
 
@@ -137,6 +201,8 @@ export function InspectorDrawer({
       ? `nation-${resolved.name}`
       : resolved?.kind === 'league'
       ? `league-${resolved.code}`
+      : resolved?.kind === 'manager'
+      ? `mgr-${resolved.status}-${resolved.manager.id || resolved.manager.name}`
       : resolved?.kind === 'match'
       ? `match-${resolved.title}-${resolved.match.h}-${resolved.match.a}-${resolved.match.sc}`
       : 'missing';
@@ -194,20 +260,46 @@ export function InspectorDrawer({
     onInspect(entry.target);
   };
 
-  // Lock background page scroll and bind Escape-to-close while drawer is open
+  const navStateRef = useRef({
+    canGoBack: false,
+    canGoForward: false,
+    navIndex: -1,
+    navHistory: [] as Array<{ key: string; target: InspectorTarget }>,
+  });
+  navStateRef.current = { canGoBack, canGoForward, navIndex, navHistory };
+
+  // Lock background page scroll and bind Escape-to-close + Alt+Left/Right history shortcuts while drawer is open
   useEffect(() => {
     if (!target) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        const { canGoBack: ok, navIndex: idx, navHistory: hist } = navStateRef.current;
+        if (ok && hist[idx - 1]) {
+          e.preventDefault();
+          skipPushRef.current = true;
+          setNavIndex(idx - 1);
+          onInspect(hist[idx - 1].target);
+        }
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        const { canGoForward: ok, navIndex: idx, navHistory: hist } = navStateRef.current;
+        if (ok && hist[idx + 1]) {
+          e.preventDefault();
+          skipPushRef.current = true;
+          setNavIndex(idx + 1);
+          onInspect(hist[idx + 1].target);
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [target, onClose]);
+  }, [target, onClose, onInspect]);
 
   // Always start at the top when switching between clubs, players, leagues, or nations
   useEffect(() => {
@@ -235,7 +327,7 @@ export function InspectorDrawer({
                 onClick={handleGoBack}
                 className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 aria-label="Go back in profile history"
-                title="Back"
+                title="Back (Alt+←)"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
@@ -245,7 +337,7 @@ export function InspectorDrawer({
                 onClick={handleGoForward}
                 className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 aria-label="Go forward in profile history"
-                title="Forward"
+                title="Forward (Alt+→)"
               >
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
@@ -261,6 +353,12 @@ export function InspectorDrawer({
                 ? 'National Team Dossier'
                 : resolved?.kind === 'league'
                 ? 'League Profile'
+                : resolved?.kind === 'manager'
+                ? resolved.status === 'active'
+                  ? 'Active Manager Dossier'
+                  : resolved.status === 'pool'
+                  ? 'Free-Agent Manager Profile'
+                  : 'Retired Manager Archive'
                 : resolved?.kind === 'match'
                 ? resolved.title
                 : 'Record Not Found'}
@@ -296,6 +394,7 @@ export function InspectorDrawer({
               onClick={onClose}
               className="rounded-md border border-white/10 p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
               aria-label="Close inspector"
+              title="Close (Esc)"
             >
               <X className="h-4 w-4" />
             </button>
@@ -374,6 +473,20 @@ export function InspectorDrawer({
             <LeagueDetailBody
               key={resolvedKey}
               leagueCode={resolved.code}
+              state={state}
+              digest={digest}
+              onInspect={onInspect}
+            />
+          )}
+
+          {resolved?.kind === 'manager' && (
+            <ManagerDetailBody
+              key={resolvedKey}
+              kind={resolved.status}
+              manager={resolved.manager}
+              clubName={resolved.clubName}
+              leagueCode={resolved.leagueCode}
+              clubObj={resolved.clubObj}
               state={state}
               digest={digest}
               onInspect={onInspect}

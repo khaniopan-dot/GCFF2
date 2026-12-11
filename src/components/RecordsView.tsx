@@ -57,10 +57,35 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
     if (!hasTier2 || leaderTierFilter === 'all') return raw;
     return raw.filter((p) => getLeagueTier(p.league, state.players?.[p.league]) === leaderTierFilter);
   }, [digest.leaderboards, leaderMetric, hasTier2, leaderTierFilter, state.players]);
-  const intlLeaders = useMemo(() => computeAllTimeInternationalLeaders(state), [state]);
-  const nationRankings = useMemo(() => computeWorldNationRankings(state), [state]);
-  const wcPastWinners = useMemo(() => getWorldCupPastWinners(state), [state]);
-  const dynastyReport = useMemo(() => computeDynastyEras(state), [state]);
+  const intlLeaders = useMemo(
+    () =>
+      tab === 'international'
+        ? computeAllTimeInternationalLeaders(state)
+        : {
+            mostCaps: [],
+            topScorers: [],
+            topAssists: [],
+            mostCleanSheets: [],
+            youngestDebutants: [],
+            mostTrophies: [],
+          },
+    [tab, state]
+  );
+  const nationRankings = useMemo(
+    () => (tab === 'international' || tab === 'trophies' ? computeWorldNationRankings(state) : []),
+    [tab, state]
+  );
+  const wcPastWinners = useMemo(
+    () => (tab === 'international' ? getWorldCupPastWinners(state) : []),
+    [tab, state]
+  );
+  const dynastyReport = useMemo(
+    () =>
+      tab === 'dynasties'
+        ? computeDynastyEras(state)
+        : { clubDynasties: [], nationDynasties: [], eraTimeline: [] },
+    [tab, state]
+  );
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">

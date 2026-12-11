@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { History, X } from 'lucide-react';
 import { CURRENT_GENERATION, GENERATION_CHANGELOG } from '../data/changelog';
+import { Gen11Logo } from './common/Gen11Logo';
 import { Gen10Logo } from './common/Gen10Logo';
 import { Gen9Logo } from './common/Gen9Logo';
 import { StudioIcon } from './common/StudioIcon';
@@ -37,7 +38,7 @@ export function UpdatesModal({ open, onClose }: UpdatesModalProps) {
                 <h2 id="updates-modal-title" className="font-display text-base font-bold text-slate-100">
                   Engine Update Logs &amp; Generation History
                 </h2>
-                <Gen10Logo size="sm" />
+                <Gen11Logo size="sm" />
               </div>
               <p className="text-xs text-slate-400">
                 Current Engine: <span className="font-mono font-semibold text-amber-400">{CURRENT_GENERATION}</span> · Release notes and capability evolution
@@ -99,6 +100,11 @@ export function UpdatesModal({ open, onClose }: UpdatesModalProps) {
                 {activeRelease.summary}
               </p>
             </div>
+            {activeRelease.generation === 'Gen-11' && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-950/20 px-3 py-2 shrink-0">
+                <Gen11Logo size="lg" />
+              </div>
+            )}
             {activeRelease.generation === 'Gen-10' && (
               <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 shrink-0">
                 <Gen10Logo size="lg" />

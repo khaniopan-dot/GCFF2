@@ -1,5 +1,22 @@
 import { useMemo, useState } from 'react';
-import { Copy, Check, Download, FileText, Globe, MessageSquare, Play, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  Calendar,
+  Copy,
+  Check,
+  Download,
+  FastForward,
+  FileText,
+  Flame,
+  Globe,
+  MessageSquare,
+  Newspaper,
+  Play,
+  RefreshCw,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
 import { AiChatSection } from './AiChatSection';
 import type {
   AiChatMessage,
@@ -10,11 +27,17 @@ import type {
   MatchResult,
   SeasonTalkData,
   StateFile,
+  WeeklyNewsEvent,
   YearbookDigest,
 } from '../types/gcff';
 import { formatMarketValue, posSuffix } from '../engine/generator';
 import { getLeagueTier } from '../engine/constants';
-import { exportYearbookTxt } from '../utils/exportFiles';
+import {
+  computeLiveUnderperformers,
+  type WeeklyAdvanceMode,
+} from '../engine/weeklySimulator';
+import { renderWeekbookText } from '../engine/weekbook';
+import { exportWeekbookTxt, exportYearbookTxt } from '../utils/exportFiles';
 import {
   getInternationalCycleStatus,
   getLeagueNationName,
@@ -45,6 +68,12 @@ interface OverviewViewProps {
   onInspect: (target: InspectorTarget) => void;
   onNavigate: (section: AppSection) => void;
   onOpenSimModal: () => void;
+  onSimulateWeek?: () => void;
+  onAdvanceWeeks?: (mode: WeeklyAdvanceMode, count?: number) => void;
+  onStartNextSeason?: () => void;
+  onOpenSeasonEnd?: () => void;
+  isSimulating?: boolean;
+  isViewingPastSnapshot?: boolean;
 }
 
 export function OverviewView({
@@ -64,14 +93,44 @@ export function OverviewView({
   onInspect,
   onNavigate,
   onOpenSimModal,
+  onSimulateWeek,
+  onAdvanceWeeks,
+  onStartNextSeason,
+  onOpenSeasonEnd,
+  isSimulating = false,
+  isViewingPastSnapshot = false,
 }: OverviewViewProps) {
   const [showRawYearbook, setShowRawYearbook] = useState(false);
   const [rawFilter, setRawFilter] = useState('');
   const [copied, setCopied] = useState(false);
   const [aiTab, setAiTab] = useState<'talk' | 'chat'>('chat');
   const [leagueTierView, setLeagueTierView] = useState<'all' | 1 | 2>(1);
+  const [newsFilter, setNewsFilter] = useState<'all' | WeeklyNewsEvent['category']>('all');
+  const [raceLimit, setRaceLimit] = useState<10 | 25>(10);
+  const [pressureTab, setPressureTab] = useState<'under' | 'over'>('under');
+  const [matchCompFilter, setMatchCompFilter] = useState<string>('ALL');
+  const [matchCenterTab, setMatchCenterTab] = useState<'results' | 'upcoming'>('results');
+  const [upcomingLgFilter, setUpcomingLgFilter] = useState<string>('ALL');
+  const [showWeekbook, setShowWeekbook] = useState(false);
+  const [weekbookFilter, setWeekbookFilter] = useState('');
+  const [weekbookCopied, setWeekbookCopied] = useState(false);
+
+  const live = state.live_season ?? null;
+  const underperformers = useMemo(
+    () => (live ? computeLiveUnderperformers(state, live) : []),
+    [state, live]
+  );
+
+  const clubsCount = useMemo(() => {
+    let total = 0;
+    for (const lgObj of Object.values(state.players || {})) {
+      total += Object.keys(lgObj.clubs || {}).length;
+    }
+    return total;
+  }, [state.players]);
 
   const entitySets = useMemo(() => {
+    if (!seasonTalk) return null;
     const clubs = new Set<string>();
     const players = new Set<string>();
     for (const lgObj of Object.values(state.players || {})) {
@@ -82,7 +141,7 @@ export function OverviewView({
     }
     for (const rp of state.retired_players || []) players.add(rp.name);
     return { clubs, players };
-  }, [state]);
+  }, [seasonTalk, state.players, state.retired_players]);
 
   const leagueTierStats = useMemo(() => {
     const entries = Object.entries(digest.standings || {});
@@ -101,16 +160,32 @@ export function OverviewView({
     state.history.length === 0 &&
     Object.values(digest.standings).every((s) => s.table.every((r) => r.P === 0));
 
-  const championsWinner = matchesDb?.champions_cup?.champion || null;
-  const championsRunner = matchesDb?.champions_cup?.runner_up || null;
-  const championsFinal = matchesDb?.champions_cup?.final || null;
-  const secondChampionsWinner = matchesDb?.second_champions_cup?.champion || null;
-  const secondChampionsRunner = matchesDb?.second_champions_cup?.runner_up || null;
-  const secondChampionsFinal = matchesDb?.second_champions_cup?.final || null;
+  const rawChampionsWinner = matchesDb?.champions_cup?.champion || null;
+  const championsWinner = rawChampionsWinner && rawChampionsWinner !== 'TBD' ? rawChampionsWinner : null;
+  const championsRunner =
+    championsWinner && matchesDb?.champions_cup?.runner_up !== 'TBD'
+      ? matchesDb?.champions_cup?.runner_up || null
+      : null;
+  const rawChampionsFinal = matchesDb?.champions_cup?.final || null;
+  const championsFinal =
+    rawChampionsFinal && rawChampionsFinal.home !== 'TBD' && rawChampionsFinal.away !== 'TBD'
+      ? rawChampionsFinal
+      : null;
+  const rawSecWinner = matchesDb?.second_champions_cup?.champion || null;
+  const secondChampionsWinner = rawSecWinner && rawSecWinner !== 'TBD' ? rawSecWinner : null;
+  const secondChampionsRunner =
+    secondChampionsWinner && matchesDb?.second_champions_cup?.runner_up !== 'TBD'
+      ? matchesDb?.second_champions_cup?.runner_up || null
+      : null;
+  const rawSecFinal = matchesDb?.second_champions_cup?.final || null;
+  const secondChampionsFinal =
+    rawSecFinal && rawSecFinal.home !== 'TBD' && rawSecFinal.away !== 'TBD' ? rawSecFinal : null;
+  const isLeagueComplete = !live || live.seasonEnded || live.currentWeek >= 38;
+  const isCeremonyComplete = !live || live.seasonEnded || Boolean(live.awardsCeremonyCompleted);
   const cwcWinner = matchesDb?.cup?.champion || null;
   const cwcFinal = matchesDb?.cup?.knockout?.FINAL?.[0] || null;
   const cwcTeamCount =
-    Object.keys(matchesDb?.cup?.groups || {}).length * 6 || entitySets.clubs.size;
+    Object.keys(matchesDb?.cup?.groups || {}).length * 6 || clubsCount;
 
   const toKnockoutMatch = (k: ChampionsKnockoutMatch): MatchResult => {
     const parts = String(k.score || '0-0').split('-');
@@ -141,18 +216,46 @@ export function OverviewView({
   const bdorWinner = digest.ballonDor?.top_10?.[0] || null;
   const latestHistory = state.history?.[state.history.length - 1];
 
-  const filteredYearbookLines = rawFilter.trim()
-    ? yearbookText
-        .split('\n')
-        .filter((line) => line.toLowerCase().includes(rawFilter.trim().toLowerCase()))
-        .join('\n')
-    : yearbookText;
+  const filteredYearbookLines = useMemo(() => {
+    if (!showRawYearbook) return '';
+    const q = rawFilter.trim().toLowerCase();
+    if (!q) return yearbookText;
+    return yearbookText
+      .split('\n')
+      .filter((line) => line.toLowerCase().includes(q))
+      .join('\n');
+  }, [showRawYearbook, rawFilter, yearbookText]);
+
+  const weekbookText = useMemo(
+    () => (live || showWeekbook ? renderWeekbookText(state, matchesDb, digest) : ''),
+    [live, showWeekbook, state, matchesDb, digest]
+  );
+
+  const filteredWeekbookLines = useMemo(() => {
+    if (!showWeekbook || !weekbookText) return '';
+    const q = weekbookFilter.trim().toLowerCase();
+    if (!q) return weekbookText;
+    return weekbookText
+      .split('\n')
+      .filter((line) => line.toLowerCase().includes(q))
+      .join('\n');
+  }, [showWeekbook, weekbookFilter, weekbookText]);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(yearbookText);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopyWeekbook = async () => {
+    try {
+      await navigator.clipboard.writeText(weekbookText);
+      setWeekbookCopied(true);
+      setTimeout(() => setWeekbookCopied(false), 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -168,26 +271,111 @@ export function OverviewView({
     [state, matchesDb, digest]
   );
 
+  const filteredNews = useMemo(() => {
+    if (!live?.weeklyNews) return [];
+    if (newsFilter === 'all') return live.weeklyNews;
+    return live.weeklyNews.filter((ev) => ev.category === newsFilter);
+  }, [live?.weeklyNews, newsFilter]);
+
+  const matchComps = useMemo(() => {
+    if (!live?.thisWeekMatches?.length) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of live.thisWeekMatches) {
+      if (!seen.has(item.competition)) {
+        seen.add(item.competition);
+        list.push(item.competition);
+      }
+    }
+    return list;
+  }, [live?.thisWeekMatches]);
+
+  const filteredMatches = useMemo(() => {
+    if (!live?.thisWeekMatches?.length) return [];
+    if (matchCompFilter === 'ALL' || !matchComps.includes(matchCompFilter)) {
+      return live.thisWeekMatches.slice(0, 32);
+    }
+    return live.thisWeekMatches.filter((m) => m.competition === matchCompFilter);
+  }, [live?.thisWeekMatches, matchCompFilter, matchComps]);
+
+  const upcomingSlate = useMemo(() => {
+    if (!live || live.seasonEnded) return null;
+    const nextMwIdx = live.league_mw_played;
+    const lgCodes = Object.keys(live.league_fixtures || {});
+    if (lgCodes.length === 0) return null;
+    const mwToCalWeek: Record<number, number> = {};
+    for (const [calWkStr, mwNum] of Object.entries(live.league_mw_week_map || {})) {
+      mwToCalWeek[Number(mwNum)] = Number(calWkStr);
+    }
+    const nextMw = nextMwIdx + 1;
+    const calWk = mwToCalWeek[nextMw] ?? null;
+    const targetCodes =
+      upcomingLgFilter !== 'ALL' && live.league_fixtures?.[upcomingLgFilter]
+        ? [upcomingLgFilter]
+        : lgCodes;
+    const items: Array<{
+      league: string;
+      leagueName: string;
+      mw: number;
+      calWk: number | null;
+      home: string;
+      away: string;
+    }> = [];
+    for (const lg of targetCodes) {
+      const fixtures = live.league_fixtures?.[lg]?.[nextMwIdx] || [];
+      const lgName = state.players?.[lg]?.name || lg;
+      for (const [home, away] of fixtures) {
+        items.push({ league: lg, leagueName: lgName, mw: nextMw, calWk, home, away });
+      }
+    }
+    if (items.length === 0) return null;
+    return {
+      mw: nextMw,
+      calWk,
+      leagues: lgCodes,
+      items: upcomingLgFilter === 'ALL' ? items.slice(0, 24) : items,
+      totalItems: items.length,
+    };
+  }, [live, state.players, upcomingLgFilter]);
+
+  const underList = useMemo(
+    () => underperformers.filter((u) => u.status === 'CRISIS' || u.status === 'UNDERPERFORMING'),
+    [underperformers]
+  );
+  const overList = useMemo(
+    () =>
+      underperformers
+        .filter((u) => u.status === 'OVERACHIEVING')
+        .slice()
+        .sort((a, b) => b.delta - a.delta),
+    [underperformers]
+  );
+
+  const isLiveSeasonEnded = Boolean(live && (live.seasonEnded || live.currentWeek >= 52));
+  const simDisabled = isSimulating || isViewingPastSnapshot;
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-8">
       {/* Season Header & Bootstrap Banner */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div>
           <p className="text-xs font-medium text-amber-400">
-            GCFF Season Almanac · {digest.isCupYear ? 'League, Champions Cup & Club World Cup Year' : 'League & Champions Cup Year'} · {intlStatus.cycleLabel}
+            {live
+              ? `Live Season ${live.season} · Week ${live.currentWeek}/52 · ${live.phaseLabel}`
+              : `GCFF Season Almanac · ${digest.isCupYear ? 'League, Champions Cup & Club World Cup Year' : 'League & Champions Cup Year'} · ${intlStatus.cycleLabel}`}
           </p>
           <h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
-            Season {digest.year} Executive Yearbook
+            {live ? `Season ${digest.year} Live Command Hub` : `Season ${digest.year} Executive Yearbook`}
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            {entitySets.clubs.size.toLocaleString()} clubs across {leagueTierStats.total} divisions
+            {clubsCount.toLocaleString()} clubs across {leagueTierStats.total} divisions
             {leagueTierStats.hasTier2 ? ` (${leagueTierStats.t1} Tier 1 · ${leagueTierStats.t2} Tier 2)` : ''} ·{' '}
             {Object.keys(state.nations || {}).length || 32} National Teams · {digest.activeCount.toLocaleString()} active players ·{' '}
             {digest.retiredTotalCount.toLocaleString()} retired players archived
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => exportYearbookTxt(digest.year, yearbookText)}
@@ -196,14 +384,39 @@ export function OverviewView({
             <Download className="h-3.5 w-3.5" />
             Download yearbook_{digest.year}.txt
           </button>
-          <button
-            type="button"
-            onClick={onOpenSimModal}
-            className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors whitespace-nowrap"
-          >
-            <Play className="h-3.5 w-3.5" />
-            Simulate {digest.year + 1}
-          </button>
+
+          {live ? (
+            isLiveSeasonEnded ? (
+              <button
+                type="button"
+                disabled={simDisabled}
+                onClick={() => (onStartNextSeason ? onStartNextSeason() : onOpenSeasonEnd?.())}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-emerald-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Start Season {live.season + 1}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={simDisabled}
+                onClick={() => onSimulateWeek?.()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Sim Week {live.currentWeek + 1}
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenSimModal}
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 transition-colors whitespace-nowrap"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Simulate {digest.year + 1}
+            </button>
+          )}
         </div>
       </div>
 
@@ -211,12 +424,14 @@ export function OverviewView({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 pb-3 text-xs text-slate-400">
         <span className="font-medium text-slate-500">Jump to:</span>
         {[
+          ...(live ? [{ id: 'ov-live-hub', label: 'Live Hub & Races' }] : []),
           { id: 'ov-kpis', label: 'Key Metrics' },
           { id: 'ov-champions', label: 'League Champions & Honors' },
+          { id: 'ov-pulse', label: 'Season Pulse' },
           { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
           { id: 'ov-ai', label: 'AI Desk & Chat' },
-          { id: 'ov-headlines', label: 'Headlines' },
+          { id: 'ov-weekbook', label: 'Weekbook' },
           { id: 'ov-yearbook', label: 'Plain-Text Yearbook' },
         ].map((anchor) => (
           <button
@@ -232,7 +447,7 @@ export function OverviewView({
         ))}
       </div>
 
-      {isBootstrapOnly && (
+      {isBootstrapOnly && !live && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-5 py-4">
           <div className="max-w-2xl">
             <h2 className="font-display text-sm font-semibold text-amber-300">
@@ -240,7 +455,7 @@ export function OverviewView({
             </h2>
             <p className="mt-1 text-xs text-slate-300">
               This is a freshly generated starting database matching PlayerGeneration. Browse all{' '}
-              {entitySets.clubs.size.toLocaleString()} clubs and ~{digest.activeCount.toLocaleString()} players in the Database tab now, or click Simulate {digest.year + 1}{' '}
+              {clubsCount.toLocaleString()} clubs and ~{digest.activeCount.toLocaleString()} players in the Database tab now, or click Simulate {digest.year + 1}{' '}
               to run the first full competitive season.
             </p>
           </div>
@@ -252,6 +467,743 @@ export function OverviewView({
             Run Season {digest.year + 1}
           </button>
         </div>
+      )}
+
+      {/* LIVE WEEK-BY-WEEK COMMAND HUB */}
+      {live && (
+        <section id="ov-live-hub" className="scroll-mt-28 space-y-5">
+          {/* Status & Weekly Advance Controls */}
+          <div className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300 tabular-nums">
+                  S{live.season} · WK {live.currentWeek}/52
+                </span>
+                <span className="font-display text-sm font-semibold text-slate-100">
+                  {live.phaseLabel}
+                </span>
+                {live.windowState?.open ? (
+                  <span
+                    className={`border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ${
+                      live.windowState.isDeadlineDay
+                        ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                        : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+                    }`}
+                  >
+                    {live.windowState.isDeadlineDay
+                      ? `${live.windowState.windowName} Deadline Day`
+                      : `${live.windowState.windowName} Window Open · Closes Wk ${live.windowState.closesWeek}`}
+                  </span>
+                ) : (
+                  <span className="border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-slate-400 uppercase tracking-wide">
+                    {live.currentWeek < 20 ? 'Transfer Window Closed · Winter Wk 20' : 'Transfer Windows Closed'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isLiveSeasonEnded ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSeasonEnd?.()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08]"
+                    >
+                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                      Season {live.season} Review
+                    </button>
+                    <button
+                      type="button"
+                      disabled={simDisabled}
+                      onClick={() => onStartNextSeason?.()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400 px-3.5 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-emerald-300 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Start Season {live.season + 1} (Week 1)
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={simDisabled}
+                      onClick={() => onSimulateWeek?.()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Sim Week {live.currentWeek + 1}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={simDisabled}
+                      onClick={() => onAdvanceWeeks?.('count', 4)}
+                      className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <FastForward className="h-3 w-3 text-amber-400" />
+                      +4 Wks
+                    </button>
+                    <button
+                      type="button"
+                      disabled={simDisabled}
+                      onClick={() => onAdvanceWeeks?.('next_event')}
+                      className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      Next Event
+                    </button>
+                    {live.currentWeek < 23 && (
+                      <button
+                        type="button"
+                        disabled={simDisabled}
+                        onClick={() => onAdvanceWeeks?.('deadline')}
+                        className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-400/40 disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {live.currentWeek < 6 ? 'Summer Deadline' : 'Winter Deadline'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={simDisabled}
+                      onClick={() => onAdvanceWeeks?.('season_end')}
+                      className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-white/25 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      Finish Season
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenSimModal}
+                  className="rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 hover:text-slate-200"
+                >
+                  Batch Season Sim
+                </button>
+              </div>
+            </div>
+
+            {isViewingPastSnapshot && (
+              <div className="rounded border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                Viewing historical snapshot (Week {live.currentWeek}/52). Use <span className="font-semibold">Jump to Live</span> or <span className="font-semibold">Resume from Wk {live.currentWeek}</span> in the top workspace bar to simulate forward.
+              </div>
+            )}
+
+            {/* 52-Week Living Calendar Milestones */}
+            {live.upcomingMilestones && live.upcomingMilestones.length > 0 && (
+              <div className="border-t border-white/10 pt-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                    <Calendar className="h-3.5 w-3.5 text-amber-400" />
+                    Season {live.season} Key Calendar Milestones
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-500">
+                    League MW {live.league_mw_played}/30 · {Math.round((live.currentWeek / 52) * 100)}% Season Elapsed
+                  </span>
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {live.upcomingMilestones.map((m) => (
+                    <div
+                      key={`${m.week}_${m.label}`}
+                      className={`shrink-0 rounded border px-2.5 py-1.5 text-[11px] ${
+                        m.current
+                          ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
+                          : m.done
+                          ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-300/80'
+                          : 'border-white/10 bg-[#0B0F17] text-slate-400'
+                      }`}
+                    >
+                      <div className="font-mono text-[10px] font-bold tabular-nums">
+                        WK {m.week} {m.done ? '· DONE' : m.current ? '· NOW' : ''}
+                      </div>
+                      <div className="whitespace-nowrap font-medium">{m.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2-Column Feed & Matchday Center */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {/* Live Weekly Newsroom */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4 flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-slate-100">
+                  <Newspaper className="h-4 w-4 text-amber-400" />
+                  Live Universe Wire
+                </h2>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['transfer', 'Transfers'],
+                      ['match', 'Matches'],
+                      ['manager', 'Managers'],
+                      ['injury', 'Injuries'],
+                      ['contract', 'Contracts'],
+                      ['award', 'Awards'],
+                      ['finance', 'Finance'],
+                    ] as const
+                  ).map(([cat, lbl]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setNewsFilter(cat)}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        newsFilter === cat
+                          ? 'border-amber-400 bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-2 max-h-[360px] flex-1 overflow-y-auto divide-y divide-white/5 pr-1">
+                {filteredNews.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    No news recorded yet for this filter. Advance weeks to generate live events.
+                  </p>
+                ) : (
+                  filteredNews.slice(0, 50).map((ev) => {
+                    const catTone =
+                      ev.category === 'transfer'
+                        ? 'border-sky-400/35 text-sky-300'
+                        : ev.category === 'manager'
+                        ? 'border-violet-400/35 text-violet-300'
+                        : ev.category === 'injury'
+                        ? 'border-rose-400/35 text-rose-300'
+                        : ev.category === 'award'
+                        ? 'border-amber-400/35 text-amber-300'
+                        : ev.category === 'finance'
+                        ? 'border-emerald-400/35 text-emerald-300'
+                        : 'border-white/15 text-slate-300';
+
+                    return (
+                      <div key={ev.id} className="py-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[10px] font-semibold text-slate-500 tabular-nums">
+                                WK {ev.week}
+                              </span>
+                              <span className={`border px-1.5 py-0.2 font-mono text-[9px] uppercase ${catTone}`}>
+                                {ev.category}
+                              </span>
+                              {ev.importance === 'major' && (
+                                <span className="border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase text-amber-300">
+                                  MAJOR
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 font-medium text-slate-100">{ev.title}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">{ev.detail}</div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {ev.match && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'match',
+                                    match: ev.match!,
+                                    title: ev.title,
+                                    subtitle: ev.detail,
+                                  })
+                                }
+                                className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 font-mono text-[10px] text-amber-300 hover:border-amber-400/50"
+                              >
+                                Box Score
+                              </button>
+                            )}
+                            {!ev.match && ev.entityType && ev.entityName && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (ev.entityType === 'player') {
+                                    onInspect({
+                                      kind: 'player',
+                                      name: ev.entityName!,
+                                      club: ev.secondaryClub,
+                                    });
+                                  } else if (ev.entityType === 'club') {
+                                    onInspect({ kind: 'club', name: ev.entityName! });
+                                  } else if (ev.entityType === 'manager') {
+                                    onInspect({
+                                      kind: 'manager',
+                                      name: ev.entityName!,
+                                      club: ev.secondaryClub,
+                                    });
+                                  } else if (ev.entityType === 'nation') {
+                                    onInspect({ kind: 'nation', name: ev.entityName! });
+                                  }
+                                }}
+                                className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-amber-400/40 hover:text-amber-300"
+                              >
+                                Inspect
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Matchday Center */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4 flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMatchCenterTab('results')}
+                    className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      matchCenterTab === 'results'
+                        ? 'border-amber-400 bg-amber-400 text-[#0B0F17] font-semibold'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Week {live.currentWeek} Results ({live.thisWeekMatches?.length || 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMatchCenterTab('upcoming')}
+                    className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      matchCenterTab === 'upcoming'
+                        ? 'border-sky-400 bg-sky-400 text-[#0B0F17] font-semibold'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Upcoming{upcomingSlate ? ` · MW${upcomingSlate.mw}` : ''}
+                  </button>
+                </div>
+
+                {matchCenterTab === 'results' && matchComps.length > 1 && (
+                  <select
+                    value={matchCompFilter}
+                    onChange={(e) => setMatchCompFilter(e.target.value)}
+                    aria-label="Filter matches by competition"
+                    className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200 focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="ALL">All Competitions ({live.thisWeekMatches.length})</option>
+                    {matchComps.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {matchCenterTab === 'upcoming' && upcomingSlate && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={upcomingLgFilter}
+                      onChange={(e) => setUpcomingLgFilter(e.target.value)}
+                      aria-label="Filter upcoming fixtures by league"
+                      className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200 focus:border-sky-400 focus:outline-none"
+                    >
+                      <option value="ALL">All Leagues (Top 24)</option>
+                      {upcomingSlate.leagues.map((lg) => (
+                        <option key={lg} value={lg}>
+                          {lg} · {state.players?.[lg]?.name || lg}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('competitions')}
+                      className="text-[11px] font-medium text-sky-400 hover:underline whitespace-nowrap"
+                    >
+                      Full Schedule →
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-2 max-h-[360px] flex-1 overflow-y-auto divide-y divide-white/5 pr-1">
+                {matchCenterTab === 'upcoming' ? (
+                  upcomingSlate ? (
+                    <>
+                      <div className="py-1.5 text-[11px] font-mono text-sky-300 flex items-center justify-between">
+                        <span>
+                          Next Domestic Round: MW {upcomingSlate.mw} ({upcomingSlate.totalItems} matches)
+                        </span>
+                        {upcomingSlate.calWk && <span>Calendar Week {upcomingSlate.calWk}</span>}
+                      </div>
+                      {upcomingSlate.items.map((item, idx) => (
+                        <div
+                          key={`up_${item.league}_${item.home}_${item.away}_${idx}`}
+                          className="flex items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono text-[10px] text-amber-400 shrink-0">
+                              [{item.league}]
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({ kind: 'club', name: item.home, league: item.league })
+                              }
+                              className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                            >
+                              {item.home}
+                            </button>
+                            <span className="text-slate-500">vs</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({ kind: 'club', name: item.away, league: item.league })
+                              }
+                              className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                            >
+                              {item.away}
+                            </button>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-500 uppercase shrink-0">
+                            {item.calWk ? `Wk ${item.calWk}` : `MW${item.mw}`}
+                          </span>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <p className="py-10 text-center text-xs text-slate-500">
+                      All 30 domestic matchweeks completed for Season {live.season}. Check{' '}
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('competitions')}
+                        className="text-amber-400 hover:underline"
+                      >
+                        Competitions
+                      </button>{' '}
+                      for knockout &amp; international brackets.
+                    </p>
+                  )
+                ) : filteredMatches.length > 0 ? (
+                  filteredMatches.map((item, idx) => (
+                    <div
+                      key={`${item.competition}_${item.match.h}_${item.match.a}_${idx}`}
+                      className="flex items-center justify-between gap-2 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                          <span className="truncate">{item.competition}</span>
+                          {item.match.isDerby && (
+                            <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300">
+                              DERBY
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 truncate">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'club',
+                                name: item.match.h,
+                                league: item.league,
+                              })
+                            }
+                            className={`truncate hover:text-amber-400 hover:underline ${
+                              item.match.hg > item.match.ag ? 'font-semibold text-slate-100' : 'text-slate-300'
+                            }`}
+                          >
+                            {item.match.h}
+                          </button>
+                          <span className="text-slate-600">vs</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'club',
+                                name: item.match.a,
+                                league: item.league,
+                              })
+                            }
+                            className={`truncate hover:text-amber-400 hover:underline ${
+                              item.match.ag > item.match.hg ? 'font-semibold text-slate-100' : 'text-slate-300'
+                            }`}
+                          >
+                            {item.match.a}
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspect({
+                            kind: 'match',
+                            match: item.match,
+                            title: item.competition,
+                            subtitle: item.match.motm ? `MOTM: ${item.match.motm}` : undefined,
+                          })
+                        }
+                        className="shrink-0 rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums hover:border-amber-400/50"
+                      >
+                        {item.match.sc}
+                      </button>
+                    </div>
+                  ))
+                ) : upcomingSlate ? (
+                  <>
+                    <div className="py-1.5 text-[11px] font-mono text-sky-300 flex items-center justify-between">
+                      <span>No matches this week · Next up MW {upcomingSlate.mw}</span>
+                      {upcomingSlate.calWk && <span>Week {upcomingSlate.calWk}</span>}
+                    </div>
+                    {upcomingSlate.items.slice(0, 12).map((item, idx) => (
+                      <div
+                        key={`idle_${item.league}_${item.home}_${item.away}_${idx}`}
+                        className="flex items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-[10px] text-amber-400 shrink-0">
+                            [{item.league}]
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: item.home, league: item.league })
+                            }
+                            className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                          >
+                            {item.home}
+                          </button>
+                          <span className="text-slate-500">vs</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: item.away, league: item.league })
+                            }
+                            className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                          >
+                            {item.away}
+                          </button>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-500 uppercase">Scheduled</span>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    No fixtures played this week ({live.phaseLabel}). Check upcoming milestones above.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 2-Column Live Ballon d'Or Race & Club Pressure Watch */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {/* Live Ballon d'Or Suspense Race */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-slate-100">
+                    <Trophy className="h-4 w-4 text-amber-400" />
+                    Live Ballon d&apos;Or Suspense Race
+                  </h2>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {live.awardsCeremonyCompleted
+                      ? 'Official 500-Coach Ballot Confirmed (Week 49 Ceremony)'
+                      : 'Weekly momentum tracker · Official ceremony locks Week 49'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {[10, 25].map((lim) => (
+                    <button
+                      key={lim}
+                      type="button"
+                      onClick={() => setRaceLimit(lim as 10 | 25)}
+                      className={`rounded border px-2 py-0.5 font-mono text-[11px] ${
+                        raceLimit === lim
+                          ? 'border-amber-400 bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Top {lim}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {live.liveBallonDorRace?.length ? (
+                <div className="mt-2 max-h-[340px] overflow-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[11px] text-slate-400">
+                        <th className="py-1.5 pr-2 font-medium">#</th>
+                        <th className="py-1.5 px-1.5 font-medium">Δ</th>
+                        <th className="py-1.5 px-2 font-medium">Player</th>
+                        <th className="py-1.5 px-2 font-medium text-right">G / A</th>
+                        <th className="py-1.5 px-2 font-medium text-right">Avg</th>
+                        <th className="py-1.5 pl-2 font-medium text-right">Index</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {live.liveBallonDorRace.slice(0, raceLimit).map((c) => {
+                        const d = c.delta ?? 0;
+                        return (
+                          <tr
+                            key={c.id}
+                            onClick={() =>
+                              onInspect({ kind: 'player', name: c.name, club: c.club, league: c.league })
+                            }
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-2 pr-2 font-mono font-bold text-amber-400 tabular-nums">
+                              {c.rank}
+                            </td>
+                            <td className="py-2 px-1.5 font-mono text-[11px] tabular-nums">
+                              {d > 0 ? (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                                  <TrendingUp className="h-3 w-3" />
+                                  {d}
+                                </span>
+                              ) : d < 0 ? (
+                                <span className="inline-flex items-center gap-0.5 text-rose-400">
+                                  <TrendingDown className="h-3 w-3" />
+                                  {Math.abs(d)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-600">—</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2">
+                              <div className="font-medium text-slate-100">{c.name}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {c.club} · {c.position} · {c.overall} OVR
+                              </div>
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono text-slate-200 tabular-nums">
+                              {c.goals}/{c.assists}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono text-emerald-300 tabular-nums">
+                              {c.avg_rating.toFixed(2)}
+                            </td>
+                            <td className="py-2 pl-2 text-right font-mono font-semibold text-amber-300 tabular-nums">
+                              {c.score.toFixed(1)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="py-10 text-center text-xs text-slate-500">
+                  Race standings populate once clubs kick off domestic league matchweeks.
+                </p>
+              )}
+            </div>
+
+            {/* Club Pressure & Surprise Watch */}
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-slate-100">
+                    <Flame className="h-4 w-4 text-rose-400" />
+                    Club Pressure &amp; Surprise Watch
+                  </h2>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    Actual vs pre-season expectations · Mid-season hot-seat pressure
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPressureTab('under')}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      pressureTab === 'under'
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-semibold'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Underperforming ({underList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPressureTab('over')}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      pressureTab === 'over'
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 font-semibold'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Overachievers ({overList.length})
+                  </button>
+                </div>
+              </div>
+
+              {(pressureTab === 'under' ? underList : overList).length > 0 ? (
+                <div className="mt-2 max-h-[340px] overflow-auto divide-y divide-white/5 pr-1">
+                  {(pressureTab === 'under' ? underList : overList).slice(0, 18).map((u) => {
+                    const statusCls =
+                      u.status === 'CRISIS'
+                        ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                        : u.status === 'UNDERPERFORMING'
+                        ? 'border-amber-400/45 bg-amber-400/10 text-amber-300'
+                        : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300';
+                    const confCls =
+                      u.managerConfidence >= 65
+                        ? 'text-emerald-400'
+                        : u.managerConfidence >= 42
+                        ? 'text-amber-300'
+                        : 'text-rose-400';
+
+                    return (
+                      <div key={`${u.league}_${u.club}`} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: u.club, league: u.league })}
+                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline truncate"
+                            >
+                              {u.club}
+                            </button>
+                            <span className="font-mono text-[10px] text-slate-500">{u.league}</span>
+                            <span className={`border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase ${statusCls}`}>
+                              {u.status}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            Mgr: <span className="text-slate-300">{u.managerName}</span> · Board{' '}
+                            <span className={`font-mono font-semibold tabular-nums ${confCls}`}>
+                              {u.managerConfidence}/100
+                            </span>{' '}
+                            · Morale <span className="font-mono tabular-nums">{u.morale}</span>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <div className="text-xs font-bold text-slate-100">
+                            #{u.actualPos}{' '}
+                            <span className="text-[10px] font-normal text-slate-400">
+                              (exp #{u.expectedPos})
+                            </span>
+                          </div>
+                          <div
+                            className={`text-[10px] font-semibold ${
+                              u.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {u.delta >= 0 ? `+${u.delta}` : u.delta} places · {u.points} pts
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="py-10 text-center text-xs text-slate-500">
+                  {live.league_mw_played < 4
+                    ? 'Pressure watch unlocks after Matchweek 4.'
+                    : 'No clubs currently flagged in this tier.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* 4-Column KPI Strip */}
@@ -293,7 +1245,7 @@ export function OverviewView({
 
         <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Ballon d&apos;Or Winner</span>
+            <span>{isCeremonyComplete ? "Ballon d'Or Winner" : "Ballon d'Or (Prior / Live)"}</span>
             <StudioIcon name="trophy" size="xs" alt="Ballon d'Or Trophy" />
           </div>
           {bdorWinner ? (
@@ -419,7 +1371,7 @@ export function OverviewView({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-100">
-                Domestic League Champions
+                {isLeagueComplete ? 'Domestic League Champions' : 'Domestic League Leaders (Live)'}
               </h2>
               <p className="text-xs text-slate-400">
                 {leagueTierView === 2
@@ -648,7 +1600,9 @@ export function OverviewView({
 
           <div className="mt-4 divide-y divide-white/10">
             <div className="py-3">
-              <div className="text-xs text-slate-400">World Golden Boot</div>
+              <div className="text-xs text-slate-400">
+                {isLeagueComplete ? 'World Golden Boot' : 'Golden Boot Leader (Live)'}
+              </div>
               {digest.globalBoot && digest.globalBoot.goals > 0 ? (
                 <div className="mt-1 flex items-baseline justify-between gap-2">
                   <button
@@ -680,7 +1634,9 @@ export function OverviewView({
             </div>
 
             <div className="py-3">
-              <div className="text-xs text-slate-400">Manager of the Season</div>
+              <div className="text-xs text-slate-400">
+                {isLeagueComplete ? 'Manager of the Season' : 'Form Manager (Live)'}
+              </div>
               {digest.managerOfSeason ? (
                 <>
                   <div className="mt-1 flex items-baseline justify-between gap-2">
@@ -820,6 +1776,246 @@ export function OverviewView({
           </div>
         </section>
       </div>
+
+      {/* Season Pulse: Transfers, Golden Boy, Retirements & Boardroom Activity */}
+      {!isBootstrapOnly && (
+        <section id="ov-pulse" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-100">
+                Season {digest.year} Market, Retirements &amp; Boardroom Pulse
+              </h2>
+              <p className="text-xs text-slate-400">
+                Top deals, U21 Golden Boy winner, legendary retirements, and club governance events at a glance
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => onNavigate('awards')}
+                className="font-medium text-amber-400 hover:underline whitespace-nowrap"
+              >
+                Awards &amp; Golden Boy →
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('records')}
+                className="font-medium text-sky-400 hover:underline whitespace-nowrap"
+              >
+                All-Time Records →
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {/* Column 1: Marquee Transfers + Golden Boy */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-emerald-400">Marquee Transfers &amp; Golden Boy</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {digest.thisSeasonTransfers.length} DEALS
+                </span>
+              </div>
+
+              {digest.goldenBoy?.[0] && (
+                <div className="rounded border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                      {isCeremonyComplete ? 'U21 Golden Boy' : 'U21 Golden Boy Leader (Live)'}
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                      {digest.goldenBoy[0].age}yo · {digest.goldenBoy[0].overall} OVR
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: digest.goldenBoy![0].name,
+                          club: digest.goldenBoy![0].club,
+                          league: digest.goldenBoy![0].league,
+                          id: digest.goldenBoy![0].id,
+                        })
+                      }
+                      className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                    >
+                      {digest.goldenBoy[0].name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'club',
+                          name: digest.goldenBoy![0].club,
+                          league: digest.goldenBoy![0].league,
+                        })
+                      }
+                      className="shrink-0 text-[11px] text-slate-400 hover:text-white hover:underline"
+                    >
+                      {digest.goldenBoy[0].club}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {digest.thisSeasonTransfers.length === 0 ? (
+                <p className="text-xs text-slate-500">No club transfers completed this season.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {[...digest.thisSeasonTransfers]
+                    .sort(
+                      (a, b) =>
+                        (b.fee_paid ?? b.market_value_at_transfer ?? 0) -
+                        (a.fee_paid ?? a.market_value_at_transfer ?? 0)
+                    )
+                    .slice(0, 5)
+                    .map((tr, idx) => {
+                      const feeLabel =
+                        tr.is_free_agent || tr.fee_paid === 0
+                          ? 'Free'
+                          : tr.fee_paid != null
+                          ? `$${tr.fee_paid.toFixed(1)}M`
+                          : formatMarketValue(tr.market_value_at_transfer);
+                      return (
+                        <div key={`${tr.player_name}-${idx}`} className="py-2 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: tr.player_name,
+                                  club: tr.current_club || tr.to,
+                                  league: tr.current_league || tr.to_lg,
+                                })
+                              }
+                              className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                            >
+                              {tr.player_name}
+                            </button>
+                            <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
+                              {feeLabel}
+                            </span>
+                          </div>
+                          <div className="truncate text-[11px] text-slate-400">
+                            {tr.from} → {tr.to} · {tr.player_pos} ({tr.overall_at_transfer} OVR)
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            {/* Column 2: Notable Retirements */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-amber-400">Notable Retirements</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {digest.retiredThisYear.length} RETIRED
+                </span>
+              </div>
+              {digest.retiredThisYear.length === 0 ? (
+                <p className="text-xs text-slate-500">No player retirements recorded this season.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {[...digest.retiredThisYear]
+                    .sort(
+                      (a, b) =>
+                        (b.peak_overall ?? b.overall) - (a.peak_overall ?? a.overall) ||
+                        b.career_apps - a.career_apps
+                    )
+                    .slice(0, 6)
+                    .map((rp, idx) => (
+                      <div key={`${rp.name}-${idx}`} className="py-2 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: rp.name,
+                                club: rp.club,
+                                league: rp.league,
+                                retired: true,
+                              })
+                            }
+                            className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                          >
+                            {rp.name}
+                          </button>
+                          <span className="font-mono text-[11px] text-amber-300 tabular-nums shrink-0">
+                            Peak {rp.peak_overall ?? rp.overall} · {rp.age}yo
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 tabular-nums">
+                          <span className="truncate">
+                            {rp.position} · {rp.club}
+                          </span>
+                          <span className="font-mono text-slate-300 shrink-0">
+                            {rp.career_apps} apps · {rp.career_goals}G/{rp.career_assists}A
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            {/* Column 3: Boardroom, Manager & Facility Events */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-sky-400">Boardroom &amp; Records</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {(digest.boardActions?.length || 0) + digest.newRecords.length} EVENTS
+                </span>
+              </div>
+              {(!digest.boardActions || digest.boardActions.length === 0) && digest.newRecords.length === 0 ? (
+                <p className="text-xs text-slate-500">Quiet governance year with no major boardroom interventions or broken records.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {(digest.boardActions || []).slice(0, 4).map((ba, idx) => (
+                    <div key={`${ba.club}-${ba.category}-${idx}`} className="py-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: ba.club, league: ba.league })}
+                          className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                        >
+                          {ba.club} ({ba.league})
+                        </button>
+                        <span className="font-mono text-[10px] text-sky-300 shrink-0">
+                          {ba.category}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-slate-400 line-clamp-2">
+                        {ba.summary}
+                      </p>
+                    </div>
+                  ))}
+                  {digest.newRecords.slice(0, 3).map((rec, idx) => (
+                    <div key={`${rec.record}-${idx}`} className="py-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-amber-300">
+                          New Record: {rec.record}
+                        </span>
+                        <span className="font-mono font-bold text-slate-100 tabular-nums shrink-0">
+                          {rec.value}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {rec.player || rec.club || rec.team || (rec.home && rec.away ? `${rec.home} ${rec.score || ''} ${rec.away}` : `Season ${rec.year}`)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Matchday Superlatives & Giant-Killings */}
       {!isBootstrapOnly && matchSuperlatives.totalMatches > 0 && (
@@ -1301,8 +2497,8 @@ export function OverviewView({
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {seasonTalk.takes.map((take, idx) => {
-                    const canInspectClub = take.subject && entitySets.clubs.has(take.subject);
-                    const canInspectPlayer = take.subject && entitySets.players.has(take.subject);
+                    const canInspectClub = take.subject && entitySets?.clubs.has(take.subject);
+                    const canInspectPlayer = take.subject && entitySets?.players.has(take.subject);
                     const inspectTarget: InspectorTarget | null = canInspectClub
                       ? { kind: 'club', name: take.subject! }
                       : canInspectPlayer
@@ -1353,45 +2549,68 @@ export function OverviewView({
         )}
       </section>
 
-      {/* Headlines of the Season */}
-      <section id="ov-headlines" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-slate-100">
-              Headlines of the Season
-            </h2>
-            <p className="text-xs text-slate-400">
-              Editorial digest generated from title races, cup runs, breakouts, injuries, and retirements
-            </p>
+      {/* Live Weekly Weekbook Dispatch */}
+      <section id="ov-weekbook" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Newspaper className="h-4 w-4 text-sky-400" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Plain-Text Weekbook Dispatch (weekbook_{digest.year}_wk
+                {live?.currentWeek ?? state.meta.currentWeek ?? 0}.txt)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Live weekly bulletin with match results, pre-agreed deals, injuries, race leaders &amp; league tables
+              </p>
+            </div>
           </div>
-          <span className="font-mono text-xs text-slate-400 tabular-nums">
-            {digest.headlines.length} stories
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyWeekbook}
+              disabled={!weekbookText}
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-45"
+            >
+              {weekbookCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {weekbookCopied ? 'Copied' : 'Copy Text'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                exportWeekbookTxt(
+                  digest.year,
+                  live?.currentWeek ?? state.meta.currentWeek ?? 0,
+                  weekbookText || renderWeekbookText(state, matchesDb, digest)
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08]"
+            >
+              <Download className="h-3.5 w-3.5 text-sky-400" />
+              Export TXT
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowWeekbook((v) => !v)}
+              className="rounded-md border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-sky-400 hover:bg-white/[0.08]"
+            >
+              {showWeekbook ? 'Collapse Reader' : 'Expand Reader'}
+            </button>
+          </div>
         </div>
 
-        {digest.headlines.length === 0 ? (
-          <p className="mt-4 text-xs text-slate-500">
-            No season headlines yet — simulate Season {digest.year + 1} to generate league, Champions
-            Cup, and Ballon d&apos;Or narratives.
-          </p>
-        ) : (
-          <div className="mt-4 divide-y divide-white/5">
-            {digest.headlines.map((hl, idx) => {
-              const [lead, ...rest] = hl.split(' — ');
-              return (
-                <div key={idx} className="py-3 text-sm leading-relaxed text-slate-300">
-                  {rest.length > 0 ? (
-                    <>
-                      <span className="font-display font-semibold text-amber-400">{lead}</span>
-                      <span className="text-slate-500"> — </span>
-                      <span>{rest.join(' — ')}</span>
-                    </>
-                  ) : (
-                    <span>{hl}</span>
-                  )}
-                </div>
-              );
-            })}
+        {showWeekbook && (
+          <div className="mt-4 space-y-3">
+            <input
+              type="text"
+              value={weekbookFilter}
+              onChange={(e) => setWeekbookFilter(e.target.value)}
+              placeholder="Filter lines inside weekbook text..."
+              className="w-full max-w-md rounded-md border border-white/10 bg-[#0B0F17] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+            />
+            <pre className="max-h-[520px] overflow-auto rounded-md border border-white/10 bg-[#0B0F17] p-4 font-mono text-xs leading-relaxed text-slate-300">
+              {filteredWeekbookLines}
+            </pre>
           </div>
         )}
       </section>

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, Lock, RotateCcw, Search, Tag, TrendingDown, TrendingUp, Upload, X } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowDown, ArrowUp, Download, Lock, RotateCcw, Search, Tag, TrendingDown, TrendingUp, Upload, X } from 'lucide-react';
+import { downloadCsvFile } from '../utils/exportFiles';
 import {
   ALL_32_NATION_NAMES,
   FORMATIONS,
+  MANAGER_STYLES,
   NATIONAL_TEAMS_32,
   STYLE_FORMS,
   getLeagueTier,
@@ -16,6 +18,7 @@ import {
   playerAvgRating,
 } from '../engine/generator';
 import { BOARD_CULTURE_LABELS } from '../engine/facilities';
+import { computeManagerRating } from '../engine/managerAI';
 import {
   getLeagueNationName,
   isNationalTeamName,
@@ -53,6 +56,7 @@ import type {
 export type DbMode =
   | 'players'
   | 'clubs'
+  | 'managers'
   | 'nations'
   | 'matches'
   | 'world_rankings'
@@ -114,6 +118,8 @@ type ClubSortKey =
   | 'capacity'
   | 'league_pos';
 type NationSortKey = 'world_rank' | 'ranking_points' | 'wc_titles' | 'total_titles' | 'pool_count' | 'morale';
+type ManagerStatusFilter = 'all' | 'active' | 'pool' | 'retired';
+type ManagerSortKey = 'rating' | 'age' | 'wage' | 'confidence' | 'win_pct' | 'trophies' | 'tenure' | 'adaptability';
 type MatchCompFilter =
   | 'ALL'
   | 'league'
@@ -176,8 +182,10 @@ interface FlatPlayerRow {
   backupPosition?: string | null;
   clubTrainedPosition?: string | null;
   contractYears?: number;
+  releaseClause?: number | null;
   hasCareerInjury?: boolean;
   valuationSignal?: MarketValueSignal;
+  searchText: string;
   rawActive?: Player;
   rawRetired?: RetiredPlayer;
 }
@@ -209,6 +217,7 @@ interface FlatClubRow {
   trophiesTotal: number;
   leaguePos: number;
   hasAbandonedFacility?: boolean;
+  searchText: string;
   colors: { primary: string; secondary: string };
 }
 
@@ -230,6 +239,7 @@ interface FlatNationRow {
   awlTitles: number;
   totalTitles: number;
   poolCount: number;
+  searchText: string;
   colors: { primary: string; secondary: string };
 }
 
@@ -272,6 +282,7 @@ interface FlatMatchRow {
   hasHattrick: boolean;
   redCards: number;
   yellowCards: number;
+  searchText: string;
   match: MatchResult;
 }
 
@@ -280,6 +291,34 @@ const ROLES = ['ALL', 'Generational', 'Star', 'Important', 'Starting', 'Squad', 
 const STYLES = ['ALL', ...Object.keys(STYLE_FORMS)];
 const FORMATION_KEYS = ['ALL', ...Object.keys(FORMATIONS)];
 const PAGE_SIZE = 50;
+
+interface FlatManagerRow {
+  key: string;
+  id: string;
+  name: string;
+  status: 'active' | 'pool' | 'retired';
+  age: number;
+  nationality: string;
+  club: string;
+  league: string;
+  leagueTier: 1 | 2 | null;
+  preferredStyle: string;
+  dnaStyle: string;
+  rating: number;
+  reputation: number;
+  weeklyWage: number;
+  contractYears: number;
+  yearsAtClub: number;
+  boardConfidence: number;
+  adaptability: number;
+  winPct: number;
+  trophiesTotal: number;
+  seasons: number;
+  matches: number;
+  retiredYear?: number;
+  availabilityReason?: string;
+  searchText: string;
+}
 
 function parseScorePair(sc: string): [number, number] {
   const parts = String(sc || '0-0').split('-');
@@ -334,6 +373,7 @@ export function DatabaseView({
 }: DatabaseViewProps) {
   const [mode, setMode] = useState<DbMode>(initialMode || 'players');
   const [search, setSearch] = useState(initialSearch);
+  const deferredSearch = useDeferredValue(search);
   const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
   const [tierFilter, setTierFilter] = useState<'ALL' | '1' | '2'>('ALL');
 
@@ -348,8 +388,10 @@ export function DatabaseView({
   const [nationalityFilter, setNationalityFilter] = useState<string>('ALL');
   const [minOvr, setMinOvr] = useState<string>('');
   const [maxAge, setMaxAge] = useState<string>('');
+  const [maxValueM, setMaxValueM] = useState<string>('');
   const [playerLens, setPlayerLens] = useState<
     | 'ALL'
+    | 'shortlisted'
     | 'wonderkids'
     | 'generational'
     | 'club_trained'
@@ -381,6 +423,13 @@ export function DatabaseView({
   const [confedFilter, setConfedFilter] = useState<string>('ALL');
   const [nationSortKey, setNationSortKey] = useState<NationSortKey>('world_rank');
   const [nationSortAsc, setNationSortAsc] = useState(true);
+
+  // Managers filters
+  const [managerStatusFilter, setManagerStatusFilter] = useState<ManagerStatusFilter>('all');
+  const [managerStyleFilter, setManagerStyleFilter] = useState<string>('ALL');
+  const [minManagerRating, setMinManagerRating] = useState<string>('');
+  const [managerSortKey, setManagerSortKey] = useState<ManagerSortKey>('rating');
+  const [managerSortAsc, setManagerSortAsc] = useState(false);
 
   // Matches filters
   const [matchCompFilter, setMatchCompFilter] = useState<MatchCompFilter>('ALL');
@@ -428,8 +477,9 @@ export function DatabaseView({
     return map;
   }, [state.players]);
 
-  // 1. Players Index
+  // 1. Players Index (lazy — built only for Players or Bookmarks/Shortlist tabs)
   const allPlayers = useMemo<FlatPlayerRow[]>(() => {
+    if (mode !== 'players' && mode !== 'bookmarks_shortlist') return [];
     const rows: FlatPlayerRow[] = [];
     for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
       const lgTier = getLeagueTier(lgCode, lgInfo);
@@ -475,8 +525,10 @@ export function DatabaseView({
             backupPosition: p.backup_position ?? null,
             clubTrainedPosition: p.club_trained_position ?? null,
             contractYears: p.contract_years_remaining,
+            releaseClause: p.release_clause ?? null,
             hasCareerInjury: Boolean(p.career_ending_injury),
             valuationSignal: getPlayerValuationSignal(p),
+            searchText: `${p.name} ${cname} ${p.id} ${normNat} ${p.backup_position || ''} ${p.club_trained_position || ''} ${(p.traits || []).join(' ')}`.toLowerCase(),
             rawActive: p,
           });
         }
@@ -520,16 +572,20 @@ export function DatabaseView({
         intlGoals: rp.internationalStats?.goals || 0,
         intlRetired: true,
         traits: [],
+        searchText: `${rp.name} ${rp.club_at_retirement} ${rp.id} ${normNat}`.toLowerCase(),
         rawRetired: rp,
       });
     }
     return rows;
-  }, [state]);
+  }, [mode, state]);
 
   const filteredPlayers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'players') return [];
+    const q = deferredSearch.trim().toLowerCase();
     const minO = minOvr.trim() ? Number(minOvr) : null;
     const maxA = maxAge.trim() ? Number(maxAge) : null;
+    const maxV = maxValueM.trim() ? Number(maxValueM) : null;
+    const shortlistSet = playerLens === 'shortlisted' ? new Set(shortlist) : null;
 
     const list = allPlayers.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
@@ -540,6 +596,16 @@ export function DatabaseView({
       if (nationalityFilter !== 'ALL' && p.nationality !== nationalityFilter) return false;
       if (minO !== null && !Number.isNaN(minO) && p.overall < minO) return false;
       if (maxA !== null && !Number.isNaN(maxA) && p.age > maxA) return false;
+      if (
+        maxV !== null &&
+        !Number.isNaN(maxV) &&
+        (p.status !== 'active' || p.marketValue > maxV)
+      ) {
+        return false;
+      }
+      if (shortlistSet && (p.status !== 'active' || !shortlistSet.has(p.id || p.name))) {
+        return false;
+      }
       if (playerLens === 'wonderkids' && (p.status !== 'active' || p.age > 21 || p.potential < 86)) {
         return false;
       }
@@ -579,17 +645,7 @@ export function DatabaseView({
       if (playerLens === 'career_injury' && !p.hasCareerInjury) {
         return false;
       }
-      if (q) {
-        const hit =
-          p.name.toLowerCase().includes(q) ||
-          p.club.toLowerCase().includes(q) ||
-          p.id.toLowerCase().includes(q) ||
-          p.nationality.toLowerCase().includes(q) ||
-          (p.backupPosition && p.backupPosition.toLowerCase().includes(q)) ||
-          (p.clubTrainedPosition && p.clubTrainedPosition.toLowerCase().includes(q)) ||
-          p.traits.some((t) => t.toLowerCase().includes(q));
-        if (!hit) return false;
-      }
+      if (q && !p.searchText.includes(q)) return false;
       return true;
     });
 
@@ -642,8 +698,9 @@ export function DatabaseView({
     });
     return list;
   }, [
+    mode,
     allPlayers,
-    search,
+    deferredSearch,
     statusFilter,
     tierFilter,
     leagueFilter,
@@ -652,13 +709,16 @@ export function DatabaseView({
     nationalityFilter,
     minOvr,
     maxAge,
+    maxValueM,
     playerLens,
+    shortlist,
     sortKey,
     sortAsc,
   ]);
 
-  // 2. Clubs Index
+  // 2. Clubs Index (lazy — built only when Clubs tab is active)
   const allClubs = useMemo<FlatClubRow[]>(() => {
+    if (mode !== 'clubs') return [];
     const posLookup: Record<string, number> = {};
     for (const [lgCode, data] of Object.entries(digest.standings)) {
       for (const row of data.table) {
@@ -729,15 +789,17 @@ export function DatabaseView({
             club.abandoned_facilities &&
               Object.values(club.abandoned_facilities).some(Boolean)
           ),
+          searchText: `${cname} ${lgCode} ${club.manager?.name || 'Unknown'} ${club.playing_style} ${club.in_possession_formation} / ${club.out_of_possession_formation} ${club.stadium?.name || ''}`.toLowerCase(),
           colors: club.colors,
         });
       }
     }
     return list;
-  }, [state, digest]);
+  }, [mode, state, digest]);
 
   const filteredClubs = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'clubs') return [];
+    const q = deferredSearch.trim().toLowerCase();
     const minR = minRep !== 'ALL' ? Number(minRep) : null;
     const minO = minClubOvr.trim() ? Number(minClubOvr) : null;
     const minM = minClubMorale.trim() ? Number(minClubMorale) : null;
@@ -760,16 +822,7 @@ export function DatabaseView({
       if (clubHealthFilter === 'deficit' && c.netProfitLoss >= 0) return false;
       if (clubHealthFilter === 'debt' && c.balance >= 0) return false;
       if (clubHealthFilter === 'elite_academy' && c.academy < 85) return false;
-      if (q) {
-        const hit =
-          c.name.toLowerCase().includes(q) ||
-          c.league.toLowerCase().includes(q) ||
-          c.manager.toLowerCase().includes(q) ||
-          c.style.toLowerCase().includes(q) ||
-          c.formations.toLowerCase().includes(q) ||
-          c.stadium.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
+      if (q && !c.searchText.includes(q)) return false;
       return true;
     });
 
@@ -812,8 +865,9 @@ export function DatabaseView({
     });
     return list;
   }, [
+    mode,
     allClubs,
-    search,
+    deferredSearch,
     tierFilter,
     leagueFilter,
     styleFilter,
@@ -826,12 +880,202 @@ export function DatabaseView({
     clubSortAsc,
   ]);
 
-  // 2B. National Teams Index
+  // 2A-bis. Managers Index (lazy — Active + Free-Agent Pool + Retired)
+  const allManagers = useMemo<FlatManagerRow[]>(() => {
+    if (mode !== 'managers') return [];
+    const rows: FlatManagerRow[] = [];
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      const tier = getLeagueTier(lgCode, lgInfo) as 1 | 2;
+      for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
+        const m = c.manager;
+        if (!m) continue;
+        const cs = m.career_stats;
+        const matches = cs?.matches ?? 0;
+        const winPct = matches > 0 ? ((cs?.wins ?? 0) / matches) * 100 : 0;
+        const trophiesTotal =
+          (cs?.league_titles || 0) +
+          (cs?.tier2_titles || 0) +
+          (cs?.champions_cups || 0) +
+          (cs?.second_champions_cups || 0) +
+          (cs?.cwc_titles || 0);
+        const rating = computeManagerRating(m, c.reputation ?? 3.3);
+        const nat = m.nationality || 'England';
+        const dnaStyle = m.tactical_dna?.primary_style || c.playing_style || 'Balanced';
+        rows.push({
+          key: `active_${m.id || m.name}_${cname}`,
+          id: m.id || '',
+          name: m.name,
+          status: 'active',
+          age: m.age,
+          nationality: nat,
+          club: cname,
+          league: lgCode,
+          leagueTier: tier,
+          preferredStyle: m.preferred_style,
+          dnaStyle,
+          rating,
+          reputation: m.reputation ?? c.reputation ?? 3.2,
+          weeklyWage: m.weekly_wage ?? 25,
+          contractYears: m.contract_years_remaining ?? 2,
+          yearsAtClub: m.years_at_club ?? 0,
+          boardConfidence: m.board_confidence ?? 68,
+          adaptability: m.adaptability ?? 10,
+          winPct,
+          trophiesTotal,
+          seasons: cs?.seasons ?? 0,
+          matches,
+          searchText: `${m.name} ${nat} ${cname} ${lgCode} ${m.preferred_style} ${dnaStyle}`.toLowerCase(),
+        });
+      }
+    }
+    for (const pm of state.manager_pool || []) {
+      const cs = pm.career_stats;
+      const matches = cs?.matches ?? 0;
+      const winPct = matches > 0 ? ((cs?.wins ?? 0) / matches) * 100 : 0;
+      const trophiesTotal =
+        (cs?.league_titles || 0) +
+        (cs?.tier2_titles || 0) +
+        (cs?.champions_cups || 0) +
+        (cs?.second_champions_cups || 0) +
+        (cs?.cwc_titles || 0);
+      const lgCode = pm.last_league || '';
+      const lgInfo = lgCode ? state.players?.[lgCode] : undefined;
+      const tier = lgCode && lgInfo ? (getLeagueTier(lgCode, lgInfo) as 1 | 2) : null;
+      const dnaStyle = pm.tactical_dna?.primary_style || pm.preferred_style;
+      rows.push({
+        key: `pool_${pm.id || pm.name}`,
+        id: pm.id,
+        name: pm.name,
+        status: 'pool',
+        age: pm.age,
+        nationality: pm.nationality,
+        club: pm.last_club ? `Free Agent (ex-${pm.last_club})` : 'Free Agent Pool',
+        league: lgCode || 'POOL',
+        leagueTier: tier,
+        preferredStyle: pm.preferred_style,
+        dnaStyle,
+        rating: pm.rating,
+        reputation: pm.reputation,
+        weeklyWage: pm.weekly_wage,
+        contractYears: pm.contract_years_remaining ?? 0,
+        yearsAtClub: 0,
+        boardConfidence: 0,
+        adaptability: pm.adaptability ?? 10,
+        winPct,
+        trophiesTotal,
+        seasons: cs?.seasons ?? 0,
+        matches,
+        availabilityReason: pm.availability_reason,
+        searchText: `${pm.name} ${pm.nationality} ${pm.last_club || ''} ${lgCode} ${pm.preferred_style} ${dnaStyle} free agent pool`.toLowerCase(),
+      });
+    }
+    for (const rm of state.retired_managers || []) {
+      const cs = rm.career_stats;
+      const matches = cs?.matches ?? 0;
+      const winPct = matches > 0 ? ((cs?.wins ?? 0) / matches) * 100 : 0;
+      const trophiesTotal =
+        (cs?.league_titles || 0) +
+        (cs?.tier2_titles || 0) +
+        (cs?.champions_cups || 0) +
+        (cs?.second_champions_cups || 0) +
+        (cs?.cwc_titles || 0);
+      const lgCode = rm.last_league || '';
+      const lgInfo = lgCode ? state.players?.[lgCode] : undefined;
+      const tier = lgCode && lgInfo ? (getLeagueTier(lgCode, lgInfo) as 1 | 2) : null;
+      const dnaStyle = rm.tactical_dna?.primary_style || rm.preferred_style;
+      rows.push({
+        key: `ret_${rm.id || rm.name}_${rm.retired_year}`,
+        id: rm.id,
+        name: rm.name,
+        status: 'retired',
+        age: rm.age_at_retirement,
+        nationality: rm.nationality,
+        club: rm.last_club ? `Retired (ex-${rm.last_club})` : 'Retired',
+        league: lgCode || 'RET',
+        leagueTier: tier,
+        preferredStyle: rm.preferred_style,
+        dnaStyle,
+        rating: rm.rating,
+        reputation: rm.reputation,
+        weeklyWage: 0,
+        contractYears: 0,
+        yearsAtClub: 0,
+        boardConfidence: 0,
+        adaptability: rm.adaptability ?? 10,
+        winPct,
+        trophiesTotal,
+        seasons: cs?.seasons ?? 0,
+        matches,
+        retiredYear: rm.retired_year,
+        searchText: `${rm.name} ${rm.nationality} ${rm.last_club || ''} ${lgCode} ${rm.preferred_style} retired`.toLowerCase(),
+      });
+    }
+    return rows;
+  }, [mode, state.players, state.manager_pool, state.retired_managers]);
+
+  const filteredManagers = useMemo(() => {
+    if (mode !== 'managers') return [];
+    const q = deferredSearch.trim().toLowerCase();
+    const minRtg = minManagerRating.trim() ? Number(minManagerRating) : null;
+    const list = allManagers.filter((m) => {
+      if (managerStatusFilter !== 'all' && m.status !== managerStatusFilter) return false;
+      if (tierFilter !== 'ALL' && m.leagueTier !== null && String(m.leagueTier) !== tierFilter) return false;
+      if (leagueFilter !== 'ALL' && m.league !== leagueFilter) return false;
+      if (managerStyleFilter !== 'ALL' && m.preferredStyle !== managerStyleFilter) return false;
+      if (minRtg !== null && !Number.isNaN(minRtg) && m.rating < minRtg) return false;
+      if (q && !m.searchText.includes(q)) return false;
+      return true;
+    });
+    const getVal = (m: FlatManagerRow) => {
+      switch (managerSortKey) {
+        case 'rating':
+          return m.rating;
+        case 'age':
+          return m.age;
+        case 'wage':
+          return m.weeklyWage;
+        case 'confidence':
+          return m.boardConfidence;
+        case 'win_pct':
+          return m.winPct;
+        case 'trophies':
+          return m.trophiesTotal;
+        case 'tenure':
+          return m.yearsAtClub;
+        case 'adaptability':
+          return m.adaptability;
+      }
+    };
+    list.sort((a, b) => {
+      const diff = getVal(a) - getVal(b);
+      return managerSortAsc ? diff : -diff;
+    });
+    return list;
+  }, [
+    mode,
+    allManagers,
+    deferredSearch,
+    managerStatusFilter,
+    tierFilter,
+    leagueFilter,
+    managerStyleFilter,
+    minManagerRating,
+    managerSortKey,
+    managerSortAsc,
+  ]);
+
+  // 2B. National Teams Index (lazy — built only when Nations tab is active)
   const allNations = useMemo<FlatNationRow[]>(() => {
+    if (mode !== 'nations') return [];
     const poolCountByNation: Record<string, number> = {};
-    for (const p of allPlayers) {
-      if (p.status === 'active' && !p.intlRetired) {
-        poolCountByNation[p.nationality] = (poolCountByNation[p.nationality] || 0) + 1;
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      for (const club of Object.values(lgInfo.clubs || {})) {
+        for (const p of club.players || []) {
+          if (!p.internationalRetired) {
+            const nat = normalizeNationality(p.nationality, lgCode, p.id || p.name);
+            poolCountByNation[nat] = (poolCountByNation[nat] || 0) + 1;
+          }
+        }
       }
     }
 
@@ -841,11 +1085,13 @@ export function DatabaseView({
       const enlTitles = n.trophies?.nations_league_titles || 0;
       const awlTitles = n.trophies?.allover_league_titles || 0;
       const isEurope = n.confederation === 'Europe';
+      const domLg = n.domesticLeague || spec.domesticLeague || null;
+      const mgrName = n.manager?.name || `${n.name} Head Coach`;
       return {
         name: n.name,
         code: n.code,
         confederation: n.confederation,
-        domesticLeague: n.domesticLeague || spec.domesticLeague || null,
+        domesticLeague: domLg,
         enlDivision: isEurope ? n.nations_league_division : undefined,
         regionalLeague: isEurope
           ? `ENL ${n.nations_league_division || 'B'}`
@@ -853,7 +1099,7 @@ export function DatabaseView({
         worldRank: n.world_rank || 16,
         rankingPoints: n.ranking_points || spec.initialPoints,
         morale: n.morale ?? 76,
-        manager: n.manager?.name || `${n.name} Head Coach`,
+        manager: mgrName,
         style: n.playing_style || spec.defaultStyle,
         formation: `${n.in_possession_formation || '4-3-3'} / ${n.out_of_possession_formation || '4-4-2'}`,
         wcTitles,
@@ -861,24 +1107,18 @@ export function DatabaseView({
         awlTitles,
         totalTitles: wcTitles + enlTitles + awlTitles,
         poolCount: poolCountByNation[n.name] || 0,
+        searchText: `${n.name} ${n.code} ${n.confederation} ${mgrName} ${domLg || ''}`.toLowerCase(),
         colors: n.colors || spec.colors,
       };
     });
-  }, [state, allPlayers]);
+  }, [mode, state]);
 
   const filteredNations = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'nations') return [];
+    const q = deferredSearch.trim().toLowerCase();
     const list = allNations.filter((n) => {
       if (confedFilter !== 'ALL' && n.confederation !== confedFilter) return false;
-      if (q) {
-        const hit =
-          n.name.toLowerCase().includes(q) ||
-          n.code.toLowerCase().includes(q) ||
-          n.confederation.toLowerCase().includes(q) ||
-          n.manager.toLowerCase().includes(q) ||
-          (n.domesticLeague && n.domesticLeague.toLowerCase().includes(q));
-        if (!hit) return false;
-      }
+      if (q && !n.searchText.includes(q)) return false;
       return true;
     });
 
@@ -905,11 +1145,64 @@ export function DatabaseView({
       return a.worldRank - b.worldRank;
     });
     return list;
-  }, [allNations, search, confedFilter, nationSortKey, nationSortAsc]);
+  }, [mode, allNations, deferredSearch, confedFilter, nationSortKey, nationSortAsc]);
 
-  // 3. Matches Index
+  // Lightweight O(leagues + cups) total match counter so header/badges don't build 4,500 rows unless Matches tab is active
+  const totalMatchesCount = useMemo(() => {
+    if (!matchesDb) return 0;
+    let total = 0;
+    for (const lgData of Object.values(matchesDb.leagues || {})) {
+      for (const wk of lgData.weeks || []) total += wk.length;
+    }
+    if (matchesDb.champions_cup) {
+      const cc = matchesDb.champions_cup;
+      for (const gms of Object.values(cc.group_results || {})) total += gms.length;
+      total += (cc.semis || []).length + (cc.final ? 1 : 0);
+    }
+    if (matchesDb.second_champions_cup) {
+      const scc = matchesDb.second_champions_cup;
+      for (const gms of Object.values(scc.group_results || {})) total += gms.length;
+      total += (scc.semis || []).length + (scc.final ? 1 : 0);
+    }
+    if (matchesDb.cup) {
+      const cwc = matchesDb.cup;
+      for (const wks of Object.values(cwc.group_results || {})) {
+        for (const wk of wks) total += wk.length;
+      }
+      for (const kms of Object.values(cwc.knockout || {})) total += (kms || []).length;
+    }
+    if (matchesDb.world_cup) {
+      const wc = matchesDb.world_cup;
+      for (const wks of Object.values(wc.group_results || {})) {
+        for (const wk of wks) total += wk.length;
+      }
+      for (const kms of Object.values(wc.knockout || {})) total += (kms || []).length;
+    }
+    if (matchesDb.nations_league) {
+      const nl = matchesDb.nations_league;
+      for (const g of Object.values(nl.leagueA || {})) total += (g.matches || []).length;
+      for (const g of Object.values(nl.leagueB || {})) total += (g.matches || []).length;
+      if (nl.finalFour) {
+        total += nl.finalFour.semis.length + (nl.finalFour.third_place ? 1 : 0) + 1;
+      }
+    }
+    if (matchesDb.allover_league) {
+      const al = matchesDb.allover_league;
+      for (const g of Object.values(al.groups || {})) total += (g.matches || []).length;
+      if (al.knockout) {
+        for (const kms of Object.values(al.knockout)) total += (kms || []).length;
+      }
+    }
+    for (const cupData of Object.values(matchesDb.custom_cups || {})) {
+      for (const gms of Object.values(cupData.group_results || {})) total += (gms || []).length;
+      for (const kms of Object.values(cupData.rounds || {})) total += (kms || []).length;
+    }
+    return total;
+  }, [matchesDb]);
+
+  // 3. Matches Index (lazy — only built when Matches mode is active)
   const allMatches = useMemo<FlatMatchRow[]>(() => {
-    if (!matchesDb) return [];
+    if (mode !== 'matches' || !matchesDb) return [];
     const rows: FlatMatchRow[] = [];
     let seq = 0;
 
@@ -959,6 +1252,7 @@ export function DatabaseView({
 
       const hasHattrick = Object.values(scorerCounts).some((c) => c >= 3);
       const hasTelemetry = match.pos[0] + match.pos[1] > 0 || match.shots[0] + match.shots[1] > 0;
+      const playersArr = Array.from(involvedSet);
 
       rows.push({
         key: `${competition}_${leagueCode || 'INT'}_${stage}_${seq}`,
@@ -987,10 +1281,11 @@ export function DatabaseView({
         winner: match.winner ?? null,
         motm: match.motm ?? null,
         scorers: Array.from(scorerSet),
-        playersInvolved: Array.from(involvedSet),
+        playersInvolved: playersArr,
         hasHattrick,
         redCards,
         yellowCards,
+        searchText: `${match.h} ${match.a} ${match.sc} ${stage} ${competitionLabel} ${match.motm || ''} ${playersArr.join(' ')}`.toLowerCase(),
         match,
       });
     };
@@ -1190,19 +1485,21 @@ export function DatabaseView({
     }
 
     return rows;
-  }, [matchesDb, clubLeagueLookup]);
+  }, [mode, matchesDb, clubLeagueLookup]);
 
   const availableMatchStages = useMemo(() => {
+    if (mode !== 'matches') return [];
     const stages = new Set<string>();
     for (const m of allMatches) {
       if (matchCompFilter !== 'ALL' && m.competition !== matchCompFilter) continue;
       stages.add(m.stage);
     }
     return Array.from(stages);
-  }, [allMatches, matchCompFilter]);
+  }, [mode, allMatches, matchCompFilter]);
 
   const filteredMatches = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'matches') return [];
+    const q = deferredSearch.trim().toLowerCase();
     const minG = minMatchGoals.trim() ? Number(minMatchGoals) : null;
     const minM = minMatchMargin.trim() ? Number(minMatchMargin) : null;
 
@@ -1257,17 +1554,7 @@ export function DatabaseView({
       if (minG !== null && !Number.isNaN(minG) && m.totalGoals < minG) return false;
       if (minM !== null && !Number.isNaN(minM) && m.margin < minM) return false;
 
-      if (q) {
-        const hit =
-          m.home.toLowerCase().includes(q) ||
-          m.away.toLowerCase().includes(q) ||
-          m.score.includes(q) ||
-          m.stage.toLowerCase().includes(q) ||
-          m.competitionLabel.toLowerCase().includes(q) ||
-          (m.motm && m.motm.toLowerCase().includes(q)) ||
-          m.playersInvolved.some((p) => p.toLowerCase().includes(q));
-        if (!hit) return false;
-      }
+      if (q && !m.searchText.includes(q)) return false;
       return true;
     });
 
@@ -1295,8 +1582,9 @@ export function DatabaseView({
     });
     return list;
   }, [
+    mode,
     allMatches,
-    search,
+    deferredSearch,
     tierFilter,
     state.players,
     leagueFilter,
@@ -1309,14 +1597,15 @@ export function DatabaseView({
     matchSortAsc,
   ]);
 
-  // 4. Live World Club Rankings
+  // 4. Live World Club Rankings (lazy)
   const worldRankings = useMemo(
-    () => computeGlobalClubRankings(state, digest),
-    [state, digest]
+    () => (mode === 'world_rankings' ? computeGlobalClubRankings(state, digest) : []),
+    [mode, state, digest]
   );
 
   const filteredWorldRankings = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'world_rankings') return [];
+    const q = deferredSearch.trim().toLowerCase();
     return worldRankings.filter((c) => {
       const cTier = getLeagueTier(c.league, state.players?.[c.league]);
       if (tierFilter !== 'ALL' && String(cTier) !== tierFilter) return false;
@@ -1331,16 +1620,17 @@ export function DatabaseView({
       }
       return true;
     });
-  }, [worldRankings, search, tierFilter, leagueFilter, state.players]);
+  }, [mode, worldRankings, deferredSearch, tierFilter, leagueFilter, state.players]);
 
-  // 5. Positional Rankings (Now & OAT)
+  // 5. Positional Rankings (Now & OAT, lazy)
   const positionalRankings = useMemo(
-    () => computePositionalRankings(state, posRankPos, posRankMode),
-    [state, posRankPos, posRankMode]
+    () => (mode === 'positional_ranks' ? computePositionalRankings(state, posRankPos, posRankMode) : []),
+    [mode, state, posRankPos, posRankMode]
   );
 
   const filteredPositionalRankings = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    if (mode !== 'positional_ranks') return [];
+    const q = deferredSearch.trim().toLowerCase();
     return positionalRankings.filter((r) => {
       const rTier = getLeagueTier(r.league, state.players?.[r.league]);
       if (tierFilter !== 'ALL' && String(rTier) !== tierFilter) return false;
@@ -1355,7 +1645,7 @@ export function DatabaseView({
       }
       return true;
     });
-  }, [positionalRankings, search, tierFilter, leagueFilter, state.players]);
+  }, [mode, positionalRankings, deferredSearch, tierFilter, leagueFilter, state.players]);
 
   // Active pagination dataset
   const activeCount =
@@ -1363,6 +1653,8 @@ export function DatabaseView({
       ? filteredPlayers.length
       : mode === 'clubs'
       ? filteredClubs.length
+      : mode === 'managers'
+      ? filteredManagers.length
       : mode === 'nations'
       ? filteredNations.length
       : mode === 'matches'
@@ -1374,6 +1666,7 @@ export function DatabaseView({
   const safePage = Math.min(page, totalPages);
   const pagedPlayers = filteredPlayers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedClubs = filteredClubs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedManagers = filteredManagers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedNations = filteredNations.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedMatches = filteredMatches.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const pagedWorldRankings = filteredWorldRankings.slice(
@@ -1431,6 +1724,7 @@ export function DatabaseView({
     setNationalityFilter('ALL');
     setMinOvr('');
     setMaxAge('');
+    setMaxValueM('');
     setPlayerLens('ALL');
     setStyleFilter('ALL');
     setFormationFilter('ALL');
@@ -1438,6 +1732,9 @@ export function DatabaseView({
     setMinClubOvr('');
     setMinClubMorale('');
     setClubHealthFilter('ALL');
+    setManagerStatusFilter('all');
+    setManagerStyleFilter('ALL');
+    setMinManagerRating('');
     setConfedFilter('ALL');
     setMatchCompFilter('ALL');
     setMatchStageFilter('ALL');
@@ -1446,6 +1743,299 @@ export function DatabaseView({
     setMinMatchMargin('');
     setPage(1);
   };
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (search.trim()) count++;
+    if (tierFilter !== 'ALL') count++;
+    if (leagueFilter !== 'ALL') count++;
+    if (mode === 'players') {
+      if (statusFilter !== 'all') count++;
+      if (posFilter !== 'ALL') count++;
+      if (roleFilter !== 'ALL') count++;
+      if (nationalityFilter !== 'ALL') count++;
+      if (minOvr.trim()) count++;
+      if (maxAge.trim()) count++;
+      if (maxValueM.trim()) count++;
+      if (playerLens !== 'ALL') count++;
+    } else if (mode === 'clubs') {
+      if (styleFilter !== 'ALL') count++;
+      if (formationFilter !== 'ALL') count++;
+      if (minRep !== 'ALL') count++;
+      if (minClubOvr.trim()) count++;
+      if (minClubMorale.trim()) count++;
+      if (clubHealthFilter !== 'ALL') count++;
+    } else if (mode === 'managers') {
+      if (managerStatusFilter !== 'all') count++;
+      if (managerStyleFilter !== 'ALL') count++;
+      if (minManagerRating.trim()) count++;
+    } else if (mode === 'nations') {
+      if (confedFilter !== 'ALL') count++;
+    } else if (mode === 'matches') {
+      if (matchCompFilter !== 'ALL') count++;
+      if (matchStageFilter !== 'ALL') count++;
+      if (matchOutcomeFilter !== 'ALL') count++;
+      if (minMatchGoals.trim()) count++;
+      if (minMatchMargin.trim()) count++;
+    }
+    return count;
+  }, [
+    mode,
+    search,
+    tierFilter,
+    leagueFilter,
+    statusFilter,
+    posFilter,
+    roleFilter,
+    nationalityFilter,
+    minOvr,
+    maxAge,
+    maxValueM,
+    playerLens,
+    styleFilter,
+    formationFilter,
+    minRep,
+    minClubOvr,
+    minClubMorale,
+    clubHealthFilter,
+    managerStatusFilter,
+    managerStyleFilter,
+    minManagerRating,
+    confedFilter,
+    matchCompFilter,
+    matchStageFilter,
+    matchOutcomeFilter,
+    minMatchGoals,
+    minMatchMargin,
+  ]);
+
+  const canExportCsv =
+    mode === 'players' ||
+    mode === 'clubs' ||
+    mode === 'managers' ||
+    mode === 'nations' ||
+    mode === 'world_rankings' ||
+    mode === 'positional_ranks';
+
+  const handleExportCsv = () => {
+    const yr = state.meta.year;
+    if (mode === 'players') {
+      downloadCsvFile(
+        `gcff_${yr}_players_filtered.csv`,
+        [
+          'Name',
+          'Status',
+          'Nationality',
+          'Club',
+          'League',
+          'Tier',
+          'Position',
+          'BackupPos',
+          'ClubTrainedPos',
+          'Role',
+          'Age',
+          'OVR',
+          'PeakOVR',
+          'POT',
+          'ValueM',
+          'ReleaseClauseM',
+          'ContractYears',
+          'Condition',
+          'Sharpness',
+          'SeasonApps',
+          'SeasonGoals',
+          'SeasonAssists',
+          'SeasonCleanSheets',
+          'SeasonRating',
+          'CareerApps',
+          'CareerGoals',
+          'BallonDorWins',
+        ],
+        filteredPlayers.map((p) => [
+          p.name,
+          p.status,
+          p.nationality,
+          p.club,
+          p.league,
+          p.leagueTier,
+          p.position,
+          p.backupPosition || '',
+          p.clubTrainedPosition || '',
+          p.role,
+          p.age,
+          p.overall,
+          p.peakOverall,
+          p.potential,
+          p.marketValue,
+          p.releaseClause ?? '',
+          p.contractYears ?? '',
+          p.condition,
+          p.sharpness,
+          p.seasonApps,
+          p.seasonGoals,
+          p.seasonAssists,
+          p.seasonCleanSheets,
+          p.seasonRating || '',
+          p.careerApps,
+          p.careerGoals,
+          p.bdorWins,
+        ])
+      );
+    } else if (mode === 'clubs') {
+      downloadCsvFile(
+        `gcff_${yr}_clubs_filtered.csv`,
+        [
+          'Club',
+          'League',
+          'Tier',
+          'Pos',
+          'Reputation',
+          'Manager',
+          'Style',
+          'Formations',
+          'AvgOVR',
+          'Top11OVR',
+          'SquadValueM',
+          'BalanceM',
+          'WeeklyWageBillK',
+          'NetPL_M',
+          'TransferSpendM',
+          'Morale',
+          'Academy',
+          'Scouting',
+          'Capacity',
+          'Trophies',
+        ],
+        filteredClubs.map((c) => [
+          c.name,
+          c.league,
+          c.leagueTier,
+          c.leaguePos <= 16 ? c.leaguePos : '',
+          c.reputation.toFixed(1),
+          c.manager,
+          c.style,
+          c.formations,
+          c.avgOvr.toFixed(1),
+          c.top11Ovr.toFixed(1),
+          c.squadValue.toFixed(1),
+          c.balance.toFixed(1),
+          c.weeklyWageBill,
+          c.netProfitLoss.toFixed(1),
+          c.transferSpend.toFixed(1),
+          c.morale.toFixed(1),
+          c.academy,
+          c.scouting,
+          c.capacity,
+          c.trophiesTotal,
+        ])
+      );
+    } else if (mode === 'managers') {
+      downloadCsvFile(
+        `gcff_${yr}_managers_filtered.csv`,
+        ['Name', 'Status', 'Nationality', 'Club', 'League', 'Style', 'DNA', 'Age', 'Rating', 'Adaptability', 'WageK', 'Confidence', 'WinPct', 'Trophies'],
+        filteredManagers.map((m) => [
+          m.name,
+          m.status,
+          m.nationality,
+          m.club,
+          m.league,
+          m.preferredStyle,
+          m.dnaStyle,
+          m.age,
+          m.rating,
+          m.adaptability,
+          m.weeklyWage,
+          m.boardConfidence,
+          m.winPct.toFixed(1),
+          m.trophiesTotal,
+        ])
+      );
+    } else if (mode === 'nations') {
+      downloadCsvFile(
+        `gcff_${yr}_nations_filtered.csv`,
+        ['Rank', 'Nation', 'Code', 'Confederation', 'RegionalLeague', 'DomesticLeague', 'Manager', 'EloPoints', 'EligiblePool', 'WorldCups', 'TotalTitles', 'Morale'],
+        filteredNations.map((n) => [
+          n.worldRank,
+          n.name,
+          n.code,
+          n.confederation,
+          n.regionalLeague,
+          n.domesticLeague || '',
+          n.manager,
+          n.rankingPoints.toFixed(1),
+          n.poolCount,
+          n.wcTitles,
+          n.totalTitles,
+          n.morale.toFixed(1),
+        ])
+      );
+    } else if (mode === 'world_rankings') {
+      downloadCsvFile(
+        `gcff_${yr}_world_club_rankings.csv`,
+        ['Rank', 'Club', 'League', 'Manager', 'Style', 'PowerScore', 'Reputation', 'Top11OVR', 'AvgOVR', 'Morale', 'SquadValueM', 'Trophies'],
+        filteredWorldRankings.map((c) => [
+          c.rank,
+          c.name,
+          c.league,
+          c.manager,
+          c.style,
+          c.powerScore.toFixed(1),
+          c.reputation.toFixed(1),
+          c.top11Ovr.toFixed(1),
+          c.avgOvr.toFixed(1),
+          c.morale.toFixed(1),
+          c.squadValue.toFixed(1),
+          c.trophiesTotal,
+        ])
+      );
+    } else if (mode === 'positional_ranks') {
+      downloadCsvFile(
+        `gcff_${yr}_positional_${posRankPos}_${posRankMode}.csv`,
+        ['Rank', 'Name', 'Status', 'Club', 'League', 'Position', 'CurrentOVR', 'PeakOVR', 'Apps', 'Goals', 'Assists', 'CleanSheets', 'Saves', 'AvgRating', 'Score'],
+        filteredPositionalRankings.map((r) => [
+          r.rank,
+          r.name,
+          r.status,
+          r.club,
+          r.league,
+          r.position,
+          r.currentOvr,
+          r.peakOvr,
+          r.apps,
+          r.goals,
+          r.assists,
+          r.cleanSheets,
+          r.saves,
+          r.avgRating.toFixed(2),
+          r.score.toFixed(1),
+        ])
+      );
+    }
+  };
+
+  const toggleManagerSort = (key: ManagerSortKey) => {
+    if (managerSortKey === key) setManagerSortAsc((v) => !v);
+    else {
+      setManagerSortKey(key);
+      setManagerSortAsc(key === 'age');
+    }
+    setPage(1);
+  };
+
+  const ManagerSortHeader = ({ label, k, extraClass = '' }: { label: string; k: ManagerSortKey; extraClass?: string }) => (
+    <th className={`px-3 py-2.5 text-right font-medium text-slate-400 ${extraClass}`}>
+      <button
+        type="button"
+        onClick={() => toggleManagerSort(k)}
+        className={`inline-flex items-center gap-1 hover:text-white whitespace-nowrap ${
+          managerSortKey === k ? 'text-amber-400' : ''
+        }`}
+      >
+        {label}
+        {managerSortKey === k && (managerSortAsc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
 
   const SortHeader = ({ label, k }: { label: string; k: PlayerSortKey }) => (
     <th className="px-3 py-2.5 text-right font-medium text-slate-400">
@@ -1529,8 +2119,30 @@ export function DatabaseView({
     </th>
   );
 
-  const activePlayerCount = allPlayers.filter((p) => p.status === 'active').length;
-  const retiredPlayerCount = allPlayers.filter((p) => p.status === 'retired').length;
+  const countsSummary = useMemo(() => {
+    let clubs = 0;
+    let activeManagers = 0;
+    let activePlayers = 0;
+    for (const lgInfo of Object.values(state.players || {})) {
+      const clubList = Object.values(lgInfo.clubs || {});
+      clubs += clubList.length;
+      for (const c of clubList) {
+        if (c.manager) activeManagers++;
+        activePlayers += c.players?.length || 0;
+      }
+    }
+    const retiredPlayers = (state.retired_players || []).length;
+    const totalManagers =
+      activeManagers + (state.manager_pool?.length || 0) + (state.retired_managers?.length || 0);
+    return {
+      activePlayers,
+      retiredPlayers,
+      totalPlayers: activePlayers + retiredPlayers,
+      clubs,
+      totalManagers,
+      nations: NATIONAL_TEAMS_32.length,
+    };
+  }, [state.players, state.retired_players, state.manager_pool, state.retired_managers]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -1541,9 +2153,9 @@ export function DatabaseView({
             World Database Explorer
           </h1>
           <p className="mt-1 text-xs text-slate-400 tabular-nums">
-            Season {state.meta.year} · {activePlayerCount.toLocaleString()} active players ·{' '}
-            {retiredPlayerCount.toLocaleString()} retired archive · {allClubs.length} clubs · 32 nations ·{' '}
-            {allMatches.length.toLocaleString()} matches
+            Season {state.meta.year} · {countsSummary.activePlayers.toLocaleString()} active players ·{' '}
+            {countsSummary.retiredPlayers.toLocaleString()} retired archive · {countsSummary.clubs} clubs · {countsSummary.nations} nations ·{' '}
+            {totalMatchesCount.toLocaleString()} matches
           </p>
         </div>
 
@@ -1558,7 +2170,7 @@ export function DatabaseView({
               mode === 'players' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
             }`}
           >
-            Players ({filteredPlayers.length.toLocaleString()})
+            Players ({(mode === 'players' ? filteredPlayers.length : countsSummary.totalPlayers).toLocaleString()})
           </button>
           <button
             type="button"
@@ -1570,7 +2182,19 @@ export function DatabaseView({
               mode === 'clubs' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
             }`}
           >
-            Clubs ({filteredClubs.length})
+            Clubs ({mode === 'clubs' ? filteredClubs.length : countsSummary.clubs})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('managers');
+              setPage(1);
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'managers' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Managers ({mode === 'managers' ? filteredManagers.length : countsSummary.totalManagers})
           </button>
           <button
             type="button"
@@ -1582,7 +2206,7 @@ export function DatabaseView({
               mode === 'nations' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
             }`}
           >
-            Nations ({filteredNations.length})
+            Nations ({mode === 'nations' ? filteredNations.length : countsSummary.nations})
           </button>
           <button
             type="button"
@@ -1594,7 +2218,7 @@ export function DatabaseView({
               mode === 'matches' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
             }`}
           >
-            Matches ({filteredMatches.length.toLocaleString()})
+            Matches ({(mode === 'matches' ? filteredMatches.length : totalMatchesCount).toLocaleString()})
           </button>
           <button
             type="button"
@@ -1669,6 +2293,8 @@ export function DatabaseView({
                   ? 'Search name, club, ID, nationality, or trait (e.g. Clinical Finisher)...'
                   : mode === 'clubs' || mode === 'world_rankings'
                   ? 'Search club, manager, playing style, formation, or stadium...'
+                  : mode === 'managers'
+                  ? 'Search manager name, nationality, club, league, or tactical style...'
                   : mode === 'nations'
                   ? 'Search national team, FIFA code, confederation, coach, or domestic league...'
                   : mode === 'positional_ranks'
@@ -1823,6 +2449,17 @@ export function DatabaseView({
                 }}
                 className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
               />
+              <input
+                type="number"
+                placeholder="Max $M"
+                title="Maximum market value ($M) for active players"
+                value={maxValueM}
+                onChange={(e) => {
+                  setMaxValueM(e.target.value);
+                  setPage(1);
+                }}
+                className="w-24 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
               <select
                 value={playerLens}
                 onChange={(e) => {
@@ -1833,6 +2470,7 @@ export function DatabaseView({
                 className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-amber-300 focus:border-amber-400 focus:outline-none"
               >
                 <option value="ALL">Scout Lens: All</option>
+                <option value="shortlisted">Shortlisted Players ({shortlist.length})</option>
                 <option value="wonderkids">Wonderkids (≤21 · 86+ POT)</option>
                 <option value="generational">Generational (94+ POT)</option>
                 <option value="club_trained">Club-Trained Hybrids</option>
@@ -1933,6 +2571,53 @@ export function DatabaseView({
                 <option value="debt">Negative Balance (Debt)</option>
                 <option value="elite_academy">Elite Academy (85+)</option>
               </select>
+            </>
+          )}
+
+          {mode === 'managers' && (
+            <>
+              <select
+                value={managerStatusFilter}
+                onChange={(e) => {
+                  setManagerStatusFilter(e.target.value as ManagerStatusFilter);
+                  setPage(1);
+                }}
+                aria-label="Filter by manager status"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active Club Managers</option>
+                <option value="pool">Free-Agent Manager Pool</option>
+                <option value="retired">Retired Legends</option>
+              </select>
+
+              <select
+                value={managerStyleFilter}
+                onChange={(e) => {
+                  setManagerStyleFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by preferred managerial style"
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="ALL">All Styles</option>
+                {MANAGER_STYLES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min Rating"
+                value={minManagerRating}
+                onChange={(e) => {
+                  setMinManagerRating(e.target.value);
+                  setPage(1);
+                }}
+                className="w-28 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-amber-400 focus:outline-none"
+              />
             </>
           )}
 
@@ -2076,11 +2761,24 @@ export function DatabaseView({
           <button
             type="button"
             onClick={resetFilters}
-            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0"
+            disabled={activeFilterCount === 0}
+            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-3 w-3" />
-            Reset
+            {activeFilterCount > 0 ? `Reset (${activeFilterCount})` : 'Reset'}
           </button>
+
+          {canExportCsv && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              title={`Export ${activeCount.toLocaleString()} filtered rows as CSV`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:border-emerald-400/40 hover:bg-emerald-500/10 whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3 w-3" />
+              Export CSV
+            </button>
+          )}
         </div>
       </div>
       )}
@@ -2265,14 +2963,19 @@ export function DatabaseView({
                       </td>
                       <td
                         className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap"
-                        title={p.valuationSignal?.tooltip}
+                        title={
+                          p.valuationSignal?.tooltip ||
+                          (p.releaseClause
+                            ? `Contract: ${p.contractYears ?? '—'}y · Release Clause: $${p.releaseClause.toFixed(1)}M`
+                            : undefined)
+                        }
                       >
                         {p.status === 'retired' ? (
                           '—'
                         ) : (
                           <div className="inline-flex flex-col items-end">
                             <span>{formatMarketValue(p.marketValue)}</span>
-                            {p.valuationSignal?.shortTag && (
+                            {p.valuationSignal?.shortTag ? (
                               <span
                                 className={`inline-flex items-center gap-1 text-[9px] font-semibold ${p.valuationSignal.textClass}`}
                               >
@@ -2287,7 +2990,11 @@ export function DatabaseView({
                                 )}
                                 <span>{p.valuationSignal.shortTag}</span>
                               </span>
-                            )}
+                            ) : p.contractYears !== undefined ? (
+                              <span className="text-[9px] text-slate-500">
+                                {p.contractYears}y{p.releaseClause ? ` · RC $${Math.round(p.releaseClause)}M` : ''}
+                              </span>
+                            ) : null}
                           </div>
                         )}
                       </td>
@@ -2528,7 +3235,22 @@ export function DatabaseView({
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="text-slate-200">{c.manager}</div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({
+                              kind: 'manager',
+                              name: c.manager,
+                              club: c.name,
+                              league: c.league,
+                              status: 'active',
+                            });
+                          }}
+                          className="text-slate-200 hover:text-amber-400 hover:underline text-left"
+                        >
+                          {c.manager}
+                        </button>
                         <div className="text-[11px] text-slate-400">{c.style} · {c.boardCulture}</div>
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-300 whitespace-nowrap">
@@ -2597,6 +3319,150 @@ export function DatabaseView({
           <PaginationBar
             noun="clubs"
             total={filteredClubs.length}
+            safePage={safePage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      {/* MANAGERS TABLE */}
+      {mode === 'managers' && (
+        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#121824]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02]">
+                  <th className="px-4 py-2.5 font-medium text-slate-400">Manager</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Status &amp; Assignment</th>
+                  <th className="px-3 py-2.5 font-medium text-slate-400">Style &amp; DNA</th>
+                  <ManagerSortHeader label="Age" k="age" />
+                  <ManagerSortHeader label="Rating" k="rating" />
+                  <ManagerSortHeader label="Adapt" k="adaptability" />
+                  <ManagerSortHeader label="Wage/wk" k="wage" />
+                  <ManagerSortHeader label="Conf." k="confidence" />
+                  <ManagerSortHeader label="Tenure" k="tenure" />
+                  <ManagerSortHeader label="Win %" k="win_pct" />
+                  <ManagerSortHeader label="Trophies" k="trophies" extraClass="px-4" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {pagedManagers.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-10 text-center text-xs text-slate-400">
+                      No managers matched the current filters. Try clearing Status, Style, or Min Rating.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedManagers.map((m) => {
+                    const statusBadge =
+                      m.status === 'active'
+                        ? { lbl: 'Active', cls: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300' }
+                        : m.status === 'pool'
+                        ? { lbl: 'Free Agent', cls: 'border-sky-500/35 bg-sky-500/15 text-sky-300' }
+                        : { lbl: `Ret. ${m.retiredYear || ''}`, cls: 'border-amber-500/35 bg-amber-500/15 text-amber-300' };
+                    return (
+                      <tr
+                        key={m.key}
+                        onClick={() =>
+                          onInspect({
+                            kind: 'manager',
+                            id: m.id || undefined,
+                            name: m.name,
+                            club: m.status === 'active' ? m.club : undefined,
+                            league: m.status === 'active' ? m.league : undefined,
+                            status: m.status,
+                          })
+                        }
+                        className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                      >
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <NationFlag nation={m.nationality} size="xs" />
+                            <div>
+                              <div className="font-semibold text-slate-100">{m.name}</div>
+                              <div className="text-[11px] text-slate-400">{m.nationality}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusBadge.cls}`}>
+                              {statusBadge.lbl}
+                            </span>
+                            {m.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onInspect({ kind: 'club', name: m.club, league: m.league });
+                                }}
+                                className="font-medium text-amber-300 hover:underline"
+                              >
+                                {m.club}
+                              </button>
+                            ) : (
+                              <span className="text-slate-300">{m.club}</span>
+                            )}
+                          </div>
+                          {m.status === 'active' && (
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {m.league} · {m.contractYears}y contract left
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="text-slate-200">{m.preferredStyle}</div>
+                          <div className="text-[11px] text-slate-400">{m.dnaStyle}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {m.age}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-amber-400">
+                          {m.rating}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {m.adaptability}/20
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                          {m.status === 'retired' ? '—' : `$${m.weeklyWage}K`}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          {m.status === 'active' ? (
+                            <span
+                              className={
+                                m.boardConfidence >= 72
+                                  ? 'text-emerald-400'
+                                  : m.boardConfidence >= 48
+                                  ? 'text-amber-300'
+                                  : 'text-rose-400'
+                              }
+                            >
+                              {m.boardConfidence}/100
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                          {m.status === 'active' ? `${m.yearsAtClub}y` : `${m.seasons}s`}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
+                          {m.matches > 0 ? `${m.winPct.toFixed(1)}%` : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-400">
+                          {m.trophiesTotal}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            noun="managers"
+            total={filteredManagers.length}
             safePage={safePage}
             totalPages={totalPages}
             onPageChange={setPage}

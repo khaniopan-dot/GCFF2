@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Edit3, PlusCircle, RefreshCw, UserPlus, Wand2, X } from 'lucide-react';
 import type { BoardCulture, Club, Player, PlayerAttributes, SeasonStats, StateFile } from '../../types/gcff';
 import { StudioIcon } from '../common/StudioIcon';
@@ -146,39 +146,52 @@ export function LiveEditorModal({
   const [editTransferBudget, setEditTransferBudget] = useState(60);
   const [editWageBudget, setEditWageBudget] = useState(1400);
 
-  if (!open) return null;
+  const deferredSearch = useDeferredValue(playerSearch);
 
-  // Gather all players & clubs across leagues
-  const allClubs: Array<{ leagueCode: string; clubName: string; club: Club }> = [];
-  const allPlayers: Array<{ leagueCode: string; clubName: string; player: Player }> = [];
-
-  for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
-    for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
-      allClubs.push({ leagueCode: lgCode, clubName: cname, club: c });
-      for (const p of c.players || []) {
-        allPlayers.push({ leagueCode: lgCode, clubName: cname, player: p });
+  // Gather all players & clubs across leagues (memoized; skipped when modal is closed)
+  const { allClubs, allPlayers } = useMemo(() => {
+    if (!open) return { allClubs: [], allPlayers: [] };
+    const clubs: Array<{ leagueCode: string; clubName: string; club: Club; tier: 1 | 2; searchKey: string }> = [];
+    const players: Array<{ leagueCode: string; clubName: string; player: Player; tier: 1 | 2; searchKey: string }> = [];
+    for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
+      const tier = getLeagueTier(lgCode, lgInfo);
+      const lgLower = lgCode.toLowerCase();
+      for (const [cname, c] of Object.entries(lgInfo.clubs || {})) {
+        const clubLower = cname.toLowerCase();
+        clubs.push({ leagueCode: lgCode, clubName: cname, club: c, tier, searchKey: `${clubLower} ${lgLower}` });
+        for (const p of c.players || []) {
+          players.push({
+            leagueCode: lgCode,
+            clubName: cname,
+            player: p,
+            tier,
+            searchKey: `${p.name.toLowerCase()} ${clubLower} ${lgLower}`,
+          });
+        }
       }
     }
-  }
+    return { allClubs: clubs, allPlayers: players };
+  }, [open, state.players]);
 
-  const q = playerSearch.trim().toLowerCase();
-  const filteredClubs = allClubs.filter(({ leagueCode, clubName }) => {
-    const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
-    if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
-    if (!q) return true;
-    return clubName.toLowerCase().includes(q) || leagueCode.toLowerCase().includes(q);
-  });
+  const filteredClubs = useMemo(() => {
+    if (!open) return [];
+    const q = deferredSearch.trim().toLowerCase();
+    return allClubs.filter(({ tier, searchKey }) => {
+      if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
+      return !q || searchKey.includes(q);
+    });
+  }, [open, allClubs, sidebarTierFilter, deferredSearch]);
 
-  const filteredPlayers = allPlayers.filter(({ leagueCode, clubName, player }) => {
-    const tier = getLeagueTier(leagueCode, state.players?.[leagueCode]);
-    if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
-    if (!q) return true;
-    return (
-      player.name.toLowerCase().includes(q) ||
-      clubName.toLowerCase().includes(q) ||
-      leagueCode.toLowerCase().includes(q)
-    );
-  });
+  const filteredPlayers = useMemo(() => {
+    if (!open) return [];
+    const q = deferredSearch.trim().toLowerCase();
+    return allPlayers.filter(({ tier, searchKey }) => {
+      if (sidebarTierFilter !== 'ALL' && String(tier) !== sidebarTierFilter) return false;
+      return !q || searchKey.includes(q);
+    });
+  }, [open, allPlayers, sidebarTierFilter, deferredSearch]);
+
+  if (!open) return null;
 
   const handleSelectPlayerForEdit = (clubName: string, p: Player, lgCode?: string) => {
     setSelectedPlayerKey(`${clubName}::${p.name}`);
@@ -319,6 +332,18 @@ export function LiveEditorModal({
               backup_skill: editPos === 'GK' || !editBackupPos ? 0 : Math.max(0, Math.min(100, Number(editBackupSkill) || 65)),
               club_trained_position: editPos === 'GK' ? null : editTrainedPos || null,
               club_trained_skill: editPos === 'GK' || !editTrainedPos ? 0 : Math.max(0, Math.min(100, Number(editTrainedSkill) || 45)),
+              club_trained_by:
+                editPos === 'GK' || !editTrainedPos
+                  ? null
+                  : c.players[idx].club_trained_position === editTrainedPos
+                  ? c.players[idx].club_trained_by ?? origClubName
+                  : origClubName,
+              club_trained_season:
+                editPos === 'GK' || !editTrainedPos
+                  ? undefined
+                  : c.players[idx].club_trained_position === editTrainedPos
+                  ? c.players[idx].club_trained_season ?? state.meta.year
+                  : state.meta.year,
               overall: Number(editOvr),
               age: Number(editAge),
               nationality: editNat.trim() || 'England',
