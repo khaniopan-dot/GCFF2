@@ -14,14 +14,71 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-11';
+export const CURRENT_GENERATION = 'Gen-12';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-11',
-    title: '11th Generation: Club Captaincy, U21 Mentorship, Fierce Derbies & Best XI / Golden Boy',
+    generation: 'Gen-12',
+    title: '12th Generation: Live 52-Week Simulation, Dynamic Transfer Windows & Living Football Calendar',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 12 fundamentally transforms GCFF Studio from batch year-by-year processing into a living 52-week football universe. Every transfer window, league matchweek, Champions Cup round, international break, weekly cashflow swing, player attribute growth/decline tick, injury recovery, contract-end retirement announcement, mid-season manager sacking, and Ballon d\'Or suspense shift unfolds live week by week—with full week-and-season time travel.',
+    liveFeatures: [
+      {
+        area: 'Week-by-Week Primary Simulation & Fast-Forward Controls',
+        summary:
+          'Advance one week at a time with Sim Week N or jump cleanly to +4 Weeks, Next Major Event, Summer/Winter Deadline Day, or End of Season—while preserving batch Season Sim as a secondary fast-forward tool.',
+      },
+      {
+        area: 'Live Transfer Windows & Deadline Days',
+        summary:
+          'Summer (Weeks 1–6) and Winter (Weeks 20–23) windows open and close dynamically with Deadline Day intensity multipliers, immediate mid-season squad integration, and live collapse/fee reporting.',
+      },
+      {
+        area: '52-Week Living Calendar & Live Command Hub',
+        summary:
+          'Tracks all 30 domestic league matchweeks, Champions Cup & 2nd Champions Cup draws/groups/knockouts, 3 international breaks, CWC, World Cup, Custom Cups, Ceremony Night (Wk 49), and Season Review.',
+      },
+      {
+        area: 'Weekly Attribute Physics, Finance & Contract-End Retirements',
+        summary:
+          'Player OVR development and decline accumulate fractionally every week, wages/TV/commercial/facility upkeep settle weekly, career-ending injuries trigger immediate retirement, and aging veterans announce contract-end retirements retiring at Week 51.',
+      },
+      {
+        area: 'Mid-Season Manager Pressure, Ballon d\'Or Race & Underperformers',
+        summary:
+          'Tracks weekly Ballon d\'Or Top 25 contender momentum with ▲/▼ deltas before Week 49 Ceremony Night, monitors club expectations vs table reality (Crisis / Underperforming / Overachieving), and executes live mid-season manager sackings & hires.',
+      },
+      {
+        area: 'Week & Season Time-Travel Snapshots + Season End Rollover',
+        summary:
+          'Browse any historical week snapshot (< Prev / Next > or Week dropdown), return to Live with one click, or rewind and resume simulation from any earlier week. Week 52 opens a Season End Review modal to launch Season Y+1.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Live Week-by-Week Universe',
+        summary:
+          'Matches, transfers, finances, injuries, and manager confidence all evolve live week by week across a full 52-week calendar.',
+      },
+      {
+        area: 'Ballon d\'Or Suspense & Hot-Seat Watch',
+        summary:
+          'Follow weekly Top 25 Ballon d\'Or shifts and underperforming clubs fighting off mid-season sackings.',
+      },
+      {
+        area: 'Full Snapshot Time Travel',
+        summary:
+          'Step back to any saved week or season in IndexedDB and even branch/resume from an earlier week.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-11',
+    title: '11th Generation: Club Captaincy, U21 Mentorship, Fierce Derbies & Best XI / Golden Boy',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
     summary:
       'Generation 11 breathes deeper dressing-room authority, heated historic and emerging rivalries, and prestigious seasonal honors into every matchweek: persistent Club Captains & Vice-Captains stabilize big-match composure and penalty shootouts, veteran unit leaders mentor U21 prospects into faster growth, 45+ historic and emergent rivalries ignite matchday atmosphere and ticket demand, and seasonal Best XI (World & Per-League Team of the Season) plus U21 Golden Boy Top 10 honor standout performers across every role.',
     liveFeatures: [

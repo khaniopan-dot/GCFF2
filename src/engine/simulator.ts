@@ -170,11 +170,11 @@ export interface SimResult {
 
 export type SimProgressCallback = (stage: string, pct: number) => void;
 
-function playerKey(p: Player): string {
+export function playerKey(p: Player): string {
   return p.id || p.name;
 }
 
-function adjustMorale(club: Club, delta: number) {
+export function adjustMorale(club: Club, delta: number) {
   const cur = club.morale ?? 75.0;
   club.morale = Math.round(clampFloat(cur + delta, 45.0, 100.0) * 10) / 10;
 }
@@ -228,7 +228,7 @@ function computeShotXg(
   return Math.max(0.015, Math.min(0.48, base));
 }
 
-function physCurve(age: number): number {
+export function physCurve(age: number): number {
   if (age <= 18) return 6;
   if (age <= 20) return 4;
   if (age <= 22) return 2;
@@ -241,7 +241,7 @@ function physCurve(age: number): number {
   return -10;
 }
 
-function gkCurve(age: number): number {
+export function gkCurve(age: number): number {
   if (age <= 21) return 4;
   if (age <= 25) return 3;
   if (age <= 29) return 2;
@@ -252,7 +252,7 @@ function gkCurve(age: number): number {
   return -4;
 }
 
-function positionGrowthWeight(pos: string, attr: string): number {
+export function positionGrowthWeight(pos: string, attr: string): number {
   const isAtt = pos === 'ST' || pos === 'LW' || pos === 'RW';
   const isCam = pos === 'CAM';
   const isDef = pos === 'CB' || pos === 'LB' || pos === 'RB' || pos === 'CDM';
@@ -677,7 +677,7 @@ export interface RetirementVerdict {
   detail?: string;
 }
 
-function evaluateRetirement(
+export function evaluateRetirement(
   p: Player,
   rng: RNG,
   prevSeasonStats?: SeasonStats,
@@ -814,7 +814,7 @@ function generateName(used: Set<string>, rng: RNG, homeNat?: string | null): [st
   return pickNameWithNationality(used, rng, homeNat);
 }
 
-function generateNewgen(
+export function generateNewgen(
   clubRep: number,
   clubAcademy: number,
   used: Set<string>,
@@ -981,7 +981,7 @@ function generateNewgen(
   };
 }
 
-function starterAvg(squad: Player[]): Record<string, number> {
+export function starterAvg(squad: Player[]): Record<string, number> {
   const byPos: Record<string, number[]> = {};
   for (const pl of squad) {
     if (!byPos[pl.position]) byPos[pl.position] = [];
@@ -1005,7 +1005,7 @@ function hashPlayerId(s: string): number {
   return h >>> 0;
 }
 
-function isOneClubLoyal(p: Player, club: Club): boolean {
+export function isOneClubLoyal(p: Player, club: Club): boolean {
   if ((p.career_stats?.transfers?.length || 0) > 0) return false;
   const roll = hashPlayerId(p.id || p.name) % 100;
   const isCaptain = (p.traits || []).includes('Captain Material');
@@ -1015,7 +1015,7 @@ function isOneClubLoyal(p: Player, club: Club): boolean {
   return loyalSoul && p.overall >= 75;
 }
 
-interface TransferValuationQuote {
+export interface TransferValuationQuote {
   isFreeAgent: boolean;
   fairFeeM: number;
   offeredFeeM: number;
@@ -1024,7 +1024,7 @@ interface TransferValuationQuote {
   rejectReason?: string;
 }
 
-function evaluateTransferTerms(
+export function evaluateTransferTerms(
   target: Player,
   sLg: string,
   seller: Club,
@@ -1220,7 +1220,7 @@ function evaluateTransferTerms(
   return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: true };
 }
 
-function executeTransferMove(
+export function executeTransferMove(
   target: Player,
   sLg: string,
   sName: string,
@@ -1324,14 +1324,27 @@ function executeTransferMove(
   return true;
 }
 
-function runTransferWindow(
+export interface TransferExecutedEvent {
+  player: Player;
+  from: string;
+  fromLg: string;
+  to: string;
+  toLg: string;
+  feeM: number;
+  isFreeAgent: boolean;
+  wageK: number;
+  kind: 'ambition' | 'surplus' | 'peer' | 'youth';
+}
+
+export function runTransferWindow(
   db: Record<string, LeagueEntry>,
   season: number,
   rng: RNG,
   windowName = 'Summer',
   maxMoves?: number,
   rejectedLog?: RejectedTransferRecord[],
-  touchedClubsOut?: Set<Club>
+  touchedClubsOut?: Set<Club>,
+  onTransferExecuted?: (ev: TransferExecutedEvent) => void
 ): number {
   // Ensure every player enters the window with fresh dynamic valuation (form, contract & momentum)
   for (const lg of Object.values(db)) {
@@ -1439,6 +1452,7 @@ function runTransferWindow(
 
   const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
     if (movedKeys.has(playerKey(p))) return false;
+    if (p.pending_transfer) return false;
     if (p.career_ending_injury || (p.season_stats?.injured_weeks || 0) >= 20) return false;
     const isFree = (p.contract_years_remaining ?? 2) <= 0;
     const transfers = p.career_stats?.transfers || [];
@@ -1502,6 +1516,20 @@ function runTransferWindow(
     buysCount[bName] = (buysCount[bName] || 0) + 1;
     sellsCount[sName] = (sellsCount[sName] || 0) + 1;
     moved++;
+    if (onTransferExecuted) {
+      const lastTx = p.career_stats?.transfers?.[p.career_stats.transfers.length - 1];
+      onTransferExecuted({
+        player: p,
+        from: sName,
+        fromLg: sLg,
+        to: bName,
+        toLg: bLg,
+        feeM: lastTx?.fee_paid ?? quote?.offeredFeeM ?? 0,
+        isFreeAgent: lastTx?.is_free_agent ?? quote?.isFreeAgent ?? false,
+        wageK: lastTx?.wage_agreed ?? quote?.offeredWage ?? p.weekly_wage ?? 0,
+        kind,
+      });
+    }
     return true;
   };
 
@@ -4712,7 +4740,7 @@ export function recoverInjuries(clubs: Record<string, Club>, teamNames?: string[
   }
 }
 
-function generateFixtures(clubNames: string[], rng: RNG): Array<Array<[string, string]>> {
+export function generateFixtures(clubNames: string[], rng: RNG): Array<Array<[string, string]>> {
   const list = [...clubNames];
   if (list.length < 2) return [];
   if (list.length % 2 === 1) list.push('__BYE__');
@@ -4789,7 +4817,7 @@ export function extractHattricks(match: MatchResult, competitionName: string, le
   return out;
 }
 
-function isStandardChampionsCup(cup?: CustomCupTemplate): boolean {
+export function isStandardChampionsCup(cup?: CustomCupTemplate): boolean {
   if (!cup) return true;
   return (
     cup.frequency === 'ANNUAL' &&
@@ -4801,7 +4829,7 @@ function isStandardChampionsCup(cup?: CustomCupTemplate): boolean {
   );
 }
 
-function isStandardCwc(cup?: CustomCupTemplate): boolean {
+export function isStandardCwc(cup?: CustomCupTemplate): boolean {
   if (!cup) return true;
   return (
     cup.frequency === 'QUADRENNIAL' &&
@@ -7458,6 +7486,9 @@ export function simulateSeason(
       economy_version: 4,
       facilities_version: 2,
       tech_base_year: techBaseYear,
+      currentWeek: 52,
+      seasonEnded: true,
+      sim_mode: 'season',
     },
     players: db,
     records: allTimeRecords,

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Play, Square, X } from 'lucide-react';
+import { FastForward, Play, Square, X } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
 
 interface SimModalProps {
   open: boolean;
   latestYear: number;
+  currentWeek?: number | null;
   leaguesCount?: number;
   clubsCount?: number;
   isSimulating: boolean;
@@ -13,12 +14,14 @@ interface SimModalProps {
   progressPct: number;
   onClose: () => void;
   onRunSimulation: (seasonsCount: number, seed: number | null) => void;
+  onFinishCurrentSeason?: () => void;
   onRequestStop?: () => void;
 }
 
 export function SimModal({
   open,
   latestYear,
+  currentWeek = null,
   leaguesCount = 12,
   clubsCount = 192,
   isSimulating,
@@ -27,6 +30,7 @@ export function SimModal({
   progressPct,
   onClose,
   onRunSimulation,
+  onFinishCurrentSeason,
   onRequestStop,
 }: SimModalProps) {
   const [seasonsCount, setSeasonsCount] = useState(1);
@@ -47,6 +51,7 @@ export function SimModal({
 
   if (!open) return null;
 
+  const isMidSeason = currentWeek !== null && currentWeek > 0 && currentWeek < 52;
   const targetEndYear = latestYear + seasonsCount;
   const simYears = Array.from({ length: seasonsCount }, (_, i) => latestYear + i + 1);
   const includesCwc = simYears.some((y) => y % 4 === 0);
@@ -61,9 +66,14 @@ export function SimModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <div className="w-full max-w-md rounded-lg border border-white/15 bg-[#121824] p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <h2 className="font-display text-lg font-semibold text-slate-100">
-            Simulate Season{seasonsCount > 1 ? 's' : ''}
-          </h2>
+          <div>
+            <div className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+              Secondary Mode · Fast-Forward
+            </div>
+            <h2 className="font-display text-lg font-semibold text-slate-100">
+              Batch Season Simulator
+            </h2>
+          </div>
           <button
             type="button"
             disabled={isSimulating}
@@ -75,21 +85,43 @@ export function SimModal({
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
+          {isMidSeason && onFinishCurrentSeason && (
+            <div className="rounded-md border border-amber-400/35 bg-amber-400/[0.08] p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-amber-300">
+                  Season {latestYear} in progress (Week {currentWeek}/52)
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  Finish remaining weeks of {latestYear} instead of skipping straight to {latestYear + 1}.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSimulating}
+                onClick={onFinishCurrentSeason}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-3 py-1.5 font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-50 shrink-0 whitespace-nowrap"
+              >
+                <FastForward className="h-3.5 w-3.5" />
+                Finish {latestYear}
+              </button>
+            </div>
+          )}
+
           <p className="text-slate-300 leading-relaxed">
-            Runs the full {CURRENT_GENERATION} engine from <span className="font-mono text-amber-400">{latestYear}</span>{' '}
-            through{' '}
+            Fast-forwards full {CURRENT_GENERATION} seasons in batch from{' '}
+            <span className="font-mono text-amber-400">{latestYear}</span> through{' '}
             <span className="font-mono text-amber-400">
               {seasonsCount === 1 ? latestYear + 1 : `${latestYear + 1}–${targetEndYear}`}
             </span>
-            : Summer &amp; Winter transfers, player &amp; manager progression, retirements, youth intake, 30
+            : Summer &amp; Winter windows, player &amp; manager progression, retirements, youth intake, 30
             matchweeks across {leaguesCount} divisions, Champions Cup{includesCwc ? `, Club World Cup (${cwcDisplayCount} clubs)` : ''},
             {includesWc ? ' FIFA World Cup (32 nations),' : ''} European Nations League, Allover World League,
-            FIFA World Rankings, 500-coach Ballon d&apos;Or vote, and yearbook generation.
+            500-coach Ballon d&apos;Or vote, and yearbook generation. Use <span className="text-amber-300 font-medium">Sim Week</span> in the top bar for live week-by-week control.
           </p>
 
           <div>
             <label className="block font-medium text-slate-300" htmlFor="sim-count">
-              Seasons to Simulate Consecutively (Type or Select Years)
+              Seasons to Batch-Simulate (1–200 Years)
             </label>
             <div className="mt-1.5 flex items-center gap-2">
               <input
@@ -146,7 +178,7 @@ export function SimModal({
                 <span className="truncate">{progressText || 'Simulating...'}</span>
                 <span className="font-mono text-amber-400 tabular-nums shrink-0">{progressPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-1.5 w-full overflow-hidden rounded bg-white/10">
                 <div
                   className="h-full bg-amber-400 transition-all duration-150"
                   style={{ width: `${progressPct}%` }}
@@ -190,7 +222,7 @@ export function SimModal({
             className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-4 py-2 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
-            {isSimulating ? 'Simulating...' : `Start Simulation`}
+            {isSimulating ? 'Simulating...' : `Run Batch (${seasonsCount}y)`}
           </button>
         </div>
       </div>

@@ -8,11 +8,13 @@ import {
   FolderPlus,
   Loader2,
   Pencil,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { describeWeekPhase, getWindowStateForWeek } from '../engine/weeklySimulator';
 import { NATIONAL_TEAMS_32 } from '../engine/constants';
 import { computeManagerRating } from '../engine/managerAI';
 import { getLeagueNationName, resolveNationalTeamState } from '../utils/nationHelpers';
@@ -36,12 +38,19 @@ interface WorkspaceBarProps {
   saves: SaveSlot[];
   activeSave: SaveSlot | null;
   activeYear: number | null;
+  activeWeek?: number | null;
+  availableWeeks?: number[];
   isSwitchingYear?: boolean;
+  isSwitchingWeek?: boolean;
+  isViewingPastSnapshot?: boolean;
   state: StateFile | null;
   matchesDb: MatchesDatabase | null;
   yearbookText: string;
   onSelectSave: (saveId: string) => void;
   onSelectYear: (year: number) => void;
+  onSelectWeek?: (week: number) => void;
+  onJumpToLive?: () => void;
+  onResumeFromWeek?: () => void;
   onRenameSave?: (saveId: string, newName: string) => Promise<void> | void;
   onOpenNewWorld: () => void;
   onOpenImport: () => void;
@@ -77,12 +86,19 @@ export function WorkspaceBar({
   saves,
   activeSave,
   activeYear,
+  activeWeek = null,
+  availableWeeks = [],
   isSwitchingYear = false,
+  isSwitchingWeek = false,
+  isViewingPastSnapshot = false,
   state,
   matchesDb,
   yearbookText,
   onSelectSave,
   onSelectYear,
+  onSelectWeek,
+  onJumpToLive,
+  onResumeFromWeek,
   onRenameSave,
   onOpenNewWorld,
   onOpenImport,
@@ -99,6 +115,7 @@ export function WorkspaceBar({
   const [activeHitIdx, setActiveHitIdx] = useState(-1);
   const [exportOpen, setExportOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRewind, setConfirmRewind] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
@@ -119,6 +136,7 @@ export function WorkspaceBar({
         setActiveHitIdx(-1);
         setExportOpen(false);
         setConfirmDelete(false);
+        setConfirmRewind(false);
         setRenaming(false);
       }
     };
@@ -138,7 +156,8 @@ export function WorkspaceBar({
 
   useEffect(() => {
     setRenaming(false);
-  }, [activeSave?.id]);
+    setConfirmRewind(false);
+  }, [activeSave?.id, activeYear, activeWeek]);
 
   const quickHits = useMemo<QuickHit[]>(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -299,6 +318,42 @@ export function WorkspaceBar({
   const prevYearVal = yearIdx > 0 ? activeSave.years[yearIdx - 1] : null;
   const nextYearVal = yearIdx >= 0 && yearIdx < activeSave.years.length - 1 ? activeSave.years[yearIdx + 1] : null;
 
+  const resolvedWeek =
+    activeWeek ??
+    state.live_season?.currentWeek ??
+    state.meta?.currentWeek ??
+    null;
+  const sortedWeeks = availableWeeks.length > 0
+    ? availableWeeks
+    : resolvedWeek !== null
+    ? [resolvedWeek]
+    : [];
+  const weekIdx = resolvedWeek !== null ? sortedWeeks.indexOf(resolvedWeek) : -1;
+  const prevWeekVal = weekIdx > 0 ? sortedWeeks[weekIdx - 1] : null;
+  const nextWeekVal = weekIdx >= 0 && weekIdx < sortedWeeks.length - 1 ? sortedWeeks[weekIdx + 1] : null;
+
+  const livePhaseInfo =
+    state.live_season && resolvedWeek !== null
+      ? {
+          label:
+            state.live_season.phaseLabel ||
+            describeWeekPhase(resolvedWeek, currentYearVal, state.live_season.league_mw_week_map || {}).phaseLabel,
+          windowState: state.live_season.windowState ?? getWindowStateForWeek(resolvedWeek),
+        }
+      : resolvedWeek !== null
+      ? {
+          label: describeWeekPhase(resolvedWeek, currentYearVal, {}).phaseLabel,
+          windowState: getWindowStateForWeek(resolvedWeek),
+        }
+      : null;
+
+  const canResumeHere =
+    Boolean(isViewingPastSnapshot) &&
+    currentYearVal === activeSave.latestYear &&
+    resolvedWeek !== null &&
+    resolvedWeek < (activeSave.currentWeek ?? 52) &&
+    Boolean(onResumeFromWeek);
+
   const submitRename = async () => {
     const trimmed = renameDraft.trim();
     if (trimmed && trimmed !== activeSave.name && onRenameSave) {
@@ -423,6 +478,121 @@ export function WorkspaceBar({
               <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400 shrink-0" aria-label="Loading season" />
             )}
           </div>
+
+          {sortedWeeks.length > 0 && resolvedWeek !== null && onSelectWeek && (
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="week-select" className="text-xs text-slate-400 whitespace-nowrap">
+                Week
+              </label>
+              {sortedWeeks.length > 1 && (
+                <button
+                  type="button"
+                  disabled={prevWeekVal === null}
+                  onClick={() => prevWeekVal !== null && onSelectWeek(prevWeekVal)}
+                  title={prevWeekVal !== null ? `Previous Week (Wk ${prevWeekVal})` : 'Earliest saved week'}
+                  className="inline-flex items-center rounded-md border border-white/10 bg-[#0B0F17] p-1.5 text-slate-300 hover:border-amber-400/40 hover:text-amber-300 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  aria-label="Previous week"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <select
+                id="week-select"
+                value={resolvedWeek}
+                onChange={(e) => onSelectWeek(Number(e.target.value))}
+                className="rounded-md border border-white/10 bg-[#0B0F17] px-2 py-1.5 font-mono text-xs font-semibold text-sky-300 tabular-nums focus:border-amber-400 focus:outline-none"
+              >
+                {sortedWeeks.map((w) => (
+                  <option key={w} value={w}>
+                    Wk {w}/52
+                  </option>
+                ))}
+              </select>
+              {sortedWeeks.length > 1 && (
+                <button
+                  type="button"
+                  disabled={nextWeekVal === null}
+                  onClick={() => nextWeekVal !== null && onSelectWeek(nextWeekVal)}
+                  title={nextWeekVal !== null ? `Next Week (Wk ${nextWeekVal})` : 'Latest week in this season'}
+                  className="inline-flex items-center rounded-md border border-white/10 bg-[#0B0F17] p-1.5 text-slate-300 hover:border-amber-400/40 hover:text-amber-300 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  aria-label="Next week"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {isSwitchingWeek && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400 shrink-0" aria-label="Loading week" />
+              )}
+            </div>
+          )}
+
+          {livePhaseInfo && (
+            <div className="hidden xl:flex items-center gap-2 border-l border-white/10 pl-3 text-[11px]">
+              <span className="font-medium text-slate-300 whitespace-nowrap">{livePhaseInfo.label}</span>
+              {livePhaseInfo.windowState ? (
+                <span
+                  className={`border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ${
+                    livePhaseInfo.windowState.isDeadlineDay
+                      ? 'border-red-500/50 bg-red-500/15 text-red-300'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {livePhaseInfo.windowState.isDeadlineDay
+                    ? `${livePhaseInfo.windowState.windowName} Deadline Day`
+                    : `${livePhaseInfo.windowState.windowName} Window · Closes Wk ${livePhaseInfo.windowState.closesWeek}`}
+                </span>
+              ) : (
+                <span className="border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                  Window Closed
+                </span>
+              )}
+            </div>
+          )}
+
+          {isViewingPastSnapshot && onJumpToLive && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onJumpToLive}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-400/15 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-400/25 transition-colors whitespace-nowrap shrink-0"
+              >
+                Jump to Live
+              </button>
+              {canResumeHere && (
+                confirmRewind ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmRewind(false);
+                        onResumeFromWeek?.();
+                      }}
+                      className="rounded-md bg-amber-400 px-2.5 py-1 text-xs font-semibold text-[#0B0F17] hover:bg-amber-300 whitespace-nowrap"
+                    >
+                      Overwrite Future Wks?
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRewind(false)}
+                      className="rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRewind(true)}
+                    title={`Discard weeks after Wk ${resolvedWeek} and resume simulating from here`}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Resume from Wk {resolvedWeek}
+                  </button>
+                )
+              )}
+            </div>
+          )}
 
           <button
             type="button"

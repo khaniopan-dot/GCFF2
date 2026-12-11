@@ -1195,12 +1195,13 @@ function advanceCycleGroupWindow(
   labelPrefix: string,
   importanceWeight: number,
   playerAccum: Record<string, CyclePlayerAccum>
-): void {
+): MatchResult[] {
   const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
   for (const row of bucket.standings) {
     table[row.club] = { P: row.P, W: row.W, D: row.D, L: row.L, GF: row.GF, GA: row.GA, Pts: row.Pts };
   }
   const endIdx = Math.min(bucket.fixtures.length, matchesTargetUpTo);
+  const newlyPlayed: MatchResult[] = [];
   for (let i = bucket.playedCount; i < endIdx; i++) {
     const [home, away] = bucket.fixtures[i];
     const m = runSingleInternationalMatch(
@@ -1218,11 +1219,18 @@ function advanceCycleGroupWindow(
     );
     applyMatchToStandingsTable(table, m);
     bucket.matches.push(m);
+    newlyPlayed.push(m);
     const participants = new Set<string>(Object.keys(m.ratings || {}));
     accumulateCyclePlayerStats(playerAccum, m, squads, participants);
   }
   bucket.playedCount = endIdx;
   bucket.standings = sortStandingsRows(table, nations);
+  return newlyPlayed;
+}
+
+export interface InternationalBreakPlayedMatch {
+  competition: string;
+  match: MatchResult;
 }
 
 export function runInternationalBreakWindow(
@@ -1231,9 +1239,9 @@ export function runInternationalBreakWindow(
   windowIdx: 1 | 2 | 3,
   rng: RNG,
   deps: InternationalSimDeps
-): void {
+): InternationalBreakPlayedMatch[] {
   const cycle = state.international_cycle;
-  if (!cycle || !cycle.active) return;
+  if (!cycle || !cycle.active) return [];
 
   const nations = ensureNationsInitialized(state, season, rng);
   const usedNames = collectUsedPlayerNames(state);
@@ -1253,8 +1261,11 @@ export function runInternationalBreakWindow(
   const tB = enlLeagueBTargets[windowIdx - 1];
   const tAll = alloverTargets[windowIdx - 1];
 
+  const playedOut: InternationalBreakPlayedMatch[] = [];
+
   for (const [gName, grp] of Object.entries(cycle.nationsLeague.leagueA)) {
-    advanceCycleGroupWindow(
+    const label = `ENL League A (${gName})`;
+    const ms = advanceCycleGroupWindow(
       grp,
       tA,
       nations,
@@ -1266,9 +1277,11 @@ export function runInternationalBreakWindow(
       28,
       cycle.nationsLeague.playerStats
     );
+    for (const match of ms) playedOut.push({ competition: label, match });
   }
   for (const [gName, grp] of Object.entries(cycle.nationsLeague.leagueB)) {
-    advanceCycleGroupWindow(
+    const label = `ENL League B (${gName})`;
+    const ms = advanceCycleGroupWindow(
       grp,
       tB,
       nations,
@@ -1280,9 +1293,11 @@ export function runInternationalBreakWindow(
       22,
       cycle.nationsLeague.playerStats
     );
+    for (const match of ms) playedOut.push({ competition: label, match });
   }
   for (const [gName, grp] of Object.entries(cycle.alloverLeague.groups)) {
-    advanceCycleGroupWindow(
+    const label = `Allover League Grp ${gName}`;
+    const ms = advanceCycleGroupWindow(
       grp,
       tAll,
       nations,
@@ -1294,6 +1309,7 @@ export function runInternationalBreakWindow(
       26,
       cycle.alloverLeague.playerStats
     );
+    for (const match of ms) playedOut.push({ competition: label, match });
   }
 
   recordSquadCallUpHistory(
@@ -1313,6 +1329,7 @@ export function runInternationalBreakWindow(
     'allover_league'
   );
   recomputeWorldRanks(nations, season);
+  return playedOut;
 }
 
 function buildRegionalAwards(
@@ -1673,7 +1690,7 @@ export function finalizeInternationalCycle(
   return { nationsLeague: nationsLeagueOut, alloverLeague: alloverLeagueOut };
 }
 
-export function buildYear1CycleSnapshots(state: StateFile): {
+export function getLiveInternationalSnapshots(state: StateFile): {
   nationsLeague: NationsLeagueSeasonData | null;
   alloverLeague: AlloverLeagueSeasonData | null;
 } {
@@ -1708,6 +1725,13 @@ export function buildYear1CycleSnapshots(state: StateFile): {
       ),
     },
   };
+}
+
+export function buildYear1CycleSnapshots(state: StateFile): {
+  nationsLeague: NationsLeagueSeasonData | null;
+  alloverLeague: AlloverLeagueSeasonData | null;
+} {
+  return getLiveInternationalSnapshots(state);
 }
 
 export function getNationalTeamClubProxy(

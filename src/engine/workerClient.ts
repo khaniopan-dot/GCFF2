@@ -1,8 +1,16 @@
 import { buildYearbookDigest, renderYearbookText } from './digest';
 import { generateWorld, migrateState } from './generator';
 import { simulateSeason } from './simulator';
+import {
+  advanceWeeks,
+  initializeLiveSeason,
+  simulateSingleWeek,
+  startNextSeasonFromWeek52,
+  type WeeklyAdvanceMode,
+  type WeeklyAdvanceOutput,
+} from './weeklySimulator';
 import type { WorkerRequest, WorkerResponse } from './simWorker';
-import type { MatchesDatabase, StateFile, YearbookDigest } from '../types/gcff';
+import type { MatchesDatabase, SeasonBundle, StateFile, YearbookDigest } from '../types/gcff';
 
 export interface EnginePayload {
   state: StateFile;
@@ -74,10 +82,14 @@ export async function runGenerateWorld(
 
   onProgress?.('Building 96 Clubs & Rosters', 40);
   const state = generateWorld(season, seed);
-  const digest = buildYearbookDigest(state, null);
-  const yearbookText = renderYearbookText(state, null, digest);
+  const initialized = initializeLiveSeason(state, season, seed);
   onProgress?.('Complete', 100);
-  return { state, matchesDb: null, digest, yearbookText };
+  return {
+    state: initialized.state,
+    matchesDb: initialized.matchesDb,
+    digest: initialized.digest,
+    yearbookText: initialized.yearbookText,
+  };
 }
 
 export async function runSimulateSeason(
@@ -106,4 +118,47 @@ export async function runBuildDigest(
   const digest = buildYearbookDigest(migrated, matchesDb);
   const yearbookText = renderYearbookText(migrated, matchesDb, digest);
   return { state: migrated, matchesDb, digest, yearbookText, migratedCount };
+}
+
+export async function runInitWeeklySeason(
+  prevState: StateFile,
+  targetSeason?: number,
+  seed?: number | null
+): Promise<SeasonBundle> {
+  const promise = runInWorker<SeasonBundle>({ type: 'INIT_WEEKLY_SEASON', prevState, targetSeason, seed });
+  if (promise) return promise;
+  return initializeLiveSeason(prevState, targetSeason, seed);
+}
+
+export async function runSimulateWeek(
+  bundle: SeasonBundle,
+  seed?: number | null
+): Promise<SeasonBundle> {
+  const promise = runInWorker<SeasonBundle>({ type: 'SIM_WEEK', bundle, seed });
+  if (promise) return promise;
+  return simulateSingleWeek(bundle, seed);
+}
+
+export async function runAdvanceWeeks(
+  bundle: SeasonBundle,
+  mode: WeeklyAdvanceMode,
+  count?: number,
+  seed?: number | null,
+  onProgress?: (stage: string, pct: number) => void
+): Promise<WeeklyAdvanceOutput> {
+  const promise = runInWorker<WeeklyAdvanceOutput>(
+    { type: 'ADVANCE_WEEKS', bundle, mode, count, seed },
+    onProgress
+  );
+  if (promise) return promise;
+  return advanceWeeks(bundle, { mode, count }, seed, onProgress);
+}
+
+export async function runRolloverSeason(
+  bundle: SeasonBundle,
+  seed?: number | null
+): Promise<SeasonBundle> {
+  const promise = runInWorker<SeasonBundle>({ type: 'ROLLOVER_SEASON', bundle, seed });
+  if (promise) return promise;
+  return startNextSeasonFromWeek52(bundle, seed);
 }

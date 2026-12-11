@@ -1728,6 +1728,38 @@ export function ActivePlayerDetailBody({
               {player.career_ending_injury.diagnosis} ({player.career_ending_injury.competition}) — ruled out for the season and set to retire at season end.
             </div>
           )}
+          {player.retiring_at_contract_end && (
+            <div className="mt-2 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-200">
+              <span className="font-mono font-semibold uppercase text-amber-300">RETIRING AT CONTRACT END:</span>{' '}
+              Set to retire upon contract expiry at the conclusion of Season {state.meta?.year} (Week 51).
+            </div>
+          )}
+          {player.pending_transfer && (
+            <div className="mt-2 rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-200">
+              <span className="font-mono font-semibold uppercase text-sky-300">AGREED FUTURE MOVE:</span>{' '}
+              Joins{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  onInspect({
+                    kind: 'club',
+                    name: player.pending_transfer!.to,
+                    league: player.pending_transfer!.toLg,
+                  })
+                }
+                className="font-semibold text-amber-300 hover:underline"
+              >
+                {player.pending_transfer.to}
+              </button>{' '}
+              ({player.pending_transfer.toLg}) · Effective {player.pending_transfer.effectiveWindow} S
+              {player.pending_transfer.effectiveSeason} ·{' '}
+              {player.pending_transfer.isFreeAgent
+                ? 'Bosman Free Transfer'
+                : `$${player.pending_transfer.feeM.toFixed(1)}M fee`}{' '}
+              · ${player.pending_transfer.wageK}K/wk (agreed Wk {player.pending_transfer.agreedWeek}, S
+              {player.pending_transfer.agreedSeason}).
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-slate-300">
             {posRanks.nowRank && (
               <span className="rounded border border-white/10 bg-[#121824] px-2 py-0.5">
@@ -1831,6 +1863,11 @@ export function ActivePlayerDetailBody({
             </div>
             <div className="text-[10px] font-mono text-slate-400 tabular-nums">
               Next ~{forecast.points[0]?.expected ?? player.overall}
+              {state.live_season && player._dev_acc !== undefined && Math.abs(player._dev_acc) >= 0.05 && (
+                <span className={player._dev_acc >= 0 ? 'ml-1 text-emerald-400' : 'ml-1 text-rose-400'}>
+                  ({player._dev_acc >= 0 ? '+' : ''}{player._dev_acc.toFixed(1)})
+                </span>
+              )}
             </div>
           </div>
         </div>

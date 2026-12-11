@@ -56,6 +56,10 @@ export function exportYearbookTxt(year: number, text: string) {
   downloadTextFile(`yearbook_${year}.txt`, text, 'text/plain;charset=utf-8');
 }
 
+export function exportWeekbookTxt(year: number, week: number, text: string) {
+  downloadTextFile(`weekbook_${year}_wk${week}.txt`, text, 'text/plain;charset=utf-8');
+}
+
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
   const str = String(value);

@@ -176,8 +176,19 @@ export function CompetitionsView({
   const activePairedLg = getPairedLeague(activeLg, state.players?.[activeLg]);
   const leagueStanding = digest.standings[activeLg];
   const leagueWeeks = matchesDb?.leagues?.[activeLg]?.weeks || [];
-  const safeWeek = Math.min(Math.max(1, selectedWeek), Math.max(1, leagueWeeks.length));
+  const liveScheduledMws = state.live_season?.league_fixtures?.[activeLg] || [];
+  const totalScheduledMws = Math.max(leagueWeeks.length, liveScheduledMws.length);
+  const mwToCalWeek = useMemo(() => {
+    const out: Record<number, number> = {};
+    for (const [calWkStr, mwNum] of Object.entries(state.live_season?.league_mw_week_map || {})) {
+      out[Number(mwNum)] = Number(calWkStr);
+    }
+    return out;
+  }, [state.live_season?.league_mw_week_map]);
+  const safeWeek = Math.min(Math.max(1, selectedWeek), Math.max(1, totalScheduledMws));
   const weekMatches = leagueWeeks[safeWeek - 1] || [];
+  const scheduledUpcomingFixtures = !leagueWeeks[safeWeek - 1] ? liveScheduledMws[safeWeek - 1] || [] : [];
+  const calWeekLabel = mwToCalWeek[safeWeek];
   const leagueDerbies = useMemo(() => {
     const out: Array<{ week: number; match: MatchResult }> = [];
     leagueWeeks.forEach((wk, idx) => {
@@ -672,8 +683,8 @@ export function CompetitionsView({
                     </button>
                   </div>
 
-                  {matchweekViewMode === 'week' && leagueWeeks.length > 0 && (
-                    <div className="flex items-center gap-1.5">
+                  {matchweekViewMode === 'week' && totalScheduledMws > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         disabled={safeWeek <= 1}
@@ -688,20 +699,35 @@ export function CompetitionsView({
                         aria-label="Select matchweek"
                         className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 font-mono text-xs text-amber-400 tabular-nums focus:outline-none"
                       >
-                        {leagueWeeks.map((_, idx) => (
-                          <option key={idx + 1} value={idx + 1}>
-                            MW {idx + 1}
-                          </option>
-                        ))}
+                        {Array.from({ length: totalScheduledMws }, (_, idx) => {
+                          const mwNum = idx + 1;
+                          const isPlayed = idx < leagueWeeks.length && (leagueWeeks[idx]?.length || 0) > 0;
+                          const calWk = mwToCalWeek[mwNum];
+                          return (
+                            <option key={mwNum} value={mwNum}>
+                              MW {mwNum} · {isPlayed ? 'Played' : 'Upcoming'}
+                              {calWk ? ` (Wk ${calWk})` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                       <button
                         type="button"
-                        disabled={safeWeek >= leagueWeeks.length}
-                        onClick={() => setSelectedWeek((w) => Math.min(leagueWeeks.length, w + 1))}
+                        disabled={safeWeek >= totalScheduledMws}
+                        onClick={() => setSelectedWeek((w) => Math.min(totalScheduledMws, w + 1))}
                         className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap shrink-0"
                       >
                         Next
                       </button>
+                      {leagueWeeks.length < totalScheduledMws && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedWeek(leagueWeeks.length + 1)}
+                          className="rounded border border-sky-400/35 bg-sky-400/10 px-2 py-1 text-xs font-medium text-sky-300 hover:bg-sky-400/20 whitespace-nowrap shrink-0"
+                        >
+                          Next Up (MW {leagueWeeks.length + 1})
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -750,9 +776,48 @@ export function CompetitionsView({
                   </div>
                 )
               ) : weekMatches.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500">
-                  No matchweek fixtures recorded for this season yet.
-                </div>
+                scheduledUpcomingFixtures.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center justify-between rounded border border-sky-400/20 bg-sky-500/[0.06] px-3 py-2 text-xs text-sky-200">
+                      <span>
+                        Upcoming Schedule · <span className="font-mono font-semibold">MW {safeWeek}</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-sky-300">
+                        {calWeekLabel ? `Calendar Week ${calWeekLabel}` : 'Scheduled'}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-white/5">
+                      {scheduledUpcomingFixtures.map(([home, away], idx) => (
+                        <div
+                          key={`sched-${safeWeek}-${home}-${away}-${idx}`}
+                          className="flex items-center justify-between gap-2 py-2.5 px-2 text-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: home, league: activeLg })}
+                            className="min-w-0 flex-1 text-right truncate font-medium text-slate-200 hover:text-amber-400 hover:underline"
+                          >
+                            {home}
+                          </button>
+                          <span className="mx-2 rounded border border-white/10 bg-[#0B0F17] px-2.5 py-0.5 font-mono text-[11px] text-slate-400 shrink-0">
+                            vs
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: away, league: activeLg })}
+                            className="min-w-0 flex-1 text-left truncate font-medium text-slate-200 hover:text-amber-400 hover:underline"
+                          >
+                            {away}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-10 text-center text-xs text-slate-500">
+                    No matchweek fixtures recorded for this season yet.
+                  </div>
+                )
               ) : (
                 <div className="mt-3 divide-y divide-white/5">
                   {weekMatches.map((m, idx) => (
@@ -913,87 +978,113 @@ export function CompetitionsView({
           ) : (
             <>
               {/* Podium + Awards */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-                <div className="rounded-lg border border-amber-400/30 bg-[#121824] p-5">
-                  <div className="text-xs text-amber-400">Champions Cup Winner</div>
-                  <button
-                    type="button"
-                    onClick={() => onInspect({ kind: 'club', name: chCup.champion })}
-                    className="mt-1.5 font-display text-xl font-bold text-slate-100 hover:text-amber-400 text-left"
-                  >
-                    {chCup.champion}
-                  </button>
-                  <div className="mt-1 text-xs text-slate-400">
-                    Runner-up: {chCup.runner_up}
-                  </div>
-                </div>
-
-                {digest.championsAwards?.golden_boot && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Golden Boot</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.championsAwards!.golden_boot.name,
-                          club: digest.championsAwards!.golden_boot.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.championsAwards.golden_boot.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.championsAwards.golden_boot.club} · {digest.championsAwards.golden_boot.g} goals
+              {(() => {
+                const isCcSettled = Boolean(chCup.champion && chCup.champion !== 'TBD');
+                return (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <div className="rounded-lg border border-amber-400/30 bg-[#121824] p-5">
+                      <div className="text-xs text-amber-400">
+                        {isCcSettled ? 'Champions Cup Winner' : 'Champions Cup Status'}
+                      </div>
+                      {isCcSettled ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: chCup.champion })}
+                            className="mt-1.5 font-display text-xl font-bold text-slate-100 hover:text-amber-400 text-left"
+                          >
+                            {chCup.champion}
+                          </button>
+                          <div className="mt-1 text-xs text-slate-400">
+                            Runner-up: {chCup.runner_up}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="mt-1.5 font-display text-xl font-bold text-slate-200">
+                            In Progress
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400">
+                            Final scheduled Week 39 (after Domestic Finale)
+                          </div>
+                        </>
+                      )}
                     </div>
-                  </div>
-                )}
 
-                {digest.championsAwards?.mvp && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Tournament MVP</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.championsAwards!.mvp!.name,
-                          club: digest.championsAwards!.mvp!.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.championsAwards.mvp.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.championsAwards.mvp.club} · {digest.championsAwards.mvp.r} avg rating
-                    </div>
-                  </div>
-                )}
+                    {digest.championsAwards?.golden_boot && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isCcSettled ? 'Golden Boot' : 'Leader · Golden Boot'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.championsAwards!.golden_boot.name,
+                              club: digest.championsAwards!.golden_boot.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.championsAwards.golden_boot.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.championsAwards.golden_boot.club} · {digest.championsAwards.golden_boot.g} goals
+                        </div>
+                      </div>
+                    )}
 
-                {digest.championsAwards?.golden_glove && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Golden Glove</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.championsAwards!.golden_glove!.name,
-                          club: digest.championsAwards!.golden_glove!.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.championsAwards.golden_glove.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.championsAwards.golden_glove.club} · {digest.championsAwards.golden_glove.cs} clean sheets
-                    </div>
+                    {digest.championsAwards?.mvp && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isCcSettled ? 'Tournament MVP' : 'Leader · Tournament MVP'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.championsAwards!.mvp!.name,
+                              club: digest.championsAwards!.mvp!.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.championsAwards.mvp.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.championsAwards.mvp.club} · {digest.championsAwards.mvp.r} avg rating
+                        </div>
+                      </div>
+                    )}
+
+                    {digest.championsAwards?.golden_glove && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isCcSettled ? 'Golden Glove' : 'Leader · Golden Glove'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.championsAwards!.golden_glove!.name,
+                              club: digest.championsAwards!.golden_glove!.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.championsAwards.golden_glove.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.championsAwards.golden_glove.club} · {digest.championsAwards.golden_glove.cs} clean sheets
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* Knockout Bracket */}
               <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
@@ -1078,78 +1169,90 @@ export function CompetitionsView({
                     </div>
                   ))}
 
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      onInspect({
-                        kind: 'match',
-                        match: knockoutToMatchResult(chCup.final),
-                        title: 'Champions Cup · Final',
-                        subtitle: chCup.final.motm ? `MOTM: ${chCup.final.motm}` : undefined,
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
+                  {chCup.final && chCup.final.home !== 'TBD' && chCup.final.away !== 'TBD' ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
                         onInspect({
                           kind: 'match',
                           match: knockoutToMatchResult(chCup.final),
                           title: 'Champions Cup · Final',
                           subtitle: chCup.final.motm ? `MOTM: ${chCup.final.motm}` : undefined,
-                        });
+                        })
                       }
-                    }}
-                    className="cursor-pointer rounded-md border border-amber-400/30 bg-[#0B0F17]/90 p-4 transition-colors hover:border-amber-400/70 hover:bg-[#0B0F17]"
-                  >
-                    <div className="text-[11px] font-medium text-amber-400">Champions Cup Final</div>
-                    <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspect({ kind: 'club', name: chCup.final.home });
-                        }}
-                        className={`truncate hover:underline ${
-                          chCup.final.winner === chCup.final.home ? 'text-amber-400' : ''
-                        }`}
-                      >
-                        {chCup.final.home}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
                           onInspect({
                             kind: 'match',
                             match: knockoutToMatchResult(chCup.final),
                             title: 'Champions Cup · Final',
                             subtitle: chCup.final.motm ? `MOTM: ${chCup.final.motm}` : undefined,
                           });
-                        }}
-                        className="rounded border border-amber-400/40 bg-[#121824] px-2.5 py-0.5 font-mono tabular-nums text-amber-400 hover:border-amber-400 shrink-0"
-                      >
-                        {chCup.final.score}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspect({ kind: 'club', name: chCup.final.away });
-                        }}
-                        className={`truncate hover:underline text-right ${
-                          chCup.final.winner === chCup.final.away ? 'text-amber-400' : ''
-                        }`}
-                      >
-                        {chCup.final.away}
-                      </button>
+                        }
+                      }}
+                      className="cursor-pointer rounded-md border border-amber-400/30 bg-[#0B0F17]/90 p-4 transition-colors hover:border-amber-400/70 hover:bg-[#0B0F17]"
+                    >
+                      <div className="text-[11px] font-medium text-amber-400">Champions Cup Final</div>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: chCup.final.home });
+                          }}
+                          className={`truncate hover:underline ${
+                            chCup.final.winner === chCup.final.home ? 'text-amber-400' : ''
+                          }`}
+                        >
+                          {chCup.final.home}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({
+                              kind: 'match',
+                              match: knockoutToMatchResult(chCup.final),
+                              title: 'Champions Cup · Final',
+                              subtitle: chCup.final.motm ? `MOTM: ${chCup.final.motm}` : undefined,
+                            });
+                          }}
+                          className="rounded border border-amber-400/40 bg-[#121824] px-2.5 py-0.5 font-mono tabular-nums text-amber-400 hover:border-amber-400 shrink-0"
+                        >
+                          {chCup.final.score}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: chCup.final.away });
+                          }}
+                          className={`truncate hover:underline text-right ${
+                            chCup.final.winner === chCup.final.away ? 'text-amber-400' : ''
+                          }`}
+                        >
+                          {chCup.final.away}
+                        </button>
+                      </div>
+                      <div className="mt-2 text-[11px] text-slate-400">
+                        Champion: <span className="text-amber-300 font-semibold">{chCup.champion}</span>
+                        {chCup.final.pens ? ` (${chCup.final.pens.H}-${chCup.final.pens.A} pens)` : ''}
+                        {chCup.final.motm ? ` · MOTM: ${chCup.final.motm}` : ''}
+                      </div>
                     </div>
-                    <div className="mt-2 text-[11px] text-slate-400">
-                      Champion: <span className="text-amber-300 font-semibold">{chCup.champion}</span>
-                      {chCup.final.pens ? ` (${chCup.final.pens.H}-${chCup.final.pens.A} pens)` : ''}
-                      {chCup.final.motm ? ` · MOTM: ${chCup.final.motm}` : ''}
+                  ) : (
+                    <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4">
+                      <div className="text-[11px] font-medium text-amber-400">Champions Cup Final</div>
+                      <div className="mt-2 text-sm font-semibold text-slate-300">
+                        Final Matchup Pending
+                      </div>
+                      <div className="mt-2 text-[11px] text-slate-400">
+                        Semifinals Week 27 · Final Week 39 (after Domestic Finale)
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </section>
 
@@ -1345,90 +1448,116 @@ export function CompetitionsView({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-                <div className="rounded-lg border border-sky-400/35 bg-[#121824] p-5">
-                  <div className="text-xs text-sky-400">2nd Champions Cup Winner</div>
-                  <button
-                    type="button"
-                    onClick={() => onInspect({ kind: 'club', name: secCup.champion })}
-                    className="mt-1.5 font-display text-xl font-bold text-slate-100 hover:text-amber-400 text-left"
-                  >
-                    {secCup.champion}
-                  </button>
-                  <div className="mt-1 text-xs text-slate-400">
-                    Runner-up: {secCup.runner_up}
-                  </div>
-                </div>
-
-                {digest.secondChampionsAwards?.golden_boot && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Golden Boot</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.secondChampionsAwards!.golden_boot.name,
-                          club: digest.secondChampionsAwards!.golden_boot.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.secondChampionsAwards.golden_boot.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.secondChampionsAwards.golden_boot.club} ·{' '}
-                      {digest.secondChampionsAwards.golden_boot.g} goals
+              {(() => {
+                const isSecSettled = Boolean(secCup.champion && secCup.champion !== 'TBD');
+                return (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <div className="rounded-lg border border-sky-400/35 bg-[#121824] p-5">
+                      <div className="text-xs text-sky-400">
+                        {isSecSettled ? '2nd Champions Cup Winner' : '2nd Champions Cup Status'}
+                      </div>
+                      {isSecSettled ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: secCup.champion })}
+                            className="mt-1.5 font-display text-xl font-bold text-slate-100 hover:text-amber-400 text-left"
+                          >
+                            {secCup.champion}
+                          </button>
+                          <div className="mt-1 text-xs text-slate-400">
+                            Runner-up: {secCup.runner_up}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="mt-1.5 font-display text-xl font-bold text-slate-200">
+                            In Progress
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400">
+                            Final scheduled Week 39 (after Domestic Finale)
+                          </div>
+                        </>
+                      )}
                     </div>
-                  </div>
-                )}
 
-                {digest.secondChampionsAwards?.mvp && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Tournament MVP</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.secondChampionsAwards!.mvp!.name,
-                          club: digest.secondChampionsAwards!.mvp!.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.secondChampionsAwards.mvp.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.secondChampionsAwards.mvp.club} ·{' '}
-                      {digest.secondChampionsAwards.mvp.r} avg rating
-                    </div>
-                  </div>
-                )}
+                    {digest.secondChampionsAwards?.golden_boot && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isSecSettled ? 'Golden Boot' : 'Leader · Golden Boot'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.secondChampionsAwards!.golden_boot.name,
+                              club: digest.secondChampionsAwards!.golden_boot.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.secondChampionsAwards.golden_boot.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.secondChampionsAwards.golden_boot.club} ·{' '}
+                          {digest.secondChampionsAwards.golden_boot.g} goals
+                        </div>
+                      </div>
+                    )}
 
-                {digest.secondChampionsAwards?.golden_glove && (
-                  <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
-                    <div className="text-xs text-slate-400">Golden Glove</div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onInspect({
-                          kind: 'player',
-                          name: digest.secondChampionsAwards!.golden_glove!.name,
-                          club: digest.secondChampionsAwards!.golden_glove!.club,
-                        })
-                      }
-                      className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
-                    >
-                      {digest.secondChampionsAwards.golden_glove.name}
-                    </button>
-                    <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                      {digest.secondChampionsAwards.golden_glove.club} ·{' '}
-                      {digest.secondChampionsAwards.golden_glove.cs} clean sheets
-                    </div>
+                    {digest.secondChampionsAwards?.mvp && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isSecSettled ? 'Tournament MVP' : 'Leader · Tournament MVP'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.secondChampionsAwards!.mvp!.name,
+                              club: digest.secondChampionsAwards!.mvp!.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.secondChampionsAwards.mvp.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.secondChampionsAwards.mvp.club} ·{' '}
+                          {digest.secondChampionsAwards.mvp.r} avg rating
+                        </div>
+                      </div>
+                    )}
+
+                    {digest.secondChampionsAwards?.golden_glove && (
+                      <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+                        <div className="text-xs text-slate-400">
+                          {isSecSettled ? 'Golden Glove' : 'Leader · Golden Glove'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: digest.secondChampionsAwards!.golden_glove!.name,
+                              club: digest.secondChampionsAwards!.golden_glove!.club,
+                            })
+                          }
+                          className="mt-1.5 font-display text-base font-bold text-slate-100 hover:text-amber-400 text-left"
+                        >
+                          {digest.secondChampionsAwards.golden_glove.name}
+                        </button>
+                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                          {digest.secondChampionsAwards.golden_glove.club} ·{' '}
+                          {digest.secondChampionsAwards.golden_glove.cs} clean sheets
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* Knockout Bracket */}
               <section className="rounded-lg border border-white/10 bg-[#121824] p-5">
@@ -1501,66 +1630,78 @@ export function CompetitionsView({
                     </div>
                   ))}
 
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      onInspect({
-                        kind: 'match',
-                        match: knockoutToMatchResult(secCup.final),
-                        title: '2nd Champions Cup · Final',
-                        subtitle: secCup.final.motm ? `MOTM: ${secCup.final.motm}` : undefined,
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
+                  {secCup.final && secCup.final.home !== 'TBD' && secCup.final.away !== 'TBD' ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
                         onInspect({
                           kind: 'match',
                           match: knockoutToMatchResult(secCup.final),
                           title: '2nd Champions Cup · Final',
                           subtitle: secCup.final.motm ? `MOTM: ${secCup.final.motm}` : undefined,
-                        });
+                        })
                       }
-                    }}
-                    className="cursor-pointer rounded-md border border-sky-400/35 bg-[#0B0F17]/90 p-4 transition-colors hover:border-sky-400/70 hover:bg-[#0B0F17]"
-                  >
-                    <div className="text-[11px] font-medium text-sky-400">2nd Champions Cup Final</div>
-                    <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspect({ kind: 'club', name: secCup.final.home });
-                        }}
-                        className={`truncate hover:underline ${
-                          secCup.final.winner === secCup.final.home ? 'text-sky-300' : ''
-                        }`}
-                      >
-                        {secCup.final.home}
-                      </button>
-                      <span className="rounded border border-sky-400/40 bg-[#121824] px-2.5 py-0.5 font-mono tabular-nums text-amber-400 shrink-0">
-                        {secCup.final.score}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspect({ kind: 'club', name: secCup.final.away });
-                        }}
-                        className={`truncate hover:underline text-right ${
-                          secCup.final.winner === secCup.final.away ? 'text-sky-300' : ''
-                        }`}
-                      >
-                        {secCup.final.away}
-                      </button>
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onInspect({
+                            kind: 'match',
+                            match: knockoutToMatchResult(secCup.final),
+                            title: '2nd Champions Cup · Final',
+                            subtitle: secCup.final.motm ? `MOTM: ${secCup.final.motm}` : undefined,
+                          });
+                        }
+                      }}
+                      className="cursor-pointer rounded-md border border-sky-400/35 bg-[#0B0F17]/90 p-4 transition-colors hover:border-sky-400/70 hover:bg-[#0B0F17]"
+                    >
+                      <div className="text-[11px] font-medium text-sky-400">2nd Champions Cup Final</div>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: secCup.final.home });
+                          }}
+                          className={`truncate hover:underline ${
+                            secCup.final.winner === secCup.final.home ? 'text-sky-300' : ''
+                          }`}
+                        >
+                          {secCup.final.home}
+                        </button>
+                        <span className="rounded border border-sky-400/40 bg-[#121824] px-2.5 py-0.5 font-mono tabular-nums text-amber-400 shrink-0">
+                          {secCup.final.score}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ kind: 'club', name: secCup.final.away });
+                          }}
+                          className={`truncate hover:underline text-right ${
+                            secCup.final.winner === secCup.final.away ? 'text-sky-300' : ''
+                          }`}
+                        >
+                          {secCup.final.away}
+                        </button>
+                      </div>
+                      <div className="mt-2 text-[11px] text-slate-400">
+                        Champion: <span className="text-sky-300 font-semibold">{secCup.champion}</span>
+                        {secCup.final.pens ? ` (${secCup.final.pens.H}-${secCup.final.pens.A} pens)` : ''}
+                        {secCup.final.motm ? ` · MOTM: ${secCup.final.motm}` : ''}
+                      </div>
                     </div>
-                    <div className="mt-2 text-[11px] text-slate-400">
-                      Champion: <span className="text-sky-300 font-semibold">{secCup.champion}</span>
-                      {secCup.final.pens ? ` (${secCup.final.pens.H}-${secCup.final.pens.A} pens)` : ''}
-                      {secCup.final.motm ? ` · MOTM: ${secCup.final.motm}` : ''}
+                  ) : (
+                    <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4">
+                      <div className="text-[11px] font-medium text-sky-400">2nd Champions Cup Final</div>
+                      <div className="mt-2 text-sm font-semibold text-slate-300">
+                        Final Matchup Pending
+                      </div>
+                      <div className="mt-2 text-[11px] text-slate-400">
+                        Semifinals Week 27 · Final Week 39 (after Domestic Finale)
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </section>
 
@@ -2850,7 +2991,12 @@ export function CompetitionsView({
                 <div>
                   <div className="text-xs font-mono text-sky-400">
                     Cycle {enlData.cycleId} ·{' '}
-                    {enlData.phase === 'YEAR_2_FINALS' ? 'Year 2 Finals Completed' : 'Year 1 Group Phase'}
+                    {enlData.phase === 'YEAR_2_FINALS'
+                      ? 'Year 2 Finals Completed'
+                      : (state.international_cycle?.cycleId === enlData.cycleId &&
+                          state.international_cycle.endYear <= digest.year)
+                      ? 'Year 2 Group Stage · Finals Week 43'
+                      : 'Year 1 Group Stage'}
                   </div>
                   <h2 className="mt-1 font-display text-xl font-bold text-slate-100">
                     {enlData.champion ? (
@@ -2962,19 +3108,32 @@ export function CompetitionsView({
                 </section>
               )}
 
-              {enlData.phase === 'YEAR_1_GROUPS' ? (
-                <div className="rounded-lg border border-sky-400/20 bg-sky-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-semibold text-sky-300">2-Year Tournament · Halfway Stage:</span>{' '}
-                    Year 1 Windows 1–3 complete. Remaining group fixtures play in{' '}
-                    <span className="font-mono text-slate-100">Season {digest.year + 1}</span>{' '}
-                    (Windows 1–2), followed by the Final Four &amp; Promotion/Relegation.
+              {enlData.phase === 'YEAR_1_GROUPS' ? (() => {
+                const enlTargetYear =
+                  state.international_cycle?.cycleId === enlData.cycleId
+                    ? state.international_cycle.endYear
+                    : digest.year + 1;
+                const aPlayed = Object.values(enlData.leagueA).reduce((s, b) => s + b.matches.length, 0);
+                const aTotal = Object.keys(enlData.leagueA).length * 12;
+                const bPlayed = Object.values(enlData.leagueB).reduce((s, b) => s + b.matches.length, 0);
+                const bTotal = Object.keys(enlData.leagueB).length * 6;
+                const isYear2Now = enlTargetYear <= digest.year;
+                return (
+                  <div className="rounded-lg border border-sky-400/20 bg-sky-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-sky-300">
+                        {isYear2Now ? '2-Year Tournament · Year 2 Final Stretch:' : '2-Year Tournament · Group Stage:'}
+                      </span>{' '}
+                      {aPlayed + bPlayed} of {aTotal + bTotal} group fixtures played. Remaining matches conclude in{' '}
+                      <span className="font-mono text-slate-100">Season {enlTargetYear}</span>{' '}
+                      international breaks, followed by the Week 43 Final Four &amp; Promotion/Relegation.
+                    </div>
+                    <span className="font-mono text-[11px] text-sky-300">
+                      League A: {aPlayed}/{aTotal} played · League B: {bPlayed}/{bTotal} played
+                    </span>
                   </div>
-                  <span className="font-mono text-[11px] text-sky-300">
-                    League A: 6/12 played · League B: 3/6 played
-                  </span>
-                </div>
-              ) : (
+                );
+              })() : (
                 <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-4 py-2.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     <span className="font-semibold text-emerald-300">Cycle Complete:</span> All Year 1 &amp; Year 2 fixtures, Final Four, and Promotion/Relegation settled.
@@ -3084,18 +3243,24 @@ export function CompetitionsView({
                     {upcoming.length > 0 && (
                       <div className="border-t border-white/10 pt-2.5 space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
-                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
-                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                          <span>Upcoming Fixtures ({upcoming.length})</span>
+                          <span className="font-mono text-slate-500">
+                            By Season{' '}
+                            {state.international_cycle?.cycleId === enlData.cycleId
+                              ? state.international_cycle.endYear
+                              : digest.year + 1}
+                          </span>
                         </div>
                         <div className="max-h-36 overflow-y-auto space-y-1">
                           {upcoming.map(([hTeam, aTeam], idx) => {
-                            const winLabel = playedCount + idx < 9 ? 'Win 1' : 'Win 2';
+                            const fixIdx = playedCount + idx;
+                            const winLabel = fixIdx < 6 ? 'Y1 Break' : fixIdx < 9 ? 'Y2 W1' : 'Y2 W2';
                             return (
                               <div
                                 key={`${hTeam}-${aTeam}-${idx}`}
                                 className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
                               >
-                                <span className="font-mono text-[10px] text-sky-400/80 w-10 shrink-0">
+                                <span className="font-mono text-[10px] text-sky-400/80 w-14 shrink-0">
                                   {winLabel}
                                 </span>
                                 <button
@@ -3218,18 +3383,24 @@ export function CompetitionsView({
                     {upcoming.length > 0 && (
                       <div className="border-t border-white/10 pt-2.5 space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
-                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
-                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                          <span>Upcoming Fixtures ({upcoming.length})</span>
+                          <span className="font-mono text-slate-500">
+                            By Season{' '}
+                            {state.international_cycle?.cycleId === enlData.cycleId
+                              ? state.international_cycle.endYear
+                              : digest.year + 1}
+                          </span>
                         </div>
                         <div className="max-h-36 overflow-y-auto space-y-1">
                           {upcoming.map(([hTeam, aTeam], idx) => {
-                            const winLabel = playedCount + idx < 5 ? 'Win 1' : 'Win 2';
+                            const fixIdx = playedCount + idx;
+                            const winLabel = fixIdx < 3 ? 'Y1 Break' : fixIdx < 5 ? 'Y2 W1' : 'Y2 W2';
                             return (
                               <div
                                 key={`${hTeam}-${aTeam}-${idx}`}
                                 className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
                               >
-                                <span className="font-mono text-[10px] text-sky-400/80 w-10 shrink-0">
+                                <span className="font-mono text-[10px] text-sky-400/80 w-14 shrink-0">
                                   {winLabel}
                                 </span>
                                 <button
@@ -3305,6 +3476,9 @@ export function CompetitionsView({
                     Cycle {alloverData.cycleId} ·{' '}
                     {alloverData.phase === 'YEAR_2_FINALS'
                       ? 'Year 2 Finals Completed'
+                      : (state.international_cycle?.cycleId === alloverData.cycleId &&
+                          state.international_cycle.endYear <= digest.year)
+                      ? 'Year 2 Group Stage · Finals Week 43'
                       : 'Year 1 Group Stage'}
                   </div>
                   <h2 className="mt-1 font-display text-xl font-bold text-slate-100">
@@ -3405,19 +3579,31 @@ export function CompetitionsView({
                 </section>
               )}
 
-              {alloverData.phase === 'YEAR_1_GROUPS' ? (
-                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-semibold text-emerald-300">2-Year Tournament · Halfway Stage:</span>{' '}
-                    9 of 15 group fixtures complete per group. Final 6 group matches play in{' '}
-                    <span className="font-mono text-slate-100">Season {digest.year + 1}</span>{' '}
-                    (Windows 1–2), followed by the 8-team QF → SF → Final Knockout Bracket.
+              {alloverData.phase === 'YEAR_1_GROUPS' ? (() => {
+                const allTargetYear =
+                  state.international_cycle?.cycleId === alloverData.cycleId
+                    ? state.international_cycle.endYear
+                    : digest.year + 1;
+                const grpArr = Object.values(alloverData.groups);
+                const played = grpArr.reduce((s, b) => s + b.matches.length, 0);
+                const total = grpArr.length * 15;
+                const isYear2Now = allTargetYear <= digest.year;
+                return (
+                  <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-emerald-300">
+                        {isYear2Now ? '2-Year Tournament · Year 2 Final Stretch:' : '2-Year Tournament · Group Stage:'}
+                      </span>{' '}
+                      {played} of {total} group fixtures played. Final group matches conclude in{' '}
+                      <span className="font-mono text-slate-100">Season {allTargetYear}</span>,{' '}
+                      followed by the Week 43 8-team QF → SF → Final Knockout Bracket.
+                    </div>
+                    <span className="font-mono text-[11px] text-emerald-300">
+                      {played}/{total} played · {Math.max(0, total - played)} upcoming
+                    </span>
                   </div>
-                  <span className="font-mono text-[11px] text-emerald-300">
-                    9/15 played · 6 upcoming per group
-                  </span>
-                </div>
-              ) : (
+                );
+              })() : (
                 <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-4 py-2.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     <span className="font-semibold text-emerald-300">Cycle Complete:</span> All 15 group matches per group and the QF–Final knockout bracket have concluded.
@@ -3524,18 +3710,24 @@ export function CompetitionsView({
                     {upcoming.length > 0 && (
                       <div className="border-t border-white/10 pt-2.5 space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                          <span>Upcoming Fixtures (Year 2 · {upcoming.length})</span>
-                          <span className="font-mono text-slate-500">Season {digest.year + 1}</span>
+                          <span>Upcoming Fixtures ({upcoming.length})</span>
+                          <span className="font-mono text-slate-500">
+                            By Season{' '}
+                            {state.international_cycle?.cycleId === alloverData.cycleId
+                              ? state.international_cycle.endYear
+                              : digest.year + 1}
+                          </span>
                         </div>
                         <div className="max-h-36 overflow-y-auto space-y-1">
                           {upcoming.map(([hTeam, aTeam], idx) => {
-                            const winLabel = playedCount + idx < 12 ? 'Win 1' : 'Win 2';
+                            const fixIdx = playedCount + idx;
+                            const winLabel = fixIdx < 9 ? 'Y1 Break' : fixIdx < 12 ? 'Y2 W1' : 'Y2 W2';
                             return (
                               <div
                                 key={`${hTeam}-${aTeam}-${idx}`}
                                 className="flex items-center justify-between rounded bg-[#0B0F17]/60 px-2 py-1 text-xs"
                               >
-                                <span className="font-mono text-[10px] text-emerald-400/80 w-10 shrink-0">
+                                <span className="font-mono text-[10px] text-emerald-400/80 w-14 shrink-0">
                                   {winLabel}
                                 </span>
                                 <button

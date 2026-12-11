@@ -1,7 +1,14 @@
 import { buildYearbookDigest, renderYearbookText } from './digest';
 import { generateWorld, migrateState } from './generator';
 import { simulateSeason } from './simulator';
-import type { MatchesDatabase, StateFile } from '../types/gcff';
+import {
+  advanceWeeks,
+  initializeLiveSeason,
+  simulateSingleWeek,
+  startNextSeasonFromWeek52,
+  type WeeklyAdvanceMode,
+} from './weeklySimulator';
+import type { MatchesDatabase, SeasonBundle, StateFile } from '../types/gcff';
 
 export type WorkerRequest =
   | {
@@ -22,6 +29,33 @@ export type WorkerRequest =
       type: 'BUILD_DIGEST';
       state: StateFile;
       matchesDb: MatchesDatabase | null;
+    }
+  | {
+      id: string;
+      type: 'INIT_WEEKLY_SEASON';
+      prevState: StateFile;
+      targetSeason?: number;
+      seed?: number | null;
+    }
+  | {
+      id: string;
+      type: 'SIM_WEEK';
+      bundle: SeasonBundle;
+      seed?: number | null;
+    }
+  | {
+      id: string;
+      type: 'ADVANCE_WEEKS';
+      bundle: SeasonBundle;
+      mode: WeeklyAdvanceMode;
+      count?: number;
+      seed?: number | null;
+    }
+  | {
+      id: string;
+      type: 'ROLLOVER_SEASON';
+      bundle: SeasonBundle;
+      seed?: number | null;
     };
 
 export type WorkerResponse =
@@ -34,14 +68,18 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === 'GENERATE_WORLD') {
       self.postMessage({ id: msg.id, type: 'PROGRESS', stage: 'Building 96 Clubs & Rosters', pct: 35 } satisfies WorkerResponse);
-      const state = generateWorld(msg.season, msg.seed);
-      self.postMessage({ id: msg.id, type: 'PROGRESS', stage: 'Indexing Players & Yearbook', pct: 85 } satisfies WorkerResponse);
-      const digest = buildYearbookDigest(state, null);
-      const yearbookText = renderYearbookText(state, null, digest);
+      const rawState = generateWorld(msg.season, msg.seed);
+      self.postMessage({ id: msg.id, type: 'PROGRESS', stage: 'Scheduling Season Calendar & Fixtures', pct: 80 } satisfies WorkerResponse);
+      const initialized = initializeLiveSeason(rawState, msg.season, msg.seed);
       self.postMessage({
         id: msg.id,
         type: 'DONE',
-        payload: { state, matchesDb: null, digest, yearbookText },
+        payload: {
+          state: initialized.state,
+          matchesDb: initialized.matchesDb,
+          digest: initialized.digest,
+          yearbookText: initialized.yearbookText,
+        },
       } satisfies WorkerResponse);
     } else if (msg.type === 'SIMULATE_SEASON') {
       const result = simulateSeason(msg.prevState, msg.targetSeason, msg.seed, (stage, pct) => {
@@ -57,6 +95,25 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         type: 'DONE',
         payload: { state, matchesDb: msg.matchesDb, digest, yearbookText, migratedCount },
       } satisfies WorkerResponse);
+    } else if (msg.type === 'INIT_WEEKLY_SEASON') {
+      const initialized = initializeLiveSeason(msg.prevState, msg.targetSeason, msg.seed);
+      self.postMessage({ id: msg.id, type: 'DONE', payload: initialized } satisfies WorkerResponse);
+    } else if (msg.type === 'SIM_WEEK') {
+      const nextBundle = simulateSingleWeek(msg.bundle, msg.seed);
+      self.postMessage({ id: msg.id, type: 'DONE', payload: nextBundle } satisfies WorkerResponse);
+    } else if (msg.type === 'ADVANCE_WEEKS') {
+      const output = advanceWeeks(
+        msg.bundle,
+        { mode: msg.mode, count: msg.count },
+        msg.seed,
+        (stage, pct) => {
+          self.postMessage({ id: msg.id, type: 'PROGRESS', stage, pct } satisfies WorkerResponse);
+        }
+      );
+      self.postMessage({ id: msg.id, type: 'DONE', payload: output } satisfies WorkerResponse);
+    } else if (msg.type === 'ROLLOVER_SEASON') {
+      const rolled = startNextSeasonFromWeek52(msg.bundle, msg.seed);
+      self.postMessage({ id: msg.id, type: 'DONE', payload: rolled } satisfies WorkerResponse);
     }
   } catch (err) {
     self.postMessage({

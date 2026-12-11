@@ -332,6 +332,20 @@ export interface Player {
     roleScore?: number;
   } | null;
   _milestones_seen?: Record<string, boolean>;
+  _dev_acc?: number;
+  retiring_at_contract_end?: boolean;
+  pending_transfer?: {
+    to: string;
+    toLg: string;
+    effectiveWindow: 'Summer' | 'Winter';
+    effectiveSeason: number;
+    feeM: number;
+    wageK: number;
+    agreedWeek: number;
+    agreedSeason: number;
+    kind: 'ambition' | 'surplus' | 'peer' | 'youth';
+    isFreeAgent: boolean;
+  } | null;
 }
 
 export interface PlayerMoraleDriver {
@@ -1049,6 +1063,203 @@ export interface TacticalProfile {
   overlapUnderlap: boolean;
 }
 
+export type SeasonWeekPhase =
+  | 'PRESEASON_SUMMER_WINDOW'
+  | 'LEAGUE_ACTION'
+  | 'INTL_BREAK'
+  | 'CHAMPIONS_WEEK'
+  | 'WINTER_WINDOW'
+  | 'LATE_SEASON'
+  | 'CUPS_WINDOW'
+  | 'AWARDS_CEREMONY'
+  | 'SEASON_ROLLUP'
+  | 'SEASON_ENDED';
+
+export interface TransferWindowState {
+  windowName: 'Summer' | 'Winter';
+  open: boolean;
+  opensWeek: number;
+  closesWeek: number;
+  isDeadlineDay: boolean;
+}
+
+export interface CalendarMilestone {
+  week: number;
+  label: string;
+  category: 'window' | 'league' | 'europe' | 'intl' | 'cups' | 'awards' | 'finance' | 'season_end';
+  done: boolean;
+  current: boolean;
+}
+
+export interface WeeklyNewsEvent {
+  id: string;
+  week: number;
+  season: number;
+  category: 'transfer' | 'match' | 'injury' | 'retirement' | 'manager' | 'finance' | 'award' | 'contract';
+  importance: 'major' | 'standard';
+  title: string;
+  detail: string;
+  entityType?: 'player' | 'club' | 'manager' | 'nation';
+  entityName?: string;
+  secondaryClub?: string;
+  match?: MatchResult;
+}
+
+export interface LiveBallonDorContender {
+  rank: number;
+  prevRank?: number;
+  delta?: number;
+  id: string;
+  name: string;
+  club: string;
+  league: string;
+  position: string;
+  age: number;
+  overall: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  clean_sheets: number;
+  avg_rating: number;
+  score: number;
+}
+
+export interface LiveUnderperformerEntry {
+  club: string;
+  league: string;
+  tier: 1 | 2;
+  actualPos: number;
+  expectedPos: number;
+  delta: number;
+  points: number;
+  played: number;
+  managerName: string;
+  managerConfidence: number;
+  morale: number;
+  status: 'CRISIS' | 'UNDERPERFORMING' | 'OVERACHIEVING';
+}
+
+export interface LiveChampionsGroupMeta {
+  teams: string[];
+  table: Record<string, Omit<StandingRow, 'pos' | 'club'>>;
+  pairs: Array<[string, string]>;
+  matchRecords: MatchResult[];
+  mdPlayed: number;
+}
+
+export interface LiveChampionsCupState {
+  isSecondTier: boolean;
+  entries: Array<{ club: string; league: string; pot: number }>;
+  groupMeta: Record<string, LiveChampionsGroupMeta>;
+  semisPlayed: boolean;
+  finalPlayed: boolean;
+  sfTeams: Array<[string, string]>;
+  sfWinners: string[];
+  semis: MatchResult[];
+  finalMatch: MatchResult | null;
+  allMatches: MatchResult[];
+  champion: string | null;
+  runnerUp: string | null;
+}
+
+export interface LiveSeasonSchedule {
+  season: number;
+  currentWeek: number; // 0..52
+  seasonEnded: boolean;
+  phase: SeasonWeekPhase;
+  phaseLabel: string;
+  windowState: TransferWindowState | null;
+  league_fixtures: Record<string, Array<Array<[string, string]>>>;
+  league_tables: Record<string, Record<string, Omit<StandingRow, 'pos' | 'club'>>>;
+  league_mw_played: number;
+  league_mw_week_map: Record<number, number>;
+  champions_cup_qualifiers: Array<{ club: string; league: string; pot: number }>;
+  second_champions_cup_qualifiers: Array<{ club: string; league: string; pot: number }>;
+  live_champions?: LiveChampionsCupState | null;
+  live_second_champions?: LiveChampionsCupState | null;
+  preSeasonPredictions: Record<string, Record<string, number>>;
+  preSeasonInDebt: Record<string, boolean>;
+  retiredThisYear: YearbookDigest['retiredThisYear'];
+  internationalRetirements: NonNullable<YearbookDigest['internationalRetirements']>;
+  totalNewgens: number;
+  rejectedTransfers: RejectedTransferRecord[];
+  allHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  championsHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  secondChampionsHattricks: Array<{
+    player: string;
+    club: string;
+    opponent: string;
+    score: string;
+    goals: number;
+    minutes: number[];
+    competition: string;
+    league: string | null;
+    motm: string | null;
+  }>;
+  notableMatches: YearbookDigest['notableMatches'];
+  newRecords: YearbookDigest['newRecords'];
+  seasonMilestones: YearbookDigest['seasonMilestones'];
+  managerChanges: ManagerChangeEvent[];
+  repChanges: RepChangeEntry[];
+  facilityUpgrades: NonNullable<YearbookDigest['facilityUpgrades']>;
+  facilityDowngrades: NonNullable<YearbookDigest['facilityDowngrades']>;
+  abandonedFacilitiesCount: number;
+  boardActions: NonNullable<YearbookDigest['boardActions']>;
+  promotionsRelegations?: Record<string, PromotionRelegationSummary>;
+  liveBallonDorRace: LiveBallonDorContender[];
+  prevBallonDorRanks: Record<string, number>;
+  awardsCeremonyCompleted: boolean;
+  rollupCompleted: boolean;
+  weeklyNews: WeeklyNewsEvent[];
+  weekEvents: Record<number, WeeklyNewsEvent[]>;
+  upcomingMilestones: CalendarMilestone[];
+  thisWeekMatches: Array<{ competition: string; league?: string; match: MatchResult }>;
+  preAgreedTransfers?: PreAgreedTransfer[];
+  nextSummerPreAgreed?: PreAgreedTransfer[];
+  preAgreedExecutedThisWindow?: number;
+}
+
+export interface PreAgreedTransfer {
+  id: string;
+  agreedSeason: number;
+  agreedWeek: number;
+  effectiveSeason: number;
+  effectiveWindow: 'Summer' | 'Winter';
+  kind: 'ambition' | 'surplus' | 'peer' | 'youth';
+  playerId: string;
+  playerName: string;
+  playerPos: string;
+  playerOvr: number;
+  from: string;
+  fromLg: string;
+  to: string;
+  toLg: string;
+  feeM: number;
+  wageK: number;
+  isFreeAgent: boolean;
+}
+
 export interface StateFile {
   meta: {
     year: number;
@@ -1059,6 +1270,9 @@ export interface StateFile {
     facilities_version?: number;
     tech_base_year?: number;
     backfill_version?: number;
+    currentWeek?: number;
+    seasonEnded?: boolean;
+    sim_mode?: 'weekly' | 'season';
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;
@@ -1081,6 +1295,7 @@ export interface StateFile {
   international_cycle?: InternationalCycleState | null;
   manager_pool?: PoolManager[];
   retired_managers?: RetiredManager[];
+  live_season?: LiveSeasonSchedule | null;
 }
 
 export type MatchEventTuple =
@@ -1585,6 +1800,8 @@ export interface SaveSlot {
   name: string;
   years: number[];
   latestYear: number;
+  currentWeek?: number;
+  weeksByYear?: Record<number, number[]>;
   createdAt: string;
   updatedAt: string;
 }

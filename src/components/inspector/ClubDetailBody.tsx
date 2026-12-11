@@ -1292,6 +1292,101 @@ export function ClubDetailBody({
             </div>
           )}
 
+          {/* Live Weekly Club Pulse (Next Fixture, Cash Burn & Hot-Seat Status) */}
+          {state.live_season && (() => {
+            const live = state.live_season;
+            const nextMwIdx = live.league_mw_played;
+            const nextRound = live.league_fixtures?.[league]?.[nextMwIdx] || [];
+            const nextFixture = nextRound.find(([h, a]) => h === name || a === name) || null;
+            const isHomeNext = nextFixture ? nextFixture[0] === name : false;
+            const nextOpp = nextFixture ? (isHomeNext ? nextFixture[1] : nextFixture[0]) : null;
+            const weeklyPlayerWagesM = (resolvedFinances.weekly_wage_bill || 0) / 1000;
+            const totalWeeklyOutflowM = weeklyPlayerWagesM + liveFacilityUpkeep.totalUpkeepM;
+            const conf = club.manager?.board_confidence ?? 68;
+            const expPos = club.manager?.expected_league_pos ?? blueprint.expectedLeaguePos;
+            const posDelta = standingRow && standingRow.P > 0 ? expPos - standingRow.pos : 0;
+
+            return (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                <div className="rounded border border-white/10 bg-[#121824] p-3">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Next League Fixture</span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      Wk {live.currentWeek}/52
+                    </span>
+                  </div>
+                  {nextOpp ? (
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onInspect({ kind: 'club', name: nextOpp, league })}
+                        className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                      >
+                        {isHomeNext ? 'vs ' : '@ '}
+                        {nextOpp}
+                      </button>
+                      <span className="shrink-0 border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                        MW{nextMwIdx + 1} · {isHomeNext ? 'HOME' : 'AWAY'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-1.5 text-slate-400">
+                      {live.seasonEnded ? 'Domestic campaign concluded' : live.phaseLabel}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded border border-white/10 bg-[#121824] p-3">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Weekly Payroll &amp; Upkeep</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      Cash ${resolvedFinances.balance.toFixed(1)}M
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                    <span className="text-sm font-bold text-rose-300">
+                      -${totalWeeklyOutflowM.toFixed(2)}M/wk
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      Wages ${weeklyPlayerWagesM.toFixed(2)}M · Fac ${liveFacilityUpkeep.totalUpkeepM.toFixed(2)}M
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded border border-white/10 bg-[#121824] p-3">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Board Hot-Seat Monitor</span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        conf >= 70 ? 'text-emerald-400' : conf >= 45 ? 'text-amber-300' : 'text-rose-400'
+                      }`}
+                    >
+                      {conf}/100
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-slate-200">
+                      {conf < 42
+                        ? 'Under Immediate Sack Threat'
+                        : conf < 55
+                        ? 'Growing Board Scrutiny'
+                        : 'Board Backing Secure'}
+                    </span>
+                    {standingRow && standingRow.P > 0 && (
+                      <span
+                        className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${
+                          posDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {posDelta >= 0 ? `+${posDelta}` : posDelta} vs Exp
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Club Reputation & Morale Meters */}
           {(() => {
             const rep = Math.max(0, Math.min(5, club.reputation ?? 3));
@@ -1611,6 +1706,103 @@ export function ClubDetailBody({
               ))}
             </div>
           </section>
+
+          {/* Pending Pre-Agreed Arrivals & Departures */}
+          {state.live_season && (() => {
+            const allPending = [
+              ...(state.live_season.preAgreedTransfers || []),
+              ...(state.live_season.nextSummerPreAgreed || []),
+            ];
+            const incoming = allPending.filter((pt) => pt.to === name);
+            const outgoing = allPending.filter((pt) => pt.from === name);
+            if (incoming.length === 0 && outgoing.length === 0) return null;
+            return (
+              <section className="border-t border-white/10 pt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold text-sky-300">
+                    Pending Pre-Agreed Transfers ({incoming.length + outgoing.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    Registered for next window open
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                  {incoming.map((pt) => (
+                    <div
+                      key={`in-${pt.id}`}
+                      className="flex items-center justify-between gap-2 rounded border border-emerald-400/25 bg-emerald-500/[0.06] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-emerald-400">+</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: pt.playerName,
+                                club: pt.from,
+                                league: pt.fromLg,
+                                id: pt.playerId,
+                              })
+                            }
+                            className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                          >
+                            {pt.playerName}
+                          </button>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            ({pt.playerPos} · {pt.playerOvr})
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                          From {pt.from} ({pt.fromLg}) · {pt.effectiveWindow} S{pt.effectiveSeason}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-emerald-300 tabular-nums">
+                        {pt.isFreeAgent ? 'Free' : `$${pt.feeM.toFixed(1)}M`}
+                      </span>
+                    </div>
+                  ))}
+                  {outgoing.map((pt) => (
+                    <div
+                      key={`out-${pt.id}`}
+                      className="flex items-center justify-between gap-2 rounded border border-amber-400/25 bg-amber-400/[0.05] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-amber-400">-</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: pt.playerName,
+                                club: pt.from,
+                                league: pt.fromLg,
+                                id: pt.playerId,
+                              })
+                            }
+                            className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                          >
+                            {pt.playerName}
+                          </button>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            ({pt.playerPos} · {pt.playerOvr})
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                          To {pt.to} ({pt.toLg}) · {pt.effectiveWindow} S{pt.effectiveSeason}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-amber-300 tabular-nums">
+                        {pt.isFreeAgent ? 'Free' : `$${pt.feeM.toFixed(1)}M`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Squad Unit Strengths & Future Outlook */}
           <section className="border-t border-white/10 pt-4 space-y-3">
@@ -3044,7 +3236,11 @@ export function ClubDetailBody({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-[#121824] p-3.5">
-                <div className="text-[11px] text-slate-400">Season Net Profit / Loss</div>
+                <div className="text-[11px] text-slate-400">
+                  {state.live_season && !state.live_season.seasonEnded
+                    ? `Live Season Net P/L (Wk ${state.live_season.currentWeek}/52)`
+                    : 'Season Net Profit / Loss'}
+                </div>
                 <div
                   className={`mt-1 font-mono text-xl font-bold tabular-nums ${
                     fin.net_profit_loss >= 0 ? 'text-emerald-400' : 'text-red-400'
