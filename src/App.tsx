@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { AwardsView } from './components/AwardsView';
 import { CompetitionsView } from './components/CompetitionsView';
@@ -19,12 +19,15 @@ import { getLeagueWealthTier, isTier2League } from './engine/constants';
 import { computeFacilityUpkeepWeeklyM, getClubMedicalProfile } from './engine/facilities';
 import { clamp } from './engine/generator';
 import {
-  backfillBundleFromHistory,
   deleteSave,
   getActiveSaveId,
+  getCachedSeasonBundle,
   listSaves,
   loadAiChatMessages,
+  loadAndPrepareSeasonBundle,
   loadSeasonBundle,
+  prefetchAdjacentSeasons,
+  renameSave,
   saveAiChatMessages,
   saveSeasonBundle,
   setActiveSaveId,
@@ -208,7 +211,7 @@ export default function App() {
     setProgressText('Simulating next 1 week...');
     setProgressPct(20);
     try {
-      const state = JSON.parse(JSON.stringify(bundle.state)) as StateFile;
+      const state = structuredClone(bundle.state) as StateFile;
       const currentWk = (state.meta as any).currentWeek || 0;
       const nextWk = currentWk + 1;
       (state.meta as any).currentWeek = nextWk;
@@ -220,16 +223,15 @@ export default function App() {
           const med = getClubMedicalProfile(club);
           if (club.finances) {
             const weeklyWageM = ((club.finances.weekly_wage_bill || 50) * 1) / 1000;
-            const { stadiumCostM, academyCostM, staffAdminCostM } = computeFacilityUpkeepWeeklyM(
-              club,
-              wealthTier,
-              isTier2,
-              1
-            );
-            club.finances.balance -= weeklyWageM + stadiumCostM + academyCostM + staffAdminCostM;
+            const { stadiumCostM, academyCostM, facilityUpkeepCostM, staffAdminCostM } =
+              computeFacilityUpkeepWeeklyM(club, wealthTier, isTier2, 1);
+            club.finances.balance -=
+              weeklyWageM + stadiumCostM + academyCostM + facilityUpkeepCostM + staffAdminCostM;
             club.finances.season_expenses.player_wages += weeklyWageM;
             club.finances.season_expenses.stadium_maintenance += stadiumCostM;
             club.finances.season_expenses.academy_operations += academyCostM;
+            club.finances.season_expenses.facility_upkeep =
+              (club.finances.season_expenses.facility_upkeep || 0) + facilityUpkeepCostM;
             club.finances.season_expenses.staff_and_admin += staffAdminCostM;
           }
           for (const p of club.players || []) {
@@ -276,6 +278,10 @@ export default function App() {
   };
 
   const [isWorking, setIsWorking] = useState(false);
+  const [simStopRequested, setSimStopRequested] = useState(false);
+  const simAbortRef = useRef(false);
+  const [switchingYear, setSwitchingYear] = useState<number | null>(null);
+  const selectYearSeqRef = useRef(0);
   const [progressText, setProgressText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -318,10 +324,7 @@ export default function App() {
       preferredYear && targetSave.years.includes(preferredYear)
         ? preferredYear
         : targetSave.latestYear;
-    const loadedRaw = await loadSeasonBundle(targetSave.id, targetYear);
-    const loaded = loadedRaw
-      ? await backfillBundleFromHistory(targetSave.id, targetSave.name, loadedRaw)
-      : null;
+    const loaded = await loadAndPrepareSeasonBundle(targetSave.id, targetSave.name, targetYear);
     setBundle(loaded);
   }, []);
 
@@ -337,6 +340,12 @@ export default function App() {
       }
     })();
   }, [refreshFromDb]);
+
+  // Warm adjacent seasons in RAM during idle time for instant stepper clicks
+  useEffect(() => {
+    if (!activeSave || !bundle) return;
+    prefetchAdjacentSeasons(activeSave.id, activeSave.name, activeSave.years, bundle.year);
+  }, [activeSave, bundle]);
 
   // Always open Overview (and other sections/saves) cleanly at the top of the page
   useEffect(() => {
@@ -359,18 +368,45 @@ export default function App() {
   const handleSelectSave = async (saveId: string) => {
     setErrorMsg(null);
     setSeasonTalkError(null);
+    setSwitchingYear(null);
+    selectYearSeqRef.current += 1;
     await refreshFromDb(saveId);
     setShowNewWorld(false);
   };
 
   const handleSelectYear = async (year: number) => {
     if (!activeSave) return;
+    if (bundle?.year === year && switchingYear === null) return;
+    const seq = ++selectYearSeqRef.current;
     setErrorMsg(null);
     setSeasonTalkError(null);
-    const loaded = await loadSeasonBundle(activeSave.id, year);
-    if (loaded) {
-      const repaired = await backfillBundleFromHistory(activeSave.id, activeSave.name, loaded);
-      setBundle(repaired);
+
+    const cached = getCachedSeasonBundle(activeSave.id, year);
+    if (cached) {
+      setSwitchingYear(null);
+      startTransition(() => {
+        setBundle(cached);
+      });
+      return;
+    }
+
+    setSwitchingYear(year);
+    try {
+      const prepared = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, year);
+      if (seq !== selectYearSeqRef.current) return;
+      if (prepared) {
+        startTransition(() => {
+          setBundle(prepared);
+          setSwitchingYear(null);
+        });
+      } else {
+        setSwitchingYear(null);
+      }
+    } catch (err) {
+      if (seq === selectYearSeqRef.current) {
+        setSwitchingYear(null);
+        setErrorMsg(err instanceof Error ? err.message : `Failed to load Season ${year}.`);
+      }
     }
   };
 
@@ -415,16 +451,20 @@ export default function App() {
   const handleRunSimulation = async (seasonsCount: number, seed: number | null) => {
     if (!activeSave) return;
     setIsWorking(true);
+    setSimStopRequested(false);
+    simAbortRef.current = false;
     setErrorMsg(null);
+    let completedCount = 0;
+    let lastYear = activeSave.latestYear;
     try {
-      const latestBundleRaw = await loadSeasonBundle(activeSave.id, activeSave.latestYear);
-      if (!latestBundleRaw) throw new Error('Could not load latest season state.');
-      const latestBundle = await backfillBundleFromHistory(activeSave.id, activeSave.name, latestBundleRaw);
+      const latestBundle = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, activeSave.latestYear);
+      if (!latestBundle) throw new Error('Could not load latest season state.');
 
       let currentState = latestBundle.state;
-      let lastYear = currentState.meta.year;
+      lastYear = currentState.meta.year;
 
       for (let i = 0; i < seasonsCount; i++) {
+        if (i > 0 && simAbortRef.current) break;
         const targetYear = currentState.meta.year + 1;
         const stepSeed = seed !== null ? seed + i : null;
         const res = await runSimulateSeason(currentState, targetYear, stepSeed, (stage, pct) => {
@@ -444,20 +484,27 @@ export default function App() {
         await saveSeasonBundle(activeSave.name, activeSave.id, newBundle);
         currentState = res.state;
         lastYear = res.state.meta.year;
+        completedCount++;
       }
 
       await refreshFromDb(activeSave.id, lastYear);
       setSimModalOpen(false);
       setSection('overview');
-      notify(
-        seasonsCount === 1
-          ? `Season ${lastYear} simulation complete`
-          : `Simulated ${seasonsCount} seasons through ${lastYear}`
-      );
+      if (simAbortRef.current && completedCount < seasonsCount) {
+        notify(`Stopped early after ${completedCount} season${completedCount === 1 ? '' : 's'} (saved through ${lastYear})`);
+      } else {
+        notify(
+          seasonsCount === 1
+            ? `Season ${lastYear} simulation complete`
+            : `Simulated ${seasonsCount} seasons through ${lastYear}`
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Season simulation failed.');
     } finally {
       setIsWorking(false);
+      setSimStopRequested(false);
+      simAbortRef.current = false;
       setProgressPct(0);
     }
   };
@@ -548,6 +595,15 @@ export default function App() {
     } finally {
       setIsWorking(false);
     }
+  };
+
+  const handleRenameSave = async (saveId: string, newName: string) => {
+    await renameSave(saveId, newName);
+    const updated = await listSaves();
+    setSaves(updated);
+    const matched = updated.find((s) => s.id === saveId);
+    if (matched) setActiveSave(matched);
+    notify(`Renamed universe to "${newName}"`);
   };
 
   const handleDeleteSave = async (saveId: string) => {
@@ -857,12 +913,14 @@ export default function App() {
         <WorkspaceBar
           saves={saves}
           activeSave={activeSave}
-          activeYear={bundle.year}
+          activeYear={switchingYear ?? bundle.year}
+          isSwitchingYear={switchingYear !== null}
           state={bundle.state}
           matchesDb={bundle.matchesDb}
           yearbookText={bundle.yearbookText}
           onSelectSave={handleSelectSave}
           onSelectYear={handleSelectYear}
+          onRenameSave={handleRenameSave}
           onOpenNewWorld={() => setShowNewWorld(true)}
           onOpenImport={() => setImportModalOpen(true)}
           onDeleteSave={handleDeleteSave}
@@ -1009,11 +1067,25 @@ export default function App() {
         <SimModal
           open={simModalOpen}
           latestYear={activeSave.latestYear}
+          leaguesCount={bundle ? Object.keys(bundle.state.players || {}).length : 12}
+          clubsCount={
+            bundle
+              ? Object.values(bundle.state.players || {}).reduce(
+                  (acc, lg) => acc + Object.keys(lg.clubs || {}).length,
+                  0
+                )
+              : 192
+          }
           isSimulating={isWorking}
+          stopRequested={simStopRequested}
           progressText={progressText}
           progressPct={progressPct}
           onClose={() => setSimModalOpen(false)}
           onRunSimulation={handleRunSimulation}
+          onRequestStop={() => {
+            simAbortRef.current = true;
+            setSimStopRequested(true);
+          }}
         />
       )}
 

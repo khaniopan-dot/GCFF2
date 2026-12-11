@@ -55,3 +55,24 @@ export function exportPlayersJson(state: StateFile) {
 export function exportYearbookTxt(year: number, text: string) {
   downloadTextFile(`yearbook_${year}.txt`, text, 'text/plain;charset=utf-8');
 }
+
+function escapeCsvCell(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function downloadCsvFile(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | boolean | null | undefined>>
+) {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+  ];
+  downloadTextFile(filename, lines.join('\r\n'), 'text/csv;charset=utf-8');
+}

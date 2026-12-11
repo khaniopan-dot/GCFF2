@@ -50,6 +50,16 @@ export const GENERATION_CHANGELOG: GenerationRelease[] = [
         summary:
           'Computes a role-fair 4-3-3 World Best XI alongside dedicated Best XIs for every active Tier 1 and Tier 2 division, honoring elite goalkeepers, defenders, midfielders, and forwards across all simulated seasons.',
       },
+      {
+        area: 'Economy v4, Multi-Decade Stability & Debt Ledgers',
+        summary:
+          'Recalibrated star valuations ($70M–$115M top range) and dynamic transfer-budget caps so wealthy clubs stay competitive without multi-billion hoarding, eliminated Roman-numeral name suffixes across 50-year runs, added lifetime balance extremes & debt/bailout tracking, and exposed full filterable board decision & derby logs.',
+      },
+      {
+        area: 'Studio Quality-of-Life & Scouting Suite',
+        summary:
+          'Indexes free-agent & retired managers in global keyboard-navigable search, adds Season < / > archive steppers and inline universe renaming, adds Max Value ($M), Shortlisted-only filters, contract/release-clause previews, filtered CSV exports, Overview Season Pulse highlights, and graceful mid-run simulation stopping.',
+      },
     ],
     highlights: [
       {
@@ -63,14 +73,14 @@ export const GENERATION_CHANGELOG: GenerationRelease[] = [
           'U21 prospects paired with compatible veteran mentors progress significantly faster with explicit morale and tactical mentorship boosts.',
       },
       {
-        area: 'Living Rivalries & Derby Economics',
+        area: 'Living Rivalries, Debt Ledgers & Economy v4',
         summary:
-          'Every derby tracks persistent W-D-L head-to-head tallies, boosts stadium fill rates and gate receipts, and alters tactical intensity on the pitch.',
+          'Every derby tracks persistent W-D-L head-to-head tallies and matchday logs, clubs track lifetime balance extremes/bailouts and full board archives, and transfer budgets stay balanced over 50+ seasons.',
       },
       {
-        area: 'Golden Boy Top 10 & World / League Best XIs',
+        area: 'Scouting Filters, CSV Exports & Archive Navigation',
         summary:
-          'Dedicated Awards Studio view featuring the U21 Golden Boy leaderboard, 4-3-3 World Team of the Season, and per-league Best XI explorer.',
+          'Instant manager/player search with arrow keys, season archive < / > steppers, universe renaming, Max $M scouting, CSV exports, and graceful multi-year simulation stop.',
       },
     ],
   },

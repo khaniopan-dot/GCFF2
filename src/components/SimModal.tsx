@@ -1,28 +1,49 @@
-import { useState } from 'react';
-import { Play, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Play, Square, X } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
 
 interface SimModalProps {
   open: boolean;
   latestYear: number;
+  leaguesCount?: number;
+  clubsCount?: number;
   isSimulating: boolean;
+  stopRequested?: boolean;
   progressText: string;
   progressPct: number;
   onClose: () => void;
   onRunSimulation: (seasonsCount: number, seed: number | null) => void;
+  onRequestStop?: () => void;
 }
 
 export function SimModal({
   open,
   latestYear,
+  leaguesCount = 12,
+  clubsCount = 192,
   isSimulating,
+  stopRequested = false,
   progressText,
   progressPct,
   onClose,
   onRunSimulation,
+  onRequestStop,
 }: SimModalProps) {
   const [seasonsCount, setSeasonsCount] = useState(1);
   const [seedInput, setSeedInput] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!isSimulating) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isSimulating]);
 
   if (!open) return null;
 
@@ -30,6 +51,11 @@ export function SimModal({
   const simYears = Array.from({ length: seasonsCount }, (_, i) => latestYear + i + 1);
   const includesCwc = simYears.some((y) => y % 4 === 0);
   const includesWc = simYears.some((y) => y % 4 === 2);
+  const cwcDisplayCount = clubsCount >= 192 ? 192 : clubsCount || 96;
+  const elapsedLabel =
+    elapsedSec >= 60
+      ? `${Math.floor(elapsedSec / 60)}m ${String(elapsedSec % 60).padStart(2, '0')}s`
+      : `${elapsedSec}s`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
@@ -55,8 +81,8 @@ export function SimModal({
             <span className="font-mono text-amber-400">
               {seasonsCount === 1 ? latestYear + 1 : `${latestYear + 1}–${targetEndYear}`}
             </span>
-            : Summer &amp; Winter transfers, player progression, retirements, youth intake, 30
-            matchweeks across 6 leagues, Champions Cup{includesCwc ? ', Club World Cup (96 clubs)' : ''},
+            : Summer &amp; Winter transfers, player &amp; manager progression, retirements, youth intake, 30
+            matchweeks across {leaguesCount} divisions, Champions Cup{includesCwc ? `, Club World Cup (${cwcDisplayCount} clubs)` : ''},
             {includesWc ? ' FIFA World Cup (32 nations),' : ''} European Nations League, Allover World League,
             FIFA World Rankings, 500-coach Ballon d&apos;Or vote, and yearbook generation.
           </p>
@@ -115,30 +141,46 @@ export function SimModal({
           </div>
 
           {isSimulating && (
-            <div className="rounded-md border border-amber-400/30 bg-[#0B0F17] p-3">
-              <div className="flex items-center justify-between text-slate-200">
-                <span>{progressText || 'Simulating...'}</span>
-                <span className="font-mono text-amber-400 tabular-nums">{progressPct}%</span>
+            <div className="rounded-md border border-amber-400/30 bg-[#0B0F17] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-slate-200">
+                <span className="truncate">{progressText || 'Simulating...'}</span>
+                <span className="font-mono text-amber-400 tabular-nums shrink-0">{progressPct}%</span>
               </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
                   className="h-full bg-amber-400 transition-all duration-150"
                   style={{ width: `${progressPct}%` }}
                 />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
+                <span>Elapsed {elapsedLabel}</span>
+                {stopRequested && <span className="text-amber-300">Stopping after current year...</span>}
               </div>
             </div>
           )}
         </div>
 
         <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-white/10 pt-4">
-          <button
-            type="button"
-            disabled={isSimulating}
-            onClick={onClose}
-            className="rounded-md border border-white/10 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white disabled:opacity-40"
-          >
-            Cancel
-          </button>
+          {isSimulating && seasonsCount > 1 && onRequestStop ? (
+            <button
+              type="button"
+              disabled={stopRequested}
+              onClick={onRequestStop}
+              className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+            >
+              <Square className="h-3 w-3" />
+              {stopRequested ? 'Stopping After Year...' : 'Stop After Current Year'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSimulating}
+              onClick={onClose}
+              className="rounded-md border border-white/10 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             disabled={isSimulating}

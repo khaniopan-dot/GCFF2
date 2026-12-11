@@ -260,20 +260,46 @@ export function InspectorDrawer({
     onInspect(entry.target);
   };
 
-  // Lock background page scroll and bind Escape-to-close while drawer is open
+  const navStateRef = useRef({
+    canGoBack: false,
+    canGoForward: false,
+    navIndex: -1,
+    navHistory: [] as Array<{ key: string; target: InspectorTarget }>,
+  });
+  navStateRef.current = { canGoBack, canGoForward, navIndex, navHistory };
+
+  // Lock background page scroll and bind Escape-to-close + Alt+Left/Right history shortcuts while drawer is open
   useEffect(() => {
     if (!target) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        const { canGoBack: ok, navIndex: idx, navHistory: hist } = navStateRef.current;
+        if (ok && hist[idx - 1]) {
+          e.preventDefault();
+          skipPushRef.current = true;
+          setNavIndex(idx - 1);
+          onInspect(hist[idx - 1].target);
+        }
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        const { canGoForward: ok, navIndex: idx, navHistory: hist } = navStateRef.current;
+        if (ok && hist[idx + 1]) {
+          e.preventDefault();
+          skipPushRef.current = true;
+          setNavIndex(idx + 1);
+          onInspect(hist[idx + 1].target);
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [target, onClose]);
+  }, [target, onClose, onInspect]);
 
   // Always start at the top when switching between clubs, players, leagues, or nations
   useEffect(() => {
@@ -301,7 +327,7 @@ export function InspectorDrawer({
                 onClick={handleGoBack}
                 className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 aria-label="Go back in profile history"
-                title="Back"
+                title="Back (Alt+←)"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
@@ -311,7 +337,7 @@ export function InspectorDrawer({
                 onClick={handleGoForward}
                 className="rounded border border-white/10 p-1 text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 aria-label="Go forward in profile history"
-                title="Forward"
+                title="Forward (Alt+→)"
               >
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
@@ -368,6 +394,7 @@ export function InspectorDrawer({
               onClick={onClose}
               className="rounded-md border border-white/10 p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
               aria-label="Close inspector"
+              title="Close (Esc)"
             >
               <X className="h-4 w-4" />
             </button>

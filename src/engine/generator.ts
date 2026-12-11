@@ -410,19 +410,19 @@ export function calculateBaseMarketValue(
   role: string
 ): number {
   const ovrSpan = Math.max(0, ovr - 59);
-  const base = Math.pow(ovrSpan, 2.62) * 7_200;
+  const base = Math.pow(ovrSpan, 2.52) * 6_600;
   const potGap = Math.max(0, potential - ovr);
-  const upside = potGap * (260_000 + Math.max(0, ovr - 66) * 85_000);
+  const upside = potGap * (215_000 + Math.max(0, ovr - 66) * 64_000);
   let ageMult = 0.22;
-  if (age <= 20) ageMult = 1.42;
-  else if (age <= 23) ageMult = 1.25;
-  else if (age <= 26) ageMult = 1.02;
+  if (age <= 20) ageMult = 1.34;
+  else if (age <= 23) ageMult = 1.2;
+  else if (age <= 26) ageMult = 1.0;
   else if (age <= 29) ageMult = 0.76;
   else if (age <= 32) ageMult = 0.46;
   let value = (base + upside) * ageMult;
-  if (role === 'Generational') value *= 1.6;
-  else if (role === 'Star') value *= 1.32;
-  else if (role === 'Important') value *= 1.15;
+  if (role === 'Generational') value *= 1.5;
+  else if (role === 'Star') value *= 1.28;
+  else if (role === 'Important') value *= 1.14;
   return Math.max(300_000, Math.round(value / 100_000) * 100_000);
 }
 
@@ -546,7 +546,7 @@ export function getMarketValuationBreakdownFromParts(
   else if (momentumMultiplier <= 0.93) momentumLabel = 'Cooling Momentum';
 
   const totalMultiplier =
-    Math.round(clampFloat(formMultiplier * contractInfo.multiplier * momentumMultiplier, 0.32, 1.85) * 1000) / 1000;
+    Math.round(clampFloat(formMultiplier * contractInfo.multiplier * momentumMultiplier, 0.32, 1.62) * 1000) / 1000;
   const finalValue = Math.max(300_000, Math.round((baseValue * totalMultiplier) / 100_000) * 100_000);
   const netDeltaPct = Math.round(((finalValue - baseValue) / Math.max(1, baseValue)) * 100);
 
@@ -707,12 +707,12 @@ export function calculateReleaseClause(
   const valMln = Math.max(1.5, marketValDollars / 1_000_000);
   const mult =
     role === 'Generational'
-      ? 2.2
+      ? 1.72
       : role === 'Star'
-      ? 1.9
+      ? 1.58
       : role === 'Important'
-      ? 1.7
-      : 1.5;
+      ? 1.46
+      : 1.36;
   const raw = Math.max(3.0, valMln * mult);
   return Math.round(raw * 2) / 2;
 }
@@ -766,30 +766,38 @@ export function computeDynamicBudgets(
   const desiredWageBudget = Math.max(revBasedWeeklyCap, Math.round(wageBill * headroomMult));
   const wage_budget = Math.max(minFloor, Math.min(maxCeiling, desiredWageBudget));
 
-  const reserveFloor = isTier2 ? 2.5 : 8.0;
-  const cashCap = sustainableRev * 0.75;
+  const reserveFloor = isTier2 ? 2.0 : 6.0;
+  const cashCap = sustainableRev * 1.25;
   const spendableCash = Math.max(0, finances.balance - reserveFloor);
   const cappedCash = Math.min(spendableCash, cashCap);
   const excessCash = Math.max(0, spendableCash - cashCap);
   const balancePower =
-    cappedCash * (isTier2 ? (deficits >= 1 ? 0.14 : 0.24) : deficits >= 2 ? 0.14 : 0.24) +
-    excessCash * 0.06;
+    cappedCash * (isTier2 ? (deficits >= 1 ? 0.16 : 0.34) : deficits >= 2 ? 0.16 : 0.38) +
+    excessCash * (deficits >= 1 ? 0.08 : 0.32);
   const revenueShare =
-    sustainableRev * (isTier2 ? (deficits >= 1 ? 0.06 : 0.12) : deficits >= 2 ? 0.12 : 0.22);
+    sustainableRev * (isTier2 ? (deficits >= 1 ? 0.07 : 0.14) : deficits >= 2 ? 0.12 : 0.24);
   const ffpScale = deficits >= 3 ? 0.45 : deficits === 2 ? 0.65 : deficits === 1 ? 0.82 : 1.0;
   const cultureBudgetMult =
     boardCulture === 'GALACTICO_SPENDERS'
-      ? 1.12
+      ? 1.18
       : boardCulture === 'SCOUTING_FIRST'
-      ? 1.05
+      ? 1.06
       : boardCulture === 'INFRASTRUCTURE_FIRST' || boardCulture === 'ACADEMY_FACTORY'
       ? 0.94
       : 1.0;
-  const ffpMax = sustainableRev * (isTier2 ? (deficits >= 1 ? 0.22 : 0.36) : deficits >= 2 ? 0.35 : 0.65);
+  const cashBackedCeiling =
+    deficits === 0 ? spendableCash * 0.72 + revenueShare * 0.95 : sustainableRev * (isTier2 ? 0.24 : 0.36);
+  const ffpMax =
+    deficits >= 1
+      ? sustainableRev * (isTier2 ? 0.24 : deficits >= 2 ? 0.35 : 0.52)
+      : Math.max(
+          sustainableRev * (isTier2 ? 0.48 : 0.82),
+          Math.min(cashBackedCeiling, sustainableRev * (isTier2 ? 0.65 : 1.05) + excessCash * 0.38)
+        );
   const floor =
     finances.balance <= reserveFloor || deficits >= 2
       ? 0
-      : Math.max(isTier2 ? 0.6 : 1.5, Math.round(rep * (isTier2 ? 0.8 : 1.5) * wealthTier * 10) / 10);
+      : Math.max(isTier2 ? 0.7 : 1.8, Math.round(rep * (isTier2 ? 0.85 : 1.6) * wealthTier * 10) / 10);
   const rawBudget = (balancePower + revenueShare) * ffpScale * cultureBudgetMult;
   const transfer_budget =
     finances.balance <= (isTier2 ? 1.0 : 2.0)
@@ -1279,7 +1287,7 @@ export function generateWorld(season = 2026, seed?: number | null): StateFile {
     meta: {
       year: season,
       generated: new Date().toISOString(),
-      economy_version: 3,
+      economy_version: 4,
       facilities_version: 2,
       tech_base_year: season,
     },
@@ -1307,7 +1315,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
   const rng = new RNG(seed);
   const prevEcoVerFast = rawState.meta?.economy_version ?? 0;
   const prevFacVerFast = rawState.meta?.facilities_version ?? 0;
-  const isModernArchive = prevEcoVerFast >= 3 && prevFacVerFast >= 2;
+  const isModernArchive = prevEcoVerFast >= 4 && prevFacVerFast >= 2;
   const state: StateFile = isModernArchive
     ? {
         meta: structuredClone(rawState.meta),
@@ -1354,7 +1362,8 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
 
   let migratedCount = 0;
   const prevEcoVer = state.meta?.economy_version ?? 0;
-  const needsEconomyRebalance = prevEcoVer < 3;
+  const needsLegacyCashRebalance = prevEcoVer < 3;
+  const needsEconomyRebalance = prevEcoVer < 4;
   for (const [lgCode, lg] of Object.entries(state.players || {})) {
     const resolvedTier = getLeagueTier(lgCode, lg);
     if (lg.tier === undefined) {
@@ -1503,7 +1512,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
             changed = true;
           }
         }
-        if (p.weekly_wage === undefined || needsEconomyRebalance) {
+        if (p.weekly_wage === undefined || needsLegacyCashRebalance) {
           const updatedWage = calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age || 24, club.reputation || 3.5, wealthTier);
           if (p.weekly_wage !== updatedWage) {
             p.weekly_wage = updatedWage;
@@ -1733,24 +1742,26 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
         club.finances.debt_events = club.finances.debt_events || [];
         if (needsEconomyRebalance) {
           const rep = club.reputation || (resolvedTier === 2 ? 2.4 : 3.5);
-          if (resolvedTier === 2) {
-            // Rescale legacy inflated Tier 2 staff payrolls onto sustainable Tier 2 scale
-            for (const co of club.coaches || []) {
-              co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.56));
+          if (needsLegacyCashRebalance) {
+            if (resolvedTier === 2) {
+              // Rescale legacy inflated Tier 2 staff payrolls onto sustainable Tier 2 scale
+              for (const co of club.coaches || []) {
+                co.weekly_wage = Math.max(1, Math.round((co.weekly_wage || 3) * 0.56));
+              }
+              for (const me of club.medical_staff || []) {
+                me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.56));
+              }
+              // Rescue Tier 2 clubs pushed underwater by the pre-v3 over-inflated Tier 2 wage formula
+              if (club.finances.balance < 2.5) {
+                club.finances.balance = Math.round(Math.max(3.5, rep * 1.8) * wealthTier * 10) / 10;
+                club.finances.consecutive_deficit_years = 0;
+              }
             }
-            for (const me of club.medical_staff || []) {
-              me.weekly_wage = Math.max(1, Math.round((me.weekly_wage || 2) * 0.56));
+            const targetCashCap = (18 + Math.pow(rep, 2.2) * 3.0) * wealthTier;
+            if (club.finances.balance > targetCashCap) {
+              club.finances.balance =
+                Math.round((targetCashCap + (club.finances.balance - targetCashCap) * 0.25) * 10) / 10;
             }
-            // Rescue Tier 2 clubs pushed underwater by the pre-v3 over-inflated Tier 2 wage formula
-            if (club.finances.balance < 2.5) {
-              club.finances.balance = Math.round(Math.max(3.5, rep * 1.8) * wealthTier * 10) / 10;
-              club.finances.consecutive_deficit_years = 0;
-            }
-          }
-          const targetCashCap = (18 + Math.pow(rep, 2.2) * 3.0) * wealthTier;
-          if (club.finances.balance > targetCashCap) {
-            club.finances.balance =
-              Math.round((targetCashCap + (club.finances.balance - targetCashCap) * 0.25) * 10) / 10;
           }
           const lastRev =
             club.finances.financial_history[club.finances.financial_history.length - 1]?.total_revenue;
@@ -1774,7 +1785,7 @@ export function migrateState(rawState: StateFile, seed?: number | null): { state
   if (needsEconomyRebalance || (state.meta?.facilities_version ?? 0) < 2 || !state.meta?.tech_base_year) {
     state.meta = {
       ...(state.meta || { year: DEFAULT_TECH_BASE_YEAR, generated: new Date().toISOString() }),
-      economy_version: 3,
+      economy_version: 4,
       facilities_version: 2,
       tech_base_year: state.meta?.tech_base_year ?? Math.max(DEFAULT_TECH_BASE_YEAR, earliestYear),
     };

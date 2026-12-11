@@ -71,7 +71,16 @@ export function OverviewView({
   const [aiTab, setAiTab] = useState<'talk' | 'chat'>('chat');
   const [leagueTierView, setLeagueTierView] = useState<'all' | 1 | 2>(1);
 
+  const clubsCount = useMemo(() => {
+    let total = 0;
+    for (const lgObj of Object.values(state.players || {})) {
+      total += Object.keys(lgObj.clubs || {}).length;
+    }
+    return total;
+  }, [state.players]);
+
   const entitySets = useMemo(() => {
+    if (!seasonTalk) return null;
     const clubs = new Set<string>();
     const players = new Set<string>();
     for (const lgObj of Object.values(state.players || {})) {
@@ -82,7 +91,7 @@ export function OverviewView({
     }
     for (const rp of state.retired_players || []) players.add(rp.name);
     return { clubs, players };
-  }, [state]);
+  }, [seasonTalk, state.players, state.retired_players]);
 
   const leagueTierStats = useMemo(() => {
     const entries = Object.entries(digest.standings || {});
@@ -110,7 +119,7 @@ export function OverviewView({
   const cwcWinner = matchesDb?.cup?.champion || null;
   const cwcFinal = matchesDb?.cup?.knockout?.FINAL?.[0] || null;
   const cwcTeamCount =
-    Object.keys(matchesDb?.cup?.groups || {}).length * 6 || entitySets.clubs.size;
+    Object.keys(matchesDb?.cup?.groups || {}).length * 6 || clubsCount;
 
   const toKnockoutMatch = (k: ChampionsKnockoutMatch): MatchResult => {
     const parts = String(k.score || '0-0').split('-');
@@ -183,7 +192,7 @@ export function OverviewView({
             Season {digest.year} Executive Yearbook
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            {entitySets.clubs.size.toLocaleString()} clubs across {leagueTierStats.total} divisions
+            {clubsCount.toLocaleString()} clubs across {leagueTierStats.total} divisions
             {leagueTierStats.hasTier2 ? ` (${leagueTierStats.t1} Tier 1 · ${leagueTierStats.t2} Tier 2)` : ''} ·{' '}
             {Object.keys(state.nations || {}).length || 32} National Teams · {digest.activeCount.toLocaleString()} active players ·{' '}
             {digest.retiredTotalCount.toLocaleString()} retired players archived
@@ -216,6 +225,7 @@ export function OverviewView({
         {[
           { id: 'ov-kpis', label: 'Key Metrics' },
           { id: 'ov-champions', label: 'League Champions & Honors' },
+          { id: 'ov-pulse', label: 'Season Pulse' },
           { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
           { id: 'ov-ai', label: 'AI Desk & Chat' },
@@ -242,7 +252,7 @@ export function OverviewView({
             </h2>
             <p className="mt-1 text-xs text-slate-300">
               This is a freshly generated starting database matching PlayerGeneration. Browse all{' '}
-              {entitySets.clubs.size.toLocaleString()} clubs and ~{digest.activeCount.toLocaleString()} players in the Database tab now, or click Simulate {digest.year + 1}{' '}
+              {clubsCount.toLocaleString()} clubs and ~{digest.activeCount.toLocaleString()} players in the Database tab now, or click Simulate {digest.year + 1}{' '}
               to run the first full competitive season.
             </p>
           </div>
@@ -823,6 +833,246 @@ export function OverviewView({
         </section>
       </div>
 
+      {/* Season Pulse: Transfers, Golden Boy, Retirements & Boardroom Activity */}
+      {!isBootstrapOnly && (
+        <section id="ov-pulse" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-100">
+                Season {digest.year} Market, Retirements &amp; Boardroom Pulse
+              </h2>
+              <p className="text-xs text-slate-400">
+                Top deals, U21 Golden Boy winner, legendary retirements, and club governance events at a glance
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => onNavigate('awards')}
+                className="font-medium text-amber-400 hover:underline whitespace-nowrap"
+              >
+                Awards &amp; Golden Boy →
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('records')}
+                className="font-medium text-sky-400 hover:underline whitespace-nowrap"
+              >
+                All-Time Records →
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {/* Column 1: Marquee Transfers + Golden Boy */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-emerald-400">Marquee Transfers &amp; Golden Boy</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {digest.thisSeasonTransfers.length} DEALS
+                </span>
+              </div>
+
+              {digest.goldenBoy?.[0] && (
+                <div className="rounded border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                      U21 Golden Boy
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                      {digest.goldenBoy[0].age}yo · {digest.goldenBoy[0].overall} OVR
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: digest.goldenBoy![0].name,
+                          club: digest.goldenBoy![0].club,
+                          league: digest.goldenBoy![0].league,
+                          id: digest.goldenBoy![0].id,
+                        })
+                      }
+                      className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                    >
+                      {digest.goldenBoy[0].name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'club',
+                          name: digest.goldenBoy![0].club,
+                          league: digest.goldenBoy![0].league,
+                        })
+                      }
+                      className="shrink-0 text-[11px] text-slate-400 hover:text-white hover:underline"
+                    >
+                      {digest.goldenBoy[0].club}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {digest.thisSeasonTransfers.length === 0 ? (
+                <p className="text-xs text-slate-500">No club transfers completed this season.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {[...digest.thisSeasonTransfers]
+                    .sort(
+                      (a, b) =>
+                        (b.fee_paid ?? b.market_value_at_transfer ?? 0) -
+                        (a.fee_paid ?? a.market_value_at_transfer ?? 0)
+                    )
+                    .slice(0, 5)
+                    .map((tr, idx) => {
+                      const feeLabel =
+                        tr.is_free_agent || tr.fee_paid === 0
+                          ? 'Free'
+                          : tr.fee_paid != null
+                          ? `$${tr.fee_paid.toFixed(1)}M`
+                          : formatMarketValue(tr.market_value_at_transfer);
+                      return (
+                        <div key={`${tr.player_name}-${idx}`} className="py-2 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: tr.player_name,
+                                  club: tr.current_club || tr.to,
+                                  league: tr.current_league || tr.to_lg,
+                                })
+                              }
+                              className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                            >
+                              {tr.player_name}
+                            </button>
+                            <span className="font-mono font-bold text-emerald-400 tabular-nums shrink-0">
+                              {feeLabel}
+                            </span>
+                          </div>
+                          <div className="truncate text-[11px] text-slate-400">
+                            {tr.from} → {tr.to} · {tr.player_pos} ({tr.overall_at_transfer} OVR)
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            {/* Column 2: Notable Retirements */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-amber-400">Notable Retirements</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {digest.retiredThisYear.length} RETIRED
+                </span>
+              </div>
+              {digest.retiredThisYear.length === 0 ? (
+                <p className="text-xs text-slate-500">No player retirements recorded this season.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {[...digest.retiredThisYear]
+                    .sort(
+                      (a, b) =>
+                        (b.peak_overall ?? b.overall) - (a.peak_overall ?? a.overall) ||
+                        b.career_apps - a.career_apps
+                    )
+                    .slice(0, 6)
+                    .map((rp, idx) => (
+                      <div key={`${rp.name}-${idx}`} className="py-2 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: rp.name,
+                                club: rp.club,
+                                league: rp.league,
+                                retired: true,
+                              })
+                            }
+                            className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                          >
+                            {rp.name}
+                          </button>
+                          <span className="font-mono text-[11px] text-amber-300 tabular-nums shrink-0">
+                            Peak {rp.peak_overall ?? rp.overall} · {rp.age}yo
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 tabular-nums">
+                          <span className="truncate">
+                            {rp.position} · {rp.club}
+                          </span>
+                          <span className="font-mono text-slate-300 shrink-0">
+                            {rp.career_apps} apps · {rp.career_goals}G/{rp.career_assists}A
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            {/* Column 3: Boardroom, Manager & Facility Events */}
+            <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-semibold text-sky-400">Boardroom &amp; Records</span>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {(digest.boardActions?.length || 0) + digest.newRecords.length} EVENTS
+                </span>
+              </div>
+              {(!digest.boardActions || digest.boardActions.length === 0) && digest.newRecords.length === 0 ? (
+                <p className="text-xs text-slate-500">Quiet governance year with no major boardroom interventions or broken records.</p>
+              ) : (
+                <div className="divide-y divide-white/5 text-xs">
+                  {(digest.boardActions || []).slice(0, 4).map((ba, idx) => (
+                    <div key={`${ba.club}-${ba.category}-${idx}`} className="py-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onInspect({ kind: 'club', name: ba.club, league: ba.league })}
+                          className="truncate font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                        >
+                          {ba.club} ({ba.league})
+                        </button>
+                        <span className="font-mono text-[10px] text-sky-300 shrink-0">
+                          {ba.category}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-slate-400 line-clamp-2">
+                        {ba.summary}
+                      </p>
+                    </div>
+                  ))}
+                  {digest.newRecords.slice(0, 3).map((rec, idx) => (
+                    <div key={`${rec.record}-${idx}`} className="py-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-amber-300">
+                          New Record: {rec.record}
+                        </span>
+                        <span className="font-mono font-bold text-slate-100 tabular-nums shrink-0">
+                          {rec.value}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {rec.player || rec.club || rec.team || (rec.home && rec.away ? `${rec.home} ${rec.score || ''} ${rec.away}` : `Season ${rec.year}`)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Matchday Superlatives & Giant-Killings */}
       {!isBootstrapOnly && matchSuperlatives.totalMatches > 0 && (
         <section id="ov-drama" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6 space-y-5">
@@ -1303,8 +1553,8 @@ export function OverviewView({
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {seasonTalk.takes.map((take, idx) => {
-                    const canInspectClub = take.subject && entitySets.clubs.has(take.subject);
-                    const canInspectPlayer = take.subject && entitySets.players.has(take.subject);
+                    const canInspectClub = take.subject && entitySets?.clubs.has(take.subject);
+                    const canInspectPlayer = take.subject && entitySets?.players.has(take.subject);
                     const inspectTarget: InspectorTarget | null = canInspectClub
                       ? { kind: 'club', name: take.subject! }
                       : canInspectPlayer

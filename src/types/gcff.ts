@@ -1058,6 +1058,7 @@ export interface StateFile {
     economy_version?: number;
     facilities_version?: number;
     tech_base_year?: number;
+    backfill_version?: number;
   };
   players: Record<string, LeagueEntry>;
   records: Record<string, AllTimeRecord>;

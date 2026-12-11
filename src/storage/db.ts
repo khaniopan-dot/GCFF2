@@ -9,9 +9,14 @@ const SEASONS_STORE = 'seasons';
 const DATABASES_STORE = 'databases';
 const ACTIVE_SAVE_KEY = 'gcff_active_save_id';
 const AI_CHAT_KEY_PREFIX = 'gcff_ai_chat_';
+const CURRENT_BACKFILL_VERSION = 1;
+const SEASON_CACHE_MAX = 12;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -26,9 +31,66 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(DATABASES_STORE, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
+}
+
+// In-memory LRU cache of prepared SeasonBundles keyed by `${saveId}::${year}`
+const seasonCache = new Map<string, SeasonBundle>();
+const inflightSeasonLoads = new Map<string, Promise<SeasonBundle | null>>();
+const verifiedBundles = new WeakSet<SeasonBundle>();
+const verifiedSeasonKeys = new Set<string>();
+
+function cacheKey(saveId: string, year: number): string {
+  return `${saveId}::${year}`;
+}
+
+export function getCachedSeasonBundle(saveId: string, year: number): SeasonBundle | null {
+  const key = cacheKey(saveId, year);
+  const hit = seasonCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU order
+  seasonCache.delete(key);
+  seasonCache.set(key, hit);
+  return hit;
+}
+
+function setCachedSeasonBundle(saveId: string, bundle: SeasonBundle): void {
+  const key = cacheKey(saveId, bundle.year);
+  if (seasonCache.has(key)) {
+    seasonCache.delete(key);
+  }
+  seasonCache.set(key, bundle);
+  while (seasonCache.size > SEASON_CACHE_MAX) {
+    const oldestKey = seasonCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    seasonCache.delete(oldestKey);
+  }
+}
+
+function invalidateSaveCache(saveId: string): void {
+  const prefix = `${saveId}::`;
+  for (const key of Array.from(seasonCache.keys())) {
+    if (key.startsWith(prefix)) seasonCache.delete(key);
+  }
+  for (const key of Array.from(verifiedSeasonKeys)) {
+    if (key.startsWith(prefix)) verifiedSeasonKeys.delete(key);
+  }
 }
 
 export function getActiveSaveId(): string | null {
@@ -98,6 +160,9 @@ export async function listSaves(): Promise<SaveSlot[]> {
 
 export async function saveSeasonBundle(saveName: string, saveId: string, bundle: SeasonBundle): Promise<SaveSlot> {
   const db = await openDb();
+  if (bundle.state?.meta && bundle.state.meta.backfill_version === undefined) {
+    bundle.state.meta.backfill_version = CURRENT_BACKFILL_VERSION;
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE], 'readwrite');
     const savesStore = tx.objectStore(SAVES_STORE);
@@ -120,13 +185,21 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
       };
       savesStore.put(slot);
       seasonsStore.put(bundle);
-      tx.oncomplete = () => resolve(slot);
+      tx.oncomplete = () => {
+        verifiedBundles.add(bundle);
+        verifiedSeasonKeys.add(cacheKey(saveId, bundle.year));
+        setCachedSeasonBundle(saveId, bundle);
+        resolve(slot);
+      };
     };
     tx.onerror = () => reject(tx.error);
   });
 }
 
 export async function loadSeasonBundle(saveId: string, year: number): Promise<SeasonBundle | null> {
+  const cached = getCachedSeasonBundle(saveId, year);
+  if (cached) return cached;
+
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(SEASONS_STORE, 'readonly');
@@ -161,14 +234,35 @@ interface TrackedPeakInfo {
 
 /**
  * Repairs legacy saves loaded from IndexedDB where earlier seasons pre-dated Gen-5 peak_overall / season_history / Top-100 Ballon d'Or.
+ * Uses fast read-only checks first to avoid deep cloning or scanning all seasons on modern/already-verified bundles.
  */
 export async function backfillBundleFromHistory(
   saveId: string,
   saveName: string,
   bundle: SeasonBundle
 ): Promise<SeasonBundle> {
+  const key = cacheKey(saveId, bundle.year);
+  if (verifiedBundles.has(bundle) || verifiedSeasonKeys.has(key)) {
+    setCachedSeasonBundle(saveId, bundle);
+    return bundle;
+  }
+
   const state = bundle.state;
   const targetYear = bundle.year;
+  const isModernFlagged =
+    state.meta?.backfill_version === CURRENT_BACKFILL_VERSION &&
+    (state.meta?.economy_version ?? 0) >= 4 &&
+    (!bundle.digest?.ballonDor || (bundle.digest.ballonDor.top_100?.length ?? 0) > 10);
+
+  if (isModernFlagged) {
+    verifiedBundles.add(bundle);
+    verifiedSeasonKeys.add(key);
+    setCachedSeasonBundle(saveId, bundle);
+    return bundle;
+  }
+
+  const needsEcoMigration = (state.meta?.economy_version ?? 0) < 4;
+  const simSeasonsCount = state.history?.length || 0;
 
   let needsHistoryScan = false;
   for (const rp of state.retired_players || []) {
@@ -177,7 +271,7 @@ export async function backfillBundleFromHistory(
       rp.peak_overall === undefined ||
       !rp.peak_overall_year ||
       (rp.peak_overall <= rp.overall_at_retirement && rp.age_at_retirement >= 31) ||
-      (histLen === 0 && (rp.career_stats?.seasons || 0) > 0)
+      (histLen === 0 && (rp.career_stats?.seasons || 0) > 0 && simSeasonsCount > 0)
     ) {
       needsHistoryScan = true;
       break;
@@ -191,8 +285,7 @@ export async function backfillBundleFromHistory(
           if (
             p.peak_overall === undefined ||
             !p.peak_overall_year ||
-            (p.age >= 29 && p.peak_overall <= p.overall && (p.career_stats?.seasons || 0) > 0 && histLen === 0) ||
-            (histLen < (p.career_stats?.seasons || 0))
+            (p.age >= 29 && p.peak_overall <= p.overall && (p.career_stats?.seasons || 0) > 0 && histLen === 0 && simSeasonsCount > 0)
           ) {
             needsHistoryScan = true;
             break outer;
@@ -202,9 +295,40 @@ export async function backfillBundleFromHistory(
     }
   }
 
+  let needsVeteranPotentialFix = false;
+  vetOuter: for (const lg of Object.values(state.players || {})) {
+    for (const club of Object.values(lg.clubs || {})) {
+      for (const p of club.players || []) {
+        if (p.age >= 30 && p.potential > p.overall) {
+          needsVeteranPotentialFix = true;
+          break vetOuter;
+        }
+      }
+    }
+  }
+
+  const needsBdorTop100 = Boolean(
+    bundle.digest?.ballonDor &&
+      (!bundle.digest.ballonDor.top_100 || bundle.digest.ballonDor.top_100.length <= 10)
+  );
+
+  // Fast exit without cloning anything when no repairs are required
+  if (!needsEcoMigration && !needsHistoryScan && !needsVeteranPotentialFix && !needsBdorTop100) {
+    verifiedBundles.add(bundle);
+    verifiedSeasonKeys.add(key);
+    setCachedSeasonBundle(saveId, bundle);
+    return bundle;
+  }
+
   let changed = false;
-  const working: SeasonBundle = structuredClone(bundle);
-  if ((working.state.meta?.economy_version ?? 0) < 3) {
+  // Clone only mutable state & digest (never deep-clone matchesDb or yearbookText)
+  const working: SeasonBundle = {
+    ...bundle,
+    state: structuredClone(bundle.state),
+    digest: structuredClone(bundle.digest),
+  };
+
+  if (needsEcoMigration) {
     const { state: migrated } = migrateState(working.state, working.state.meta?.seed);
     working.state = migrated;
     changed = true;
@@ -218,17 +342,17 @@ export async function backfillBundleFromHistory(
 
     const recordPeak = (
       map: Map<string, TrackedPeakInfo>,
-      key: string,
+      mapKey: string,
       ovr: number,
       yr: number,
       club: string,
       snapshot?: PlayerSeasonSnapshot
     ) => {
-      if (!key) return;
-      let rec = map.get(key);
+      if (!mapKey) return;
+      let rec = map.get(mapKey);
       if (!rec) {
         rec = { peakOvr: ovr, peakYear: yr, peakClub: club, snapshots: new Map() };
-        map.set(key, rec);
+        map.set(mapKey, rec);
       } else if (ovr > rec.peakOvr) {
         rec.peakOvr = ovr;
         rec.peakYear = yr;
@@ -368,27 +492,26 @@ export async function backfillBundleFromHistory(
   }
 
   // Normalize stale high potential on already-declined active veterans
-  for (const lg of Object.values(wState.players || {})) {
-    for (const club of Object.values(lg.clubs || {})) {
-      for (const p of club.players || []) {
-        if (p.age >= 30 && p.potential > p.overall) {
-          p.peak_overall = Math.max(p.peak_overall ?? p.overall, p.overall);
-          p.potential =
-            p.age >= 31
-              ? p.overall
-              : Math.max(p.overall, Math.round((p.overall + p.potential) / 2));
-          recalculatePlayerMarketValue(p);
-          changed = true;
+  if (needsVeteranPotentialFix) {
+    for (const lg of Object.values(wState.players || {})) {
+      for (const club of Object.values(lg.clubs || {})) {
+        for (const p of club.players || []) {
+          if (p.age >= 30 && p.potential > p.overall) {
+            p.peak_overall = Math.max(p.peak_overall ?? p.overall, p.overall);
+            p.potential =
+              p.age >= 31
+                ? p.overall
+                : Math.max(p.overall, Math.round((p.overall + p.potential) / 2));
+            recalculatePlayerMarketValue(p);
+            changed = true;
+          }
         }
       }
     }
   }
 
   // Backfill Ballon d'Or Top 100 on older saves that only persisted Top 10
-  if (
-    working.digest?.ballonDor &&
-    (!working.digest.ballonDor.top_100 || working.digest.ballonDor.top_100.length <= 10)
-  ) {
+  if (needsBdorTop100 && working.digest?.ballonDor) {
     const hydrated = computeBallonDorFromState(
       wState,
       working.matchesDb,
@@ -403,10 +526,89 @@ export async function backfillBundleFromHistory(
   }
 
   if (changed) {
+    working.state.meta.backfill_version = CURRENT_BACKFILL_VERSION;
     working.updatedAt = new Date().toISOString();
     await saveSeasonBundle(saveName, saveId, working);
+    verifiedBundles.add(working);
+    verifiedSeasonKeys.add(key);
+    setCachedSeasonBundle(saveId, working);
+    return working;
   }
-  return working;
+
+  verifiedBundles.add(bundle);
+  verifiedSeasonKeys.add(key);
+  setCachedSeasonBundle(saveId, bundle);
+  return bundle;
+}
+
+/**
+ * Loads, repairs (if legacy), and caches a season bundle, deduplicating concurrent requests for the same year.
+ */
+export async function loadAndPrepareSeasonBundle(
+  saveId: string,
+  saveName: string,
+  year: number
+): Promise<SeasonBundle | null> {
+  const cached = getCachedSeasonBundle(saveId, year);
+  if (cached) return cached;
+
+  const key = cacheKey(saveId, year);
+  const existingInflight = inflightSeasonLoads.get(key);
+  if (existingInflight) return existingInflight;
+
+  const task = (async () => {
+    try {
+      const raw = await loadSeasonBundle(saveId, year);
+      if (!raw) return null;
+      return await backfillBundleFromHistory(saveId, saveName, raw);
+    } finally {
+      inflightSeasonLoads.delete(key);
+    }
+  })();
+
+  inflightSeasonLoads.set(key, task);
+  return task;
+}
+
+let prefetchTimer: number | null = null;
+
+/**
+ * Quietly warms the in-memory cache for previous & next seasons during browser idle time so stepper clicks are instant.
+ */
+export function prefetchAdjacentSeasons(
+  saveId: string,
+  saveName: string,
+  years: number[],
+  activeYear: number
+): void {
+  if (prefetchTimer !== null) {
+    window.clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+  const idx = years.indexOf(activeYear);
+  if (idx < 0 || years.length <= 1) return;
+
+  const targets: number[] = [];
+  if (idx > 0) targets.push(years[idx - 1]);
+  if (idx < years.length - 1) targets.push(years[idx + 1]);
+  const uncached = targets.filter((y) => !getCachedSeasonBundle(saveId, y));
+  if (uncached.length === 0) return;
+
+  prefetchTimer = window.setTimeout(() => {
+    prefetchTimer = null;
+    const runNext = async (i: number) => {
+      if (i >= uncached.length) return;
+      try {
+        await loadAndPrepareSeasonBundle(saveId, saveName, uncached[i]);
+      } catch {
+        // ignore background prefetch errors
+      }
+      if (i + 1 < uncached.length) {
+        window.setTimeout(() => void runNext(i + 1), 80);
+      }
+    };
+    void runNext(0);
+  }, 140);
 }
 
 export async function renameSave(saveId: string, newName: string): Promise<void> {
@@ -430,6 +632,7 @@ export async function renameSave(saveId: string, newName: string): Promise<void>
 
 export async function deleteSave(saveId: string): Promise<void> {
   clearAiChatMessages(saveId);
+  invalidateSaveCache(saveId);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE], 'readwrite');

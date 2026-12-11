@@ -1,14 +1,20 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FolderPlus,
+  Loader2,
+  Pencil,
   Search,
   Trash2,
   Upload,
-  ChevronDown,
   X,
 } from 'lucide-react';
 import { NATIONAL_TEAMS_32 } from '../engine/constants';
+import { computeManagerRating } from '../engine/managerAI';
 import { getLeagueNationName, resolveNationalTeamState } from '../utils/nationHelpers';
 import { NationFlag } from './common/NationFlag';
 import { StudioIcon } from './common/StudioIcon';
@@ -30,11 +36,13 @@ interface WorkspaceBarProps {
   saves: SaveSlot[];
   activeSave: SaveSlot | null;
   activeYear: number | null;
+  isSwitchingYear?: boolean;
   state: StateFile | null;
   matchesDb: MatchesDatabase | null;
   yearbookText: string;
   onSelectSave: (saveId: string) => void;
   onSelectYear: (year: number) => void;
+  onRenameSave?: (saveId: string, newName: string) => Promise<void> | void;
   onOpenNewWorld: () => void;
   onOpenImport: () => void;
   onDeleteSave: (saveId: string) => void;
@@ -46,24 +54,36 @@ interface WorkspaceBarProps {
 }
 
 interface QuickHit {
-  kind: 'player' | 'retired' | 'club' | 'nation' | 'league';
+  kind: 'player' | 'retired' | 'club' | 'nation' | 'league' | 'manager';
+  kindLabel?: string;
   label: string;
   sub: string;
   ovr?: number;
+  matchRank?: number;
   nation?: string;
   leagueHint?: string;
   target: InspectorTarget;
+}
+
+function scoreQueryMatch(q: string, candidate: string, alt?: string): number {
+  const c = candidate.toLowerCase();
+  const a = (alt || '').toLowerCase();
+  if (c === q || (a && a === q)) return 0;
+  if (c.startsWith(q) || (a && a.startsWith(q))) return 1;
+  return 2;
 }
 
 export function WorkspaceBar({
   saves,
   activeSave,
   activeYear,
+  isSwitchingYear = false,
   state,
   matchesDb,
   yearbookText,
   onSelectSave,
   onSelectYear,
+  onRenameSave,
   onOpenNewWorld,
   onOpenImport,
   onDeleteSave,
@@ -76,8 +96,11 @@ export function WorkspaceBar({
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [activeHitIdx, setActiveHitIdx] = useState(-1);
   const [exportOpen, setExportOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
@@ -93,8 +116,10 @@ export function WorkspaceBar({
         searchRef.current?.focus();
       } else if (e.key === 'Escape') {
         setSearchFocused(false);
+        setActiveHitIdx(-1);
         setExportOpen(false);
         setConfirmDelete(false);
+        setRenaming(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -110,6 +135,10 @@ export function WorkspaceBar({
     document.addEventListener('mousedown', onClick);
     return () => document.removeEventListener('mousedown', onClick);
   }, []);
+
+  useEffect(() => {
+    setRenaming(false);
+  }, [activeSave?.id]);
 
   const quickHits = useMemo<QuickHit[]>(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -129,6 +158,7 @@ export function WorkspaceBar({
           label: `${nat.name} (${nat.code})`,
           sub: `FIFA #${nat.world_rank} · ${nat.confederation} · ${nat.ranking_points.toFixed(0)} pts`,
           ovr: 105 - (nat.world_rank || 32),
+          matchRank: scoreQueryMatch(q, nat.name, nat.code),
           nation: nat.name,
           target: { kind: 'nation', name: nat.name },
         });
@@ -147,21 +177,42 @@ export function WorkspaceBar({
           label: `${lgCode} — ${lgInfo.name}`,
           sub: `${mappedNation ? `${mappedNation} · ` : ''}${Object.keys(lgInfo.clubs || {}).length} clubs`,
           ovr: 96,
+          matchRank: scoreQueryMatch(q, lgCode, lgInfo.name),
           nation: mappedNation || undefined,
           leagueHint: lgCode,
           target: { kind: 'league', code: lgCode },
         });
       }
       for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
-        if (
-          cname.toLowerCase().includes(q) ||
-          club.manager?.name?.toLowerCase().includes(q)
-        ) {
+        if (cname.toLowerCase().includes(q)) {
           hits.push({
             kind: 'club',
             label: cname,
             sub: `${lgCode} · Rep ${club.reputation.toFixed(1)} · ${club.playing_style}`,
+            ovr: Math.round(70 + club.reputation * 5),
+            matchRank: scoreQueryMatch(q, cname),
             target: { kind: 'club', name: cname, league: lgCode },
+          });
+        }
+        if (club.manager?.name && club.manager.name.toLowerCase().includes(q)) {
+          const m = club.manager;
+          const rtg = computeManagerRating(m, club.reputation ?? 3.3);
+          hits.push({
+            kind: 'manager',
+            kindLabel: 'Manager',
+            label: m.name,
+            sub: `${cname} (${lgCode}) · Rating ${rtg} · ${m.preferred_style}`,
+            ovr: rtg,
+            matchRank: scoreQueryMatch(q, m.name),
+            nation: m.nationality,
+            target: {
+              kind: 'manager',
+              id: m.id,
+              name: m.name,
+              club: cname,
+              league: lgCode,
+              status: 'active',
+            },
           });
         }
         for (const p of club.players || []) {
@@ -175,10 +226,41 @@ export function WorkspaceBar({
               label: p.name,
               sub: `${p.position} · ${cname} (${lgCode}) · ${p.age}yo · OVR ${p.overall}`,
               ovr: p.overall,
+              matchRank: scoreQueryMatch(q, p.name, p.id),
               target: { kind: 'player', name: p.name, club: cname, league: lgCode, id: p.id },
             });
           }
         }
+      }
+    }
+
+    for (const pm of state.manager_pool || []) {
+      if (pm.name.toLowerCase().includes(q) || (pm.last_club || '').toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'manager',
+          kindLabel: 'Pool Mgr',
+          label: pm.name,
+          sub: `Free Agent${pm.last_club ? ` (ex-${pm.last_club})` : ''} · Rating ${pm.rating} · ${pm.preferred_style}`,
+          ovr: pm.rating,
+          matchRank: scoreQueryMatch(q, pm.name),
+          nation: pm.nationality,
+          target: { kind: 'manager', id: pm.id, name: pm.name, status: 'pool' },
+        });
+      }
+    }
+
+    for (const rm of state.retired_managers || []) {
+      if (rm.name.toLowerCase().includes(q) || (rm.last_club || '').toLowerCase().includes(q)) {
+        hits.push({
+          kind: 'manager',
+          kindLabel: 'Ret. Mgr',
+          label: rm.name,
+          sub: `Retired ${rm.retired_year}${rm.last_club ? ` (${rm.last_club})` : ''} · Rating ${rm.rating}`,
+          ovr: rm.rating,
+          matchRank: scoreQueryMatch(q, rm.name),
+          nation: rm.nationality,
+          target: { kind: 'manager', id: rm.id, name: rm.name, status: 'retired' },
+        });
       }
     }
 
@@ -189,6 +271,7 @@ export function WorkspaceBar({
           label: rp.name,
           sub: `Retired ${rp.retired_year} · ${rp.position} · ${rp.club_at_retirement} · ${rp.career_stats?.goals || 0}G`,
           ovr: rp.overall_at_retirement,
+          matchRank: scoreQueryMatch(q, rp.name, rp.id),
           target: {
             kind: 'player',
             name: rp.name,
@@ -201,42 +284,120 @@ export function WorkspaceBar({
       }
     }
 
-    hits.sort((a, b) => (b.ovr ?? 100) - (a.ovr ?? 100));
+    hits.sort((a, b) => (a.matchRank ?? 2) - (b.matchRank ?? 2) || (b.ovr ?? 100) - (a.ovr ?? 100));
     return hits.slice(0, 12);
   }, [deferredQuery, state]);
 
+  useEffect(() => {
+    setActiveHitIdx(-1);
+  }, [deferredQuery]);
+
   if (!state || !activeSave) return null;
+
+  const currentYearVal = activeYear ?? activeSave.latestYear;
+  const yearIdx = activeSave.years.indexOf(currentYearVal);
+  const prevYearVal = yearIdx > 0 ? activeSave.years[yearIdx - 1] : null;
+  const nextYearVal = yearIdx >= 0 && yearIdx < activeSave.years.length - 1 ? activeSave.years[yearIdx + 1] : null;
+
+  const submitRename = async () => {
+    const trimmed = renameDraft.trim();
+    if (trimmed && trimmed !== activeSave.name && onRenameSave) {
+      await onRenameSave(activeSave.id, trimmed);
+    }
+    setRenaming(false);
+  };
 
   return (
     <div className="border-b border-white/10 bg-[#111723]">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-2.5">
         {/* Left: Save & Season Selector */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <label htmlFor="save-select" className="text-xs text-slate-400 whitespace-nowrap">
               Universe
             </label>
-            <select
-              id="save-select"
-              value={activeSave.id}
-              onChange={(e) => onSelectSave(e.target.value)}
-              className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
-            >
-              {saves.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.years[0]}–{s.latestYear})
-                </option>
-              ))}
-            </select>
+            {renaming ? (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void submitRename();
+                    else if (e.key === 'Escape') setRenaming(false);
+                  }}
+                  maxLength={48}
+                  aria-label="Rename universe"
+                  className="w-40 rounded-md border border-amber-400/60 bg-[#0B0F17] px-2 py-1 text-xs font-medium text-slate-100 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void submitRename()}
+                  className="rounded border border-emerald-500/40 bg-emerald-500/15 p-1 text-emerald-300 hover:bg-emerald-500/25"
+                  title="Save name"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenaming(false)}
+                  className="rounded border border-white/10 p-1 text-slate-400 hover:text-white"
+                  title="Cancel rename"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <select
+                  id="save-select"
+                  value={activeSave.id}
+                  onChange={(e) => onSelectSave(e.target.value)}
+                  className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                >
+                  {saves.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.years[0]}–{s.latestYear})
+                    </option>
+                  ))}
+                </select>
+                {onRenameSave && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenameDraft(activeSave.name);
+                      setRenaming(true);
+                    }}
+                    title="Rename current universe"
+                    className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.03] p-1.5 text-slate-400 hover:border-amber-400/40 hover:text-amber-300 transition-colors"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
+              </>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <label htmlFor="year-select" className="text-xs text-slate-400 whitespace-nowrap">
               Season
             </label>
+            {activeSave.years.length > 1 && (
+              <button
+                type="button"
+                disabled={prevYearVal === null}
+                onClick={() => prevYearVal !== null && onSelectYear(prevYearVal)}
+                title={prevYearVal !== null ? `Previous Season (${prevYearVal})` : 'Oldest saved season'}
+                className="inline-flex items-center rounded-md border border-white/10 bg-[#0B0F17] p-1.5 text-slate-300 hover:border-amber-400/40 hover:text-amber-300 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                aria-label="Previous season"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
             <select
               id="year-select"
-              value={activeYear ?? activeSave.latestYear}
+              value={currentYearVal}
               onChange={(e) => onSelectYear(Number(e.target.value))}
               className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs font-semibold text-amber-400 tabular-nums focus:border-amber-400 focus:outline-none"
             >
@@ -246,6 +407,21 @@ export function WorkspaceBar({
                 </option>
               ))}
             </select>
+            {activeSave.years.length > 1 && (
+              <button
+                type="button"
+                disabled={nextYearVal === null}
+                onClick={() => nextYearVal !== null && onSelectYear(nextYearVal)}
+                title={nextYearVal !== null ? `Next Season (${nextYearVal})` : 'Latest saved season'}
+                className="inline-flex items-center rounded-md border border-white/10 bg-[#0B0F17] p-1.5 text-slate-300 hover:border-amber-400/40 hover:text-amber-300 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                aria-label="Next season"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {isSwitchingYear && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400 shrink-0" aria-label="Loading season" />
+            )}
           </div>
 
           <button
@@ -302,18 +478,40 @@ export function WorkspaceBar({
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && query.trim()) {
-                  onJumpToDatabaseSearch(query.trim());
-                  setSearchFocused(false);
+                if (!query.trim()) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSearchFocused(true);
+                  const maxIdx = quickHits.length > 0 ? quickHits.length : -1;
+                  setActiveHitIdx((prev) => (prev >= maxIdx ? 0 : prev + 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSearchFocused(true);
+                  const maxIdx = quickHits.length > 0 ? quickHits.length : -1;
+                  setActiveHitIdx((prev) => (prev <= 0 ? maxIdx : prev - 1));
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (activeHitIdx >= 0 && activeHitIdx < quickHits.length) {
+                    onInspect(quickHits[activeHitIdx].target);
+                    setSearchFocused(false);
+                    setActiveHitIdx(-1);
+                  } else {
+                    onJumpToDatabaseSearch(query.trim());
+                    setSearchFocused(false);
+                    setActiveHitIdx(-1);
+                  }
                 }
               }}
-              placeholder="Search players, clubs, nations, leagues, traits... ( / )"
+              placeholder="Search players, managers, clubs, nations, traits... ( / )"
               className="w-full rounded-md border border-white/10 bg-[#0B0F17] py-1.5 pl-8 pr-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
             {query && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setActiveHitIdx(-1);
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
                 aria-label="Clear search"
               >
@@ -325,20 +523,23 @@ export function WorkspaceBar({
               <div className="absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-lg border border-white/15 bg-[#121824] shadow-2xl">
                 {quickHits.length === 0 ? (
                   <div className="px-4 py-3 text-xs text-slate-400">
-                    No matching player or club in Season {state.meta.year}.
+                    No matching entity in Season {state.meta.year}.
                   </div>
                 ) : (
                   <div className="divide-y divide-white/5">
                     {quickHits.map((hit, idx) => (
                       <button
-                        key={`${hit.label}_${idx}`}
+                        key={`${hit.kind}_${hit.label}_${idx}`}
                         type="button"
+                        onMouseEnter={() => setActiveHitIdx(idx)}
                         onMouseDown={(e) => {
                           e.preventDefault();
                           onInspect(hit.target);
                           setSearchFocused(false);
                         }}
-                        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-white/[0.05] transition-colors"
+                        className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                          activeHitIdx === idx ? 'bg-amber-400/10' : 'hover:bg-white/[0.05]'
+                        }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 truncate text-xs font-semibold text-slate-100">
@@ -350,7 +551,9 @@ export function WorkspaceBar({
                           <div className="truncate text-[11px] text-slate-400">{hit.sub}</div>
                         </div>
                         <span className="shrink-0 text-[11px] font-medium text-amber-400">
-                          {hit.kind === 'nation'
+                          {hit.kindLabel
+                            ? hit.kindLabel
+                            : hit.kind === 'nation'
                             ? 'Nation'
                             : hit.kind === 'league'
                             ? 'League'
@@ -364,12 +567,15 @@ export function WorkspaceBar({
                     ))}
                     <button
                       type="button"
+                      onMouseEnter={() => setActiveHitIdx(quickHits.length)}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         onJumpToDatabaseSearch(query.trim());
                         setSearchFocused(false);
                       }}
-                      className="flex w-full items-center justify-center bg-white/[0.03] px-3 py-2 text-xs font-medium text-amber-400 hover:bg-white/[0.06]"
+                      className={`flex w-full items-center justify-center px-3 py-2 text-xs font-medium text-amber-400 transition-colors ${
+                        activeHitIdx === quickHits.length ? 'bg-amber-400/15' : 'bg-white/[0.03] hover:bg-white/[0.06]'
+                      }`}
                     >
                       View all results in Database →
                     </button>

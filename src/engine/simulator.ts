@@ -1091,7 +1091,9 @@ function evaluateTransferTerms(
       offeredFeeM = Math.round(fairFeeM * rng.uniform(0.86, 1.14) * 10) / 10;
     }
     if (buyerStance === 'WARCHEST_PUSH' && kind === 'ambition') {
-      offeredFeeM = Math.round(offeredFeeM * 1.06 * 10) / 10;
+      offeredFeeM = Math.round(offeredFeeM * 1.12 * 10) / 10;
+    } else if (kind === 'ambition' && (target.squad_role === 'Generational' || target.squad_role === 'Star')) {
+      offeredFeeM = Math.round(offeredFeeM * 1.07 * 10) / 10;
     }
   }
   if (!isFreeAgent && target.release_clause && offeredFeeM > target.release_clause) {
@@ -1160,7 +1162,7 @@ function evaluateTransferTerms(
       (target.squad_role === 'Generational' || target.squad_role === 'Star') &&
       contractLeft >= 2 &&
       !clauseTriggered &&
-      offeredFeeM < fairFeeM * 1.4
+      offeredFeeM < fairFeeM * 1.24
     ) {
       return {
         isFreeAgent,
@@ -6520,7 +6522,7 @@ export function simulateSeason(
 
   const ballonDor = computeBallonDorFromState(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 3 },
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 4 },
       players: db,
       records: allTimeRecords,
       history,
@@ -6583,7 +6585,7 @@ export function simulateSeason(
   };
   const extraAwards = computeGoldenBoyAndTots(
     {
-      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 3 },
+      meta: { year: season, generated: new Date().toISOString(), seed: activeSeed, sim_version: SIM_VERSION, economy_version: 4 },
       players: db,
       records: allTimeRecords,
       history,
@@ -7321,7 +7323,7 @@ export function simulateSeason(
         generated: new Date().toISOString(),
         seed: activeSeed,
         sim_version: SIM_VERSION,
-        economy_version: 3,
+        economy_version: 4,
         facilities_version: 2,
         tech_base_year: techBaseYear,
       },
@@ -7453,7 +7455,7 @@ export function simulateSeason(
       generated: new Date().toISOString(),
       seed: activeSeed,
       sim_version: SIM_VERSION,
-      economy_version: 3,
+      economy_version: 4,
       facilities_version: 2,
       tech_base_year: techBaseYear,
     },
