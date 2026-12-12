@@ -18,9 +18,9 @@ export function getLeagueMwWeekMap(
 ): Record<number, number> {
   const map: Record<number, number> = {};
   if (!live?.league_mw_week_map) {
-    // Default fallback: matchweeks distributed across the calendar
+    // Default fallback: matchweeks distributed across Weeks 6..39
     for (let mw = 1; mw <= 30; mw++) {
-      map[mw] = mw <= 15 ? 4 + mw : 8 + mw;
+      map[mw] = mw <= 6 ? 5 + mw : mw <= 12 ? 6 + mw : mw <= 20 ? 7 + mw : 9 + mw;
     }
     return map;
   }
@@ -56,12 +56,17 @@ export function resolveMatchCalendarWeek(
   const groupIdx = ctx?.groupMatchIndex;
   const mwMap = ctx?.leagueMwWeekMap;
 
+  // 0. Pre-Season Friendlies
+  if (match?.isFriendly || comp.includes('friendly') || stage.includes('pre-season')) {
+    return typeof ctx?.defaultWeek === 'number' ? ctx.defaultWeek : 1;
+  }
+
   // 1. League matchweek index
   if (typeof mwIdx === 'number') {
     const mwNum = mwIdx + 1;
     if (mwMap && mwMap[mwNum]) return mwMap[mwNum];
     if (mwMap && mwMap[mwIdx]) return mwMap[mwIdx];
-    return mwNum <= 15 ? 4 + mwNum : 8 + mwNum;
+    return mwNum <= 6 ? 5 + mwNum : mwNum <= 12 ? 6 + mwNum : mwNum <= 20 ? 7 + mwNum : 9 + mwNum;
   }
 
   // Parse matchweek from stage string (e.g. "MW 14", "Matchweek 8")
@@ -69,7 +74,7 @@ export function resolveMatchCalendarWeek(
   if (mwMatch) {
     const mwNum = parseInt(mwMatch[1], 10);
     if (mwMap && mwMap[mwNum]) return mwMap[mwNum];
-    return mwNum <= 15 ? 4 + mwNum : 8 + mwNum;
+    return mwNum <= 6 ? 5 + mwNum : mwNum <= 12 ? 6 + mwNum : mwNum <= 20 ? 7 + mwNum : 9 + mwNum;
   }
 
   // 2. Domestic Cup tournament rounds
@@ -80,51 +85,51 @@ export function resolveMatchCalendarWeek(
     !comp.includes('custom') &&
     !comp.includes('nations')
   ) {
-    if (stage.includes('prelim')) return 4;
-    if (stage.includes('opening') || stage.includes('r32') || stage.includes('round of 32')) return 8;
-    if (stage.includes('r16') || stage.includes('round of 16')) return 15;
-    if (stage.includes('quarter') || stage.includes('qf')) return 24;
-    if (stage.includes('leg 1') || stage.includes('sf1')) return 31;
-    if (stage.includes('semi') || stage.includes('sf')) return 33;
-    if (stage.includes('final')) return 40;
-    return 15;
+    if (stage.includes('prelim')) return 7;
+    if (stage.includes('opening') || stage.includes('r32') || stage.includes('round of 32')) return 10;
+    if (stage.includes('r16') || stage.includes('round of 16')) return 17;
+    if (stage.includes('quarter') || stage.includes('qf')) return 25;
+    if (stage.includes('leg 1') || stage.includes('sf1')) return 32;
+    if (stage.includes('semi') || stage.includes('sf')) return 34;
+    if (stage.includes('final')) return 42;
+    return 17;
   }
 
   // 3. Champions Cup & 2nd Champions Cup
   if (comp.includes('champions')) {
-    if (stage.includes('final')) return 39;
-    if (stage.includes('semi')) return 27;
+    if (stage.includes('final')) return 41;
+    if (stage.includes('semi')) return 29;
     if (stage.includes('group') || groupIdx !== undefined) {
-      if (groupIdx === 0) return 12;
-      if (groupIdx === 1) return 14;
-      if (groupIdx === 2) return 16;
-      return 14;
+      if (groupIdx === 0) return 14;
+      if (groupIdx === 1) return 16;
+      if (groupIdx === 2) return 18;
+      return 16;
     }
-    return 27;
+    return 29;
   }
 
   // 4. Club World Cup
   if (comp.includes('cwc') || comp.includes('club world')) {
-    return 41;
+    return 43;
   }
 
   // 5. FIFA World Cup
   if (comp.includes('world cup')) {
-    return 42;
+    return 44;
   }
 
   // 6. International Nations League & Allover
   if (comp.includes('nations') || comp.includes('allover')) {
-    return 43;
+    return 45;
   }
 
   // 7. Custom / Dynamic Cups
   if (comp.includes('custom') || stage.includes('final')) {
-    return 40;
+    return 42;
   }
 
   if (typeof ctx?.defaultWeek === 'number') return ctx.defaultWeek;
-  return 15;
+  return 17;
 }
 
 /**

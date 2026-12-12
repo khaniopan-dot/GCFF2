@@ -88,6 +88,7 @@ import {
 } from './international';
 import {
   ensureUniverseLeadership,
+  getMatchRivalryInfo,
   seedClubHistoricRivalries,
   updateDynamicRivalries,
 } from './leadership';
@@ -155,6 +156,8 @@ import type {
   Player,
   PoolManager,
   PreAgreedTransfer,
+  PreSeasonFriendlyFixture,
+  PreSeasonFriendlyResult,
   PromotionRelegationSummary,
   PuskasContender,
   RepChangeEntry,
@@ -184,31 +187,33 @@ export interface WeeklyAdvanceOutput {
 }
 
 const TOTAL_CALENDAR_WEEKS = 52;
-const SUMMER_WINDOW_START = 1;
-const SUMMER_WINDOW_END = 6;
-const WINTER_WINDOW_START = 20;
-const WINTER_WINDOW_END = 23;
+export const PRESEASON_START_WEEK = 1;
+export const PRESEASON_END_WEEK = 5;
+export const SUMMER_WINDOW_START = 1;
+export const SUMMER_WINDOW_END = 7;
+export const WINTER_WINDOW_START = 21;
+export const WINTER_WINDOW_END = 24;
 const INTL_BREAK_WEEK_MAP: Record<number, 1 | 2 | 3> = {
-  10: 1,
-  17: 2,
-  26: 3,
+  12: 1,
+  19: 2,
+  28: 3,
 };
-const CHAMPIONS_DRAW_WEEK = 11;
+const CHAMPIONS_DRAW_WEEK = 13;
 const CHAMPIONS_GROUP_WEEK_MAP: Record<number, number> = {
-  12: 0,
-  14: 1,
-  16: 2,
+  14: 0,
+  16: 1,
+  18: 2,
 };
-const CHAMPIONS_SEMIS_WEEK = 27;
-const LEAGUE_SETTLEMENT_WEEK = 38;
-const CHAMPIONS_FINAL_WEEK = 39;
-const CUSTOM_CUPS_WEEK = 40;
-const CWC_RUN_WEEK = 41;
-const WORLD_CUP_WEEK = 42;
-const INTL_FINALS_WEEK = 43;
-const FINANCE_AUDIT_WEEK = 45;
-const GOVERNANCE_WEEK = 46;
-const LIFECYCLE_PROMO_WEEK = 47;
+const CHAMPIONS_SEMIS_WEEK = 29;
+const LEAGUE_SETTLEMENT_WEEK = 40;
+const CHAMPIONS_FINAL_WEEK = 41;
+const CUSTOM_CUPS_WEEK = 42;
+const CWC_RUN_WEEK = 43;
+const WORLD_CUP_WEEK = 44;
+const INTL_FINALS_WEEK = 45;
+const FINANCE_AUDIT_WEEK = 46;
+const GOVERNANCE_WEEK = 47;
+const LIFECYCLE_PROMO_WEEK = 48;
 const AWARDS_CEREMONY_WEEK = 49;
 const RECORDS_CONTRACT_WEEK = 50;
 const RETIREMENT_ROLLUP_WEEK = 51;
@@ -266,13 +271,13 @@ function buildLeagueMwWeekMap(maxMatchweeks: number): Record<number, number> {
   const blocked = new Set<number>([
     1,
     2,
-    10,
-    11,
-    17,
-    26,
-    27,
-    38,
-    39,
+    3,
+    4,
+    5,
+    12,
+    19,
+    28,
+    29,
     40,
     41,
     42,
@@ -288,10 +293,10 @@ function buildLeagueMwWeekMap(maxMatchweeks: number): Record<number, number> {
     52,
   ]);
   const slots: number[] = [];
-  for (let w = 3; w <= 37; w++) {
+  for (let w = 6; w <= 39; w++) {
     if (!blocked.has(w)) slots.push(w);
   }
-  const fallbackWeeks = [11, 27, 2];
+  const fallbackWeeks = [13, 29, 5];
   for (const fw of fallbackWeeks) {
     if (slots.length >= maxMatchweeks) break;
     slots.push(fw);
@@ -350,9 +355,18 @@ export function describeWeekPhase(
               : week === DOMESTIC_CUP_SF2_WEEK
                 ? 'Dom. Cup Semis'
                 : null;
+  if (week >= PRESEASON_START_WEEK && week <= PRESEASON_END_WEEK) {
+    return {
+      phase: 'PRESEASON_SUMMER_WINDOW',
+      phaseLabel: `Pre-Season Wk ${week} · Friendlies`,
+    };
+  }
   if (week >= SUMMER_WINDOW_START && week <= SUMMER_WINDOW_END) {
     if (week === SUMMER_WINDOW_END) {
-      return { phase: 'PRESEASON_SUMMER_WINDOW', phaseLabel: 'Summer Deadline Day' };
+      return {
+        phase: 'PRESEASON_SUMMER_WINDOW',
+        phaseLabel: leagueMwMap[week] ? `Summer Deadline Day · MW${leagueMwMap[week]}` : 'Summer Deadline Day',
+      };
     }
     if (leagueMwMap[week] && domCupLabel) {
       return {
@@ -388,7 +402,7 @@ export function describeWeekPhase(
   if (week === AWARDS_CEREMONY_WEEK) {
     return { phase: 'AWARDS_CEREMONY', phaseLabel: "Ballon d'Or Ceremony Night" };
   }
-  if (week >= 44 && week < SEASON_END_WEEK) {
+  if (week >= FINANCE_AUDIT_WEEK && week < SEASON_END_WEEK) {
     if (week === FINANCE_AUDIT_WEEK) return { phase: 'SEASON_ROLLUP', phaseLabel: 'Finance & Debt Audit' };
     if (week === GOVERNANCE_WEEK) return { phase: 'SEASON_ROLLUP', phaseLabel: 'Board & Facility Governance' };
     if (week === LIFECYCLE_PROMO_WEEK) return { phase: 'SEASON_ROLLUP', phaseLabel: 'Manager & League Audit' };
@@ -409,12 +423,12 @@ export function describeWeekPhase(
     const mwLabel = domCupLabel
       ? `League MW${leagueMwMap[week]} · ${domCupLabel}`
       : `League Matchweek ${leagueMwMap[week]}`;
-    return { phase: week >= 30 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: mwLabel };
+    return { phase: week >= 32 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: mwLabel };
   }
   if (domCupLabel) {
-    return { phase: week >= 30 ? 'LATE_SEASON' : 'CUPS_WINDOW', phaseLabel: domCupLabel };
+    return { phase: week >= 32 ? 'LATE_SEASON' : 'CUPS_WINDOW', phaseLabel: domCupLabel };
   }
-  return { phase: week >= 30 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: 'Midweek Calendar' };
+  return { phase: week >= 32 ? 'LATE_SEASON' : 'LEAGUE_ACTION', phaseLabel: 'Midweek Calendar' };
 }
 
 export function buildCalendarMilestones(
@@ -428,23 +442,24 @@ export function buildCalendarMilestones(
   const lastMw = mwEntries[mwEntries.length - 1];
 
   const milestones: Array<Omit<CalendarMilestone, 'done' | 'current'>> = [
-    { week: 1, label: 'Summer Window Opens', category: 'window' },
+    { week: 1, label: 'Pre-Season & Summer Window', category: 'window' },
+    { week: 3, label: 'Pre-Season Key Friendlies', category: 'league' },
     {
-      week: firstMw?.w ?? 3,
+      week: firstMw?.w ?? 6,
       label: firstMw ? `League Kickoff (MW${firstMw.mw})` : 'League Kickoff (MW1)',
       category: 'league',
     },
-    { week: 6, label: 'Summer Deadline Day', category: 'window' },
-    { week: 10, label: 'Intl Break 1', category: 'intl' },
-    { week: 11, label: 'Champions Draw', category: 'europe' },
-    { week: 16, label: 'Champions Groups End', category: 'europe' },
-    { week: 17, label: 'Intl Break 2', category: 'intl' },
-    { week: 20, label: 'Winter Window Opens', category: 'window' },
-    { week: 23, label: 'Winter Deadline Day', category: 'window' },
-    { week: 26, label: 'Intl Break 3', category: 'intl' },
-    { week: 27, label: 'Champions Semis', category: 'europe' },
+    { week: SUMMER_WINDOW_END, label: 'Summer Deadline Day', category: 'window' },
+    { week: 12, label: 'Intl Break 1', category: 'intl' },
+    { week: CHAMPIONS_DRAW_WEEK, label: 'Champions Draw', category: 'europe' },
+    { week: 18, label: 'Champions Groups End', category: 'europe' },
+    { week: 19, label: 'Intl Break 2', category: 'intl' },
+    { week: WINTER_WINDOW_START, label: 'Winter Window Opens', category: 'window' },
+    { week: WINTER_WINDOW_END, label: 'Winter Deadline Day', category: 'window' },
+    { week: 28, label: 'Intl Break 3', category: 'intl' },
+    { week: CHAMPIONS_SEMIS_WEEK, label: 'Champions Semis', category: 'europe' },
     {
-      week: lastMw?.w ?? 37,
+      week: lastMw?.w ?? 39,
       label: lastMw ? `League Finale (MW${lastMw.mw})` : 'League Finale',
       category: 'league',
     },
@@ -714,151 +729,284 @@ function estimateBaseAnnualTvAndComm(
   return { tvM, commM };
 }
 
-export function computeLiveBallonDorRace(
+function generatePreSeasonFriendlies(
+  state: StateFile,
+  rng: RNG
+): Record<number, PreSeasonFriendlyFixture[]> {
+  const db = state.players || {};
+  const allClubs: Array<{ club: string; league: string; tier: 1 | 2; info: Club }> = [];
+  const clubIndex: Record<string, { club: string; league: string; tier: 1 | 2; info: Club }> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const tier = getLeagueTier(lgCode, lgInfo);
+    for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+      const entry = { club: cname, league: lgCode, tier, info: cObj };
+      allClubs.push(entry);
+      clubIndex[cname] = entry;
+    }
+  }
+
+  // 1. Collect authentic rivalry/derby candidates sorted by intensity & stature
+  const derbyCandidates: Array<{
+    a: typeof allClubs[number];
+    b: typeof allClubs[number];
+    label: string;
+    score: number;
+  }> = [];
+  const seenDerbyPair = new Set<string>();
+  for (let i = 0; i < allClubs.length; i++) {
+    const ca = allClubs[i];
+    for (let j = i + 1; j < allClubs.length; j++) {
+      const cb = allClubs[j];
+      const riv = getMatchRivalryInfo(ca.club, cb.club, ca.info, cb.info);
+      if (!riv.isDerby) continue;
+      const key = [ca.club, cb.club].sort().join('||');
+      if (seenDerbyPair.has(key)) continue;
+      seenDerbyPair.add(key);
+      const repSum = (ca.info.reputation ?? 3.0) + (cb.info.reputation ?? 3.0);
+      derbyCandidates.push({
+        a: ca,
+        b: cb,
+        label: riv.label ? `Derby Showcase · ${riv.label}` : 'Pre-Season Derby Clash',
+        score: riv.intensity * 2 + repSum * 10 + rng.uniform(0, 12),
+      });
+    }
+  }
+  derbyCandidates.sort((x, y) => y.score - x.score);
+
+  // 2. Collect cross-league marquee heavyweight clashes
+  const eliteT1 = allClubs
+    .filter((c) => c.tier === 1 && (c.info.reputation ?? 3.5) >= 3.85)
+    .sort((a, b) => (b.info.reputation ?? 3.5) - (a.info.reputation ?? 3.5));
+  const marqueePool = eliteT1.slice(0, Math.min(eliteT1.length, 32));
+  const marqueeCandidates: Array<{
+    a: typeof allClubs[number];
+    b: typeof allClubs[number];
+    score: number;
+  }> = [];
+  for (let i = 0; i < marqueePool.length; i++) {
+    for (let j = i + 1; j < marqueePool.length; j++) {
+      const ca = marqueePool[i];
+      const cb = marqueePool[j];
+      if (ca.league === cb.league) continue;
+      const repSum = (ca.info.reputation ?? 3.8) + (cb.info.reputation ?? 3.8);
+      marqueeCandidates.push({
+        a: ca,
+        b: cb,
+        score: repSum * 10 + rng.uniform(0, 6),
+      });
+    }
+  }
+  marqueeCandidates.sort((x, y) => y.score - x.score);
+
+  const usedPairs = new Set<string>();
+  const schedule: Record<number, PreSeasonFriendlyFixture[]> = {};
+
+  for (let week = PRESEASON_START_WEEK; week <= PRESEASON_END_WEEK; week++) {
+    const busy = new Set<string>();
+    const weekFixtures: PreSeasonFriendlyFixture[] = [];
+
+    // Up to 3 highlighted Key Derbies per pre-season week
+    let derbiesAdded = 0;
+    for (const d of derbyCandidates) {
+      if (derbiesAdded >= 3) break;
+      const key = [d.a.club, d.b.club].sort().join('||');
+      if (usedPairs.has(key) || busy.has(d.a.club) || busy.has(d.b.club)) continue;
+      const swap = rng.random() < 0.5;
+      const home = swap ? d.b : d.a;
+      const away = swap ? d.a : d.b;
+      weekFixtures.push({
+        week,
+        home: home.club,
+        away: away.club,
+        homeLeague: home.league,
+        awayLeague: away.league,
+        isKeyFriendly: true,
+        isDerby: true,
+        rivalryLabel: d.label.replace('Derby Showcase · ', ''),
+        friendlyLabel: d.label,
+      });
+      busy.add(home.club);
+      busy.add(away.club);
+      usedPairs.add(key);
+      derbiesAdded++;
+    }
+
+    // Up to 3 highlighted Marquee Tour Clashes per pre-season week
+    let marqueesAdded = 0;
+    for (const m of marqueeCandidates) {
+      if (marqueesAdded >= 3) break;
+      const key = [m.a.club, m.b.club].sort().join('||');
+      if (usedPairs.has(key) || busy.has(m.a.club) || busy.has(m.b.club)) continue;
+      const swap = rng.random() < 0.5;
+      const home = swap ? m.b : m.a;
+      const away = swap ? m.a : m.b;
+      weekFixtures.push({
+        week,
+        home: home.club,
+        away: away.club,
+        homeLeague: home.league,
+        awayLeague: away.league,
+        isKeyFriendly: true,
+        friendlyLabel: 'Summer Tour Marquee',
+      });
+      busy.add(home.club);
+      busy.add(away.club);
+      usedPairs.add(key);
+      marqueesAdded++;
+    }
+
+    // Pair remaining clubs for pre-season warmups (Week 1 ~40 warmups; Weeks 2-5 full slate)
+    const remaining = allClubs.filter((c) => !busy.has(c.club));
+    rng.shuffle(remaining);
+    const maxWarmups = week === 1 ? Math.min(42, Math.floor(remaining.length / 2)) : Math.floor(remaining.length / 2);
+    let warmupsAdded = 0;
+    const pairedWarmup = new Set<string>();
+
+    for (let i = 0; i < remaining.length && warmupsAdded < maxWarmups; i++) {
+      const ca = remaining[i];
+      if (pairedWarmup.has(ca.club)) continue;
+      let chosenIdx = -1;
+      // Prefer cross-league & unplayed opponent
+      for (let j = i + 1; j < remaining.length; j++) {
+        const cb = remaining[j];
+        if (pairedWarmup.has(cb.club)) continue;
+        const key = [ca.club, cb.club].sort().join('||');
+        if (!usedPairs.has(key) && ca.league !== cb.league) {
+          chosenIdx = j;
+          break;
+        }
+      }
+      if (chosenIdx === -1) {
+        for (let j = i + 1; j < remaining.length; j++) {
+          const cb = remaining[j];
+          if (pairedWarmup.has(cb.club)) continue;
+          const key = [ca.club, cb.club].sort().join('||');
+          if (!usedPairs.has(key)) {
+            chosenIdx = j;
+            break;
+          }
+        }
+      }
+      if (chosenIdx === -1) {
+        for (let j = i + 1; j < remaining.length; j++) {
+          if (!pairedWarmup.has(remaining[j].club)) {
+            chosenIdx = j;
+            break;
+          }
+        }
+      }
+      if (chosenIdx === -1) continue;
+      const cb = remaining[chosenIdx];
+      const key = [ca.club, cb.club].sort().join('||');
+      const riv = getMatchRivalryInfo(ca.club, cb.club, ca.info, cb.info);
+      weekFixtures.push({
+        week,
+        home: ca.club,
+        away: cb.club,
+        homeLeague: ca.league,
+        awayLeague: cb.league,
+        isKeyFriendly: false,
+        ...(riv.isDerby ? { isDerby: true, rivalryLabel: riv.label } : {}),
+        friendlyLabel: 'Pre-Season Friendly',
+      });
+      pairedWarmup.add(ca.club);
+      pairedWarmup.add(cb.club);
+      usedPairs.add(key);
+      warmupsAdded++;
+    }
+
+    schedule[week] = weekFixtures;
+  }
+
+  return schedule;
+}
+
+export function buildProvisionalBallonDor(
   state: StateFile,
   live: LiveSeasonSchedule,
   matchesDb: MatchesDatabase | null
-): LiveBallonDorContender[] {
-  const db = state.players || {};
+): BallonDorResult | null {
+  if (live.league_mw_played <= 0) return null;
   const season = live.season;
-  const isWorldCupYear = season % 4 === 2;
-  const isCupYear = season % 4 === 0;
-  const mwPlayed = Math.max(1, live.league_mw_played);
-  const minApps = Math.max(1, Math.floor(mwPlayed * 0.38));
 
   const leaguePositions: Record<string, Record<string, number>> = {};
+  const effectiveLeagueGames: Record<string, number> = {};
   for (const [lgCode, table] of Object.entries(live.league_tables || {})) {
     const ranked = rankTableRows(table);
     leaguePositions[lgCode] = {};
+    let maxP = 0;
     ranked.forEach((r) => {
       leaguePositions[lgCode][r.club] = r.pos;
+      if (r.P > maxP) maxP = r.P;
     });
+    effectiveLeagueGames[lgCode] = Math.max(1, maxP || live.league_mw_played);
   }
 
-  const champsRuns: Record<string, string> = {};
-  if (matchesDb?.champions_cup) {
-    const cc = matchesDb.champions_cup;
-    for (const rows of Object.values(cc.groups || {})) {
-      rows.forEach((r, idx) => {
-        champsRuns[r.club] = idx === 0 ? 'GROUP_WINNER' : 'GROUP';
-      });
+  const domesticCupWinners = new Set<string>(
+    Object.values(live.live_domestic_cups || {})
+      .map((dc) => dc.champion)
+      .filter((c): c is string => Boolean(c) && c !== 'TBD')
+  );
+
+  return computeBallonDorFromState(
+    state,
+    matchesDb,
+    500,
+    (state.meta?.seed ?? season * 7919) + season,
+    undefined,
+    {
+      leaguePositions,
+      domesticCupWinners,
+    },
+    {
+      effectiveLeagueGames,
+      isProvisional: true,
     }
-    for (const m of cc.semis || []) {
-      if (m.home && m.home !== 'TBD') champsRuns[m.home] = 'SEMIFINAL';
-      if (m.away && m.away !== 'TBD') champsRuns[m.away] = 'SEMIFINAL';
-    }
-    if (cc.runner_up && cc.runner_up !== 'TBD') champsRuns[cc.runner_up] = 'RUNNER-UP';
-    if (cc.champion && cc.champion !== 'TBD') champsRuns[cc.champion] = 'WINNER';
-  }
+  );
+}
 
-  const wcRuns: Record<string, string> = {};
-  if (isWorldCupYear && matchesDb?.world_cup) {
-    const wc = matchesDb.world_cup;
-    for (const rows of Object.values(wc.groups || {})) {
-      for (const r of rows) wcRuns[r.club] = 'GROUP';
-    }
-    if (wc.runner_up) wcRuns[wc.runner_up] = 'RUNNER-UP';
-    if (wc.champion) wcRuns[wc.champion] = 'WINNER';
-  }
+export function computeLiveBallonDorRace(
+  state: StateFile,
+  live: LiveSeasonSchedule,
+  matchesDb: MatchesDatabase | null,
+  precomputedBdor?: BallonDorResult | null
+): LiveBallonDorContender[] {
+  const bRes = precomputedBdor ?? buildProvisionalBallonDor(state, live, matchesDb);
+  if (!bRes) return [];
 
-  const cwcRuns: Record<string, string> = {};
-  if (isCupYear && matchesDb?.cup) {
-    if (matchesDb.cup.champion) cwcRuns[matchesDb.cup.champion] = 'CHAMPION';
-  }
-
-  const candidates: Array<Omit<LiveBallonDorContender, 'rank' | 'prevRank' | 'delta'>> = [];
-
-  for (const [lgCode, lgInfo] of Object.entries(db)) {
-    const tier = getLeagueTier(lgCode, lgInfo);
-    const repFactor = tier === 2 ? 0.42 : Math.min(1.12, Math.max(0.75, (lgInfo.reputation ?? 4.0) / 4.3));
-    for (const [cname, club] of Object.entries(lgInfo.clubs || {})) {
-      const posLg = leaguePositions[lgCode]?.[cname] ?? 8;
-      const teamBonus =
-        (posLg === 1 ? 4.5 : posLg <= 3 ? 2.4 : posLg <= 6 ? 1.0 : 0) +
-        (champsRuns[cname] === 'WINNER'
-          ? 8.5
-          : champsRuns[cname] === 'RUNNER-UP'
-          ? 5.0
-          : champsRuns[cname] === 'SEMIFINAL'
-          ? 3.2
-          : champsRuns[cname] === 'GROUP_WINNER'
-          ? 1.5
-          : 0) +
-        (cwcRuns[cname] === 'CHAMPION' ? 5.5 : 0);
-
+  const db = state.players || {};
+  const playerMap = new Map<string, Player>();
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs || {})) {
       for (const p of club.players || []) {
-        const s = p.season_stats;
-        if (!s || s.apps < minApps) continue;
-        const avgR = playerAvgRating(p);
-        const pos = p.position;
-        const isGk = pos === 'GK';
-        const isDef = ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos);
-        const isMid = ['CAM', 'CM', 'CDM', 'LM', 'RM'].includes(pos);
-
-        let merit = 0;
-        if (isGk) {
-          const csRate = (s.clean_sheets || 0) / Math.max(1, s.apps);
-          merit =
-            Math.max(0, avgR - 6.75) * 14 +
-            Math.min(9, csRate * 15) +
-            Math.min(4, (s.saves || 0) / Math.max(1, s.apps) * 0.9) +
-            (s.motm || 0) * 0.55;
-        } else if (isDef) {
-          const csRate = (s.clean_sheets || 0) / Math.max(1, s.apps);
-          merit =
-            Math.max(0, avgR - 6.35) * 15 +
-            Math.min(10, csRate * 16) +
-            s.goals * 1.15 +
-            s.assists * 0.75 +
-            (s.motm || 0) * 0.55;
-        } else if (isMid) {
-          merit =
-            Math.max(0, avgR - 6.35) * 13 +
-            Math.min(11, 2.2 * Math.sqrt(s.goals) + s.goals * 0.2) +
-            Math.min(13, 2.4 * Math.sqrt(s.assists) + s.assists * 0.25) +
-            (s.motm || 0) * 0.55;
-        } else {
-          merit =
-            Math.max(0, avgR - 6.45) * 10 +
-            Math.min(17, 2.4 * Math.sqrt(s.goals) + s.goals * 0.22) +
-            Math.min(8, 1.5 * Math.sqrt(s.assists) + s.assists * 0.14) +
-            (s.motm || 0) * 0.55;
-        }
-
-        const intlBonus =
-          (wcRuns[p.nationality] === 'WINNER' ? 6.0 : wcRuns[p.nationality] === 'RUNNER-UP' ? 3.0 : 0) +
-          (p.seasonInternationalStats?.goals || 0) * 0.35 +
-          (p.seasonInternationalStats?.assists || 0) * 0.25;
-
-        const score = Math.round(((merit * repFactor + teamBonus * 0.8 + intlBonus) * (0.65 + p.overall / 220)) * 100) / 100;
-        candidates.push({
-          id: playerKey(p),
-          name: p.name,
-          club: cname,
-          league: lgCode,
-          position: p.position,
-          age: p.age,
-          overall: p.overall,
-          apps: s.apps,
-          goals: s.goals,
-          assists: s.assists,
-          motm: s.motm,
-          clean_sheets: s.clean_sheets,
-          avg_rating: avgR,
-          score,
-        });
+        playerMap.set(playerKey(p), p);
+        if (!playerMap.has(p.name)) playerMap.set(p.name, p);
       }
     }
   }
 
-  candidates.sort((a, b) => b.score - a.score || b.avg_rating - a.avg_rating || b.overall - a.overall);
-  const top = candidates.slice(0, 25);
-  return top.map((c, idx) => {
+  const pool = (bRes.top_100?.length ? bRes.top_100 : bRes.top_10).slice(0, 25);
+  return pool.map((c, idx) => {
     const rank = idx + 1;
-    const prevRank = live.prevBallonDorRanks[c.id];
+    const id = c.id || c.name;
+    const prevRank = live.prevBallonDorRanks[id];
     const delta = prevRank !== undefined ? prevRank - rank : 0;
+    const pObj = playerMap.get(id) ?? playerMap.get(c.name);
     return {
-      ...c,
+      id,
+      name: c.name,
+      club: c.club,
+      league: c.league,
+      position: c.position,
+      age: c.age,
+      overall: c.overall,
+      apps: c.apps,
+      goals: c.goals,
+      assists: c.assists,
+      motm: c.motm,
+      clean_sheets: pObj?.season_stats?.clean_sheets ?? 0,
+      avg_rating: c.avg_rating,
+      score: c.prestige,
       rank,
       prevRank,
       delta,
@@ -1233,6 +1381,7 @@ function buildMatchesDbFromLive(
     world_cup: existingMatchesDb?.world_cup ?? null,
     nations_league: nationsLeagueOut,
     allover_league: alloverLeagueOut,
+    ...(existingMatchesDb?.friendlies?.length ? { friendlies: existingMatchesDb.friendlies } : {}),
   };
 }
 
@@ -1409,6 +1558,11 @@ export function initializeLiveSeason(
   }
   const intlSnapInit = state.international_cycle?.active ? getLiveInternationalSnapshots(state) : null;
 
+  const preseason_friendlies = generatePreSeasonFriendlies(state, rng);
+  const keyFriendlyCount = Object.values(preseason_friendlies)
+    .flat()
+    .filter((f) => f.isKeyFriendly).length;
+
   const live_season: LiveSeasonSchedule = {
     season,
     currentWeek: 0,
@@ -1438,6 +1592,8 @@ export function initializeLiveSeason(
     iconicGoals: [],
     puskasWinner: null,
     puskasTop5: [],
+    preseason_friendlies,
+    preseason_friendly_results: [],
     allHattricks: [],
     championsHattricks: [],
     secondChampionsHattricks: [],
@@ -1461,8 +1617,8 @@ export function initializeLiveSeason(
         season,
         category: 'transfer',
         importance: 'major',
-        title: `Season ${season} Calendar Published`,
-        detail: `League fixtures drawn across all divisions (${maxMatchweeks} matchweeks). Summer transfer window opens Week 1.`,
+        title: `Season ${season} Calendar & Pre-Season Schedule Published`,
+        detail: `5-week Pre-Season opens Week 1 (${keyFriendlyCount} Key Derbies & Marquee Friendlies scheduled). League (${maxMatchweeks} matchweeks) kicks off Week 6.`,
       },
     ],
     weekEvents: {},
@@ -1486,6 +1642,7 @@ export function initializeLiveSeason(
     world_cup: null,
     nations_league: intlSnapInit?.nationsLeague ?? null,
     allover_league: intlSnapInit?.alloverLeague ?? null,
+    friendlies: [],
   };
 
   const { digest, yearbookText } = buildLiveDigestAndText(state, emptyMatches, live_season);
@@ -1745,12 +1902,12 @@ export function simulateSingleWeek(
   for (const lgInfo of Object.values(db)) {
     recoverInjuries(lgInfo.clubs, undefined, rng);
   }
-  if (nextWeek === 1 || nextWeek === 21) {
+  if (nextWeek === 1 || nextWeek === 22) {
     autoScheduleClubTrainingTasks(state, season, nextWeek, rng);
   }
   advanceClubOngoingTasksWeek(state, live, season, nextWeek, weekNews, rng);
 
-  // 3. Transfer Windows (Summer Wks 1-6, Winter Wks 20-23) & Pre-Agreed Deals
+  // 3. Transfer Windows (Summer Wks 1-7, Winter Wks 21-24) & Pre-Agreed Deals
   const windowState = getWindowStateForWeek(nextWeek);
   live.windowState = windowState;
 
@@ -2017,9 +2174,9 @@ export function simulateSingleWeek(
         secondaryClub: latestRej.to,
       });
     }
-  } else if ((nextWeek >= 7 && nextWeek <= 19) || (nextWeek >= 24 && nextWeek <= 37)) {
+  } else if ((nextWeek >= 8 && nextWeek <= 20) || (nextWeek >= 25 && nextWeek <= 39)) {
     // Closed Transfer Window -> clubs can negotiate Pre-Agreed Transfers for the next window (zero annual inflation)
-    const isTargetingWinter = nextWeek >= 7 && nextWeek <= 19;
+    const isTargetingWinter = nextWeek >= 8 && nextWeek <= 20;
     const effectiveWindow: 'Winter' | 'Summer' = isTargetingWinter ? 'Winter' : 'Summer';
     const effectiveSeason = isTargetingWinter ? season : season + 1;
     const targetList = isTargetingWinter
@@ -2319,6 +2476,103 @@ export function simulateSingleWeek(
     }
   }
 
+  // 4b. Pre-Season Friendlies (Weeks 1..5) — build match sharpness & showcase key derbies/tour clashes; excluded from Golden Boot & Ballon d'Or
+  if (nextWeek >= PRESEASON_START_WEEK && nextWeek <= PRESEASON_END_WEEK) {
+    const friendlyFixtures = live.preseason_friendlies?.[nextWeek] || [];
+    if (friendlyFixtures.length > 0) {
+      const weekFriendlyMatches: MatchResult[] = [];
+      const keyMatchResults: Array<{ competition: string; league?: string; match: MatchResult }> = [];
+      const regularMatchResults: Array<{ competition: string; league?: string; match: MatchResult }> = [];
+      live.preseason_friendly_results = live.preseason_friendly_results || [];
+
+      for (const fix of friendlyFixtures) {
+        const hClub = clubLookup[fix.home];
+        const aClub = clubLookup[fix.away];
+        if (!hClub || !aClub) continue;
+        const m = simulateMatch(
+          fix.home,
+          fix.away,
+          hClub,
+          aClub,
+          rng,
+          false,
+          'friendly',
+          fix.friendlyLabel || 'Pre-Season Friendly',
+          {
+            season,
+            week: nextWeek,
+            competitionLabel: fix.isKeyFriendly
+              ? fix.friendlyLabel || 'Key Pre-Season Friendly'
+              : 'Pre-Season Friendly',
+            stage: `Pre-Season Wk ${nextWeek}`,
+            maxSubs: 7,
+            isKeyFriendly: fix.isKeyFriendly,
+            friendlyLabel: fix.friendlyLabel,
+          }
+        );
+
+        const hFin = hClub.finances;
+        if (hFin) {
+          const hLg = db[fix.homeLeague];
+          const wealthTier = getLeagueWealthTier(fix.homeLeague, hLg);
+          const isTier2 = isTier2League(fix.homeLeague, hLg);
+          const { revenueM } = computeMatchdayDemandAndRevenue(
+            hClub,
+            aClub,
+            8,
+            Math.max(2, Object.keys(hLg?.clubs || {}).length),
+            wealthTier,
+            isTier2,
+            { isDerby: m.isDerby, rivalryIntensity: m.rivalryIntensity }
+          );
+          const friendlyGate = revenueM * (fix.isKeyFriendly ? 0.45 : 0.25);
+          hFin.balance += friendlyGate;
+          hFin.season_revenue.matchday_tickets += friendlyGate;
+        }
+
+        weekFriendlyMatches.push(m);
+        live.preseason_friendly_results.push({
+          week: nextWeek,
+          isKeyFriendly: fix.isKeyFriendly,
+          friendlyLabel: fix.friendlyLabel,
+          match: m,
+        });
+
+        const entry = {
+          competition: fix.isKeyFriendly
+            ? `★ ${fix.friendlyLabel || 'Key Friendly'}`
+            : 'Pre-Season Friendly',
+          league: fix.homeLeague,
+          match: m,
+        };
+        if (fix.isKeyFriendly) {
+          keyMatchResults.push(entry);
+          weekNews.push({
+            id: `friendly_key_${season}_${nextWeek}_${fix.home}_${fix.away}`,
+            week: nextWeek,
+            season,
+            category: 'match',
+            importance: 'major',
+            title: `${fix.isDerby && m.rivalryLabel ? m.rivalryLabel : fix.friendlyLabel || 'Key Friendly'}: ${m.h} ${m.sc} ${m.a}`,
+            detail: `Pre-Season Week ${nextWeek} showcase (excluded from Golden Boot & Ballon d'Or)${m.motm ? ` · MOTM: ${m.motm}` : ''}.`,
+            entityType: 'club',
+            entityName: m.hg >= m.ag ? m.h : m.a,
+            secondaryClub: m.hg >= m.ag ? m.a : m.h,
+            match: m,
+          });
+        } else {
+          regularMatchResults.push(entry);
+        }
+      }
+
+      thisWeekMatches.push(...keyMatchResults, ...regularMatchResults);
+      prevMatches.friendlies = [
+        ...(prevMatches.friendlies || []).filter((f) => f.week !== nextWeek),
+        { week: nextWeek, matches: weekFriendlyMatches },
+      ];
+    }
+  }
+
   // 5. Champions Cup & Second Champions Cup Live Progression
   const t1LeagueCodes = Object.keys(db).filter((lg) => !isTier2League(lg, db[lg]));
   const t1ClubCount = t1LeagueCodes.reduce((s, lg) => s + Object.keys(db[lg]?.clubs || {}).length, 0);
@@ -2598,7 +2852,7 @@ export function simulateSingleWeek(
     );
   }
 
-  // 6. International Breaks (Weeks 10, 17, 26)
+  // 6. International Breaks (Weeks 12, 19, 28)
   const breakWindow = INTL_BREAK_WEEK_MAP[nextWeek];
   if (breakWindow && state.international_cycle?.active) {
     const intlMatches = runInternationalBreakWindow(
@@ -2625,7 +2879,7 @@ export function simulateSingleWeek(
 
   // 7. Weekly Recovery & Fractional Player Progression + Career-Ending Injury Retirement Check
   const playedSet = new Set(currentMatchweekPlayedPlayers);
-  processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
+  processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers, nextWeek <= PRESEASON_END_WEEK);
 
   for (const [lgCode, lgInfo] of Object.entries(db)) {
     void lgCode;
@@ -2671,8 +2925,8 @@ export function simulateSingleWeek(
   // Immediate career-ending injury retirement check
   recordInjuryRetirementsImmediately(state, live, weekNews);
 
-  // 8. Mid-Season Manager Confidence & Live Sackings (Weeks 9..42)
-  if (nextWeek >= 9 && nextWeek <= 42 && nextWeek % 2 === 1 && live.league_mw_played >= 8) {
+  // 8. Mid-Season Manager Confidence & Live Sackings (Weeks 11..43)
+  if (nextWeek >= 11 && nextWeek <= 43 && nextWeek % 2 === 1 && live.league_mw_played >= 8) {
     const usedMgrNames = new Set<string>();
     for (const pm of state.manager_pool || []) usedMgrNames.add(pm.name);
     for (const rm of state.retired_managers || []) usedMgrNames.add(rm.name);
@@ -3142,7 +3396,7 @@ export function simulateSingleWeek(
     }
   }
 
-  // 10. League Settlement (Week 44)
+  // 10. League Settlement (Week 40)
   if (nextWeek === LEAGUE_SETTLEMENT_WEEK) {
     const settledMap = prevSettledMap;
     for (const [lgCode, lgInfo] of Object.entries(db)) {
@@ -3879,9 +4133,11 @@ export function simulateSingleWeek(
 
   // Build up-to-date MatchesDb & Digest
   const matchesDb = buildMatchesDbFromLive(state, live, prevMatches);
+  let provisionalBallonDor: BallonDorResult | null = null;
   if (!live.awardsCeremonyCompleted) {
+    provisionalBallonDor = buildProvisionalBallonDor(state, live, matchesDb);
     live.prevBallonDorRanks = Object.fromEntries(live.liveBallonDorRace.map((c) => [c.id, c.rank]));
-    live.liveBallonDorRace = computeLiveBallonDorRace(state, live, matchesDb);
+    live.liveBallonDorRace = computeLiveBallonDorRace(state, live, matchesDb, provisionalBallonDor);
   }
 
   const { phase, phaseLabel } = describeWeekPhase(nextWeek, season, live.league_mw_week_map);
@@ -3896,7 +4152,9 @@ export function simulateSingleWeek(
   }
 
   const { digest, yearbookText } = buildLiveDigestAndText(state, matchesDb, live, {
-    ballonDor: ceremonyBallonDor ?? prevBundle.digest?.ballonDor ?? undefined,
+    ballonDor: live.awardsCeremonyCompleted
+      ? ceremonyBallonDor ?? prevBundle.digest?.ballonDor ?? undefined
+      : provisionalBallonDor,
     goldenBoy: ceremonyExtraAwards?.goldenBoy ?? prevBundle.digest?.goldenBoy,
     worldTots: ceremonyExtraAwards?.worldTots ?? prevBundle.digest?.worldTots,
     leagueTots: ceremonyExtraAwards?.leagueTots ?? prevBundle.digest?.leagueTots,

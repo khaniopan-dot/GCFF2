@@ -79,7 +79,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
 
   const isLiveMode = Boolean(state.live_season && !state.live_season.seasonEnded);
   const liveWeek = state.live_season?.currentWeek ?? 0;
-  const isLeagueComplete = !isLiveMode || liveWeek >= 38;
+  const isLeagueComplete = !isLiveMode || liveWeek >= 40;
   const isCeremonyComplete = !isLiveMode || Boolean(state.live_season?.awardsCeremonyCompleted);
   const pendingDeals = useMemo(
     () => [
@@ -292,7 +292,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                     </span>
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    Weekly contender momentum race — the official 500-coach ballot locks on{' '}
+                    Live projection powered by the official 500-coach prestige formula (friendlies excluded) — the final ballot locks on{' '}
                     <span className="font-semibold text-amber-300">Ceremony Night (Week 49)</span>.
                   </p>
                 </div>
@@ -317,7 +317,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                         <th className="px-2 py-2 text-right font-medium">CS</th>
                         <th className="px-2 py-2 text-right font-medium">MOTM</th>
                         <th className="px-2 py-2 text-right font-medium">Avg</th>
-                        <th className="px-3 py-2 text-right font-medium">Race Index</th>
+                        <th className="px-3 py-2 text-right font-medium">Prestige Index</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
@@ -1185,7 +1185,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             <div className="rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
               <span>
                 <span className="font-semibold text-amber-300">Provisional League &amp; Cup Races (Week {liveWeek}/52):</span>{' '}
-                Official domestic Golden Boot, Playmaker, Golden Glove, and Player of the Season awards lock at Week 38 League Settlement.
+                Official domestic Golden Boot, Playmaker, Golden Glove, and Player of the Season awards lock at Week 40 League Settlement.
               </span>
               <span className="font-mono text-[11px] text-amber-300">Live Standings</span>
             </div>
@@ -1241,7 +1241,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                   </h2>
                   <p className="text-[11px] text-slate-400">
                     {matchesDb?.second_champions_cup?.champion === 'TBD' || !isLeagueComplete
-                      ? 'Provisional Leaders — Final locks Week 39'
+                      ? 'Provisional Leaders — Final locks Week 41'
                       : 'Tier 2 continental tournament honors (Golden Boot, MVP, Golden Glove)'}
                   </p>
                 </div>

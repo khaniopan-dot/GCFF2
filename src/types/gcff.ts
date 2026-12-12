@@ -1414,6 +1414,27 @@ export interface LiveSeasonSchedule {
   iconicGoals?: IconicGoalRecord[];
   puskasWinner?: PuskasContender | null;
   puskasTop5?: PuskasContender[];
+  preseason_friendlies?: Record<number, PreSeasonFriendlyFixture[]>;
+  preseason_friendly_results?: PreSeasonFriendlyResult[];
+}
+
+export interface PreSeasonFriendlyFixture {
+  week: number;
+  home: string;
+  away: string;
+  homeLeague: string;
+  awayLeague: string;
+  isKeyFriendly?: boolean;
+  friendlyLabel?: string;
+  isDerby?: boolean;
+  rivalryLabel?: string;
+}
+
+export interface PreSeasonFriendlyResult {
+  week: number;
+  isKeyFriendly?: boolean;
+  friendlyLabel?: string;
+  match: MatchResult;
 }
 
 export type DomesticCupRuleVariant =
@@ -1612,6 +1633,9 @@ export interface MatchResult {
   competition?: string;
   stage?: string;
   iconicGoals?: IconicGoalRecord[];
+  isFriendly?: boolean;
+  isKeyFriendly?: boolean;
+  friendlyLabel?: string;
 }
 
 export interface StandingRow {
@@ -1741,6 +1765,7 @@ export interface MatchesDatabase {
   world_cup?: WorldCupData | null;
   nations_league?: NationsLeagueSeasonData | null;
   allover_league?: AlloverLeagueSeasonData | null;
+  friendlies?: Array<{ week: number; matches: MatchResult[] }>;
 }
 
 export interface BallonDorCandidate {
@@ -2100,7 +2125,7 @@ export interface SaveSlot {
   updatedAt: string;
 }
 
-export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records';
+export type AppSection = 'overview' | 'database' | 'competitions' | 'awards' | 'records' | 'testing';
 
 export type CompetitionProfileKind =
   | 'champions_cup'

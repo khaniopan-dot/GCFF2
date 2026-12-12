@@ -1272,7 +1272,7 @@ export function runInternationalBreakWindow(
   deps: InternationalSimDeps,
   calendarWeek?: number
 ): InternationalBreakPlayedMatch[] {
-  const defaultBreakWeek = windowIdx === 1 ? 10 : windowIdx === 2 ? 17 : 26;
+  const defaultBreakWeek = windowIdx === 1 ? 12 : windowIdx === 2 ? 19 : 28;
   const breakWeek = calendarWeek ?? defaultBreakWeek;
   const cycle = state.international_cycle;
   if (!cycle || !cycle.active) return [];

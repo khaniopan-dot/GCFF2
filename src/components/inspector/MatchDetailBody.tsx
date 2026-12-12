@@ -392,6 +392,17 @@ export function MatchDetailBody({ match, subtitle, state, onInspect, onUpdateSta
     <div className="space-y-5">
       {/* Match Scoreboard Banner */}
       <div className="rounded-lg border border-white/10 bg-[#121824] p-5">
+        {match.isFriendly && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 pb-2 text-xs">
+            <span className="font-semibold text-amber-300">
+              {match.isKeyFriendly ? '★ Key Pre-Season Friendly' : 'Pre-Season Friendly'}
+              {match.friendlyLabel ? ` · ${match.friendlyLabel}` : ''}
+            </span>
+            <span className="font-mono text-[11px] text-slate-400">
+              Sharpness Only · Excluded from Golden Boot &amp; Ballon d&apos;Or
+            </span>
+          </div>
+        )}
         {rivalryMeta && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 pb-2 text-xs">
             <span className="font-semibold text-amber-400">

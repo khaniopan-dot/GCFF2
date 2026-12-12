@@ -27,6 +27,7 @@ import type {
   InspectorTarget,
   MatchesDatabase,
   MatchResult,
+  PreSeasonFriendlyFixture,
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
@@ -41,6 +42,7 @@ interface CompetitionsViewProps {
 
 type CompTab =
   | 'leagues'
+  | 'preseason'
   | 'domestic_cups'
   | 'champions'
   | 'second_champions'
@@ -169,6 +171,8 @@ export function CompetitionsView({
   }, [hasTier2, leagueTierTab, leagueCodes, digest.standings, state.players]);
 
   const [compTab, setCompTab] = useState<CompTab>('leagues');
+  const [friendlyWeekFilter, setFriendlyWeekFilter] = useState<number | 'ALL'>('ALL');
+  const [friendlyKeyOnly, setFriendlyKeyOnly] = useState<boolean>(false);
   const [selectedLeague, setSelectedLeague] = useState<string>(leagueCodes[0] || 'RPL');
   const [selectedWeek, setSelectedWeek] = useState<number>(1);
   const [matchweekViewMode, setMatchweekViewMode] = useState<'week' | 'derbies'>('week');
@@ -206,6 +210,92 @@ export function CompetitionsView({
     });
     return out;
   }, [leagueWeeks]);
+
+  const preSeasonData = useMemo(() => {
+    const playedByWeek = new Map<number, MatchResult[]>();
+    if (matchesDb?.friendlies?.length) {
+      for (const batch of matchesDb.friendlies) {
+        playedByWeek.set(batch.week, batch.matches || []);
+      }
+    } else if (state.live_season?.preseason_friendly_results?.length) {
+      for (const r of state.live_season.preseason_friendly_results) {
+        const wk = Number(r.week);
+        if (!Number.isFinite(wk)) continue;
+        const arr = playedByWeek.get(wk) || [];
+        arr.push({
+          ...r.match,
+          week: wk,
+          isFriendly: true,
+          isKeyFriendly: r.isKeyFriendly ?? r.match.isKeyFriendly,
+          friendlyLabel: r.friendlyLabel ?? r.match.friendlyLabel,
+        });
+        playedByWeek.set(wk, arr);
+      }
+    }
+
+    const upcomingByWeek = new Map<number, PreSeasonFriendlyFixture[]>();
+    if (state.live_season?.preseason_friendlies) {
+      for (const [wkStr, fixtures] of Object.entries(state.live_season.preseason_friendlies)) {
+        const wk = Number(wkStr);
+        if (!playedByWeek.has(wk) && fixtures?.length) {
+          upcomingByWeek.set(wk, fixtures);
+        }
+      }
+    }
+
+    const weeks = Array.from(new Set([...playedByWeek.keys(), ...upcomingByWeek.keys()])).sort((a, b) => a - b);
+    let totalCount = 0;
+    const keyHighlights: Array<{
+      week: number;
+      played: boolean;
+      match?: MatchResult;
+      home: string;
+      away: string;
+      homeLeague?: string;
+      awayLeague?: string;
+      isDerby?: boolean;
+      friendlyLabel?: string;
+    }> = [];
+
+    for (const wk of weeks) {
+      const playedList = playedByWeek.get(wk);
+      if (playedList) {
+        totalCount += playedList.length;
+        for (const m of playedList) {
+          if (m.isKeyFriendly) {
+            keyHighlights.push({
+              week: wk,
+              played: true,
+              match: m,
+              home: m.h,
+              away: m.a,
+              isDerby: m.isDerby,
+              friendlyLabel: m.friendlyLabel,
+            });
+          }
+        }
+      } else {
+        const schedList = upcomingByWeek.get(wk) || [];
+        totalCount += schedList.length;
+        for (const f of schedList) {
+          if (f.isKeyFriendly) {
+            keyHighlights.push({
+              week: wk,
+              played: false,
+              home: f.home,
+              away: f.away,
+              homeLeague: f.homeLeague,
+              awayLeague: f.awayLeague,
+              isDerby: f.isDerby,
+              friendlyLabel: f.friendlyLabel,
+            });
+          }
+        }
+      }
+    }
+
+    return { weeks, playedByWeek, upcomingByWeek, keyHighlights, totalCount };
+  }, [matchesDb?.friendlies, state.live_season?.preseason_friendly_results, state.live_season?.preseason_friendlies]);
 
   const chCup = matchesDb?.champions_cup || null;
   const secCup = matchesDb?.second_champions_cup || null;
@@ -361,6 +451,7 @@ export function CompetitionsView({
           {(
             [
               ['leagues', `Leagues (${leagueCodes.length})`],
+              ['preseason', `Pre-Season (${preSeasonData.keyHighlights.length} Key)`],
               ['domestic_cups', `Domestic Cups (${domesticCupKeys.length})`],
               ['champions', 'Champions Cup'],
               ...(hasTier2 || secCup ? ([['second_champions', '2nd ChCup']] as const) : ([] as const)),
@@ -412,6 +503,299 @@ export function CompetitionsView({
               }}
             />
           </label>
+        </div>
+      )}
+
+      {/* TAB 1B: PRE-SEASON FRIENDLIES */}
+      {compTab === 'preseason' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-[#121824] px-5 py-3.5">
+            <div>
+              <div className="text-xs font-semibold text-amber-300">
+                Pre-Season Tour &amp; Key Friendlies (Weeks 1–5)
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Builds match sharpness (+5 starter / +3 sub) with lighter fatigue and 7 substitutions. Pre-season goals, assists, clean sheets, and ratings are{' '}
+                <span className="text-slate-200 font-medium">excluded from Golden Boot, Ballon d&apos;Or, Golden Boy &amp; career totals</span>.
+              </p>
+            </div>
+            <span className="rounded border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+              {preSeasonData.totalCount} Friendlies · {preSeasonData.keyHighlights.length} Key Ties
+            </span>
+          </div>
+
+          {preSeasonData.weeks.length === 0 ? (
+            <div className="rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
+              No pre-season friendly records stored for Season {digest.year}. Start a live weekly season or roll over to a new season to play Weeks 1–5 friendlies.
+            </div>
+          ) : (
+            <>
+              {preSeasonData.keyHighlights.length > 0 && (
+                <section className="rounded-lg border border-amber-400/30 bg-[#121824] p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                    <h2 className="font-display text-base font-semibold text-amber-300">
+                      ★ Highlighted Key Friendlies &amp; Pre-Season Derbies ({preSeasonData.keyHighlights.length})
+                    </h2>
+                    <span className="text-[11px] text-slate-400">
+                      Marquee rivalries &amp; cross-league summer clashes · Click played ties for Box Score
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    {preSeasonData.keyHighlights.map((item, idx) =>
+                      item.played && item.match ? (
+                        <div
+                          key={`key_fr_pl_${item.week}_${idx}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() =>
+                            onInspect({
+                              kind: 'match',
+                              match: item.match!,
+                              title: item.friendlyLabel
+                                ? `Pre-Season · ${item.friendlyLabel}`
+                                : 'Key Pre-Season Friendly',
+                              subtitle: item.match!.motm
+                                ? `MOTM: ${item.match!.motm} · Sharpness only`
+                                : 'Sharpness only · Excluded from Golden Boot & Ballon d\'Or',
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onInspect({
+                                kind: 'match',
+                                match: item.match!,
+                                title: item.friendlyLabel
+                                  ? `Pre-Season · ${item.friendlyLabel}`
+                                  : 'Key Pre-Season Friendly',
+                                subtitle: item.match!.motm
+                                  ? `MOTM: ${item.match!.motm} · Sharpness only`
+                                  : 'Sharpness only · Excluded from Golden Boot & Ballon d\'Or',
+                              });
+                            }
+                          }}
+                          className="cursor-pointer rounded-md border border-amber-400/30 bg-[#0B0F17]/85 p-3.5 text-xs transition-colors hover:border-amber-400/70"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-mono font-semibold text-amber-300">
+                              Wk {item.week} · {item.friendlyLabel || 'Key Friendly'}
+                            </span>
+                            {item.isDerby && (
+                              <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300">
+                                DERBY
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2 font-semibold text-slate-100">
+                            <span className={`truncate ${item.match.hg > item.match.ag ? 'text-amber-300' : ''}`}>
+                              {item.home}
+                            </span>
+                            <span className="rounded border border-white/15 bg-[#121824] px-2 py-0.5 font-mono tabular-nums text-amber-400 shrink-0">
+                              {item.match.sc}
+                            </span>
+                            <span className={`truncate text-right ${item.match.ag > item.match.hg ? 'text-amber-300' : ''}`}>
+                              {item.away}
+                            </span>
+                          </div>
+                          {item.match.motm && (
+                            <div className="mt-1.5 text-[11px] text-slate-400 truncate">
+                              MOTM: {item.match.motm}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          key={`key_fr_sch_${item.week}_${idx}`}
+                          className="rounded-md border border-white/10 bg-[#0B0F17]/65 p-3.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-mono font-semibold text-sky-300">
+                              Wk {item.week} · {item.friendlyLabel || 'Key Friendly'}
+                            </span>
+                            {item.isDerby && (
+                              <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300">
+                                DERBY
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2 font-semibold text-slate-200">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: item.home, league: item.homeLeague })}
+                              className="truncate hover:text-amber-400 hover:underline text-left"
+                            >
+                              {item.home}
+                            </button>
+                            <span className="font-mono text-[10px] text-slate-500 shrink-0">VS</span>
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: item.away, league: item.awayLeague })}
+                              className="truncate hover:text-amber-400 hover:underline text-right"
+                            >
+                              {item.away}
+                            </button>
+                          </div>
+                          <div className="mt-1.5 font-mono text-[10px] text-slate-500">
+                            Scheduled Week {item.week}
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+                </section>
+              )}
+
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFriendlyWeekFilter('ALL')}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                        friendlyWeekFilter === 'ALL'
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'border border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      All Weeks (1–5)
+                    </button>
+                    {preSeasonData.weeks.map((wk) => (
+                      <button
+                        key={wk}
+                        type="button"
+                        onClick={() => setFriendlyWeekFilter(wk)}
+                        className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium ${
+                          friendlyWeekFilter === wk
+                            ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                            : 'border border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Wk {wk}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFriendlyKeyOnly((v) => !v)}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                      friendlyKeyOnly
+                        ? 'border-amber-400 bg-amber-400/15 text-amber-300 font-semibold'
+                        : 'border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    ★ Key Friendlies Only
+                  </button>
+                </div>
+
+                <div className="space-y-5">
+                  {preSeasonData.weeks
+                    .filter((wk) => friendlyWeekFilter === 'ALL' || wk === friendlyWeekFilter)
+                    .map((wk) => {
+                      const played = preSeasonData.playedByWeek.get(wk);
+                      const upcoming = preSeasonData.upcomingByWeek.get(wk);
+                      if (played) {
+                        const list = friendlyKeyOnly ? played.filter((m) => m.isKeyFriendly) : played;
+                        if (!list.length) return null;
+                        return (
+                          <div key={`fr_wk_${wk}`} className="space-y-2">
+                            <div className="text-xs font-semibold text-amber-400">
+                              Week {wk} Results ({list.length})
+                            </div>
+                            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+                              {list.map((m, idx) => (
+                                <button
+                                  key={`fr_m_${wk}_${idx}`}
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({
+                                      kind: 'match',
+                                      match: m,
+                                      title: m.friendlyLabel
+                                        ? `Pre-Season · ${m.friendlyLabel}`
+                                        : `Week ${wk} Pre-Season Friendly`,
+                                      subtitle: m.motm
+                                        ? `MOTM: ${m.motm} · Sharpness only`
+                                        : 'Sharpness only · Excluded from Golden Boot & Ballon d\'Or',
+                                    })
+                                  }
+                                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs text-left transition-colors hover:border-amber-400/50 ${
+                                    m.isKeyFriendly
+                                      ? 'border-amber-400/35 bg-amber-400/[0.05]'
+                                      : 'border-white/10 bg-[#0B0F17]/75'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                                      {m.isKeyFriendly && (
+                                        <span className="font-mono font-semibold text-amber-300">★ KEY</span>
+                                      )}
+                                      {m.isDerby && (
+                                        <span className="font-mono text-rose-300">DERBY</span>
+                                      )}
+                                      {m.friendlyLabel && (
+                                        <span className="truncate">{m.friendlyLabel}</span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 truncate text-slate-200 font-medium">
+                                      {m.h} <span className="text-slate-500">vs</span> {m.a}
+                                    </div>
+                                  </div>
+                                  <span className="rounded border border-white/10 bg-[#121824] px-2 py-0.5 font-mono font-bold text-amber-300 tabular-nums shrink-0">
+                                    {m.sc}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (upcoming) {
+                        const list = friendlyKeyOnly ? upcoming.filter((f) => f.isKeyFriendly) : upcoming;
+                        if (!list.length) return null;
+                        return (
+                          <div key={`fr_up_${wk}`} className="space-y-2">
+                            <div className="text-xs font-semibold text-sky-300">
+                              Week {wk} Scheduled Fixtures ({list.length})
+                            </div>
+                            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+                              {list.map((f, idx) => (
+                                <div
+                                  key={`fr_f_${wk}_${idx}`}
+                                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+                                    f.isKeyFriendly
+                                      ? 'border-amber-400/30 bg-amber-400/[0.04]'
+                                      : 'border-white/10 bg-[#0B0F17]/60'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                                      {f.isKeyFriendly && (
+                                        <span className="font-mono font-semibold text-amber-300">★ KEY</span>
+                                      )}
+                                      {f.isDerby && (
+                                        <span className="font-mono text-rose-300">DERBY</span>
+                                      )}
+                                      <span>{f.friendlyLabel || `${f.homeLeague} vs ${f.awayLeague}`}</span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-slate-200">
+                                      {f.home} <span className="text-slate-500">vs</span> {f.away}
+                                    </div>
+                                  </div>
+                                  <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                                    Wk {wk}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })}
+                </div>
+              </section>
+            </>
+          )}
         </div>
       )}
 
@@ -1187,7 +1571,7 @@ export function CompetitionsView({
                             {activeDomesticData ? 'In Progress' : 'Scheduled'}
                           </div>
                           <div className="mt-1 text-xs text-slate-400">
-                            Final scheduled Week 40 · All {activeDomesticGroup?.allClubs?.length || 32} T1+T2 clubs
+                            Final scheduled Week 42 · All {activeDomesticGroup?.allClubs?.length || 32} T1+T2 clubs
                           </div>
                         </>
                       )}
@@ -1376,7 +1760,7 @@ export function CompetitionsView({
                 </section>
               ) : (
                 <div className="rounded-lg border border-white/10 bg-[#121824] p-6 text-center text-xs text-slate-400">
-                  No rounds played yet for {activeDomesticConfig.name} in Season {digest.year}. Advance past Week 4/8 or simulate the season to populate ties.
+                  No rounds played yet for {activeDomesticConfig.name} in Season {digest.year}. Advance past Week 7/10 or simulate the season to populate ties.
                 </div>
               )}
 
@@ -1442,7 +1826,7 @@ export function CompetitionsView({
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121824] px-5 py-3">
             <div className="text-xs text-slate-300">
-              <strong className="text-amber-300">Champions Cup</strong> · Top 2 from every Tier 1 division · 4 groups of 3 → Semi-Finals → Week 39 Final
+              <strong className="text-amber-300">Champions Cup</strong> · Top 2 from every Tier 1 division · 4 groups of 3 → Semi-Finals → Week 41 Final
             </div>
             <button
               type="button"
@@ -1487,7 +1871,7 @@ export function CompetitionsView({
                             In Progress
                           </div>
                           <div className="mt-1 text-xs text-slate-400">
-                            Final scheduled Week 39 (after Domestic Finale)
+                            Final scheduled Week 41 (after Domestic Finale)
                           </div>
                         </>
                       )}
@@ -1741,7 +2125,7 @@ export function CompetitionsView({
                         Final Matchup Pending
                       </div>
                       <div className="mt-2 text-[11px] text-slate-400">
-                        Semifinals Week 27 · Final Week 39 (after Domestic Finale)
+                        Semifinals Week 29 · Final Week 41 (after Domestic Finale)
                       </div>
                     </div>
                   )}
@@ -1938,7 +2322,7 @@ export function CompetitionsView({
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121824] px-5 py-3">
             <div className="text-xs text-slate-300">
-              <strong className="text-sky-300">Second Champions Cup</strong> · Top 2 from every Tier 2 division · 4 groups of 3 → Semi-Finals → Week 39 Final
+              <strong className="text-sky-300">Second Champions Cup</strong> · Top 2 from every Tier 2 division · 4 groups of 3 → Semi-Finals → Week 41 Final
             </div>
             <button
               type="button"
@@ -1982,7 +2366,7 @@ export function CompetitionsView({
                             In Progress
                           </div>
                           <div className="mt-1 text-xs text-slate-400">
-                            Final scheduled Week 39 (after Domestic Finale)
+                            Final scheduled Week 41 (after Domestic Finale)
                           </div>
                         </>
                       )}
@@ -2215,7 +2599,7 @@ export function CompetitionsView({
                         Final Matchup Pending
                       </div>
                       <div className="mt-2 text-[11px] text-slate-400">
-                        Semifinals Week 27 · Final Week 39 (after Domestic Finale)
+                        Semifinals Week 29 · Final Week 41 (after Domestic Finale)
                       </div>
                     </div>
                   )}
@@ -3570,7 +3954,7 @@ export function CompetitionsView({
                       ? 'Year 2 Finals Completed'
                       : (state.international_cycle?.cycleId === enlData.cycleId &&
                           state.international_cycle.endYear <= digest.year)
-                      ? 'Year 2 Group Stage · Finals Week 43'
+                      ? 'Year 2 Group Stage · Finals Week 45'
                       : 'Year 1 Group Stage'}
                   </div>
                   <h2 className="mt-1 font-display text-xl font-bold text-slate-100">
@@ -3701,7 +4085,7 @@ export function CompetitionsView({
                       </span>{' '}
                       {aPlayed + bPlayed} of {aTotal + bTotal} group fixtures played. Remaining matches conclude in{' '}
                       <span className="font-mono text-slate-100">Season {enlTargetYear}</span>{' '}
-                      international breaks, followed by the Week 43 Final Four &amp; Promotion/Relegation.
+                      international breaks, followed by the Week 45 Final Four &amp; Promotion/Relegation.
                     </div>
                     <span className="font-mono text-[11px] text-sky-300">
                       League A: {aPlayed}/{aTotal} played · League B: {bPlayed}/{bTotal} played
@@ -4071,7 +4455,7 @@ export function CompetitionsView({
                       ? 'Year 2 Finals Completed'
                       : (state.international_cycle?.cycleId === alloverData.cycleId &&
                           state.international_cycle.endYear <= digest.year)
-                      ? 'Year 2 Group Stage · Finals Week 43'
+                      ? 'Year 2 Group Stage · Finals Week 45'
                       : 'Year 1 Group Stage'}
                   </div>
                   <h2 className="mt-1 font-display text-xl font-bold text-slate-100">
@@ -4189,7 +4573,7 @@ export function CompetitionsView({
                       </span>{' '}
                       {played} of {total} group fixtures played. Final group matches conclude in{' '}
                       <span className="font-mono text-slate-100">Season {allTargetYear}</span>,{' '}
-                      followed by the Week 43 8-team QF → SF → Final Knockout Bracket.
+                      followed by the Week 45 8-team QF → SF → Final Knockout Bracket.
                     </div>
                     <span className="font-mono text-[11px] text-emerald-300">
                       {played}/{total} played · {Math.max(0, total - played)} upcoming

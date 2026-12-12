@@ -31,6 +31,7 @@ import { formatMarketValue, posSuffix } from '../engine/generator';
 import { getLeagueTier } from '../engine/constants';
 import {
   computeLiveUnderperformers,
+  PRESEASON_END_WEEK,
   type WeeklyAdvanceMode,
 } from '../engine/weeklySimulator';
 import { renderWeekbookText } from '../engine/weekbook';
@@ -168,7 +169,7 @@ export function OverviewView({
   const rawSecFinal = matchesDb?.second_champions_cup?.final || null;
   const secondChampionsFinal =
     rawSecFinal && rawSecFinal.home !== 'TBD' && rawSecFinal.away !== 'TBD' ? rawSecFinal : null;
-  const isLeagueComplete = !live || live.seasonEnded || live.currentWeek >= 38;
+  const isLeagueComplete = !live || live.seasonEnded || live.currentWeek >= 40;
   const isCeremonyComplete = !live || live.seasonEnded || Boolean(live.awardsCeremonyCompleted);
   const cwcWinner = matchesDb?.cup?.champion || null;
   const cwcFinal = matchesDb?.cup?.knockout?.FINAL?.[0] || null;
@@ -288,19 +289,37 @@ export function OverviewView({
     );
   }, [live?.thisWeekMatches]);
 
+  const hasFriendliesThisWeek = useMemo(
+    () => (live?.thisWeekMatches || []).some((m) => Boolean(m.match.isFriendly)),
+    [live?.thisWeekMatches]
+  );
+
+  const hasKeyFriendliesThisWeek = useMemo(
+    () => (live?.thisWeekMatches || []).some((m) => Boolean(m.match.isKeyFriendly)),
+    [live?.thisWeekMatches]
+  );
+
   const filteredMatches = useMemo(() => {
     if (!live?.thisWeekMatches?.length) return [];
+    if (matchCompFilter === 'KEY_FRIENDLIES') {
+      return live.thisWeekMatches.filter((m) => Boolean(m.match.isKeyFriendly));
+    }
+    if (matchCompFilter === 'ALL_FRIENDLIES') {
+      return live.thisWeekMatches.filter((m) => Boolean(m.match.isFriendly));
+    }
     if (matchCompFilter === 'DOMESTIC_CUPS') {
-      return live.thisWeekMatches.filter((m) =>
-        m.competition.toLowerCase().includes('cup') ||
-        m.competition.includes('·')
+      return live.thisWeekMatches.filter(
+        (m) =>
+          !m.match.isFriendly &&
+          (m.competition.toLowerCase().includes('cup') || m.competition.includes('·'))
       );
     }
     if (matchCompFilter === 'ALL' || !matchComps.includes(matchCompFilter)) {
       if (showAllWeekMatches) return live.thisWeekMatches;
-      const cupMatches = live.thisWeekMatches.filter((m) =>
-        m.competition.toLowerCase().includes('cup') ||
-        m.competition.includes('·')
+      const cupMatches = live.thisWeekMatches.filter(
+        (m) =>
+          !m.match.isFriendly &&
+          (m.competition.toLowerCase().includes('cup') || m.competition.includes('·'))
       );
       if (cupMatches.length > 0) {
         const leagueMatches = live.thisWeekMatches.filter((m) => !cupMatches.includes(m));
@@ -310,6 +329,14 @@ export function OverviewView({
     }
     return live.thisWeekMatches.filter((m) => m.competition === matchCompFilter);
   }, [live?.thisWeekMatches, matchCompFilter, matchComps, showAllWeekMatches]);
+
+  const upcomingFriendlies = useMemo(() => {
+    if (!live || live.seasonEnded || live.currentWeek >= PRESEASON_END_WEEK) return null;
+    const nextWk = live.currentWeek + 1;
+    const list = live.preseason_friendlies?.[nextWk] || [];
+    if (list.length === 0) return null;
+    return { week: nextWk, fixtures: list };
+  }, [live]);
 
   const upcomingSlate = useMemo(() => {
     if (!live || live.seasonEnded) return null;
@@ -794,11 +821,16 @@ export function OverviewView({
                         : 'border-white/10 bg-[#0B0F17] text-slate-300 hover:text-white'
                     }`}
                   >
-                    Upcoming{upcomingSlate ? ` · MW${upcomingSlate.mw}` : ''}
+                    Upcoming
+                    {upcomingFriendlies
+                      ? ` · Wk${upcomingFriendlies.week} Friendlies`
+                      : upcomingSlate
+                      ? ` · MW${upcomingSlate.mw}`
+                      : ''}
                   </button>
                 </div>
 
-                {matchCenterTab === 'results' && matchComps.length > 1 && (
+                {matchCenterTab === 'results' && (matchComps.length > 1 || hasFriendliesThisWeek) && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       value={matchCompFilter}
@@ -810,6 +842,12 @@ export function OverviewView({
                       className="rounded border border-white/10 bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200 focus:border-amber-400 focus:outline-none"
                     >
                       <option value="ALL">All Competitions ({live.thisWeekMatches.length})</option>
+                      {hasKeyFriendliesThisWeek && (
+                        <option value="KEY_FRIENDLIES">★ Key Friendlies (Highlights)</option>
+                      )}
+                      {hasFriendliesThisWeek && (
+                        <option value="ALL_FRIENDLIES">Pre-Season Friendlies (All)</option>
+                      )}
                       {hasDomesticCupThisWeek && (
                         <option value="DOMESTIC_CUPS">★ Domestic Cup Ties (All)</option>
                       )}
@@ -859,48 +897,111 @@ export function OverviewView({
 
               <div className="mt-2 max-h-[360px] flex-1 overflow-y-auto divide-y divide-white/5 pr-1">
                 {matchCenterTab === 'upcoming' ? (
-                  upcomingSlate ? (
+                  upcomingFriendlies || upcomingSlate ? (
                     <>
-                      <div className="py-1.5 text-[11px] font-mono text-sky-300 flex items-center justify-between">
-                        <span>
-                          Next Domestic Round: MW {upcomingSlate.mw} ({upcomingSlate.totalItems} matches)
-                        </span>
-                        {upcomingSlate.calWk && <span>Calendar Week {upcomingSlate.calWk}</span>}
-                      </div>
-                      {upcomingSlate.items.map((item, idx) => (
-                        <div
-                          key={`up_${item.league}_${item.home}_${item.away}_${idx}`}
-                          className="flex items-center justify-between gap-2 py-2 text-xs"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono text-[10px] text-amber-400 shrink-0">
-                              [{item.league}]
+                      {upcomingFriendlies && (
+                        <>
+                          <div className="py-1.5 text-[11px] font-mono text-amber-300 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              Week {upcomingFriendlies.week} Pre-Season Friendlies ({upcomingFriendlies.fixtures.length} ties)
                             </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onInspect({ kind: 'club', name: item.home, league: item.league })
-                              }
-                              className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
-                            >
-                              {item.home}
-                            </button>
-                            <span className="text-slate-500">vs</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onInspect({ kind: 'club', name: item.away, league: item.league })
-                              }
-                              className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
-                            >
-                              {item.away}
-                            </button>
+                            <span className="text-[10px] text-slate-400">
+                              Sharpness only · Excluded from Golden Boot &amp; Ballon d&apos;Or
+                            </span>
                           </div>
-                          <span className="font-mono text-[10px] text-slate-500 uppercase shrink-0">
-                            {item.calWk ? `Wk ${item.calWk}` : `MW${item.mw}`}
-                          </span>
-                        </div>
-                      ))}
+                          {upcomingFriendlies.fixtures.slice(0, 20).map((f, idx) => (
+                            <div
+                              key={`up_fr_${f.home}_${f.away}_${idx}`}
+                              className={`flex items-center justify-between gap-2 py-2 text-xs ${
+                                f.isKeyFriendly ? 'bg-amber-400/[0.04] px-1.5 rounded' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {f.isKeyFriendly ? (
+                                  <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1 font-mono text-[9px] font-semibold text-amber-300 shrink-0">
+                                    ★ KEY
+                                  </span>
+                                ) : (
+                                  <span className="rounded border border-white/10 px-1 font-mono text-[9px] text-slate-400 shrink-0">
+                                    FR
+                                  </span>
+                                )}
+                                {f.isDerby && (
+                                  <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300 shrink-0">
+                                    DERBY
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({ kind: 'club', name: f.home, league: f.homeLeague })
+                                  }
+                                  className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                                >
+                                  {f.home}
+                                </button>
+                                <span className="text-slate-500">vs</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({ kind: 'club', name: f.away, league: f.awayLeague })
+                                  }
+                                  className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                                >
+                                  {f.away}
+                                </button>
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                {f.friendlyLabel || `${f.homeLeague} vs ${f.awayLeague}`}
+                              </span>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                      {upcomingSlate && (
+                        <>
+                          <div className="py-1.5 text-[11px] font-mono text-sky-300 flex items-center justify-between">
+                            <span>
+                              Next Domestic Round: MW {upcomingSlate.mw} ({upcomingSlate.totalItems} matches)
+                            </span>
+                            {upcomingSlate.calWk && <span>Calendar Week {upcomingSlate.calWk}</span>}
+                          </div>
+                          {upcomingSlate.items.slice(0, upcomingFriendlies ? 8 : upcomingSlate.items.length).map((item, idx) => (
+                            <div
+                              key={`up_${item.league}_${item.home}_${item.away}_${idx}`}
+                              className="flex items-center justify-between gap-2 py-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono text-[10px] text-amber-400 shrink-0">
+                                  [{item.league}]
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({ kind: 'club', name: item.home, league: item.league })
+                                  }
+                                  className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                                >
+                                  {item.home}
+                                </button>
+                                <span className="text-slate-500">vs</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspect({ kind: 'club', name: item.away, league: item.league })
+                                  }
+                                  className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                                >
+                                  {item.away}
+                                </button>
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-500 uppercase shrink-0">
+                                {item.calWk ? `Wk ${item.calWk}` : `MW${item.mw}`}
+                              </span>
+                            </div>
+                          ))}
+                        </>
+                      )}
                     </>
                   ) : (
                     <p className="py-10 text-center text-xs text-slate-500">
@@ -916,20 +1017,50 @@ export function OverviewView({
                     </p>
                   )
                 ) : filteredMatches.length > 0 ? (
-                  filteredMatches.map((item, idx) => (
+                  <>
+                    {hasFriendliesThisWeek && (
+                      <div className="py-1.5 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+                        <span>
+                          Pre-season friendlies build sharpness only — goals &amp; ratings are excluded from Golden Boot and Ballon d&apos;Or.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('competitions')}
+                          className="font-mono text-amber-400 hover:underline shrink-0"
+                        >
+                          All Friendlies →
+                        </button>
+                      </div>
+                    )}
+                    {filteredMatches.map((item, idx) => (
                     <div
                       key={`${item.competition}_${item.match.h}_${item.match.a}_${idx}`}
-                      className="flex items-center justify-between gap-2 py-2 text-xs"
+                      className={`flex items-center justify-between gap-2 py-2 text-xs ${
+                        item.match.isKeyFriendly ? 'bg-amber-400/[0.04] px-1.5 rounded' : ''
+                      }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 flex-wrap">
                           <span className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.2 font-mono text-[9px] font-semibold text-amber-300 shrink-0">
                             {formatWeekTag(item.match.week ?? live.currentWeek, { competition: item.competition })}
                           </span>
                           <span className="truncate">{item.competition}</span>
-                          {(item.competition.toLowerCase().includes('cup') || item.competition.includes('·')) && (
+                          {item.match.isKeyFriendly ? (
+                            <span className="rounded border border-amber-400/50 bg-amber-400/15 px-1 font-mono text-[9px] font-semibold text-amber-300">
+                              ★ KEY FRIENDLY
+                            </span>
+                          ) : item.match.isFriendly ? (
+                            <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1 font-mono text-[9px] text-sky-300">
+                              FRIENDLY
+                            </span>
+                          ) : (item.competition.toLowerCase().includes('cup') || item.competition.includes('·')) ? (
                             <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1 font-mono text-[9px] text-amber-300">
                               CUP
+                            </span>
+                          ) : null}
+                          {item.match.friendlyLabel && (
+                            <span className="font-mono text-[9px] text-slate-400">
+                              {item.match.friendlyLabel}
                             </span>
                           )}
                           {item.match.isDerby && (
@@ -988,7 +1119,62 @@ export function OverviewView({
                         {item.match.pens ? ` (${item.match.pens.H}-${item.match.pens.A}p)` : item.match.et ? ' AET' : ''}
                       </button>
                     </div>
-                  ))
+                    ))}
+                  </>
+                ) : upcomingFriendlies ? (
+                  <>
+                    <div className="py-1.5 text-[11px] font-mono text-amber-300 flex items-center justify-between gap-2">
+                      <span>No matches this week · Next up Week {upcomingFriendlies.week} Friendlies</span>
+                      <span className="text-[10px] text-slate-400">Sharpness only</span>
+                    </div>
+                    {upcomingFriendlies.fixtures.slice(0, 14).map((f, idx) => (
+                      <div
+                        key={`idle_fr_${f.home}_${f.away}_${idx}`}
+                        className={`flex items-center justify-between gap-2 py-2 text-xs ${
+                          f.isKeyFriendly ? 'bg-amber-400/[0.04] px-1.5 rounded' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {f.isKeyFriendly ? (
+                            <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1 font-mono text-[9px] font-semibold text-amber-300 shrink-0">
+                              ★ KEY
+                            </span>
+                          ) : (
+                            <span className="rounded border border-white/10 px-1 font-mono text-[9px] text-slate-400 shrink-0">
+                              FR
+                            </span>
+                          )}
+                          {f.isDerby && (
+                            <span className="border border-rose-400/40 px-1 font-mono text-[9px] text-rose-300 shrink-0">
+                              DERBY
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: f.home, league: f.homeLeague })
+                            }
+                            className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                          >
+                            {f.home}
+                          </button>
+                          <span className="text-slate-500">vs</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'club', name: f.away, league: f.awayLeague })
+                            }
+                            className="font-medium text-slate-200 hover:text-amber-400 hover:underline truncate"
+                          >
+                            {f.away}
+                          </button>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          {f.friendlyLabel || 'Pre-Season'}
+                        </span>
+                      </div>
+                    ))}
+                  </>
                 ) : upcomingSlate ? (
                   <>
                     <div className="py-1.5 text-[11px] font-mono text-sky-300 flex items-center justify-between">
@@ -1050,7 +1236,7 @@ export function OverviewView({
                   <div className="mt-0.5 text-[11px] text-slate-400">
                     {live.awardsCeremonyCompleted
                       ? 'Official 500-Coach Ballot Confirmed (Week 49 Ceremony)'
-                      : 'Weekly momentum tracker · Official ceremony locks Week 49'}
+                      : 'Unified 500-coach prestige projection (friendlies excluded) · Locks Week 49'}
                   </div>
                 </div>
                 <div className="flex items-center gap-1">

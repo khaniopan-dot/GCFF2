@@ -180,7 +180,7 @@ export function renderWeekbookText(
     w();
     w(
       `  Champions Cup: ${
-        cc.champion !== 'TBD' ? `Winner — ${cc.champion}` : `Group / Knockout in progress (Final Week 39)`
+        cc.champion !== 'TBD' ? `Winner — ${cc.champion}` : `Group / Knockout in progress (Final Week 41)`
       }`
     );
   }
@@ -188,7 +188,7 @@ export function renderWeekbookText(
     const scc = matchesDb.second_champions_cup;
     w(
       `  Second Champions Cup: ${
-        scc.champion !== 'TBD' ? `Winner — ${scc.champion}` : `Group / Knockout in progress (Final Week 39)`
+        scc.champion !== 'TBD' ? `Winner — ${scc.champion}` : `Group / Knockout in progress (Final Week 41)`
       }`
     );
   }
@@ -198,7 +198,7 @@ export function renderWeekbookText(
     for (const dc of Object.values(matchesDb.domestic_cups)) {
       w(
         `    · ${dc.shortName} (${dc.tier1Code}): ${
-          dc.champion && dc.champion !== 'TBD' ? `Winner — ${dc.champion}` : 'Bracket Active (Final Week 40)'
+          dc.champion && dc.champion !== 'TBD' ? `Winner — ${dc.champion}` : 'Bracket Active (Final Week 42)'
         }`
       );
     }

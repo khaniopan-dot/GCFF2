@@ -1425,7 +1425,7 @@ export function renderYearbookText(
       const trophyCount = clubLookup[cc.champion]?.trophies?.champions_cup_titles || 1;
       w(`  CHAMPIONS: ${cc.champion} (${clubLeague[cc.champion] || '?'}) — ${trophyCount} title${trophyCount !== 1 ? 's' : ''}`);
     } else {
-      w('    FINAL: In Progress (Scheduled Week 39, after Domestic League Finale)');
+      w('    FINAL: In Progress (Scheduled Week 41, after Domestic League Finale)');
     }
     w();
     if (digest.championsAwards) {
@@ -1483,7 +1483,7 @@ export function renderYearbookText(
       const sccCount = clubLookup[scc.champion]?.trophies?.second_champions_cup_titles || 1;
       w(`  CHAMPIONS: ${scc.champion} (${clubLeague[scc.champion] || '?'}) — ${sccCount} title${sccCount !== 1 ? 's' : ''}`);
     } else {
-      w('    FINAL: In Progress (Scheduled Week 39, after Domestic League Finale)');
+      w('    FINAL: In Progress (Scheduled Week 41, after Domestic League Finale)');
     }
     w();
     if (digest.secondChampionsAwards) {
@@ -1721,7 +1721,7 @@ export function renderYearbookText(
 
   const liveWeeklyMode = Boolean(state.live_season && !state.live_season.seasonEnded);
   const liveWeekNum = state.live_season?.currentWeek ?? 0;
-  const leagueAwardsSettled = !liveWeeklyMode || liveWeekNum >= 38;
+  const leagueAwardsSettled = !liveWeeklyMode || liveWeekNum >= 40;
   const ceremonySettled = !liveWeeklyMode || Boolean(state.live_season?.awardsCeremonyCompleted);
 
   bar();

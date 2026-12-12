@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FastForward, History, Play } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
-import type { WeeklyAdvanceMode } from '../engine/weeklySimulator';
+import {
+  SUMMER_WINDOW_END,
+  WINTER_WINDOW_END,
+  type WeeklyAdvanceMode,
+} from '../engine/weeklySimulator';
 import { Gen11Logo } from './common/Gen11Logo';
 import type { AppSection } from '../types/gcff';
 
@@ -22,12 +26,13 @@ interface TopBarProps {
   onStartNextSeason?: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
+const NAV_ITEMS: Array<{ id: AppSection; label: string; alwaysEnabled?: boolean }> = [
   { id: 'overview', label: 'Live Hub' },
   { id: 'database', label: 'Database' },
   { id: 'competitions', label: 'Competitions' },
   { id: 'awards', label: 'Awards' },
   { id: 'records', label: 'Records' },
+  { id: 'testing', label: 'Testing', alwaysEnabled: true },
 ];
 
 export function TopBar({
@@ -89,7 +94,7 @@ export function TopBar({
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;
-            const isClickable = hasActiveWorld;
+            const isClickable = Boolean(hasActiveWorld || item.alwaysEnabled);
             return (
               <button
                 key={item.id}
@@ -100,7 +105,11 @@ export function TopBar({
                   !isClickable
                     ? 'text-slate-600 cursor-not-allowed'
                     : isActive
-                    ? 'text-amber-400'
+                    ? item.id === 'testing'
+                      ? 'text-sky-400'
+                      : 'text-amber-400'
+                    : item.id === 'testing'
+                    ? 'text-sky-300/80 hover:text-sky-300'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -108,7 +117,9 @@ export function TopBar({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-0.5 h-[2px] bg-amber-400"
+                    className={`absolute inset-x-0 -bottom-0.5 h-[2px] ${
+                      item.id === 'testing' ? 'bg-sky-400' : 'bg-amber-400'
+                    }`}
                   />
                 )}
               </button>
@@ -202,7 +213,7 @@ export function TopBar({
                         <span>Next Major Event</span>
                         <span className="font-mono text-[11px] text-amber-400">Milestone</span>
                       </button>
-                      {safeWeek < 23 && (
+                      {safeWeek < WINTER_WINDOW_END && (
                         <button
                           type="button"
                           onClick={() => {
@@ -211,9 +222,11 @@ export function TopBar({
                           }}
                           className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-slate-200 hover:bg-white/[0.06]"
                         >
-                          <span>{safeWeek < 6 ? 'Summer Deadline Day' : 'Winter Deadline Day'}</span>
+                          <span>
+                            {safeWeek < SUMMER_WINDOW_END ? 'Summer Deadline Day' : 'Winter Deadline Day'}
+                          </span>
                           <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
-                            Wk {safeWeek < 6 ? 6 : 23}
+                            Wk {safeWeek < SUMMER_WINDOW_END ? SUMMER_WINDOW_END : WINTER_WINDOW_END}
                           </span>
                         </button>
                       )}

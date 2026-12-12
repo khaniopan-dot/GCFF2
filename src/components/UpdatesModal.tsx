@@ -100,6 +100,16 @@ export function UpdatesModal({ open, onClose }: UpdatesModalProps) {
                 {activeRelease.summary}
               </p>
             </div>
+            {activeRelease.generation === 'Gen-13' && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-950/20 px-3 py-2 shrink-0">
+                <Gen11Logo size="lg" />
+              </div>
+            )}
+            {activeRelease.generation === 'Gen-12' && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-950/20 px-3 py-2 shrink-0">
+                <Gen11Logo size="lg" />
+              </div>
+            )}
             {activeRelease.generation === 'Gen-11' && (
               <div className="rounded-lg border border-amber-400/30 bg-amber-950/20 px-3 py-2 shrink-0">
                 <Gen11Logo size="lg" />

@@ -24,6 +24,12 @@ export interface BallonDorContextOverrides {
   cupRuns?: Record<string, string>;
   worldCupRuns?: Record<string, string>;
   regionalRuns?: Record<string, string>;
+  domesticCupWinners?: Set<string>;
+}
+
+export interface BallonDorComputeOptions {
+  effectiveLeagueGames?: Record<string, number>;
+  isProvisional?: boolean;
 }
 
 function playerKey(p: Pick<Player, 'id' | 'name'>): string {
@@ -105,11 +111,11 @@ function deriveChampionsRuns(matchesDb: MatchesDatabase | null): Record<string, 
     });
   }
   for (const m of cc.semis || []) {
-    if (m.home) runs[m.home] = 'SEMIFINAL';
-    if (m.away) runs[m.away] = 'SEMIFINAL';
+    if (m.home && m.home !== 'TBD') runs[m.home] = 'SEMIFINAL';
+    if (m.away && m.away !== 'TBD') runs[m.away] = 'SEMIFINAL';
   }
-  if (cc.runner_up) runs[cc.runner_up] = 'RUNNER-UP';
-  if (cc.champion) runs[cc.champion] = 'WINNER';
+  if (cc.runner_up && cc.runner_up !== 'TBD') runs[cc.runner_up] = 'RUNNER-UP';
+  if (cc.champion && cc.champion !== 'TBD') runs[cc.champion] = 'WINNER';
   return runs;
 }
 
@@ -125,11 +131,11 @@ function deriveSecondChampionsRuns(matchesDb: MatchesDatabase | null): Record<st
     });
   }
   for (const m of scc.semis || []) {
-    if (m.home) runs[m.home] = 'SEMIFINAL';
-    if (m.away) runs[m.away] = 'SEMIFINAL';
+    if (m.home && m.home !== 'TBD') runs[m.home] = 'SEMIFINAL';
+    if (m.away && m.away !== 'TBD') runs[m.away] = 'SEMIFINAL';
   }
-  if (scc.runner_up) runs[scc.runner_up] = 'RUNNER-UP';
-  if (scc.champion) runs[scc.champion] = 'WINNER';
+  if (scc.runner_up && scc.runner_up !== 'TBD') runs[scc.runner_up] = 'RUNNER-UP';
+  if (scc.champion && scc.champion !== 'TBD') runs[scc.champion] = 'WINNER';
   return runs;
 }
 
@@ -213,7 +219,8 @@ export function computeBallonDorFromState(
   numCoaches = 500,
   seedOverride?: number,
   existingTop10?: BallonDorCandidate[],
-  overrides?: BallonDorContextOverrides
+  overrides?: BallonDorContextOverrides,
+  options?: BallonDorComputeOptions
 ): BallonDorResult | null {
   const db = state.players || {};
   const season = state.meta?.year || 2026;
@@ -242,7 +249,13 @@ export function computeBallonDorFromState(
   const cupRuns = overrides?.cupRuns || (isCupYear ? deriveCupRuns(matchesDb) : {});
   const worldCupRuns = overrides?.worldCupRuns || (isWorldCupYear ? deriveWorldCupRuns(state, matchesDb) : {});
   const regionalRuns = overrides?.regionalRuns || deriveRegionalRuns(state, matchesDb);
-  const domChampSet = new Set(Object.values(matchesDb?.domestic_cups || {}).map((dc) => dc.champion));
+  const domChampSet =
+    overrides?.domesticCupWinners ??
+    new Set(
+      Object.values(matchesDb?.domestic_cups || {})
+        .map((dc) => dc.champion)
+        .filter((c): c is string => Boolean(c) && c !== 'TBD')
+    );
 
   type Cohort = 'ATT' | 'MID' | 'DEF' | 'GK';
   const getCohort = (pos: string): Cohort => {
@@ -261,14 +274,29 @@ export function computeBallonDorFromState(
     secondChampRun: string | null,
     leaguePos: number | undefined,
     gamesForLeague: number,
+    fullSeasonGamesForLeague: number,
     isDomesticCupWinner = false
   ): { prestige: number; intlRun: string | null; cohort: Cohort } | null => {
     const s = player.season_stats;
     const apps = s?.apps || 0;
-    if (apps < 0.4 * gamesForLeague) return null;
+    const minApps = options?.isProvisional
+      ? Math.max(1, Math.floor(0.4 * gamesForLeague))
+      : 0.4 * gamesForLeague;
+    if (apps < minApps) return null;
     const avgR = playerAvgRating(player);
     const pos = player.position;
     const cohort = getCohort(pos);
+
+    // During mid-season provisional runs, gently project cumulative tallies toward full-season scale
+    // so rating merit doesn't drown out goals/assists/CS/MOTM early on; converges to exact 1.0x at league end.
+    const paceFactor =
+      options?.isProvisional && gamesForLeague < fullSeasonGamesForLeague
+        ? Math.min(2.25, fullSeasonGamesForLeague / Math.max(10, gamesForLeague))
+        : 1.0;
+    const pGoals = (s.goals || 0) * paceFactor;
+    const pAssists = (s.assists || 0) * paceFactor;
+    const pCs = (s.clean_sheets || 0) * paceFactor;
+    const pMotm = (s.motm || 0) * paceFactor;
 
     // 1. Role-Calibrated Primary Individual Merit
     let indMerit = 0.0;
@@ -278,9 +306,9 @@ export function computeBallonDorFromState(
       const saves = s.saves || 0;
       const savesPerApp = saves / Math.max(1, apps);
       const ratingMerit = Math.max(0, (avgR - 6.80) * 14.0);
-      const csMerit = Math.min(10.0, Math.max(0, csRate - 0.35) * 18.0 + Math.max(0, cs - 15) * 0.3);
+      const csMerit = Math.min(10.0, Math.max(0, csRate - 0.35) * 18.0 + Math.max(0, pCs - 15) * 0.3);
       const saveMerit = Math.min(4.5, Math.max(0, savesPerApp - 3.0) * 1.5);
-      const motmMerit = Math.min(4.0, (s.motm || 0) * 0.35);
+      const motmMerit = Math.min(4.0, pMotm * 0.35);
       indMerit = ratingMerit + csMerit + saveMerit + motmMerit;
     } else if (cohort === 'DEF') {
       const cs = s.clean_sheets || 0;
@@ -289,26 +317,26 @@ export function computeBallonDorFromState(
       const rBase = isFB ? 6.35 : 6.40;
       const rMult = isFB ? 16.0 : 14.0;
       const ratingMerit = Math.max(0, (avgR - rBase) * rMult);
-      const csMerit = Math.min(12.0, Math.max(0, csRate - 0.35) * 20.0 + Math.max(0, cs - 14) * 0.35);
+      const csMerit = Math.min(12.0, Math.max(0, csRate - 0.35) * 20.0 + Math.max(0, pCs - 14) * 0.35);
       const attMerit = isFB
-        ? Math.min(8.0, (s.assists || 0) * 0.6 + (s.goals || 0) * 0.9 + ((s.key_passes || 0) / Math.max(1, apps)) * 2.0)
-        : Math.min(5.0, (s.goals || 0) * 1.0 + (s.assists || 0) * 0.6);
-      const domMerit = Math.min(5.0, (s.motm || 0) * 0.4 + (avgR >= 7.15 ? (avgR - 7.15) * 9.0 : 0));
+        ? Math.min(8.0, pAssists * 0.6 + pGoals * 0.9 + ((s.key_passes || 0) / Math.max(1, apps)) * 2.0)
+        : Math.min(5.0, pGoals * 1.0 + pAssists * 0.6);
+      const domMerit = Math.min(5.0, pMotm * 0.4 + (avgR >= 7.15 ? (avgR - 7.15) * 9.0 : 0));
       indMerit = ratingMerit + csMerit + attMerit + domMerit;
     } else if (cohort === 'MID') {
       const ratingMerit = Math.max(0, (avgR - 6.35) * 13.0);
-      const gMerit = Math.min(12.0, 2.4 * Math.sqrt(s.goals || 0) + (s.goals || 0) * 0.15);
-      const aMerit = Math.min(14.0, 2.7 * Math.sqrt(s.assists || 0) + (s.assists || 0) * 0.20);
+      const gMerit = Math.min(12.0, 2.4 * Math.sqrt(pGoals) + pGoals * 0.15);
+      const aMerit = Math.min(14.0, 2.7 * Math.sqrt(pAssists) + pAssists * 0.20);
       const kpMerit = Math.min(6.5, ((s.key_passes || 0) / Math.max(1, apps)) * 3.0);
       const ctrlMerit = Math.min(5.5, ((s.clean_sheets || 0) / Math.max(1, apps)) * 7.0 + (avgR >= 7.25 ? (avgR - 7.25) * 8.0 : 0));
-      const motmMerit = Math.min(4.5, (s.motm || 0) * 0.35);
+      const motmMerit = Math.min(4.5, pMotm * 0.35);
       indMerit = ratingMerit + gMerit + aMerit + kpMerit + ctrlMerit + motmMerit;
     } else {
       const ratingMerit = Math.max(0, (avgR - 6.45) * 10.0);
-      const gMerit = Math.min(18.0, 2.6 * Math.sqrt(s.goals || 0) + (s.goals || 0) * 0.12);
-      const aMerit = Math.min(8.0, 1.6 * Math.sqrt(s.assists || 0) + (s.assists || 0) * 0.10);
+      const gMerit = Math.min(18.0, 2.6 * Math.sqrt(pGoals) + pGoals * 0.12);
+      const aMerit = Math.min(8.0, 1.6 * Math.sqrt(pAssists) + pAssists * 0.10);
       const kpMerit = Math.min(3.5, ((s.key_passes || 0) / Math.max(1, apps)) * 1.8);
-      const motmMerit = Math.min(4.5, (s.motm || 0) * 0.35);
+      const motmMerit = Math.min(4.5, pMotm * 0.35);
       indMerit = ratingMerit + gMerit + aMerit + kpMerit + motmMerit;
     }
 
@@ -356,10 +384,13 @@ export function computeBallonDorFromState(
     // 4. Domestic league & Champions Cup Context Bonuses
     let leagueBonus = 0.0;
     if (leaguePos !== undefined) {
+      const lgAppsDenom = options?.isProvisional
+        ? Math.max(1, Math.min(20, Math.round(gamesForLeague * 0.67)))
+        : 20.0;
       if (leagueTier === 1 && LEAGUE_POSITION_PRESTIGE[leaguePos] !== undefined) {
-        leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+        leagueBonus = LEAGUE_POSITION_PRESTIGE[leaguePos] * Math.min(1.0, (s.league?.apps || 0) / lgAppsDenom);
       } else if (leagueTier === 2 && leaguePos === 1) {
-        leagueBonus = 0.4 * Math.min(1.0, (s.league?.apps || 0) / 20.0);
+        leagueBonus = 0.4 * Math.min(1.0, (s.league?.apps || 0) / lgAppsDenom);
       }
     }
     let championsBonus = 0.0;
@@ -416,12 +447,24 @@ export function computeBallonDorFromState(
     const champRun = championsRuns[e.club] ?? null;
     const secondChampRun = secondChampionsRuns[e.club] ?? null;
     const lgPos = leaguePositions[e.league]?.[e.club];
-    const games = seasonGames[e.league] ?? 30;
+    const fullSeasonGames = seasonGames[e.league] ?? 30;
+    const games = options?.effectiveLeagueGames?.[e.league] ?? fullSeasonGames;
     const lgInfo = db[e.league];
     const clubObj = lgInfo?.clubs?.[e.club];
     if (!clubObj) continue;
     const lgTier = getLeagueTier(e.league, lgInfo);
-    const res = computePrestige(p, clubObj, lgTier, cupRun, champRun, secondChampRun, lgPos, games, domChampSet.has(e.club));
+    const res = computePrestige(
+      p,
+      clubObj,
+      lgTier,
+      cupRun,
+      champRun,
+      secondChampRun,
+      lgPos,
+      games,
+      fullSeasonGames,
+      domChampSet.has(e.club)
+    );
     if (!res) continue;
     entries.push({
       key: playerKey(p),

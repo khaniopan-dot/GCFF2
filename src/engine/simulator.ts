@@ -2578,10 +2578,17 @@ interface InjuryOutcome {
   diagnosis?: string;
 }
 
-function attemptInjury(p: Player, rng: RNG, stamina = 80, club?: Club): InjuryOutcome | null {
+function attemptInjury(
+  p: Player,
+  rng: RNG,
+  stamina = 80,
+  club?: Club,
+  opts?: { allowCareerEnding?: boolean; isFriendly?: boolean }
+): InjuryOutcome | null {
   if (p.career_ending_injury) return null;
   const med = getClubMedicalProfile(club);
   let base = 0.006 * med.injuryRateMult;
+  if (opts?.isFriendly) base *= 0.4;
   const isInjuryProne = (p.traits || []).includes('Injury Prone');
   if (isInjuryProne) base *= 3;
   if ((p.age ?? 25) >= 32) base *= 1.4;
@@ -2596,23 +2603,27 @@ function attemptInjury(p: Player, rng: RNG, stamina = 80, club?: Club): InjuryOu
     if (medic) medic.injuries_treated = (medic.injuries_treated || 0) + 1;
   }
 
-  // Rare catastrophic career-ending injury (~0.5% of match injuries, scaled by age, trait, fatigue & medical staff)
-  let ceProb = 0.005 * med.careerEndingMult;
-  if (isInjuryProne) ceProb *= 2.0;
-  if ((p.age ?? 25) >= 30) ceProb *= 1.5;
-  else if ((p.age ?? 25) <= 21) ceProb *= 0.55;
-  if (stamina < 30) ceProb *= 1.4;
+  // Rare catastrophic career-ending injury (~0.5% of match injuries, disabled in friendlies)
+  if (opts?.allowCareerEnding !== false && !opts?.isFriendly) {
+    let ceProb = 0.005 * med.careerEndingMult;
+    if (isInjuryProne) ceProb *= 2.0;
+    if ((p.age ?? 25) >= 30) ceProb *= 1.5;
+    else if ((p.age ?? 25) <= 21) ceProb *= 0.55;
+    if (stamina < 30) ceProb *= 1.4;
 
-  if (rng.random() < ceProb) {
-    return {
-      weeks: 52,
-      careerEnding: true,
-      diagnosis: rng.choice([...CAREER_ENDING_DIAGNOSES]),
-    };
+    if (rng.random() < ceProb) {
+      return {
+        weeks: 52,
+        careerEnding: true,
+        diagnosis: rng.choice([...CAREER_ENDING_DIAGNOSES]),
+      };
+    }
   }
 
   return {
-    weeks: rng.weightedChoice([1, 2, 3, 4, 5, 6, 8], [29, 29, 20, 12, 5, 3, 2]),
+    weeks: opts?.isFriendly
+      ? rng.weightedChoice([1, 2, 3], [55, 35, 10])
+      : rng.weightedChoice([1, 2, 3, 4, 5, 6, 8], [29, 29, 20, 12, 5, 3, 2]),
     careerEnding: false,
   };
 }
@@ -2826,7 +2837,8 @@ export function simulateMatch(
     | 'second_champions'
     | 'world_cup'
     | 'nations_league'
-    | 'allover_league' = 'league',
+    | 'allover_league'
+    | 'friendly' = 'league',
   matchLabel?: string,
   matchOpts?: {
     allowExtraTime?: boolean;
@@ -2840,8 +2852,11 @@ export function simulateMatch(
     stage?: string;
     clubTierMap?: Record<string, 1 | 2>;
     onIconicGoal?: (g: IconicGoalRecord) => void;
+    isKeyFriendly?: boolean;
+    friendlyLabel?: string;
   }
 ): MatchResult {
+  const isFriendly = bucket === 'friendly';
   const isClubMatch = bucket !== 'world_cup' && bucket !== 'nations_league' && bucket !== 'allover_league';
   const rivalry = isClubMatch
     ? getMatchRivalryInfo(homeName, awayName, hInfo, aInfo)
@@ -2854,12 +2869,12 @@ export function simulateMatch(
   const baseAStyle = aInfo.playing_style || 'Balanced';
 
   const [hPairs, hBench] = selectStartingXi(hInfo.players || [], baseHInForm, rng, hInfo.manager?.season_plan, {
-    isCup: bucket === 'cup' || bucket === 'domestic_cup',
+    isCup: bucket === 'cup' || bucket === 'domestic_cup' || isFriendly,
     isKnockout,
     excludeLoanFromClub: isClubMatch ? awayName : undefined,
   });
   const [aPairs, aBench] = selectStartingXi(aInfo.players || [], baseAInForm, rng, aInfo.manager?.season_plan, {
-    isCup: bucket === 'cup' || bucket === 'domestic_cup',
+    isCup: bucket === 'cup' || bucket === 'domestic_cup' || isFriendly,
     isKnockout,
     excludeLoanFromClub: isClubMatch ? homeName : undefined,
   });
@@ -3067,7 +3082,7 @@ export function simulateMatch(
   const baseStrengthH = (preH.att + preH.mid + preH.def) / 3;
   const baseStrengthA = (preA.att + preA.mid + preA.def) / 3;
 
-  const baseSubLimit = matchOpts?.maxSubs ?? MAX_SUBSTITUTIONS;
+  const baseSubLimit = matchOpts?.maxSubs ?? (isFriendly ? 7 : MAX_SUBSTITUTIONS);
   const subLimit: Record<'H' | 'A', number> = { H: baseSubLimit, A: baseSubLimit };
   const subsUsed: Record<'H' | 'A', number> = { H: 0, A: 0 };
   const rawEvents: Array<{ minute: number; type: string; team: 'H' | 'A'; [key: string]: unknown }> = [];
@@ -3859,7 +3874,10 @@ export function simulateMatch(
         const curStam = staminaMap[p.name] ?? 80;
         const playerFatigueBoost = curStam < 35 ? 1.45 : 1.0;
         if (rng.random() < injWindowScale * playerFatigueBoost * 2.5) {
-          const outcome = attemptInjury(p, rng, curStam, side === 'H' ? hInfo : aInfo);
+          const outcome = attemptInjury(p, rng, curStam, side === 'H' ? hInfo : aInfo, {
+            allowCareerEnding: !isFriendly,
+            isFriendly,
+          });
           if (outcome) {
             windowEvents.push({
               kind: 'injury',
@@ -4071,27 +4089,29 @@ export function simulateMatch(
               defLineup: onFieldArr[defSide],
               defLeaguePlayers: oppClubObj?.players || [],
             };
-            const isClutchMoment = ev.minute >= 80 && Math.abs(homeGoals - awayGoals) <= 1;
-            const iconic = maybeCreateIconicGoalDocumentation({
-              shooter,
-              scorerClub: shooterClubName,
-              opponent: oppClubName,
-              scorerTier,
-              goalType,
-              minute: ev.minute,
-              shotXg,
-              isClutch: isClutchMoment,
-              ctx: docCtx,
-              rng,
-            });
-            if (iconic) {
-              matchIconicGoals.push(iconic);
-              shooter.iconic_goals = [...(shooter.iconic_goals || []), iconic];
-              if (isClubMatch) {
-                const scClub = side === 'H' ? hInfo : aInfo;
-                scClub.iconic_goals = [...(scClub.iconic_goals || []), iconic];
+            if (!isFriendly) {
+              const isClutchMoment = ev.minute >= 80 && Math.abs(homeGoals - awayGoals) <= 1;
+              const iconic = maybeCreateIconicGoalDocumentation({
+                shooter,
+                scorerClub: shooterClubName,
+                opponent: oppClubName,
+                scorerTier,
+                goalType,
+                minute: ev.minute,
+                shotXg,
+                isClutch: isClutchMoment,
+                ctx: docCtx,
+                rng,
+              });
+              if (iconic) {
+                matchIconicGoals.push(iconic);
+                shooter.iconic_goals = [...(shooter.iconic_goals || []), iconic];
+                if (isClubMatch) {
+                  const scClub = side === 'H' ? hInfo : aInfo;
+                  scClub.iconic_goals = [...(scClub.iconic_goals || []), iconic];
+                }
+                matchOpts?.onIconicGoal?.(iconic);
               }
-              matchOpts?.onIconicGoal?.(iconic);
             }
 
             rawEvents.push({
@@ -4385,14 +4405,15 @@ export function simulateMatch(
       const p = entry.player;
       const minutesPlayed = entry.minutes;
       const stamina = p.attributes?.Stamina ?? 65;
-      const fatigueLost = (minutesPlayed / 90) * (100 - stamina * 0.45);
+      const fatigueLost = (minutesPlayed / 90) * (100 - stamina * 0.45) * (isFriendly ? 0.78 : 1.0);
       p.condition = clamp((p.condition ?? 100) - fatigueLost, 20, 100);
       const isStarter = entry.started;
       const sharpnessGain = isStarter ? 5 : 3;
       p.sharpness = clamp((p.sharpness ?? 75) + sharpnessGain, 40, 100);
       currentMatchweekPlayedPlayers.add(p);
     }
-    if (entry.minutes <= 0) continue;
+    // Friendlies build fitness/sharpness & produce box scores, but never count in Golden Boot, Ballon d'Or, or career stats
+    if (isFriendly || entry.minutes <= 0) continue;
     const p = entry.player;
     const cleanSheet =
       ['GK', 'CB', 'LB', 'RB', 'CDM'].includes(p.position) &&
@@ -4655,6 +4676,9 @@ export function simulateMatch(
           rivalryIntensity: rivalry.intensity,
         }
       : {}),
+    ...(isFriendly ? { isFriendly: true } : {}),
+    ...(matchOpts?.isKeyFriendly ? { isKeyFriendly: true } : {}),
+    ...(matchOpts?.friendlyLabel ? { friendlyLabel: matchOpts.friendlyLabel } : {}),
   };
   if (wentExtraTime) result.et = true;
 
@@ -4693,7 +4717,8 @@ export function simulateMatch(
     }
   }
 
-  const derbyMoraleMult = rivalry.isDerby ? 1.45 : 1.0;
+  const moraleScale = isFriendly ? 0.35 : 1.0;
+  const derbyMoraleMult = (rivalry.isDerby ? 1.45 : 1.0) * moraleScale;
   const hLossShield = hLeadEnd.composureBonus > 0 ? Math.min(0.45, hLeadEnd.composureBonus * 0.3) : 0;
   const aLossShield = aLeadEnd.composureBonus > 0 ? Math.min(0.45, aLeadEnd.composureBonus * 0.3) : 0;
 
@@ -4705,17 +4730,17 @@ export function simulateMatch(
   } else if (homeGoals > awayGoals) {
     const boost = homeGoals - awayGoals >= 3 ? 0.7 : 0.0;
     adjustMorale(hInfo, (+1.8 + boost) * derbyMoraleMult);
-    adjustMorale(aInfo, Math.min(-0.5, (-1.5 - boost + aLossShield) * derbyMoraleMult));
+    adjustMorale(aInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + aLossShield) * derbyMoraleMult));
   } else if (awayGoals > homeGoals) {
     const boost = awayGoals - homeGoals >= 3 ? 0.7 : 0.0;
     adjustMorale(aInfo, (+2.0 + boost) * derbyMoraleMult);
-    adjustMorale(hInfo, Math.min(-0.5, (-1.5 - boost + hLossShield) * derbyMoraleMult));
+    adjustMorale(hInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + hLossShield) * derbyMoraleMult));
   } else {
-    adjustMorale(hInfo, +0.1);
-    adjustMorale(aInfo, +0.1);
+    adjustMorale(hInfo, +0.1 * moraleScale);
+    adjustMorale(aInfo, +0.1 * moraleScale);
   }
 
-  if (isClubMatch && rivalry.isDerby) {
+  if (isClubMatch && !isFriendly && rivalry.isDerby) {
     recordDerbyMatchResult(
       hInfo,
       aInfo,
@@ -4862,13 +4887,19 @@ export function isStandardCwc(cup?: CustomCupTemplate): boolean {
 
 export const currentMatchweekPlayedPlayers = new Set<Player>();
 
-export function processMatchweekRecoveryAndDecay(db: Record<string, LeagueEntry>, playedSet: Set<Player>) {
+export function processMatchweekRecoveryAndDecay(
+  db: Record<string, LeagueEntry>,
+  playedSet: Set<Player>,
+  isPreSeason = false
+) {
   for (const lg of Object.values(db)) {
     for (const club of Object.values(lg.clubs)) {
       for (const p of club.players || []) {
         if (!playedSet.has(p)) {
           p.condition = clamp((p.condition ?? 100) + 25, 20, 100);
-          p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
+          if (!isPreSeason) {
+            p.sharpness = clamp((p.sharpness ?? 75) - 3, 40, 100);
+          }
         }
       }
     }

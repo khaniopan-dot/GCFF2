@@ -14,14 +14,53 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-12';
+export const CURRENT_GENERATION = 'Gen-13';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-12',
-    title: '12th Generation: Live 52-Week Simulation, Dynamic Transfer Windows & Living Football Calendar',
+    generation: 'Gen-13',
+    title: '13th Generation: Puskas Goal of the Year Award, Advanced Loan System & Expanded Goal Types',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 13 introduces prestigious Puskas Goal of the Year awards recognizing stunning long-range strikes, acrobatic volleys, and solo wonder goals; an advanced club loan system supporting loan fees, wage sharing, and optional/mandatory purchase clauses; and an enriched match engine with expanded goal classifications and detailed commentary text.',
+    liveFeatures: [
+      {
+        area: 'Puskas Goal of the Year Award',
+        summary:
+          'Prestigious annual global award recognizing the most aesthetically spectacular goals scored across domestic leagues, continental cups, and international matches, persisting winner accolades in player and club histories.',
+      },
+      {
+        area: 'Advanced Loan System & Buy Options',
+        summary:
+          'Enhanced transfer market loan negotiations featuring loan fees, wage contribution splits, recall clauses, and optional or mandatory permanent purchase clauses for youth development and squad depth.',
+      },
+      {
+        area: 'Expanded Goal Types & Match Commentary Text',
+        summary:
+          'Richer match engine commentary and goal classification tracking headers, volleys, long-range piledrivers, solo dribbles, and tap-ins across every match highlight and box score.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Puskas Goal of the Year',
+        summary: 'Annual global recognition for the most stunning goals with persistent career and yearbook trophies.',
+      },
+      {
+        area: 'Advanced Club Loans & Buy Options',
+        summary: 'Loan fees, wage splits, and purchase clauses for strategic squad management.',
+      },
+      {
+        area: 'Expanded Goal Classifications',
+        summary: 'Detailed goal types and rich match commentary for every scoreline.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-12',
+    title: '12th Generation: Live 52-Week Simulation, Dynamic Transfer Windows & Living Football Calendar',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
     summary:
       'Generation 12 fundamentally transforms GCFF Studio from batch year-by-year processing into a living 52-week football universe. Every transfer window, league matchweek, Champions Cup round, international break, weekly cashflow swing, player attribute growth/decline tick, injury recovery, contract-end retirement announcement, mid-season manager sacking, and Ballon d\'Or suspense shift unfolds live week by week—with full week-and-season time travel.',
     liveFeatures: [

@@ -26,13 +26,13 @@ import type {
   WeeklyNewsEvent,
 } from '../types/gcff';
 
-export const DOMESTIC_CUP_PRELIM_WEEK = 4;
-export const DOMESTIC_CUP_OPENING_WEEK = 8;
-export const DOMESTIC_CUP_R16_WEEK = 15;
-export const DOMESTIC_CUP_QF_WEEK = 24;
-export const DOMESTIC_CUP_SF1_WEEK = 31;
-export const DOMESTIC_CUP_SF2_WEEK = 33;
-export const DOMESTIC_CUP_FINAL_WEEK = 40;
+export const DOMESTIC_CUP_PRELIM_WEEK = 7;
+export const DOMESTIC_CUP_OPENING_WEEK = 10;
+export const DOMESTIC_CUP_R16_WEEK = 17;
+export const DOMESTIC_CUP_QF_WEEK = 25;
+export const DOMESTIC_CUP_SF1_WEEK = 32;
+export const DOMESTIC_CUP_SF2_WEEK = 34;
+export const DOMESTIC_CUP_FINAL_WEEK = 42;
 
 export interface DomesticCupClubEntry {
   club: string;
@@ -659,7 +659,7 @@ export function advanceDomesticCupWeek(
       return { winners, matches };
     };
 
-    // 1. Week 4: Preliminary Round (for Prelim leagues or odd-count custom brackets)
+    // 1. Week 7: Preliminary Round (for Prelim leagues or odd-count custom brackets)
     if (week === DOMESTIC_CUP_PRELIM_WEEK && !liveCup.prelimDone) {
       if (liveCup.prelimPool.length >= 2) {
         const pairs = buildPairings(liveCup.prelimPool, liveCup, 'Prelim', rng);
@@ -671,7 +671,7 @@ export function advanceDomesticCupWeek(
       liveCup.prelimDone = true;
     }
 
-    // 2. Week 8: Opening Round (R32 or R24)
+    // 2. Week 10: Opening Round (R32 or R24)
     if (week === DOMESTIC_CUP_OPENING_WEEK && !liveCup.openingDone) {
       let openingEntrants: string[] = [];
       let roundName = 'R32';
@@ -717,7 +717,7 @@ export function advanceDomesticCupWeek(
       }
     }
 
-    // 3. Week 15: Round of 16 (skip if opening already narrowed to 8 or fewer)
+    // 3. Week 17: Round of 16 (skip if opening already narrowed to 8 or fewer)
     if (week === DOMESTIC_CUP_R16_WEEK && !liveCup.r16Done) {
       if (liveCup.activeTeams.length > 8) {
         const pairs = buildPairings(liveCup.activeTeams, liveCup, 'R16', rng);
@@ -727,7 +727,7 @@ export function advanceDomesticCupWeek(
       liveCup.r16Done = true;
     }
 
-    // 4. Week 24: Quarter-Finals
+    // 4. Week 25: Quarter-Finals
     if (week === DOMESTIC_CUP_QF_WEEK && !liveCup.qfDone) {
       if (liveCup.activeTeams.length >= 4) {
         const pairs = buildPairings(liveCup.activeTeams, liveCup, 'QF', rng);
@@ -737,7 +737,7 @@ export function advanceDomesticCupWeek(
       liveCup.qfDone = true;
     }
 
-    // 5. Week 31: Semi-Final Leg 1 (Only for Two-Legged Semi Cups)
+    // 5. Week 32: Semi-Final Leg 1 (Only for Two-Legged Semi Cups)
     if (week === DOMESTIC_CUP_SF1_WEEK && config.twoLeggedSemis && !liveCup.sfLeg1Done) {
       if (liveCup.activeTeams.length >= 4) {
         const pairs = buildPairings(liveCup.activeTeams, liveCup, 'SF Leg 1', rng);
@@ -748,7 +748,7 @@ export function advanceDomesticCupWeek(
       liveCup.sfLeg1Done = true;
     }
 
-    // 6. Week 33: Semi-Finals (Leg 2 for two-legged, single leg otherwise)
+    // 6. Week 34: Semi-Finals (Leg 2 for two-legged, single leg otherwise)
     if (week === DOMESTIC_CUP_SF2_WEEK && !liveCup.sfDone) {
       if (config.twoLeggedSemis && liveCup.semiLeg1Pairs.length > 0 && liveCup.semiLeg1Matches.length > 0) {
         const leg2Pairs: Array<[string, string]> = liveCup.semiLeg1Pairs.map(([h, a]) => [a, h]);
@@ -837,7 +837,7 @@ export function advanceDomesticCupWeek(
       liveCup.sfDone = true;
     }
 
-    // 7. Week 40: Domestic Cup Final!
+    // 7. Week 42: Domestic Cup Final!
     if (week === DOMESTIC_CUP_FINAL_WEEK && !liveCup.finalDone) {
       if (liveCup.activeTeams.length >= 2) {
         const finalists: [string, string] = [liveCup.activeTeams[0], liveCup.activeTeams[1]];

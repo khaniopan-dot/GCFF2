@@ -10,6 +10,7 @@ import { RecordsView } from './components/RecordsView';
 import { SeasonEndModal } from './components/SeasonEndModal';
 import { SimModal } from './components/SimModal';
 import { TopBar } from './components/TopBar';
+import { TestingView } from './components/TestingView';
 import { UpdatesModal } from './components/UpdatesModal';
 import { WelcomeView } from './components/WelcomeView';
 import { WorkspaceBar } from './components/WorkspaceBar';
@@ -731,7 +732,7 @@ export default function App() {
         }}
       />
 
-      {hasActiveWorld && bundle && activeSave && (
+      {hasActiveWorld && bundle && activeSave && section !== 'testing' && (
         <WorkspaceBar
           saves={saves}
           activeSave={activeSave}
@@ -784,7 +785,11 @@ export default function App() {
         </div>
       )}
 
-      {initializing ? (
+      {section === 'testing' ? (
+        <main>
+          <TestingView state={bundle?.state ?? null} matchesDb={bundle?.matchesDb ?? null} />
+        </main>
+      ) : initializing ? (
         <div className="mx-auto max-w-[1440px] px-6 py-16 text-center text-xs text-slate-400">
           Loading GCFF Studio repository...
         </div>
