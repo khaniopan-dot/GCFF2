@@ -41,6 +41,7 @@ import {
   computePositionalRankings,
   knockoutToMatch,
 } from '../utils/worldAnalytics';
+import { formatWeekTag, getLeagueMwWeekMap, resolveMatchCalendarWeek } from '../utils/matchWeekHelpers';
 import { H2HExplorer } from './H2HExplorer';
 import type {
   ChampionsKnockoutMatch,
@@ -288,6 +289,7 @@ interface FlatMatchRow {
   hasHattrick: boolean;
   redCards: number;
   yellowCards: number;
+  calWeek: number | null;
   searchText: string;
   match: MatchResult;
 }
@@ -352,8 +354,11 @@ function toFullMatchFallback(k: ChampionsKnockoutMatch): MatchResult {
     ev: k.ev ?? [],
     motm: k.motm ?? null,
     ratings: k.ratings ?? {},
+    et: k.et,
     pens: k.pens ?? undefined,
     winner: k.winner,
+    week: k.week,
+    iconicGoals: k.iconicGoals,
   };
 }
 
@@ -1223,6 +1228,7 @@ export function DatabaseView({
   const allMatches = useMemo<FlatMatchRow[]>(() => {
     if (mode !== 'matches' || !matchesDb) return [];
     const rows: FlatMatchRow[] = [];
+    const leagueMwWeekMap = getLeagueMwWeekMap(state.live_season);
     let seq = 0;
 
     const pushRow = (
@@ -1232,7 +1238,8 @@ export function DatabaseView({
       leagueCode: string | null,
       stage: string,
       isKnockout: boolean,
-      isInternational = false
+      isInternational = false,
+      weekOpts?: { mwIndex?: number; groupMatchIndex?: number }
     ) => {
       seq += 1;
       const scorerCounts: Record<string, number> = {};
@@ -1272,6 +1279,13 @@ export function DatabaseView({
       const hasHattrick = Object.values(scorerCounts).some((c) => c >= 3);
       const hasTelemetry = match.pos[0] + match.pos[1] > 0 || match.shots[0] + match.shots[1] > 0;
       const playersArr = Array.from(involvedSet);
+      const calWeek = resolveMatchCalendarWeek(match, {
+        competition: competitionLabel,
+        stage,
+        mwIndex: weekOpts?.mwIndex,
+        groupMatchIndex: weekOpts?.groupMatchIndex,
+        leagueMwWeekMap,
+      });
 
       rows.push({
         key: `${competition}_${leagueCode || 'INT'}_${stage}_${seq}`,
@@ -1304,7 +1318,8 @@ export function DatabaseView({
         hasHattrick,
         redCards,
         yellowCards,
-        searchText: `${match.h} ${match.a} ${match.sc} ${stage} ${competitionLabel} ${match.motm || ''} ${playersArr.join(' ')}`.toLowerCase(),
+        calWeek,
+        searchText: `${match.h} ${match.a} ${match.sc} ${stage} ${competitionLabel} ${calWeek ? `wk ${calWeek} week ${calWeek}` : ''} ${match.motm || ''} ${playersArr.join(' ')}`.toLowerCase(),
         match,
       });
     };
@@ -1313,7 +1328,7 @@ export function DatabaseView({
       (lgData.weeks || []).forEach((week, idx) => {
         const mw = `MW ${idx + 1}`;
         for (const m of week) {
-          pushRow(m, 'league', lgCode, lgCode, mw, false, false);
+          pushRow(m, 'league', lgCode, lgCode, mw, false, false, { mwIndex: idx });
         }
       });
     }
@@ -1321,7 +1336,7 @@ export function DatabaseView({
     if (matchesDb.champions_cup) {
       const cc = matchesDb.champions_cup;
       for (const letter of Object.keys(cc.group_results || {}).sort()) {
-        for (const raw of cc.group_results[letter] || []) {
+        (cc.group_results[letter] || []).forEach((raw, gIdx) => {
           const full: MatchResult = isFullMatchObj(raw)
             ? raw
             : (() => {
@@ -1341,8 +1356,8 @@ export function DatabaseView({
                   ratings: {},
                 };
               })();
-          pushRow(full, 'champions', 'Champions Cup', null, `Group ${letter}`, false, false);
-        }
+          pushRow(full, 'champions', 'Champions Cup', null, `Group ${letter}`, false, false, { groupMatchIndex: gIdx });
+        });
       }
       (cc.semis || []).forEach((s, idx) => {
         pushRow(toFullMatchFallback(s), 'champions', 'Champions Cup', null, `SF ${idx + 1}`, true, false);
@@ -1355,7 +1370,7 @@ export function DatabaseView({
     if (matchesDb.second_champions_cup) {
       const scc = matchesDb.second_champions_cup;
       for (const letter of Object.keys(scc.group_results || {}).sort()) {
-        for (const raw of scc.group_results[letter] || []) {
+        (scc.group_results[letter] || []).forEach((raw, gIdx) => {
           const full: MatchResult = isFullMatchObj(raw)
             ? raw
             : (() => {
@@ -1375,8 +1390,8 @@ export function DatabaseView({
                   ratings: {},
                 };
               })();
-          pushRow(full, 'second_champions', '2nd Champions Cup', null, `Group ${letter}`, false, false);
-        }
+          pushRow(full, 'second_champions', '2nd Champions Cup', null, `Group ${letter}`, false, false, { groupMatchIndex: gIdx });
+        });
       }
       (scc.semis || []).forEach((s, idx) => {
         pushRow(toFullMatchFallback(s), 'second_champions', '2nd Champions Cup', null, `SF ${idx + 1}`, true, false);
@@ -1391,7 +1406,7 @@ export function DatabaseView({
       for (const letter of Object.keys(cwc.group_results || {}).sort()) {
         (cwc.group_results[letter] || []).forEach((week, mdIdx) => {
           for (const m of week) {
-            pushRow(m, 'cup', 'Club World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false, false);
+            pushRow(m, 'cup', 'Club World Cup', null, `Group ${letter} · MD ${mdIdx + 1}`, false, false, { groupMatchIndex: mdIdx });
           }
         });
       }
@@ -1513,7 +1528,7 @@ export function DatabaseView({
     }
 
     return rows;
-  }, [mode, matchesDb, clubLeagueLookup]);
+  }, [mode, matchesDb, clubLeagueLookup, state.live_season]);
 
   const availableMatchStages = useMemo(() => {
     if (mode !== 'matches') return [];
@@ -3667,6 +3682,7 @@ export function DatabaseView({
                   <thead>
                     <tr className="border-b border-white/10 bg-white/[0.02]">
                       <MatchSortHeader label="Competition · Stage" k="order" align="left" />
+                      <th className="px-2.5 py-2.5 font-medium text-slate-400">Wk</th>
                       <th className="px-3 py-2.5 text-right font-medium text-slate-400">Home</th>
                       <th className="px-3 py-2.5 text-center font-medium text-slate-400">Score</th>
                       <th className="px-3 py-2.5 font-medium text-slate-400">Away</th>
@@ -3681,7 +3697,7 @@ export function DatabaseView({
                   <tbody className="divide-y divide-white/5">
                     {pagedMatches.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="px-4 py-10 text-center text-xs text-slate-400">
+                        <td colSpan={11} className="px-4 py-10 text-center text-xs text-slate-400">
                           No matches matched the current filters. Try clearing Stage, Outcome, or Min Goals.
                         </td>
                       </tr>
@@ -3722,6 +3738,9 @@ export function DatabaseView({
                             </span>
                             <span className="mx-1.5 text-slate-600">·</span>
                             <span className="text-slate-300">{m.stage}</span>
+                          </td>
+                          <td className="px-2.5 py-2.5 whitespace-nowrap font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+                            {formatWeekTag(m.calWeek)}
                           </td>
                           <td className="px-3 py-2.5 text-right">
                             {(() => {

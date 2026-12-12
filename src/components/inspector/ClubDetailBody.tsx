@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, CheckCircle2, Landmark, Lock, Tag, TrendingDown, TrendingUp, Wallet, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Landmark, Lock, Sparkles, Tag, TrendingDown, TrendingUp, Wallet, Wrench } from 'lucide-react';
 import {
   getLeagueTier,
   getLeagueWealthTier,
@@ -33,6 +33,18 @@ import {
   stadiumTierFromCapacity,
 } from '../../engine/facilities';
 import { buildAdvancedManagerBlueprint } from '../../engine/managerAI';
+import {
+  computeTrainingSpeedAndQuality,
+  getEligiblePositionTargets,
+  getEligibleTraitTargets,
+  startClubTrainingTask,
+} from '../../engine/traitsAndTraining';
+import { enhanceIconicGoalFolklore, formatFolkloreText } from '../../utils/aiFolklore';
+import {
+  formatWeekTag,
+  getLeagueMwWeekMap,
+  resolveMatchCalendarWeek,
+} from '../../utils/matchWeekHelpers';
 import { getLeagueNationName, getNationCode } from '../../utils/nationHelpers';
 import {
   getConditionStatus,
@@ -49,6 +61,7 @@ import type {
   Club,
   ClubFinances,
   DerbyMatchRecord,
+  IconicGoalRecord,
   InspectorTarget,
   ManagerPlayerAction,
   MatchesDatabase,
@@ -74,7 +87,7 @@ interface ClubDetailBodyProps {
   onUpdateState?: (newState: StateFile) => void;
 }
 
-type ClubTab = 'overview' | 'squad' | 'strategy' | 'facilities' | 'finances' | 'results' | 'history';
+type ClubTab = 'overview' | 'squad' | 'ongoing' | 'strategy' | 'facilities' | 'finances' | 'results' | 'history';
 type PlanFilter = 'ALL' | 'CORE' | 'YOUTH' | 'CONTRACTS_SALES' | 'CONVERSION_SURPLUS';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg' | 'cond' | 'sharp';
@@ -104,6 +117,9 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     ratings: km.ratings ?? {},
     pens: km.pens ?? undefined,
     winner: km.winner,
+    week: km.week,
+    et: km.et,
+    iconicGoals: km.iconicGoals,
     ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
@@ -140,6 +156,12 @@ export function ClubDetailBody({
   const [selectedFacToUpgrade, setSelectedFacToUpgrade] = useState<'academy' | 'training_complex' | 'scouting' | 'medical_center'>('academy');
 
   const roster = useMemo(() => club.players || [], [club.players]);
+  const [trainKind, setTrainKind] = useState<'POSITION_TRAINING' | 'TRAIT_TRAINING'>('POSITION_TRAINING');
+  const [trainPlayerId, setTrainPlayerId] = useState<string>(() => (club.players || [])[0]?.id || (club.players || [])[0]?.name || '');
+  const [trainTarget, setTrainTarget] = useState<string>('');
+  const [ongoingMsg, setOngoingMsg] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const [enhancingGoalId, setEnhancingGoalId] = useState<string | null>(null);
+  const [goalFolkloreError, setGoalFolkloreError] = useState<string | null>(null);
 
   const loanActivity = useMemo(() => {
     const loanedIn = roster.filter((p) => Boolean(p.loan_info?.active));
@@ -155,6 +177,40 @@ export function ClubDetailBody({
     }
     return { loanedIn, loanedOut };
   }, [roster, state.players, name]);
+
+  const clubPendingTransfers = useMemo(() => {
+    const allPending = [
+      ...(state.live_season?.preAgreedTransfers || []),
+      ...(state.live_season?.nextSummerPreAgreed || []),
+    ];
+    return allPending.filter((pt) => pt.to === name || pt.from === name);
+  }, [state.live_season, name]);
+
+  const ongoingTasks = club.ongoing_tasks || [];
+  const activeOngoingTasks = ongoingTasks.filter((t) => t.status === 'ACTIVE');
+  const completedOngoingTasks = ongoingTasks.filter((t) => t.status === 'COMPLETED');
+  const injuredSquad = roster.filter((p) => (p.season_stats?.injured_weeks || 0) > 0);
+  const ongoingBadgeCount =
+    activeOngoingTasks.length +
+    injuredSquad.length +
+    loanActivity.loanedIn.length +
+    loanActivity.loanedOut.length +
+    clubPendingTransfers.length;
+
+  const clubIconicGoals = useMemo(() => {
+    const map = new Map<string, IconicGoalRecord>();
+    for (const g of state.iconic_goals || []) {
+      if (g.scorerClub === name || g.opponent === name || g.homeTeam === name || g.awayTeam === name) {
+        map.set(g.id, g);
+      }
+    }
+    for (const g of state.live_season?.iconicGoals || []) {
+      if ((g.scorerClub === name || g.opponent === name || g.homeTeam === name || g.awayTeam === name) && !map.has(g.id)) {
+        map.set(g.id, g);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.season - a.season || (b.week ?? 0) - (a.week ?? 0));
+  }, [state.iconic_goals, state.live_season?.iconicGoals, name]);
 
   const worldRankInfo = useMemo(() => {
     const all = computeGlobalClubRankings(state, digest);
@@ -634,9 +690,11 @@ export function ClubDetailBody({
 
   const clubMatches = useMemo(() => {
     if (!matchesDb) return [];
+    const mwWeekMap = getLeagueMwWeekMap(state.live_season);
     const list: Array<{
       comp: Exclude<CompFilter, 'ALL'>;
       stage: string;
+      calWeek: number | null;
       isHome: boolean;
       opponent: string;
       scoreFor: number;
@@ -646,7 +704,12 @@ export function ClubDetailBody({
       match: MatchResult;
     }> = [];
 
-    const pushMatch = (comp: Exclude<CompFilter, 'ALL'>, stage: string, m: MatchResult) => {
+    const pushMatch = (
+      comp: Exclude<CompFilter, 'ALL'>,
+      stage: string,
+      m: MatchResult,
+      mwIndex?: number
+    ) => {
       if (m.h !== name && m.a !== name) return;
       const isHome = m.h === name;
       const sf = isHome ? m.hg : m.ag;
@@ -656,9 +719,16 @@ export function ClubDetailBody({
         outcome = m.winner === name ? 'W' : 'L';
       }
       const hasXg = m.xg && (m.xg[0] > 0 || m.xg[1] > 0);
+      const calWeek = resolveMatchCalendarWeek(m, {
+        competition: comp,
+        stage,
+        mwIndex,
+        leagueMwWeekMap: mwWeekMap,
+      });
       list.push({
         comp,
         stage,
+        calWeek,
         isHome,
         opponent: isHome ? m.a : m.h,
         scoreFor: sf,
@@ -672,17 +742,18 @@ export function ClubDetailBody({
     const lgObj = matchesDb.leagues?.[league];
     if (lgObj) {
       lgObj.weeks.forEach((wk, idx) => {
-        for (const m of wk) pushMatch('League', `MW ${idx + 1}`, m);
+        for (const m of wk) pushMatch('League', `MW ${idx + 1}`, m, idx);
       });
     }
 
     if (matchesDb.champions_cup) {
       for (const [letter, gms] of Object.entries(matchesDb.champions_cup.group_results || {})) {
-        for (const gm of gms) {
+        gms.forEach((gm, gIdx) => {
           if ('ev' in gm && 'pos' in gm) {
             pushMatch('Champions Cup', `Group ${letter}`, gm);
           } else if (gm.h === name || gm.a === name) {
             const [hg, ag] = gm.sc.split('-').map((v) => Number.parseInt(v || '0', 10) || 0);
+            const fallbackWeek = resolveMatchCalendarWeek(gm, { competition: 'Champions Cup', stage: `Group ${letter}`, groupMatchIndex: gIdx });
             pushMatch('Champions Cup', `Group ${letter}`, {
               h: gm.h,
               a: gm.a,
@@ -696,9 +767,10 @@ export function ClubDetailBody({
               ev: [],
               motm: null,
               ratings: {},
+              week: (gm as { week?: number }).week ?? fallbackWeek ?? undefined,
             });
           }
-        }
+        });
       }
       matchesDb.champions_cup.semis?.forEach((km, idx) => {
         pushMatch('Champions Cup', `Semifinal ${idx + 1}`, knockoutToMatch(km));
@@ -710,11 +782,12 @@ export function ClubDetailBody({
 
     if (matchesDb.second_champions_cup) {
       for (const [letter, gms] of Object.entries(matchesDb.second_champions_cup.group_results || {})) {
-        for (const gm of gms) {
+        gms.forEach((gm, gIdx) => {
           if ('ev' in gm && 'pos' in gm) {
             pushMatch('2nd ChCup', `Group ${letter}`, gm);
           } else if (gm.h === name || gm.a === name) {
             const [hg, ag] = gm.sc.split('-').map((v) => Number.parseInt(v || '0', 10) || 0);
+            const fallbackWeek = resolveMatchCalendarWeek(gm, { competition: 'Champions Cup', stage: `Group ${letter}`, groupMatchIndex: gIdx });
             pushMatch('2nd ChCup', `Group ${letter}`, {
               h: gm.h,
               a: gm.a,
@@ -728,9 +801,10 @@ export function ClubDetailBody({
               ev: [],
               motm: null,
               ratings: {},
+              week: (gm as { week?: number }).week ?? fallbackWeek ?? undefined,
             });
           }
-        }
+        });
       }
       matchesDb.second_champions_cup.semis?.forEach((km, idx) => {
         pushMatch('2nd ChCup', `Semifinal ${idx + 1}`, knockoutToMatch(km));
@@ -768,14 +842,19 @@ export function ClubDetailBody({
       for (const [roundName, kms] of Object.entries(dCup.rounds || {})) {
         for (const km of kms || []) {
           if (km.home === name || km.away === name) {
-            pushMatch('Domestic Cup', `${label} · ${roundName}`, knockoutToMatch(km));
+            const mObj = knockoutToMatch(km);
+            const fallbackWk = resolveMatchCalendarWeek(mObj, { competition: 'Domestic Cup', stage: roundName });
+            pushMatch('Domestic Cup', `${label} · ${roundName}`, {
+              ...mObj,
+              week: mObj.week ?? fallbackWk ?? undefined,
+            });
           }
         }
       }
     }
 
     return list;
-  }, [matchesDb, league, name]);
+  }, [matchesDb, league, name, state.live_season]);
 
   const filteredClubMatches = useMemo(() => {
     if (compFilter === 'ALL') return clubMatches;
@@ -1296,6 +1375,7 @@ export function ClubDetailBody({
           [
             ['overview', 'Overview'],
             ['squad', `Squad & Tactics (${roster.length})`],
+            ['ongoing', ongoingBadgeCount > 0 ? `Ongoing (${ongoingBadgeCount})` : 'Ongoing'],
             ['strategy', 'Long-Term Plan'],
             ['facilities', 'Facilities & Board'],
             ['finances', 'Finances & Wage Bill'],
@@ -1519,7 +1599,7 @@ export function ClubDetailBody({
                             {m.opponent}
                           </div>
                           <div className="font-mono text-[10px] text-slate-400 tabular-nums truncate">
-                            {m.scoreFor}–{m.scoreAgainst} · {m.comp}
+                            <span className="text-amber-300/90">{formatWeekTag(m.calWeek ?? m.match)}</span> · {m.scoreFor}–{m.scoreAgainst} · {m.comp}
                           </div>
                         </div>
                         <span
@@ -2304,6 +2384,7 @@ export function ClubDetailBody({
                                     title={`Inspect ${sm.comp} ${sm.stage}`}
                                   >
                                     <span className="text-amber-300">{currentYear}</span>{' '}
+                                    <span className="text-sky-300">{formatWeekTag(sm.calWeek ?? sm.match)}</span>{' '}
                                     {sm.isHome ? 'vs' : '@'}{' '}
                                     <span
                                       className={
@@ -4495,6 +4576,570 @@ export function ClubDetailBody({
         );
       })()}
 
+      {/* SUB-PAGE: ONGOING CLUB OPERATIONS, TRAINING & COUNTDOWNS */}
+      {tab === 'ongoing' && (() => {
+        const curWeek = state.live_season?.currentWeek || state.meta?.currentWeek || 1;
+        const techBase = state.meta?.tech_base_year;
+        const trainingMetrics = computeTrainingSpeedAndQuality(club, trainKind, currentYear, techBase);
+        const sortedRosterForTrain = [...roster].sort((a, b) => b.overall - a.overall);
+        const selectedPlayer =
+          sortedRosterForTrain.find((p) => p.id === trainPlayerId || p.name === trainPlayerId) ||
+          sortedRosterForTrain[0] ||
+          null;
+        const eligiblePositions = selectedPlayer ? getEligiblePositionTargets(selectedPlayer) : [];
+        const eligibleTraits = selectedPlayer ? getEligibleTraitTargets(selectedPlayer) : [];
+        const resolvedTrainTarget =
+          trainKind === 'POSITION_TRAINING'
+            ? eligiblePositions.includes(trainTarget)
+              ? trainTarget
+              : eligiblePositions[0] || ''
+            : eligibleTraits.some((et) => et.trait === trainTarget && et.compatible)
+            ? trainTarget
+            : eligibleTraits.find((et) => et.compatible)?.trait || '';
+
+        const handleLaunchTraining = () => {
+          if (!onUpdateState || !selectedPlayer || !resolvedTrainTarget) return;
+          const newState: StateFile = JSON.parse(JSON.stringify(state));
+          const targetClub = newState.players?.[league]?.clubs?.[name];
+          if (!targetClub) return;
+          const targetPlayer = (targetClub.players || []).find(
+            (p) => p.id === selectedPlayer.id || p.name === selectedPlayer.name
+          );
+          if (!targetPlayer) return;
+
+          const res = startClubTrainingTask({
+            club: targetClub,
+            kind: trainKind,
+            player: targetPlayer,
+            target: resolvedTrainTarget,
+            season: currentYear,
+            currentWeek: curWeek,
+            techBaseYear: techBase,
+          });
+          if (!res.ok) {
+            setOngoingMsg({ text: res.error || 'Could not assign training task.', tone: 'error' });
+            return;
+          }
+          onUpdateState(newState);
+          setOngoingMsg({
+            text: `Started ${trainKind === 'POSITION_TRAINING' ? `${resolvedTrainTarget} conversion` : `${resolvedTrainTarget} trait coaching`} for ${selectedPlayer.name} — finishes Wk ${res.task!.completionWeek} (${res.task!.totalWeeks} wks).`,
+            tone: 'success',
+          });
+        };
+
+        const handleEnhanceClubIconicGoal = async (goal: IconicGoalRecord) => {
+          if (enhancingGoalId) return;
+          setEnhancingGoalId(goal.id);
+          setGoalFolkloreError(null);
+          try {
+            const res = await enhanceIconicGoalFolklore(goal);
+            const formatted = formatFolkloreText(res);
+            if (onUpdateState) {
+              const newState: StateFile = JSON.parse(JSON.stringify(state));
+              const patchList = (list?: IconicGoalRecord[]) => {
+                for (const item of list || []) {
+                  if (item.id === goal.id) item.aiFolklore = formatted;
+                }
+              };
+              patchList(newState.iconic_goals);
+              if (newState.live_season?.iconicGoals) patchList(newState.live_season.iconicGoals);
+              for (const lgObj of Object.values(newState.players || {})) {
+                for (const clObj of Object.values(lgObj.clubs || {})) {
+                  for (const pl of clObj.players || []) {
+                    if (pl.iconic_goals?.length) patchList(pl.iconic_goals);
+                  }
+                }
+              }
+              onUpdateState(newState);
+            }
+          } catch (err) {
+            setGoalFolkloreError(err instanceof Error ? err.message : 'Unable to enhance iconic goal folklore.');
+          } finally {
+            setEnhancingGoalId(null);
+          }
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Facility Training Efficiency KPI Strip */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+              <div className="rounded border border-white/10 bg-[#121824] p-3">
+                <div className="text-[11px] text-slate-400">Training Complex Efficiency</div>
+                <div className="mt-1 font-mono text-base font-bold text-amber-400 tabular-nums">
+                  {trainingMetrics.facilitySpeedMult.toFixed(2)}x Speed
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Eff. Complex {trainingMetrics.effectiveTrainingLevel} · Coaches {trainingMetrics.coachRating}
+                </div>
+              </div>
+              <div className="rounded border border-white/10 bg-[#121824] p-3">
+                <div className="text-[11px] text-slate-400">Completion Duration</div>
+                <div className="mt-1 font-mono text-base font-bold text-emerald-400 tabular-nums">
+                  {trainingMetrics.totalWeeks} Weeks
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {trainKind === 'POSITION_TRAINING' ? 'Position Conversion' : 'Trait Coaching'} · S{currentYear} Wk {curWeek}
+                </div>
+              </div>
+              <div className="rounded border border-white/10 bg-[#121824] p-3">
+                <div className="text-[11px] text-slate-400">Mastery Quality Ceiling</div>
+                <div className="mt-1 font-mono text-base font-bold text-sky-400 tabular-nums">
+                  {trainingMetrics.qualityScore}/99
+                </div>
+                <div className="text-[10px] text-slate-500">Scales tactical instinct &amp; stat gains</div>
+              </div>
+              <div className="rounded border border-white/10 bg-[#121824] p-3">
+                <div className="text-[11px] text-slate-400">Active Drill Slots</div>
+                <div className="mt-1 font-mono text-base font-bold text-slate-100 tabular-nums">
+                  {activeOngoingTasks.length} / {trainingMetrics.maxConcurrentTasks}
+                </div>
+                <div className="text-[10px] text-slate-500">Upgrade Training Complex to expand</div>
+              </div>
+            </div>
+
+            {/* Interactive Training Program Launcher */}
+            <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                    Launch Club Position or Trait Training Program
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Assign multi-week coaching assignments synced with weekly calendar progression and facility quality.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 rounded border border-white/10 bg-[#0B0F17] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTrainKind('POSITION_TRAINING')}
+                    className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                      trainKind === 'POSITION_TRAINING' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Position Training
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrainKind('TRAIT_TRAINING')}
+                    className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                      trainKind === 'TRAIT_TRAINING' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Trait Coaching
+                  </button>
+                </div>
+              </div>
+
+              {ongoingMsg && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
+                    ongoingMsg.tone === 'success'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  <span>{ongoingMsg.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOngoingMsg(null)}
+                    className="text-[11px] text-slate-400 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end text-xs">
+                <div className="sm:col-span-4">
+                  <label className="mb-1 block text-[11px] text-slate-400">Squad Player</label>
+                  <select
+                    value={selectedPlayer?.id || selectedPlayer?.name || ''}
+                    onChange={(e) => setTrainPlayerId(e.target.value)}
+                    className="w-full rounded border border-white/15 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  >
+                    {sortedRosterForTrain.map((p) => {
+                      const busy = activeOngoingTasks.some((t) => t.playerId === p.id);
+                      return (
+                        <option key={p.id || p.name} value={p.id || p.name}>
+                          {p.name} ({p.position} · {p.age}y · {p.overall} OVR){busy ? ' [Busy]' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-5">
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    {trainKind === 'POSITION_TRAINING' ? 'Target Club-Trained Position' : 'Target Synchronized Trait'}
+                  </label>
+                  {trainKind === 'POSITION_TRAINING' ? (
+                    <select
+                      value={resolvedTrainTarget}
+                      onChange={(e) => setTrainTarget(e.target.value)}
+                      disabled={eligiblePositions.length === 0}
+                      className="w-full rounded border border-white/15 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 disabled:opacity-50 focus:border-amber-400 focus:outline-none"
+                    >
+                      {eligiblePositions.length === 0 ? (
+                        <option value="">No eligible outfield positions</option>
+                      ) : (
+                        eligiblePositions.map((pos) => (
+                          <option key={pos} value={pos}>
+                            Convert to {pos} (~{trainingMetrics.totalWeeks} wks · Finish Wk {Math.min(51, curWeek + trainingMetrics.totalWeeks)})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  ) : (
+                    <select
+                      value={resolvedTrainTarget}
+                      onChange={(e) => setTrainTarget(e.target.value)}
+                      disabled={eligibleTraits.filter((t) => t.compatible).length === 0}
+                      className="w-full rounded border border-white/15 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 disabled:opacity-50 focus:border-amber-400 focus:outline-none"
+                    >
+                      {eligibleTraits.filter((t) => t.compatible).length === 0 ? (
+                        <option value="">No compatible new traits available</option>
+                      ) : (
+                        eligibleTraits.map((t) => (
+                          <option key={t.trait} value={t.trait} disabled={!t.compatible}>
+                            {t.trait} {t.compatible ? `(✓ Fit · ~${trainingMetrics.totalWeeks} wks)` : `(Blocked: ${t.reason})`}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  )}
+                </div>
+
+                <div className="sm:col-span-3">
+                  <button
+                    type="button"
+                    onClick={handleLaunchTraining}
+                    disabled={
+                      !onUpdateState ||
+                      !selectedPlayer ||
+                      !resolvedTrainTarget ||
+                      activeOngoingTasks.some((t) => t.playerId === selectedPlayer.id) ||
+                      activeOngoingTasks.length >= trainingMetrics.maxConcurrentTasks
+                    }
+                    className="w-full rounded bg-amber-400 px-3 py-1.5 font-semibold text-[#0B0F17] hover:bg-amber-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {trainKind === 'POSITION_TRAINING' ? 'Start Position Drill' : 'Start Trait Coaching'}
+                  </button>
+                </div>
+              </div>
+              {selectedPlayer && trainKind === 'TRAIT_TRAINING' && resolvedTrainTarget && (() => {
+                const info = eligibleTraits.find((et) => et.trait === resolvedTrainTarget);
+                return info?.summary ? (
+                  <div className="text-[11px] text-slate-400">
+                    Trait effect: <span className="text-slate-200">{info.summary}</span>
+                  </div>
+                ) : null;
+              })()}
+            </section>
+
+            {/* Active Ongoing Tasks */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Active Coaching &amp; Conversion Assignments ({activeOngoingTasks.length})
+                </h3>
+                <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                  Current Calendar: S{currentYear} Wk {curWeek}
+                </span>
+              </div>
+              {activeOngoingTasks.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No active coaching assignments right now. Launch one above or advance weekly simulation for CPU managers to assign youth conversion and trait drills.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {activeOngoingTasks.map((task) => {
+                    const doneWks = Math.max(0, task.totalWeeks - task.weeksRemaining);
+                    const pct = Math.max(5, Math.min(100, Math.round((doneWks / Math.max(1, task.totalWeeks)) * 100)));
+                    const targetLabel =
+                      task.kind === 'POSITION_TRAINING'
+                        ? `Retraining → ${task.targetPosition}`
+                        : `Trait Mastery → ${task.targetTrait}`;
+                    return (
+                      <div key={task.id} className="rounded border border-white/10 bg-[#0B0F17]/75 p-3 text-xs space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                task.kind === 'POSITION_TRAINING'
+                                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-sky-400/35 bg-sky-500/15 text-sky-300'
+                              }`}
+                            >
+                              {task.kind === 'POSITION_TRAINING' ? 'POS DRILL' : 'TRAIT COACH'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: task.playerName || '',
+                                  club: name,
+                                  league,
+                                  id: task.playerId,
+                                })
+                              }
+                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                            >
+                              {task.playerName}
+                            </button>
+                            <span className="font-mono text-[11px] text-slate-400">({task.playerPos})</span>
+                            <span className="font-mono font-semibold text-amber-300">{targetLabel}</span>
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-slate-200">
+                            Wk {task.startedWeek} → <strong className="text-emerald-300">Wk {task.completionWeek}</strong>{' '}
+                            <span className="text-slate-400">({task.weeksRemaining} wk left)</span>
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div className="h-full bg-amber-400 transition-all" style={{ width: `${pct}%` }} />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                          <span>{task.notes}</span>
+                          <span className="font-mono tabular-nums text-slate-300">
+                            {task.facilitySpeedMult.toFixed(2)}x Speed · Target Mastery {task.qualityScore}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Medical Bay Countdowns + Active Loans & Pending Deals */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Medical Bay Recovery Countdowns */}
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h3 className="font-display text-sm font-semibold text-rose-300">
+                    Medical Bay Recovery Countdowns ({injuredSquad.length})
+                  </h3>
+                  <span className="font-mono text-[11px] text-slate-400">Med Facility Lvl {Math.round(club.facilities?.medical_center ?? 70)}</span>
+                </div>
+                {injuredSquad.length === 0 ? (
+                  <p className="text-xs text-slate-500">All squad players are medically cleared for selection.</p>
+                ) : (
+                  <div className="divide-y divide-white/5 text-xs">
+                    {injuredSquad.map((p) => {
+                      const wksLeft = p.season_stats?.injured_weeks || 0;
+                      const latestLog = p.season_stats?.injury_log?.[p.season_stats.injury_log.length - 1];
+                      const estReturnWk = Math.min(52, curWeek + wksLeft);
+                      return (
+                        <div key={p.id || p.name} className="py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'player', name: p.name, club: name, league, id: p.id })}
+                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline truncate block text-left"
+                            >
+                              {p.name} ({p.position} · {p.overall})
+                            </button>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {latestLog?.diagnosis || 'Match/training knock'}
+                              {latestLog?.competition ? ` · ${latestLog.competition}` : ''}
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            <div className="text-rose-300 font-bold">{wksLeft} wks left</div>
+                            <div className="text-[10px] text-slate-400">Est. Return Wk {estReturnWk}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Active Loans & Pending Moves Summary */}
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h3 className="font-display text-sm font-semibold text-emerald-300">
+                    Active Loans &amp; Pending Transfers ({loanActivity.loanedIn.length + loanActivity.loanedOut.length + clubPendingTransfers.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-400">Window settlements</span>
+                </div>
+                {loanActivity.loanedIn.length === 0 && loanActivity.loanedOut.length === 0 && clubPendingTransfers.length === 0 ? (
+                  <p className="text-xs text-slate-500">No active loan spells or pre-agreed future moves queued.</p>
+                ) : (
+                  <div className="divide-y divide-white/5 text-xs max-h-72 overflow-y-auto pr-1">
+                    {loanActivity.loanedIn.map((p) => (
+                      <div key={`ong-in-${p.id}`} className="py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-emerald-400">LOAN IN</span>
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'player', name: p.name, club: name, league, id: p.id })}
+                              className="font-semibold text-slate-100 hover:text-amber-400 truncate"
+                            >
+                              {p.name} ({p.position})
+                            </button>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            From {p.loan_info!.parentClub} · Split {p.loan_info!.wageSplitPct}%
+                            {p.loan_info!.loanFeeM > 0 ? ` · Fee $${p.loan_info!.loanFeeM.toFixed(1)}M` : ''}
+                            {p.loan_info!.reason ? ` · ${p.loan_info!.reason}` : ''}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-emerald-300 tabular-nums">
+                          {p.loan_info!.optionToBuyM != null ? `Opt $${p.loan_info!.optionToBuyM.toFixed(1)}M` : 'Dry Loan'}
+                        </span>
+                      </div>
+                    ))}
+                    {loanActivity.loanedOut.map(({ player: p, currentClub, currentLeague }) => (
+                      <div key={`ong-out-${p.id}`} className="py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-sky-400">LOAN OUT</span>
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'player', name: p.name, club: currentClub, league: currentLeague, id: p.id })}
+                              className="font-semibold text-slate-100 hover:text-amber-400 truncate"
+                            >
+                              {p.name} ({p.position})
+                            </button>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            At {currentClub} ({currentLeague}) · {p.season_stats?.apps || 0}a · {p.season_stats?.goals || 0}G {p.season_stats?.assists || 0}A
+                            {p.loan_info?.reason ? ` · ${p.loan_info.reason}` : ''}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-sky-300 tabular-nums">
+                          Ends S{p.loan_info?.endSeason ?? currentYear}
+                        </span>
+                      </div>
+                    ))}
+                    {clubPendingTransfers.map((pt) => {
+                      const isIncoming = pt.to === name;
+                      return (
+                        <div key={`ong-pt-${pt.id}`} className="py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-mono text-[10px] font-bold ${isIncoming ? 'text-amber-300' : 'text-rose-300'}`}>
+                                {isIncoming ? 'ARRIVAL' : 'DEPARTURE'}
+                              </span>
+                              <span className="font-semibold text-slate-100 truncate">{pt.playerName}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {isIncoming ? `From ${pt.from}` : `To ${pt.to}`} · {pt.effectiveWindow} S{pt.effectiveSeason}
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-mono text-[11px] text-amber-300 tabular-nums">
+                            {pt.isFreeAgent ? 'Free' : `$${pt.feeM.toFixed(1)}M`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Completed Training Milestones */}
+            {completedOngoingTasks.length > 0 && (
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-4 space-y-2.5">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Completed Coaching Milestones ({completedOngoingTasks.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                  {completedOngoingTasks.map((t) => (
+                    <div key={t.id} className="rounded border border-emerald-500/25 bg-emerald-500/[0.05] px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-100 truncate">
+                          {t.playerName} →{' '}
+                          <span className="text-emerald-300">
+                            {t.kind === 'POSITION_TRAINING' ? t.targetPosition : t.targetTrait}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          S{t.startedSeason} Wk {t.startedWeek}–Wk {t.completionWeek} · Mastery {t.qualityScore}
+                        </div>
+                      </div>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Club Iconic Goals & Folklore Archive */}
+            {clubIconicGoals.length > 0 && (
+              <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-amber-300">
+                      Club Iconic Goals &amp; Folklore ({clubIconicGoals.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Rare documented moments involving {name} players or fixtures
+                    </p>
+                  </div>
+                  {goalFolkloreError && (
+                    <span className="text-[11px] text-rose-300">{goalFolkloreError}</span>
+                  )}
+                </div>
+                <div className="space-y-3">
+                  {clubIconicGoals.map((g) => (
+                    <div key={g.id} className="rounded border border-white/10 bg-[#0B0F17]/80 p-3 text-xs space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                            PUSKÁS {g.puskasScore.toFixed(1)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'player', name: g.scorerName, club: g.scorerClub, id: g.scorerId })}
+                            className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                          >
+                            {g.scorerName}
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-400">
+                            ({g.scorerClub}) · S{g.season} {formatWeekTag(g.week)} · {g.minute}&apos; · {g.goalType}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleEnhanceClubIconicGoal(g)}
+                          disabled={enhancingGoalId === g.id}
+                          className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>{enhancingGoalId === g.id ? 'Enhancing...' : g.aiFolklore ? 'Regenerate AI Folklore' : 'Enhance Folklore (AI)'}</span>
+                        </button>
+                      </div>
+                      <p className="text-slate-300 leading-relaxed">{g.narrative}</p>
+                      {g.bestDefenderBeaten && (
+                        <div className="text-[11px] text-slate-400">
+                          Best Defender Beaten:{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'player', name: g.bestDefenderBeaten!.name })}
+                            className="text-sky-300 hover:underline font-medium"
+                          >
+                            {g.bestDefenderBeaten.name} ({g.bestDefenderBeaten.ovr} OVR)
+                          </button>
+                        </div>
+                      )}
+                      {g.aiFolklore && (
+                        <div className="rounded border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-[11px] text-amber-100 leading-relaxed">
+                          <span className="font-mono text-[10px] uppercase text-amber-400 mr-1.5">AI Chronicle:</span>
+                          {g.aiFolklore}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        );
+      })()}
+
       {/* SUB-PAGE 3: SEASON RESULTS */}
       {tab === 'results' && (
         <div className="space-y-4">
@@ -4551,6 +5196,7 @@ export function ClubDetailBody({
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-white/10 text-slate-400">
+                        <th className="px-2.5 py-2">Wk</th>
                         <th className="px-3 py-2">Comp / Stage</th>
                         <th className="px-2 py-2">H/A</th>
                         <th className="px-3 py-2">Opponent</th>
@@ -4573,6 +5219,9 @@ export function ClubDetailBody({
                           }
                           className="cursor-pointer hover:bg-white/[0.04]"
                         >
+                          <td className="px-2.5 py-2 font-mono text-[11px] font-semibold text-amber-300 tabular-nums whitespace-nowrap">
+                            {formatWeekTag(item.calWeek ?? item.match)}
+                          </td>
                           <td className="px-3 py-2 text-slate-300 whitespace-nowrap">
                             {item.comp} · <span className="font-mono text-slate-400">{item.stage}</span>
                             {item.match.isDerby && (

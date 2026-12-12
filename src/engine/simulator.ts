@@ -124,6 +124,12 @@ import {
 } from './leadership';
 import { simulateAllDomesticCupsSeason } from './domesticCup';
 import {
+  computeSeasonPuskasAward,
+  maybeCreateIconicGoalDocumentation,
+  selectSyncedGoalType,
+  type GoalDocumentationContext,
+} from './goalDocumentation';
+import {
   evaluateWinterLoanRecalls,
   resolveEndOfSeasonLoans,
   runLoanMarketWindow,
@@ -134,6 +140,12 @@ import {
   runEndOfSeasonManagerLifecycle,
 } from './managerAI';
 import { RNG } from './rng';
+import {
+  applyCompletedTrainingTask,
+  autoScheduleClubTrainingTasks,
+  evaluateAndPruneLostTraits,
+  syncTraitsForGeneratedPlayer,
+} from './traitsAndTraining';
 import type {
   AlloverLeagueSeasonData,
   ChampionsAwards,
@@ -144,6 +156,8 @@ import type {
   CustomCupTemplate,
   DynamicCupData,
   GoalType,
+  HistoricalHattrickRecord,
+  IconicGoalRecord,
   LeagueEntry,
   LoanAgreementRecord,
   ManagerPlayerPlan,
@@ -155,6 +169,7 @@ import type {
   Player,
   PlayerMoraleDriver,
   PromotionRelegationSummary,
+  PuskasContender,
   RejectedTransferRecord,
   RepChangeEntry,
   RetirementReason,
@@ -483,6 +498,9 @@ function progressPlayer(
     p.attributes[attr] = clamp(val + d, minFloor, 99);
   }
 
+  // Prune traits that no longer meet attribute/height thresholds after regression
+  evaluateAndPruneLostTraits(p);
+
   // Independent Player Moral update (minutes played, performance, club atmosphere, injuries, contract status)
   const curMoral = p.attributes.Moral ?? 75;
   const apps = prevSeasonStats?.apps ?? 0;
@@ -494,7 +512,7 @@ function progressPlayer(
   let playDelta = 0;
   if (apps >= 24) playDelta = 3;
   else if (apps >= 10) playDelta = 1;
-  else if (apps <= 3 && ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role)) playDelta = -6;
+  else if (prevSeasonStats && apps <= 3 && ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role)) playDelta = -6;
   let formDelta = 0;
   if (avgR >= 7.15) formDelta = 3;
   else if (avgR <= 6.2 && apps >= 10) formDelta = -3;
@@ -926,13 +944,7 @@ export function generateNewgen(
     Moral: clamp(rng.randint(68, 86)),
   };
 
-  const pool = isGk ? GK_TRAITS : OUTFIELD_TRAITS;
   const nTr = rng.weightedChoice([1, 2, 3], [50, 35, 15]);
-  const tr: string[] = [];
-  while (tr.length < nTr) {
-    const t = rng.choice(pool);
-    if (!tr.includes(t)) tr.push(t);
-  }
 
   const [name, nationality] = generateName(used, rng, LEAGUE_HOME_NAT[leagueCode] ?? null);
   const contractYears = rng.randint(3, 5);
@@ -943,7 +955,7 @@ export function generateNewgen(
   const wealthTier = getLeagueWealthTier(leagueCode, lgEntry);
   const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
 
-  return {
+  const ng: Player = {
     id: `${clubId}_Y${season}_${String(newgenCounter).padStart(4, '0')}`,
     name,
     nationality,
@@ -971,7 +983,7 @@ export function generateNewgen(
     height_cm: height,
     preferred_foot: foot,
     attributes: attrs,
-    traits: tr,
+    traits: [],
     contract_years_remaining: contractYears,
     weekly_wage: calculateWeeklyWage(initial, role, age, clubRep, wealthTier),
     release_clause: calculateReleaseClause(mVal, role, initial, newgenCounter + season),
@@ -986,6 +998,8 @@ export function generateNewgen(
     seasonInternationalStats: blankSeasonInternationalStats(),
     internationalRetired: false,
   };
+  syncTraitsForGeneratedPlayer(ng, rng, { maxTraits: nTr });
+  return ng;
 }
 
 export function starterAvg(squad: Player[]): Record<string, number> {
@@ -2749,109 +2763,7 @@ function chooseGoalType(
   shotXg: number,
   rng: RNG
 ): GoalType {
-  const attrs = shooter.attributes || {};
-  const traits = shooter.traits || [];
-  const pos = shooter.position;
-  const fin = attrs.Finishing ?? 65;
-  const lng = attrs.Longshots ?? 65;
-  const hdg = attrs.Heading ?? 65;
-  const jmp = attrs.Jumping_Reach ?? 65;
-  const drb = attrs.Dribbling ?? 65;
-  const flr = attrs.Flair ?? 65;
-  const pac = attrs.Pace ?? 65;
-  const tech = attrs.Technique ?? 65;
-  const cmp = attrs.Composure ?? 65;
-
-  const isCb = pos === 'CB';
-  const isFullback = pos === 'LB' || pos === 'RB';
-  const isGk = pos === 'GK';
-
-  const shortPassBonus = Math.max(0, 3 - attProfile.passingDirectness) * 3.8;
-  const directBonus = Math.max(0, attProfile.passingDirectness - 3) * 4.5;
-  const widthBonus = Math.max(0, attProfile.attackingWidth - 2) * 2.4;
-
-  const w: Array<[GoalType, number]> = [
-    [
-      'Open Play',
-      (28 +
-        Math.max(0, fin - 60) * 0.45 +
-        shortPassBonus +
-        (attProfile.playOutOfDefence ? 3 : 0) +
-        (attProfile.workBallIntoBox ? 4 : 0)) *
-        (isCb ? 0.35 : isFullback ? 0.8 : isGk ? 0.1 : 1.0),
-    ],
-    [
-      'Counter',
-      (9 +
-        Math.max(0, pac - 60) * 0.45 +
-        directBonus +
-        (attProfile.counterAttack ? 10 : 0) +
-        Math.max(0, defProfile.defensiveLine - 3) * 4.5 +
-        (defProfile.offsideTrap ? 3.5 : 0)) *
-        (isCb ? 0.2 : isFullback ? 0.75 : isGk ? 0.05 : 1.0),
-    ],
-    [
-      'Header',
-      9 +
-        Math.max(0, (hdg + jmp) * 0.5 - 58) * 0.55 +
-        ((shooter.height_cm ?? 180) > 186 ? 6 : 0) +
-        (traits.includes('Aerial Titan') ? 10 : 0) +
-        widthBonus +
-        (attProfile.hitEarlyCrosses ? 6.5 : 0) +
-        (attProfile.overlapUnderlap ? 3.5 : 0) +
-        (isCb ? 44 : isFullback ? 11 : isGk ? 38 : 0),
-    ],
-    [
-      'Long Shot',
-      ((shotXg <= 0.14 ? 13 : 4) +
-        Math.max(0, lng - 60) * 0.55 +
-        (traits.includes('Long-Range Cannon') ? 12 : 0) +
-        (attProfile.shootOnSight ? 9.5 : 0) +
-        (attProfile.passingDirectness >= 4 ? 2.5 : 0) +
-        (defProfile.lowBlock ? 5.5 : 0) +
-        (defProfile.defensiveLine <= 2 ? 2.5 : 0) -
-        (attProfile.workBallIntoBox ? 4.5 : 0)) *
-        (isCb ? 0.3 : isGk ? 0.1 : 1.0),
-    ],
-    [
-      'Penalty',
-      ((shotXg >= 0.25 ? 8 : 3.5) +
-        (traits.includes('Clinical Finisher') ? 2 : 0) +
-        (attProfile.runAtDefence ? 1.5 : 0)) *
-        (isGk ? 1.8 : isCb ? 0.6 : 1.0),
-    ],
-    [
-      'Free Kick',
-      3.5 +
-        Math.max(0, (tech + lng) * 0.5 - 65) * 0.22 +
-        (traits.includes('Set-Piece Specialist') ? 8 : 0) +
-        (isCb ? 7 : isFullback ? 6.5 : isGk ? 6 : 0),
-    ],
-    [
-      'Tap-In',
-      ((shotXg >= 0.22 ? 13 : 5) +
-        Math.max(0, cmp - 60) * 0.35 +
-        (attProfile.workBallIntoBox ? 8.5 : 0) +
-        (attProfile.overlapUnderlap ? 3.5 : 0) +
-        (attProfile.passingDirectness <= 2 ? 3 : 0)) *
-        (isCb ? 0.85 : isGk ? 1.2 : 1.0),
-    ],
-    [
-      'Solo Run',
-      (4.5 +
-        Math.max(0, (drb + flr + pac) / 3 - 62) * 0.45 +
-        (traits.includes('Dribble Wizard') ? 9 : 0) +
-        Math.max(0, attProfile.creativeFreedom - 3) * 3.5 +
-        (attProfile.runAtDefence ? 6.0 : 0) +
-        (attStyle === 'Samba Football' ? 3 : 0)) *
-        (isCb ? 0.12 : isGk ? 0.05 : 1.0),
-    ],
-  ];
-
-  return rng.weightedChoice(
-    w.map((x) => x[0]),
-    w.map((x) => Math.max(0.4, x[1]))
-  );
+  return selectSyncedGoalType(shooter, attProfile, defProfile, attStyle, shotXg, rng);
 }
 
 function calculateRating(
@@ -2923,6 +2835,11 @@ export function simulateMatch(
     extraSubInET?: boolean;
     neutralVenue?: boolean;
     season?: number;
+    week?: number;
+    competitionLabel?: string;
+    stage?: string;
+    clubTierMap?: Record<string, 1 | 2>;
+    onIconicGoal?: (g: IconicGoalRecord) => void;
   }
 ): MatchResult {
   const isClubMatch = bucket !== 'world_cup' && bucket !== 'nations_league' && bucket !== 'allover_league';
@@ -3183,6 +3100,7 @@ export function simulateMatch(
     H: Partial<Record<GoalType, number>>;
     A: Partial<Record<GoalType, number>>;
   } = { H: {}, A: {} };
+  const matchIconicGoals: IconicGoalRecord[] = [];
 
   const emitTacticalEvent = (
     side: 'H' | 'A',
@@ -4125,6 +4043,57 @@ export function simulateMatch(
               track[assistName].assists += 1;
               track[assistName].key_passes += 1;
             }
+            if (side === 'H') homeGoals++;
+            else awayGoals++;
+
+            const shooterClubName = side === 'H' ? homeName : awayName;
+            const oppClubName = side === 'H' ? awayName : homeName;
+            const oppClubObj = defSide === 'H' ? hInfo : aInfo;
+            const scorerTier: 1 | 2 | 'INTL' = !isClubMatch
+              ? 'INTL'
+              : matchOpts?.clubTierMap?.[shooterClubName] ?? 1;
+            const docCtx: GoalDocumentationContext = {
+              season: matchOpts?.season || 2026,
+              week: matchOpts?.week ?? 1,
+              competition: matchOpts?.competitionLabel || matchLabel || bucket,
+              stage: matchOpts?.stage || matchLabel,
+              league: null,
+              homeTeam: homeName,
+              awayTeam: awayName,
+              homeScore: homeGoals,
+              awayScore: awayGoals,
+              homeTier: !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[homeName] ?? 1,
+              awayTier: !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[awayName] ?? 1,
+              isNationMatch: !isClubMatch,
+              isDerby: rivalry.isDerby,
+              rivalryLabel: rivalry.label,
+              attLineup: onFieldArr[side],
+              defLineup: onFieldArr[defSide],
+              defLeaguePlayers: oppClubObj?.players || [],
+            };
+            const isClutchMoment = ev.minute >= 80 && Math.abs(homeGoals - awayGoals) <= 1;
+            const iconic = maybeCreateIconicGoalDocumentation({
+              shooter,
+              scorerClub: shooterClubName,
+              opponent: oppClubName,
+              scorerTier,
+              goalType,
+              minute: ev.minute,
+              shotXg,
+              isClutch: isClutchMoment,
+              ctx: docCtx,
+              rng,
+            });
+            if (iconic) {
+              matchIconicGoals.push(iconic);
+              shooter.iconic_goals = [...(shooter.iconic_goals || []), iconic];
+              if (isClubMatch) {
+                const scClub = side === 'H' ? hInfo : aInfo;
+                scClub.iconic_goals = [...(scClub.iconic_goals || []), iconic];
+              }
+              matchOpts?.onIconicGoal?.(iconic);
+            }
+
             rawEvents.push({
               minute: ev.minute,
               type: 'G',
@@ -4133,8 +4102,6 @@ export function simulateMatch(
               assist: assistName,
               goalType,
             });
-            if (side === 'H') homeGoals++;
-            else awayGoals++;
           } else {
             if (oppGk) track[oppGk.name].saves += 1;
             if (rng.random() < 0.42 + (attProfile.attackingWidth >= 4 ? 0.06 : 0)) {
@@ -4675,6 +4642,12 @@ export function simulateMatch(
     ratings: validRatings,
     ...(homeCapPlayer ? { homeCaptain: homeCapPlayer.name } : {}),
     ...(awayCapPlayer ? { awayCaptain: awayCapPlayer.name } : {}),
+    ...(matchOpts?.week !== undefined ? { week: matchOpts.week } : {}),
+    ...(matchOpts?.season !== undefined ? { season: matchOpts.season } : {}),
+    ...(matchOpts?.competitionLabel || matchLabel
+      ? { competition: matchOpts?.competitionLabel || matchLabel }
+      : {}),
+    ...(matchIconicGoals.length ? { iconicGoals: matchIconicGoals } : {}),
     ...(rivalry.isDerby
       ? {
           isDerby: true,
@@ -4823,7 +4796,13 @@ export function roundRobinGroup(teams: string[]): Array<Array<[string, string]>>
   return weeks;
 }
 
-export function extractHattricks(match: MatchResult, competitionName: string, leagueCode: string | null) {
+export function extractHattricks(
+  match: MatchResult,
+  competitionName: string,
+  leagueCode: string | null,
+  week?: number,
+  year?: number
+) {
   const scorerGoals: Record<string, number[]> = {};
   const scorerSide: Record<string, 'H' | 'A'> = {};
   for (const ev of match.ev || []) {
@@ -4851,6 +4830,8 @@ export function extractHattricks(match: MatchResult, competitionName: string, le
         competition: competitionName,
         league: leagueCode,
         motm: match.motm,
+        ...(week !== undefined ? { week } : match.week !== undefined ? { week: match.week } : {}),
+        ...(year !== undefined ? { year } : match.season !== undefined ? { year: match.season } : {}),
       });
     }
   }
@@ -5239,6 +5220,18 @@ export function simulateSeason(
   const leaguePositions: Record<string, Record<string, number>> = {};
   const notableMatches: YearbookDigest['notableMatches'] = [];
   const allHattricks: ReturnType<typeof extractHattricks> = [];
+  const seasonIconicGoals: IconicGoalRecord[] = [];
+  const onIconicGoal = (g: IconicGoalRecord) => {
+    seasonIconicGoals.push(g);
+  };
+  const clubTierMap: Record<string, 1 | 2> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const t = getLeagueTier(lgCode, lgInfo);
+    for (const cname of Object.keys(lgInfo.clubs || {})) clubTierMap[cname] = t;
+  }
+
+  // Schedule & resolve batch club training tasks (positions & traits scaled by facilities)
+  autoScheduleClubTrainingTasks(state, season, 1, rng);
 
   const leagueFixtures: Record<string, Array<Array<[string, string]>>> = {};
   const leagueTables: Record<string, Record<string, Omit<StandingRow, 'pos' | 'club'>>> = {};
@@ -5255,6 +5248,24 @@ export function simulateSeason(
   }
 
   const maxMatchweeks = Math.max(...Object.values(leagueFixtures).map((f) => f.length), 0);
+  const batchLeagueMwWeekMap: Record<number, number> = (() => {
+    const blocked = new Set<number>([1, 2, 10, 11, 17, 26, 27, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]);
+    const slots: number[] = [];
+    for (let w = 3; w <= 37; w++) {
+      if (!blocked.has(w)) slots.push(w);
+    }
+    const extras = [11, 27, 2];
+    let ei = 0;
+    while (slots.length < maxMatchweeks && ei < extras.length) {
+      slots.push(extras[ei++]);
+    }
+    slots.sort((a, b) => a - b);
+    const out: Record<number, number> = {};
+    for (let i = 0; i < maxMatchweeks; i++) {
+      out[i + 1] = slots[i] ?? Math.min(37, 3 + i);
+    }
+    return out;
+  })();
   const weeksPerMw = 52 / Math.max(1, maxMatchweeks);
   const winterWindowWeek = Math.max(1, Math.floor(maxMatchweeks / 2));
   let winterWindowRan = false;
@@ -5329,6 +5340,7 @@ export function simulateSeason(
         .sort((a, b) => b[1].Pts - a[1].Pts || (b[1].GF - b[1].GA) - (a[1].GF - a[1].GA))
         .map(([cn]) => cn);
       const totalLeagueClubs = Math.max(2, sortedClubsForPos.length);
+      const mwWeek = batchLeagueMwWeekMap[mwNum] ?? Math.min(37, mwNum + 2);
       const weekMatches: MatchResult[] = [];
       for (const [home, away] of fixtures[mwIdx]) {
         const match = simulateMatch(
@@ -5340,9 +5352,16 @@ export function simulateSeason(
           false,
           'league',
           `League MW${mwNum}`,
-          { season }
+          {
+            season,
+            week: mwWeek,
+            competitionLabel: lgInfo.name,
+            stage: `MW ${mwNum}`,
+            clubTierMap,
+            onIconicGoal,
+          }
         );
-        allHattricks.push(...extractHattricks(match, `League MW${mwNum}`, lgCode));
+        allHattricks.push(...extractHattricks(match, `${lgInfo.name} MW${mwNum}`, lgCode, mwWeek, season));
 
         // Home club earns matchday ticket revenue based on stadium capacity + real demand (derbies boost attendance!)
         const hFin = clubs[home]?.finances;
@@ -5396,13 +5415,38 @@ export function simulateSeason(
     // Spaced mid-season International Break Matchdays (European Nations League & Allover World League)
     const breakWindow = intlBreakWeeks.get(mwNum);
     if (breakWindow && state.international_cycle?.active) {
-      runInternationalBreakWindow(state, season, breakWindow, rng, { simulateMatch });
+      const breakWeek = ([10, 17, 26] as const)[breakWindow - 1] ?? 17;
+      runInternationalBreakWindow(state, season, breakWindow, rng, { simulateMatch, onIconicGoal }, breakWeek);
     }
 
     processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers);
 
     if (mwNum % 10 === 0 && maxMatchweeks > 0) {
       onProgress?.(`League Matchweek ${mwNum}/${maxMatchweeks}`, 25 + Math.round((mwNum / maxMatchweeks) * 30));
+    }
+  }
+
+  // Complete active batch club training tasks & schedule second-half focus
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs)) {
+      for (const t of club.ongoing_tasks || []) {
+        if (t.status === 'ACTIVE') {
+          applyCompletedTrainingTask(club, t, season, t.completionWeek || 22);
+        }
+      }
+    }
+  }
+  autoScheduleClubTrainingTasks(state, season, 21, rng);
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs)) {
+      for (const t of club.ongoing_tasks || []) {
+        if (t.status === 'ACTIVE') {
+          applyCompletedTrainingTask(club, t, season, t.completionWeek || 36);
+        }
+      }
+      if (club.ongoing_tasks?.length) {
+        club.ongoing_tasks = club.ongoing_tasks.filter((t) => t.status === 'COMPLETED').slice(0, 10);
+      }
     }
   }
 
@@ -5598,6 +5642,7 @@ export function simulateSeason(
       }
 
       for (let mdIdx = 0; mdIdx < 3; mdIdx++) {
+        const chMdWeek = [12, 14, 16][mdIdx] ?? 16;
         for (const letter of ['A', 'B', 'C', 'D']) {
           const meta = chGroupMeta[letter];
           recoverInjuries(clubLookup, meta.teams);
@@ -5612,10 +5657,17 @@ export function simulateSeason(
             false,
             'champions',
             `Champions Cup Group ${letter}`,
-            { season }
+            {
+              season,
+              week: chMdWeek,
+              competitionLabel: 'Champions Cup',
+              stage: `Group ${letter}`,
+              clubTierMap,
+              onIconicGoal,
+            }
           );
           creditChGate(home, away, 1.0);
-          championsHattricks.push(...extractHattricks(m, `Champions Cup Group ${letter}`, null));
+          championsHattricks.push(...extractHattricks(m, `Champions Cup Group ${letter}`, null, chMdWeek, season));
           allChMatches.push(m);
           const { hg, ag } = m;
           const table = meta.table;
@@ -5681,11 +5733,18 @@ export function simulateSeason(
           true,
           'champions',
           `Champions Cup SF${idx + 1}`,
-          { season }
+          {
+            season,
+            week: 27,
+            competitionLabel: 'Champions Cup',
+            stage: `Semi-Final ${idx + 1}`,
+            clubTierMap,
+            onIconicGoal,
+          }
         );
         creditChGate(home, away, 0.9);
         creditChGate(away, home, 0.9);
-        championsHattricks.push(...extractHattricks(m, `Champions Cup SF${idx + 1}`, null));
+        championsHattricks.push(...extractHattricks(m, `Champions Cup SF${idx + 1}`, null, 27, season));
         allChMatches.push(m);
         championsSemis.push(m);
         knockoutMatchesForHealth.push(m);
@@ -5705,11 +5764,18 @@ export function simulateSeason(
         true,
         'champions',
         'Champions Cup FINAL',
-        { season }
+        {
+          season,
+          week: 39,
+          competitionLabel: 'Champions Cup',
+          stage: 'Final',
+          clubTierMap,
+          onIconicGoal,
+        }
       );
       creditChGate(sfHome, sfAway, 1.3);
       creditChGate(sfAway, sfHome, 1.3);
-      championsHattricks.push(...extractHattricks(championsFinal, 'Champions Cup FINAL', null));
+      championsHattricks.push(...extractHattricks(championsFinal, 'Champions Cup FINAL', null, 39, season));
       allChMatches.push(championsFinal);
       knockoutMatchesForHealth.push(championsFinal);
       championsWinner = championsFinal.winner!;
@@ -5812,6 +5878,8 @@ export function simulateSeason(
         goalTypes: m.goalTypes,
         ev: m.ev,
         ratings: m.ratings,
+        ...(m.week !== undefined ? { week: m.week } : {}),
+        ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
       });
 
       championsData = {
@@ -5925,6 +5993,7 @@ export function simulateSeason(
       }
 
       for (let mdIdx = 0; mdIdx < 3; mdIdx++) {
+        const scMdWeek = [12, 14, 16][mdIdx] ?? 16;
         for (const letter of ['A', 'B', 'C', 'D']) {
           const meta = scGroupMeta[letter];
           recoverInjuries(clubLookup, meta.teams);
@@ -5939,10 +6008,17 @@ export function simulateSeason(
             false,
             'second_champions',
             `Second Champions Cup Group ${letter}`,
-            { season }
+            {
+              season,
+              week: scMdWeek,
+              competitionLabel: 'Second Champions Cup',
+              stage: `Group ${letter}`,
+              clubTierMap,
+              onIconicGoal,
+            }
           );
           creditScGate(home, away, 1.0);
-          secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup Group ${letter}`, null));
+          secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup Group ${letter}`, null, scMdWeek, season));
           const { hg, ag } = m;
           const table = meta.table;
           table[home].P += 1;
@@ -6007,11 +6083,18 @@ export function simulateSeason(
           true,
           'second_champions',
           `Second Champions Cup SF${idx + 1}`,
-          { season }
+          {
+            season,
+            week: 27,
+            competitionLabel: 'Second Champions Cup',
+            stage: `Semi-Final ${idx + 1}`,
+            clubTierMap,
+            onIconicGoal,
+          }
         );
         creditScGate(home, away, 0.9);
         creditScGate(away, home, 0.9);
-        secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup SF${idx + 1}`, null));
+        secondChampionsHattricks.push(...extractHattricks(m, `Second Champions Cup SF${idx + 1}`, null, 27, season));
         scSemis.push(m);
         knockoutMatchesForHealth.push(m);
         scSfWinners.push(m.winner!);
@@ -6030,11 +6113,18 @@ export function simulateSeason(
         true,
         'second_champions',
         'Second Champions Cup FINAL',
-        { season }
+        {
+          season,
+          week: 39,
+          competitionLabel: 'Second Champions Cup',
+          stage: 'Final',
+          clubTierMap,
+          onIconicGoal,
+        }
       );
       creditScGate(scSfHome, scSfAway, 1.3);
       creditScGate(scSfAway, scSfHome, 1.3);
-      secondChampionsHattricks.push(...extractHattricks(scFinal, 'Second Champions Cup FINAL', null));
+      secondChampionsHattricks.push(...extractHattricks(scFinal, 'Second Champions Cup FINAL', null, 39, season));
       knockoutMatchesForHealth.push(scFinal);
       secondChampionsWinner = scFinal.winner!;
       secondChampionsRunnerUp = secondChampionsWinner === scFinal.h ? scFinal.a : scFinal.h;
@@ -6148,6 +6238,8 @@ export function simulateSeason(
         goalTypes: m.goalTypes,
         ev: m.ev,
         ratings: m.ratings,
+        ...(m.week !== undefined ? { week: m.week } : {}),
+        ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
       });
 
       secondChampionsData = {
@@ -6244,10 +6336,17 @@ export function simulateSeason(
             false,
             'cup',
             `CWC Group ${letter}`,
-            { season }
+            {
+              season,
+              week: 41,
+              competitionLabel: 'Club World Cup',
+              stage: `Group ${letter}`,
+              clubTierMap,
+              onIconicGoal,
+            }
           );
           creditCwcGate(home, away, 1.0);
-          allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null));
+          allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null, 41, season));
           const { hg, ag } = m;
           const table = meta.table;
           table[home].P += 1;
@@ -6326,10 +6425,17 @@ export function simulateSeason(
         true,
         'cup',
         `CWC ${firstRoundName}`,
-        { season }
+        {
+          season,
+          week: 41,
+          competitionLabel: 'Club World Cup',
+          stage: firstRoundName,
+          clubTierMap,
+          onIconicGoal,
+        }
       );
       creditCwcGate(home, away, firstRoundGate);
-      allHattricks.push(...extractHattricks(m, `CWC ${firstRoundName}`, null));
+      allHattricks.push(...extractHattricks(m, `CWC ${firstRoundName}`, null, 41, season));
       firstRoundRes.push(m);
       knockoutMatchesForHealth.push(m);
       winners.push(m.winner!);
@@ -6351,9 +6457,14 @@ export function simulateSeason(
         recoverInjuries(clubLookup, [home, away]);
         const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${rname}`, {
           season,
+          week: 41,
+          competitionLabel: 'Club World Cup',
+          stage: rname,
+          clubTierMap,
+          onIconicGoal,
         });
         creditCwcGate(home, away, koGates[rname] ?? 1.5);
-        allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null));
+        allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null, 41, season));
         res.push(m);
         knockoutMatchesForHealth.push(m);
         winners.push(m.winner!);
@@ -6372,10 +6483,17 @@ export function simulateSeason(
       true,
       'cup',
       'CWC FINAL',
-      { season }
+      {
+        season,
+        week: 41,
+        competitionLabel: 'Club World Cup',
+        stage: 'Final',
+        clubTierMap,
+        onIconicGoal,
+      }
     );
     creditCwcGate(winners[0], winners[1], 2.2);
-    allHattricks.push(...extractHattricks(finalMatch, 'CWC FINAL', null));
+    allHattricks.push(...extractHattricks(finalMatch, 'CWC FINAL', null, 41, season));
     knockoutMatchesForHealth.push(finalMatch);
     knockoutRounds.FINAL = [finalMatch];
     cupWinner = finalMatch.winner!;
@@ -6405,6 +6523,8 @@ export function simulateSeason(
         goalTypes: m.goalTypes,
         ev: m.ev,
         ratings: m.ratings,
+        ...(m.week !== undefined ? { week: m.week } : {}),
+        ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
       }));
     }
     cupData = {
@@ -6439,7 +6559,8 @@ export function simulateSeason(
         recoverInjuries,
         rng,
         season,
-        () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers)
+        () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers),
+        onIconicGoal
       );
       if (res) {
         customCupsDb[cupTemplate.id] = res;
@@ -6475,7 +6596,8 @@ export function simulateSeason(
     simulateMatch,
     recoverInjuries,
     () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers),
-    preSeasonPredictions
+    preSeasonPredictions,
+    onIconicGoal
   );
   allHattricks.push(...domesticCupsSim.hattricks);
   for (const dc of Object.values(domesticCupsSim.domesticCupsDb)) {
@@ -6494,7 +6616,7 @@ export function simulateSeason(
 
   if (concludesIntlCycle) {
     onProgress?.('International League Finals', 78);
-    const finalized = finalizeInternationalCycle(state, season, rng, { simulateMatch });
+    const finalized = finalizeInternationalCycle(state, season, rng, { simulateMatch, onIconicGoal });
     nationsLeagueData = finalized.nationsLeague;
     alloverLeagueData = finalized.alloverLeague;
   } else if (startsIntlCycle && state.international_cycle?.active) {
@@ -6505,7 +6627,7 @@ export function simulateSeason(
 
   if (nationsLeagueData) {
     for (const grp of [...Object.values(nationsLeagueData.leagueA), ...Object.values(nationsLeagueData.leagueB)]) {
-      for (const m of grp.matches) allHattricks.push(...extractHattricks(m, 'European Nations League', null));
+      for (const m of grp.matches) allHattricks.push(...extractHattricks(m, 'European Nations League', null, m.week ?? 17, season));
     }
     if (nationsLeagueData.finalFour) {
       for (const km of [
@@ -6519,7 +6641,7 @@ export function simulateSeason(
   }
   if (alloverLeagueData) {
     for (const grp of Object.values(alloverLeagueData.groups)) {
-      for (const m of grp.matches) allHattricks.push(...extractHattricks(m, 'Allover World League', null));
+      for (const m of grp.matches) allHattricks.push(...extractHattricks(m, 'Allover World League', null, m.week ?? 26, season));
     }
     if (alloverLeagueData.knockout) {
       for (const km of [
@@ -6535,10 +6657,10 @@ export function simulateSeason(
   // Summer World Cup (season % 4 === 2, NEVER in CWC year season % 4 === 0)
   if (isWorldCupYear) {
     onProgress?.('World Cup (32 Nations)', 82);
-    worldCupData = simulateWorldCup(state, season, rng, { simulateMatch });
+    worldCupData = simulateWorldCup(state, season, rng, { simulateMatch, onIconicGoal });
     for (const grpWeeks of Object.values(worldCupData.group_results)) {
       for (const wk of grpWeeks) {
-        for (const m of wk) allHattricks.push(...extractHattricks(m, 'World Cup', null));
+        for (const m of wk) allHattricks.push(...extractHattricks(m, 'World Cup', null, m.week ?? 42, season));
       }
     }
     for (const roundMatches of Object.values(worldCupData.knockout)) {
@@ -6722,6 +6844,54 @@ export function simulateSeason(
         totsEntry.player.career_stats.tots_selections =
           (totsEntry.player.career_stats.tots_selections || 0) + 1;
       }
+    }
+  }
+
+  // Real Logical Puskás Award & Folklore Archives
+  const archivedIconicGoals: IconicGoalRecord[] = [
+    ...(state.iconic_goals || []),
+    ...seasonIconicGoals,
+  ].slice(-300);
+  const seasonHattrickRecords: HistoricalHattrickRecord[] = [
+    ...allHattricks,
+    ...championsHattricks,
+    ...secondChampionsHattricks,
+  ].map((h, idx) => ({
+    id: `ht_${season}_${idx}_${h.player}`,
+    year: h.year ?? season,
+    week: h.week,
+    player: h.player,
+    club: h.club,
+    opponent: h.opponent,
+    score: h.score,
+    goals: h.goals,
+    minutes: h.minutes,
+    competition: h.competition,
+    league: h.league,
+    motm: h.motm,
+  }));
+  const archivedHistoricalHattricks: HistoricalHattrickRecord[] = [
+    ...(state.historical_hattricks || []),
+    ...seasonHattrickRecords,
+  ].slice(-500);
+
+  const puskasRes = computeSeasonPuskasAward(
+    {
+      ...state,
+      meta: { ...state.meta, year: season },
+      players: db,
+      iconic_goals: archivedIconicGoals,
+    },
+    awardMatchesSnapshot
+  );
+  if (puskasRes.winner) {
+    const pWinner = allActive.find((e) =>
+      puskasRes.winner?.playerId
+        ? playerKey(e.player) === puskasRes.winner.playerId
+        : e.player.name === puskasRes.winner?.playerName
+    );
+    if (pWinner) {
+      pWinner.player.career_stats.puskas_wins = (pWinner.player.career_stats.puskas_wins || 0) + 1;
     }
   }
 
@@ -7476,6 +7646,10 @@ export function simulateSeason(
       repChanges,
       rejectedTransfers,
       thisSeasonLoans: seasonLoans.length ? seasonLoans : undefined,
+      puskas: puskasRes.winner,
+      puskasTop5: puskasRes.top5,
+      iconicGoals: seasonIconicGoals,
+      seasonHattricks: seasonHattrickRecords,
       facilityUpgrades: governanceSummary.facilityUpgrades,
       facilityDowngrades: governanceSummary.facilityDowngrades,
       abandonedFacilitiesCount: governanceSummary.abandonedFacilitiesCount,
@@ -7523,6 +7697,8 @@ export function simulateSeason(
           avg_rating: extraAwards.goldenBoy[0].avg_rating,
         }
       : null,
+    puskas: puskasRes.winner,
+    puskas_top5: puskasRes.top5,
     league_awards: Object.fromEntries(
       Object.entries(digest.leagueAwards).map(([lg, aw]) => [
         lg,
@@ -7557,6 +7733,7 @@ export function simulateSeason(
     promotions_relegations: Object.keys(promotionsRelegations).length ? promotionsRelegations : undefined,
     ballon_dor: ballonDor?.winner ?? null,
     golden_boy: extraAwards.goldenBoy[0]?.name ?? null,
+    puskas: puskasRes.winner?.playerName ?? null,
     world: worldHealth,
     award_winners: awardSummary,
   });
@@ -7588,6 +7765,8 @@ export function simulateSeason(
     international_cycle: state.international_cycle ?? null,
     manager_pool: state.manager_pool ?? [],
     retired_managers: state.retired_managers ?? [],
+    iconic_goals: archivedIconicGoals,
+    historical_hattricks: archivedHistoricalHattricks,
   };
 
   const yearbookText = renderYearbookText(stateOut, matchesDb, digest);

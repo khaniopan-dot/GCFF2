@@ -23,15 +23,7 @@ export interface EnginePayload {
 let workerInstance: Worker | null = null;
 
 function getWorker(): Worker | null {
-  if (typeof Worker === 'undefined') return null;
-  if (!workerInstance) {
-    try {
-      workerInstance = new Worker(new URL('./simWorker.ts', import.meta.url), { type: 'module' });
-    } catch {
-      return null;
-    }
-  }
-  return workerInstance;
+  return null; // Force main-thread execution to avoid structured clone OOM limits on large state trees
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

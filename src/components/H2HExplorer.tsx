@@ -15,6 +15,7 @@ import type {
   YearbookDigest,
 } from '../types/gcff';
 import { resolveNationalTeamState } from '../utils/nationHelpers';
+import { formatWeekTag } from '../utils/matchWeekHelpers';
 import { NationFlag } from './common/NationFlag';
 import {
   buildAllPlayersCatalog,
@@ -1550,8 +1551,11 @@ export function H2HExplorer({
                               }
                               className="cursor-pointer hover:bg-white/[0.04]"
                             >
-                              <td className="py-2 pr-3 font-mono font-bold text-amber-400 tabular-nums">
+                              <td className="py-2 pr-3 font-mono font-bold text-amber-400 tabular-nums whitespace-nowrap">
                                 {nm.year}
+                                <span className="ml-1.5 rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                  {formatWeekTag(nm.match, { competition: nm.compLabel, stage: nm.stage })}
+                                </span>
                               </td>
                               <td className="py-2 pr-3 text-slate-300">
                                 {nm.compLabel} · <span className="font-mono text-slate-400">{nm.stage}</span>
@@ -2724,8 +2728,11 @@ export function H2HExplorer({
                               }
                               className="cursor-pointer hover:bg-white/[0.04]"
                             >
-                              <td className="py-2 pr-3 font-mono font-bold text-amber-400 tabular-nums">
+                              <td className="py-2 pr-3 font-mono font-bold text-amber-400 tabular-nums whitespace-nowrap">
                                 {nm.year}
+                                <span className="ml-1.5 rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                  {formatWeekTag(nm.match, { competition: nm.compLabel, stage: nm.stage })}
+                                </span>
                               </td>
                               <td className="py-2 pr-3 text-slate-300">
                                 {nm.compLabel} · <span className="font-mono text-slate-400">{nm.stage}</span>

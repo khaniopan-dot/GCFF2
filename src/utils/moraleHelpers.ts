@@ -125,19 +125,20 @@ export function computePlayerMoraleProfile(
     });
   }
 
-  // 2. Playing Time vs Squad Role
+  // 2. Playing Time vs Squad Role (scaled proportionally to matches played so early weeks aren't penalized)
   const stats = player.season_stats;
   const apps = stats?.apps ?? 0;
   const starts = stats?.starts ?? 0;
   const subApps = stats?.sub_apps ?? 0;
   const role = String(player.squad_role || 'Squad');
   const expectedApps = ROLE_EXPECTED_APPS[role] ?? 10;
-  const hasPlayedSeasonData =
-    apps > 0 ||
-    (club?.players || []).some((p) => (p.season_stats?.apps || 0) > 0);
+  const clubGamesPlayed = Math.max(
+    apps,
+    ...(club?.players || []).map((p) => p.season_stats?.apps || 0)
+  );
+  const hasPlayedSeasonData = clubGamesPlayed > 0;
 
   if (!hasPlayedSeasonData) {
-    // Check stored season-end drivers from prior campaign if present
     const storedPlay = player.morale_drivers?.find((d) => d.id === 'playing_time');
     if (storedPlay) {
       drivers.push(storedPlay);
@@ -147,36 +148,50 @@ export function computePlayerMoraleProfile(
         label: 'Pre-Season Role Expectation',
         delta: 0,
         impact: 'neutral',
-        detail: `Designated ${role} entering the campaign (target ~${expectedApps}+ appearances).`,
+        detail: `Designated ${role} entering the campaign (target ~${expectedApps}+ full-season appearances).`,
       });
     }
-  } else if (apps >= expectedApps) {
-    const heavyStarter = starts >= Math.max(18, expectedApps);
+  } else if (clubGamesPlayed < 5) {
     drivers.push({
       id: 'playing_time',
-      label: heavyStarter ? 'Key Regular Minutes' : 'Satisfied With Playing Time',
-      delta: heavyStarter ? 5 : 3,
-      impact: 'positive',
-      detail: `Logged ${apps} apps (${starts} starts, ${subApps} sub) — meeting ${role} role expectations.`,
-    });
-  } else if (apps <= Math.max(3, Math.floor(expectedApps * 0.35))) {
-    const isImportant = ['Generational', 'Star', 'Important', 'Starting'].includes(role);
-    const delta = isImportant ? -7 : -3;
-    drivers.push({
-      id: 'playing_time',
-      label: isImportant ? 'Starved of Expected Starts' : 'Limited Match Minutes',
-      delta,
-      impact: 'negative',
-      detail: `Only ${apps} apps (${starts} starts) despite ${role} status (~${expectedApps} expected).`,
+      label: apps > 0 ? 'Early Season Action' : 'Early Season Rotation',
+      delta: apps >= Math.max(2, clubGamesPlayed - 1) ? 1 : 0,
+      impact: apps >= Math.max(2, clubGamesPlayed - 1) ? 'positive' : 'neutral',
+      detail: `Logged ${apps} of ${clubGamesPlayed} opening club matches (${role} role — full workload evaluated after 5+ fixtures).`,
     });
   } else {
-    drivers.push({
-      id: 'playing_time',
-      label: 'Rotational Usage',
-      delta: 0,
-      impact: 'neutral',
-      detail: `${apps} apps (${starts} starts) — slightly below ideal volume for a ${role} player.`,
-    });
+    const seasonProgress = Math.min(1, clubGamesPlayed / 34);
+    const expectedSoFar = Math.max(2, Math.round(expectedApps * seasonProgress));
+    const starvedCutoff = Math.max(1, Math.floor(expectedSoFar * 0.42));
+
+    if (apps >= expectedSoFar) {
+      const heavyStarter = starts >= Math.max(12, Math.round(expectedSoFar * 0.85));
+      drivers.push({
+        id: 'playing_time',
+        label: heavyStarter ? 'Key Regular Minutes' : 'Satisfied With Playing Time',
+        delta: heavyStarter ? 5 : 3,
+        impact: 'positive',
+        detail: `Logged ${apps} apps (${starts} starts, ${subApps} sub) across ${clubGamesPlayed} club matches — pacing well for ${role} expectations (~${expectedSoFar} expected so far).`,
+      });
+    } else if (apps <= starvedCutoff && (stats?.injured_weeks ?? 0) < Math.max(3, Math.floor(clubGamesPlayed * 0.4))) {
+      const isImportant = ['Generational', 'Star', 'Important', 'Starting'].includes(role);
+      const delta = isImportant ? -7 : -3;
+      drivers.push({
+        id: 'playing_time',
+        label: isImportant ? 'Starved of Expected Starts' : 'Limited Match Minutes',
+        delta,
+        impact: 'negative',
+        detail: `Only ${apps} apps (${starts} starts) across ${clubGamesPlayed} club matches despite ${role} status (~${expectedSoFar} expected by this stage).`,
+      });
+    } else {
+      drivers.push({
+        id: 'playing_time',
+        label: 'Rotational Usage',
+        delta: 0,
+        impact: 'neutral',
+        detail: `${apps} apps (${starts} starts) across ${clubGamesPlayed} club matches (${role} role).`,
+      });
+    }
   }
 
   // 3. Recent Form & Match Ratings

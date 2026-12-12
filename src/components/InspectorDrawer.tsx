@@ -447,6 +447,7 @@ export function InspectorDrawer({
               state={state}
               onInspect={onInspect}
               onCompareH2H={onCompareH2H}
+              onUpdateState={onUpdateState}
             />
           )}
 
@@ -521,6 +522,7 @@ export function InspectorDrawer({
               subtitle={resolved.subtitle}
               state={state}
               onInspect={onInspect}
+              onUpdateState={onUpdateState}
             />
           )}
         </div>

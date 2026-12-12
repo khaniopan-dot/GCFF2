@@ -1,4 +1,4 @@
-import type { Confederation, DomesticCupConfig, LeagueEntry, TacticalProfile } from '../types/gcff';
+import type { Confederation, DomesticCupConfig, GoalType, LeagueEntry, TacticalProfile } from '../types/gcff';
 
 export const SIM_VERSION = '2.0';
 export const MATCH_MINUTES = 90;
@@ -2472,5 +2472,212 @@ export function getDomesticCupConfig(
     runnerUpPrizeM: 1.6,
   };
 }
+
+export interface TraitAttributeRule {
+  allowedPositions?: string[];
+  excludedPositions?: string[];
+  minHeightCm?: number;
+  maxHeightCm?: number;
+  isGk?: boolean;
+  minAttrs?: Record<string, number>;
+  loseIfBelow?: Record<string, number>;
+  trainingBoosts?: Record<string, number>;
+  trainable?: boolean;
+  summary: string;
+}
+
+export const TRAIT_ATTRIBUTE_RULES: Record<string, TraitAttributeRule> = {
+  'Clinical Finisher': {
+    allowedPositions: ['ST', 'LW', 'RW', 'CAM'],
+    minAttrs: { Finishing: 80, Composure: 74 },
+    loseIfBelow: { Finishing: 72, Composure: 68 },
+    trainingBoosts: { Finishing: 4, Composure: 2 },
+    trainable: true,
+    summary: 'Deadly conversion inside the 18-yard box, especially in 1v1 duels against goalkeepers.',
+  },
+  'Big-Game Clutch': {
+    minAttrs: { Composure: 78, Moral: 75 },
+    loseIfBelow: { Composure: 70 },
+    trainingBoosts: { Composure: 3, Moral: 3 },
+    trainable: true,
+    summary: 'Elevates rating, composure, and conversion in tournament knockouts, derbies, and finals.',
+  },
+  'Finesse Shot': {
+    allowedPositions: ['LW', 'RW', 'CAM', 'ST', 'LM', 'RM'],
+    minAttrs: { Technique: 76, Finishing: 74, Flair: 72 },
+    loseIfBelow: { Technique: 70, Finishing: 68 },
+    trainingBoosts: { Technique: 3, Finishing: 2, Flair: 2 },
+    trainable: true,
+    summary: 'Curled efforts into the far upper or lower corners with high dip and swerve.',
+  },
+  'Long-Range Cannon': {
+    excludedPositions: ['CB', 'GK'],
+    minAttrs: { Longshots: 78, Technique: 74 },
+    loseIfBelow: { Longshots: 71 },
+    trainingBoosts: { Longshots: 4, Technique: 2 },
+    trainable: true,
+    summary: 'Thunderous strikes from 25+ yards out that consistently test the goalkeeper.',
+  },
+  'Killer Through-Balls': {
+    allowedPositions: ['CAM', 'CM', 'CDM', 'LW', 'RW', 'LM', 'RM'],
+    minAttrs: { Vision: 78, Passing: 78, Technique: 74 },
+    loseIfBelow: { Vision: 71, Passing: 71 },
+    trainingBoosts: { Vision: 3, Passing: 3, Technique: 2 },
+    trainable: true,
+    summary: 'Threaded passes cutting through congested midfields and high defensive backlines.',
+  },
+  'Dribble Wizard': {
+    excludedPositions: ['CB', 'GK'],
+    maxHeightCm: 191,
+    minAttrs: { Dribbling: 80, Flair: 76, Acceleration: 75 },
+    loseIfBelow: { Dribbling: 73, Acceleration: 68 },
+    trainingBoosts: { Dribbling: 4, Flair: 2, Acceleration: 1 },
+    trainable: true,
+    summary: 'Glides past multiple challenges in tight spaces with close ball control and agility.',
+  },
+  'Set-Piece Specialist': {
+    excludedPositions: ['GK'],
+    minAttrs: { Technique: 78, Longshots: 74, Crossing: 75 },
+    loseIfBelow: { Technique: 72 },
+    trainingBoosts: { Technique: 3, Longshots: 2, Crossing: 2 },
+    trainable: true,
+    summary: 'Dead-ball accuracy generating direct free kick goals and pinpoint set-piece deliveries.',
+  },
+  'Aerial Titan': {
+    minHeightCm: 186,
+    minAttrs: { Heading: 78, Jumping_Reach: 78 },
+    loseIfBelow: { Jumping_Reach: 70, Heading: 70 },
+    trainingBoosts: { Heading: 4, Jumping_Reach: 2 },
+    trainable: true,
+    summary: 'Commanding aerial presence winning headers in both boxes and dominating high crosses.',
+  },
+  'Ball-Playing Defender': {
+    allowedPositions: ['CB', 'LB', 'RB', 'CDM'],
+    minAttrs: { Passing: 74, Composure: 74, Technique: 72, Tackling: 74 },
+    loseIfBelow: { Passing: 68, Tackling: 68 },
+    trainingBoosts: { Passing: 3, Composure: 3, Technique: 2 },
+    trainable: true,
+    summary: 'Steps out from deep defence with accurate forward distribution to initiate counters.',
+  },
+  'Hard Tackler': {
+    allowedPositions: ['CB', 'LB', 'RB', 'CDM', 'CM'],
+    minAttrs: { Tackling: 78, Aggression: 75, Positioning: 72 },
+    loseIfBelow: { Tackling: 71 },
+    trainingBoosts: { Tackling: 4, Aggression: 2, Positioning: 2 },
+    trainable: true,
+    summary: 'Authoritative ball-winning challenges halting transitions and regaining possession.',
+  },
+  'Engine Room': {
+    allowedPositions: ['CM', 'CDM', 'LM', 'RM', 'LB', 'RB'],
+    minAttrs: { Stamina: 82, Workrate: 80 },
+    loseIfBelow: { Stamina: 73, Workrate: 72 },
+    trainingBoosts: { Stamina: 4, Workrate: 3 },
+    trainable: true,
+    summary: 'Endless box-to-box work ethic sustaining high-tempo pressing and transitions for 90 minutes.',
+  },
+  'Speed Merchant': {
+    excludedPositions: ['GK'],
+    minAttrs: { Pace: 84, Acceleration: 82 },
+    loseIfBelow: { Pace: 77, Acceleration: 75 },
+    trainingBoosts: { Pace: 3, Acceleration: 3 },
+    trainable: true,
+    summary: 'Rapid burst of acceleration stretching defensive structures on counter-attacks.',
+  },
+  'Pressing Monster': {
+    excludedPositions: ['GK'],
+    minAttrs: { Workrate: 80, Aggression: 76, Stamina: 76 },
+    loseIfBelow: { Workrate: 72, Stamina: 70 },
+    trainingBoosts: { Workrate: 3, Aggression: 2, Stamina: 2 },
+    trainable: true,
+    summary: 'Relentless harassment of ball-carriers forcing high turnovers in the opponent half.',
+  },
+  'Injury Prone': {
+    trainable: false,
+    summary: 'Susceptible to heavy challenges and muscular strain; experiences longer recovery layoffs.',
+  },
+  'Captain Material': {
+    minAttrs: { Composure: 78, Workrate: 75 },
+    loseIfBelow: { Composure: 70 },
+    trainingBoosts: { Composure: 3, Workrate: 2 },
+    trainable: true,
+    summary: 'Natural on-pitch leader inspiring squad morale and maintaining team composure under fire.',
+  },
+
+  // Goalkeeper Traits
+  'Sweeper Keeper': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minAttrs: { Rushing_Out_Tendency: 76, Acceleration: 68, Technique: 65 },
+    loseIfBelow: { Rushing_Out_Tendency: 68 },
+    trainingBoosts: { Rushing_Out_Tendency: 4, Acceleration: 2 },
+    trainable: true,
+    summary: 'Proactively charges off the line to sweep up through-balls and relieve defensive pressure.',
+  },
+  'Penalty Saver': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minAttrs: { Reflexes: 78, Composure: 76 },
+    loseIfBelow: { Reflexes: 70 },
+    trainingBoosts: { Reflexes: 3, Composure: 3 },
+    trainable: true,
+    summary: 'Anticipates penalty taker run-ups with uncanny accuracy during regular time and shootouts.',
+  },
+  'One-on-One Wall': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minAttrs: { Goalkeeping: 78, Composure: 76, Reflexes: 76 },
+    loseIfBelow: { Goalkeeping: 71, Reflexes: 70 },
+    trainingBoosts: { Goalkeeping: 3, Reflexes: 2, Composure: 2 },
+    trainable: true,
+    summary: 'Stays big and cuts down shooting angles when facing breakaways and point-blank shots.',
+  },
+  'Commanding Presence': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minHeightCm: 188,
+    minAttrs: { Jumping_Reach: 76, Punching_Tendency: 74, Composure: 74 },
+    loseIfBelow: { Jumping_Reach: 69 },
+    trainingBoosts: { Punching_Tendency: 3, Jumping_Reach: 2, Composure: 2 },
+    trainable: true,
+    summary: 'Dominates the 6-yard box by claiming crosses and punching clear under heavy physical pressure.',
+  },
+  'Reflex Cat': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minAttrs: { Reflexes: 82, Acceleration: 70 },
+    loseIfBelow: { Reflexes: 74 },
+    trainingBoosts: { Reflexes: 4, Acceleration: 1 },
+    trainable: true,
+    summary: 'Ultra-fast instinctive reaction saves against deflections, headers, and quick-fire tap-ins.',
+  },
+  'Long Thrower': {
+    isGk: true,
+    allowedPositions: ['GK'],
+    minAttrs: { Goalkeeping: 74, Vision: 68 },
+    loseIfBelow: { Goalkeeping: 68 },
+    trainingBoosts: { Goalkeeping: 2, Vision: 3 },
+    trainable: true,
+    summary: 'Launches rapid counter-attacks with powerful, accurate overarm throws into midfield.',
+  },
+};
+
+export const GOAL_TYPES: GoalType[] = [
+  'Open Play',
+  'Counter',
+  'Header',
+  'Long Shot',
+  'Curler',
+  'Near-Post Blast',
+  'Volley',
+  'Chip',
+  'Tap-In',
+  'Free Kick',
+  'Solo Run',
+  'Acrobatic',
+  'Bicycle Kick',
+  'Direct Corner',
+  'Penalty',
+];
+
 
 

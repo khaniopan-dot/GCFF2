@@ -43,6 +43,7 @@ export function SeasonEndModal({
 
   const bdorWinner = digest.ballonDor?.top_10?.[0] || null;
   const goldenBoy = digest.goldenBoy?.[0] || null;
+  const puskasWinner = digest.puskas || state.live_season?.puskasWinner || null;
   const promoRel = Object.values(digest.promotionsRelegations || state.live_season?.promotionsRelegations || {});
   const notableRetirees = [...(digest.retiredThisYear || [])]
     .sort((a, b) => (b.peak_overall ?? b.overall) - (a.peak_overall ?? a.overall) || b.career_apps - a.career_apps)
@@ -125,6 +126,14 @@ export function SeasonEndModal({
                 <div className="pt-1.5 border-t border-white/10 text-[11px] text-slate-300">
                   Golden Boy: <span className="font-semibold text-emerald-300">{goldenBoy.name}</span>{' '}
                   <span className="text-slate-400">({goldenBoy.club}, {goldenBoy.age}yo)</span>
+                </div>
+              )}
+              {puskasWinner && (
+                <div className="pt-1.5 border-t border-white/10 text-[11px] text-slate-300">
+                  Puskás Award: <span className="font-semibold text-amber-300">{puskasWinner.playerName}</span>{' '}
+                  <span className="text-slate-400">
+                    ({puskasWinner.club} · {puskasWinner.goalType} · Wk {puskasWinner.week} · {puskasWinner.puskasScore.toFixed(1)} pts)
+                  </span>
                 </div>
               )}
             </div>

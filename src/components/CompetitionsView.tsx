@@ -20,6 +20,7 @@ import {
   getSecondChampionsCupPastWinners,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
+import { formatWeekTag } from '../utils/matchWeekHelpers';
 import type {
   ChampionsKnockoutMatch,
   Confederation,
@@ -76,8 +77,11 @@ function knockoutToMatchResult(k: ChampionsKnockoutMatch): MatchResult {
     ev: k.ev ?? [],
     motm: k.motm ?? null,
     ratings: k.ratings ?? {},
+    et: k.et,
     pens: k.pens ?? undefined,
     winner: k.winner,
+    week: k.week,
+    iconicGoals: k.iconicGoals,
     ...(k.isDerby ? { isDerby: true, rivalryLabel: k.rivalryLabel, rivalryIntensity: k.rivalryIntensity } : {}),
   };
 }
@@ -815,9 +819,9 @@ export function CompetitionsView({
                         }
                         className="flex w-full items-center justify-between gap-2 py-2.5 px-2 text-left text-xs hover:bg-white/[0.04] rounded transition-colors"
                       >
-                        <div className="shrink-0 w-24">
+                        <div className="shrink-0 w-28">
                           <div className="font-mono text-[10px] font-semibold text-amber-400">
-                            MW {d.week} · Derby
+                            {formatWeekTag(d.match, { competition: activeLg, mwIndex: d.week - 1, leagueMwWeekMap: mwToCalWeek })} · MW {d.week}
                           </div>
                           {d.match.rivalryLabel && (
                             <div className="text-[10px] text-slate-500 truncate">{d.match.rivalryLabel}</div>
@@ -895,6 +899,9 @@ export function CompetitionsView({
                       }
                       className="flex w-full items-center justify-between gap-2 py-2.5 px-2 text-left text-xs hover:bg-white/[0.04] rounded transition-colors"
                     >
+                      <span className="shrink-0 rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 tabular-nums">
+                        {formatWeekTag(m, { competition: activeLg, mwIndex: safeWeek - 1, leagueMwWeekMap: mwToCalWeek })}
+                      </span>
                       <div className="min-w-0 flex-1 text-right truncate font-medium text-slate-200">
                         {m.isDerby && (
                           <span
@@ -1343,18 +1350,23 @@ export function CompetitionsView({
                                 {m.away}
                               </button>
                             </div>
-                            <div className="mt-1.5 text-[11px] text-slate-400">
-                              {roundName.includes('Leg 1')
-                                ? '1st Leg'
-                                : m.winner
-                                ? roundName.includes('Leg 2')
-                                  ? `Adv (Agg): ${m.winner}`
-                                  : roundName === 'FINAL'
-                                  ? `Champion: ${m.winner}`
-                                  : `Adv: ${m.winner}`
-                                : 'Drawn'}
-                              {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : m.et ? ' (AET)' : ''}
-                              {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span className="truncate">
+                                {roundName.includes('Leg 1')
+                                  ? '1st Leg'
+                                  : m.winner
+                                  ? roundName.includes('Leg 2')
+                                    ? `Adv (Agg): ${m.winner}`
+                                    : roundName === 'FINAL'
+                                    ? `Champion: ${m.winner}`
+                                    : `Adv: ${m.winner}`
+                                  : 'Drawn'}
+                                {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : m.et ? ' (AET)' : ''}
+                                {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                              </span>
+                              <span className="font-mono text-[10px] text-amber-300/90 shrink-0">
+                                {formatWeekTag(m, { competition: activeDomesticConfig.shortName, stage: roundName })}
+                              </span>
                             </div>
                           </div>
                         ))}
@@ -1593,7 +1605,12 @@ export function CompetitionsView({
                       }}
                       className="cursor-pointer rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 transition-colors hover:border-amber-400/40 hover:bg-[#0B0F17]"
                     >
-                      <div className="text-[11px] font-medium text-slate-400">Semifinal {idx + 1}</div>
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                        <span>Semifinal {idx + 1}</span>
+                        <span className="font-mono text-[10px] text-amber-300">
+                          {formatWeekTag(m, { competition: 'Champions Cup', stage: 'Semi-Finals' })}
+                        </span>
+                      </div>
                       <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
                         <button
                           type="button"
@@ -1664,7 +1681,12 @@ export function CompetitionsView({
                       }}
                       className="cursor-pointer rounded-md border border-amber-400/30 bg-[#0B0F17]/90 p-4 transition-colors hover:border-amber-400/70 hover:bg-[#0B0F17]"
                     >
-                      <div className="text-[11px] font-medium text-amber-400">Champions Cup Final</div>
+                      <div className="flex items-center justify-between text-[11px] font-medium text-amber-400">
+                        <span>Champions Cup Final</span>
+                        <span className="font-mono text-[10px] text-amber-300">
+                          {formatWeekTag(chCup.final, { competition: 'Champions Cup', stage: 'Final' })}
+                        </span>
+                      </div>
                       <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
                         <button
                           type="button"
@@ -1795,6 +1817,9 @@ export function CompetitionsView({
                               }
                               className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-slate-300 transition-colors hover:bg-white/[0.04]"
                             >
+                              <span className="font-mono text-[10px] text-amber-300/90 shrink-0 w-10 text-left">
+                                {formatWeekTag(matchObj, { competition: 'Champions Cup', groupMatchIndex: idx })}
+                              </span>
                               <span className="min-w-0 flex-1 truncate text-right">{m.h}</span>
                               <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono font-semibold text-amber-400 tabular-nums shrink-0">
                                 {m.sc}
@@ -2078,7 +2103,12 @@ export function CompetitionsView({
                       }}
                       className="cursor-pointer rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 transition-colors hover:border-sky-400/40 hover:bg-[#0B0F17]"
                     >
-                      <div className="text-[11px] font-medium text-slate-400">Semifinal {idx + 1}</div>
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                        <span>Semifinal {idx + 1}</span>
+                        <span className="font-mono text-[10px] text-sky-300">
+                          {formatWeekTag(m, { competition: '2nd Champions Cup', stage: 'Semi-Finals' })}
+                        </span>
+                      </div>
                       <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
                         <button
                           type="button"
@@ -2137,7 +2167,12 @@ export function CompetitionsView({
                       }}
                       className="cursor-pointer rounded-md border border-sky-400/35 bg-[#0B0F17]/90 p-4 transition-colors hover:border-sky-400/70 hover:bg-[#0B0F17]"
                     >
-                      <div className="text-[11px] font-medium text-sky-400">2nd Champions Cup Final</div>
+                      <div className="flex items-center justify-between text-[11px] font-medium text-sky-400">
+                        <span>2nd Champions Cup Final</span>
+                        <span className="font-mono text-[10px] text-sky-300">
+                          {formatWeekTag(secCup.final, { competition: '2nd Champions Cup', stage: 'Final' })}
+                        </span>
+                      </div>
                       <div className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
                         <button
                           type="button"
@@ -2258,6 +2293,9 @@ export function CompetitionsView({
                                 }
                                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-slate-300 transition-colors hover:bg-white/[0.04]"
                               >
+                                <span className="font-mono text-[10px] text-sky-300/90 shrink-0 w-10 text-left">
+                                  {formatWeekTag(matchObj, { competition: '2nd Champions Cup', groupMatchIndex: idx })}
+                                </span>
                                 <span className="min-w-0 flex-1 truncate text-right">{m.h}</span>
                                 <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono font-semibold text-amber-400 tabular-nums shrink-0">
                                   {m.sc}
@@ -2503,10 +2541,15 @@ export function CompetitionsView({
                           {m.away}
                         </button>
                       </div>
-                      <div className="mt-1.5 text-[11px] text-slate-400">
-                        Winner: <span className="text-slate-200">{m.winner}</span>
-                        {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : ''}
-                        {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span className="truncate">
+                          Winner: <span className="text-slate-200">{m.winner}</span>
+                          {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : ''}
+                          {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                        </span>
+                        <span className="font-mono text-[10px] text-amber-300/90 shrink-0">
+                          {formatWeekTag(m, { competition: 'Club World Cup', stage: cwcRound })}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -2610,8 +2653,11 @@ export function CompetitionsView({
                         if (cwcGroupWeek !== 'ALL' && cwcGroupWeek !== weekNum) return null;
                         return (
                           <div key={wIdx} className="rounded border border-white/10 bg-[#0B0F17]/60">
-                            <div className="border-b border-white/5 px-2.5 py-1 font-mono text-[11px] text-slate-400">
-                              Round {weekNum}
+                            <div className="flex items-center justify-between border-b border-white/5 px-2.5 py-1 font-mono text-[11px] text-slate-400">
+                              <span>Round {weekNum}</span>
+                              <span className="text-[10px] text-amber-300">
+                                {formatWeekTag(week[0], { competition: 'Club World Cup', groupMatchIndex: wIdx })}
+                              </span>
                             </div>
                             <div className="divide-y divide-white/5">
                               {week.map((m, mIdx) => (
@@ -2911,10 +2957,15 @@ export function CompetitionsView({
                                     {m.away}
                                   </button>
                                 </div>
-                                <div className="mt-1.5 text-[11px] text-slate-400">
-                                  {m.winner ? `Winner: ${m.winner}` : 'Drawn'}
-                                  {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : ''}
-                                  {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                  <span className="truncate">
+                                    {m.winner ? `Winner: ${m.winner}` : 'Drawn'}
+                                    {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : ''}
+                                    {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-amber-300/90 shrink-0">
+                                    {formatWeekTag(m, { competition: activeCupData.shortName, stage: roundName })}
+                                  </span>
                                 </div>
                               </div>
                             ))}
@@ -2994,6 +3045,9 @@ export function CompetitionsView({
                                       }
                                       className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-slate-300 transition-colors hover:bg-white/[0.04]"
                                     >
+                                      <span className="font-mono text-[10px] text-violet-300/90 shrink-0 w-10 text-left">
+                                        {formatWeekTag(m, { competition: activeCupData.shortName })}
+                                      </span>
                                       <span className="min-w-0 flex-1 truncate text-right">{m.h}</span>
                                       <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono font-semibold text-amber-400 tabular-nums shrink-0">
                                         {m.sc}
@@ -3262,6 +3316,9 @@ export function CompetitionsView({
                       }
                       className="flex items-center justify-between rounded-md border border-white/10 bg-[#0B0F17]/75 px-3.5 py-2.5 text-xs hover:border-amber-400/40"
                     >
+                      <span className="font-mono text-[10px] text-amber-300/90 shrink-0 w-11 text-left">
+                        {formatWeekTag(km, { competition: 'World Cup', stage: wcRound })}
+                      </span>
                       <span
                         className={`flex-1 inline-flex items-center justify-end gap-1.5 truncate ${
                           km.winner === km.home ? 'font-bold text-amber-300' : 'text-slate-200'
@@ -3372,8 +3429,8 @@ export function CompetitionsView({
                           }
                           className="flex w-full items-center justify-between rounded border border-white/5 bg-[#0B0F17]/75 px-3 py-1.5 text-xs hover:border-amber-400/40"
                         >
-                          <span className="font-mono text-[10px] text-slate-500 w-10 text-left">
-                            MD{wIdx + 1}
+                          <span className="font-mono text-[10px] text-amber-300/90 w-20 text-left shrink-0">
+                            {formatWeekTag(m, { competition: 'World Cup' })} · MD{wIdx + 1}
                           </span>
                           <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
                             <NationFlag nation={m.h} size="xs" />
@@ -3606,8 +3663,8 @@ export function CompetitionsView({
                         }
                         className="flex items-center justify-between rounded border border-white/10 bg-[#0B0F17]/75 px-3.5 py-2.5 text-xs hover:border-amber-400/40"
                       >
-                        <span className="font-mono text-[10px] text-slate-500 w-16 text-left">
-                          {label}
+                        <span className="font-mono text-[10px] text-slate-400 w-24 text-left shrink-0">
+                          {formatWeekTag(km, { competition: 'European Nations League', stage: label })} · {label}
                         </span>
                         <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
                           <NationFlag nation={km.home} size="xs" />
@@ -3748,6 +3805,9 @@ export function CompetitionsView({
                               }
                               className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
                             >
+                              <span className="font-mono text-[10px] text-amber-300/90 w-11 text-left shrink-0">
+                                {formatWeekTag(m, { competition: 'European Nations League' })}
+                              </span>
                               <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
                               <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
                                 {m.sc}
@@ -3888,6 +3948,9 @@ export function CompetitionsView({
                               }
                               className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
                             >
+                              <span className="font-mono text-[10px] text-sky-300/90 w-11 text-left shrink-0">
+                                {formatWeekTag(m, { competition: 'European Nations League' })}
+                              </span>
                               <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
                               <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
                                 {m.sc}
@@ -4088,8 +4151,8 @@ export function CompetitionsView({
                           }
                           className="flex items-center justify-between rounded border border-white/10 bg-[#0B0F17]/75 px-3.5 py-2.5 text-xs hover:border-amber-400/40"
                         >
-                          <span className="font-mono text-[10px] text-slate-500 w-12 text-left">
-                            {rk}
+                          <span className="font-mono text-[10px] text-slate-400 w-20 text-left shrink-0">
+                            {formatWeekTag(km, { competition: 'Allover World League', stage: rk })} · {rk}
                           </span>
                           <span className="flex-1 inline-flex items-center justify-end gap-1.5 truncate text-slate-200">
                             <NationFlag nation={km.home} size="xs" />
@@ -4227,6 +4290,9 @@ export function CompetitionsView({
                               }
                               className="flex w-full items-center justify-between px-2 py-1 text-xs rounded hover:bg-white/[0.04]"
                             >
+                              <span className="font-mono text-[10px] text-emerald-300/90 w-11 text-left shrink-0">
+                                {formatWeekTag(m, { competition: 'Allover World League' })}
+                              </span>
                               <span className="flex-1 text-right truncate text-slate-300">{m.h}</span>
                               <span className="mx-2 font-mono font-bold text-amber-400 tabular-nums">
                                 {m.sc}

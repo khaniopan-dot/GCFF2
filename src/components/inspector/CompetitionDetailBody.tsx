@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Award, Flame, Globe, Shield, Sparkles, Trophy, Users } from 'lucide-react';
 import { DOMESTIC_CUP_CONFIGS, getDomesticCupConfig } from '../../engine/constants';
+import { formatWeekTag } from '../../utils/matchWeekHelpers';
 import type {
   ChampionsKnockoutMatch,
   CompetitionProfileKind,
@@ -36,8 +37,11 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     ev: km.ev ?? [],
     motm: km.motm ?? null,
     ratings: km.ratings ?? {},
+    et: km.et,
     pens: km.pens ?? undefined,
     winner: km.winner,
+    week: km.week,
+    iconicGoals: km.iconicGoals,
     ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
@@ -614,18 +618,23 @@ export function CompetitionDetailBody({
                                   {m.away}
                                 </button>
                               </div>
-                              <div className="mt-0.5 text-[10px] text-slate-500 font-mono">
-                                {roundName.includes('Leg 1')
-                                  ? '1st Leg'
-                                  : m.winner
-                                  ? roundName.includes('Leg 2')
-                                    ? `Adv (Agg): ${m.winner}`
-                                    : roundName === 'FINAL'
-                                    ? `Champion: ${m.winner}`
-                                    : `Adv: ${m.winner}`
-                                  : 'Drawn'}
-                                {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : m.et ? ' (AET)' : ''}
-                                {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 font-mono">
+                                <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1 py-0.2 text-sky-300">
+                                  {formatWeekTag(m, { competition: meta.title, stage: roundName })}
+                                </span>
+                                <span>
+                                  {roundName.includes('Leg 1')
+                                    ? '1st Leg'
+                                    : m.winner
+                                    ? roundName.includes('Leg 2')
+                                      ? `Adv (Agg): ${m.winner}`
+                                      : roundName === 'FINAL'
+                                      ? `Champion: ${m.winner}`
+                                      : `Adv: ${m.winner}`
+                                    : 'Drawn'}
+                                  {m.pens ? ` (${m.pens.H}-${m.pens.A}p)` : m.et ? ' (AET)' : ''}
+                                  {m.motm ? ` · MOTM: ${m.motm}` : ''}
+                                </span>
                               </div>
                             </div>
                             <button

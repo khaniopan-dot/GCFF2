@@ -1,0 +1,598 @@
+import type { RNG } from './rng';
+import type {
+  GoalType,
+  IconicGoalRecord,
+  LiveSeasonSchedule,
+  MatchesDatabase,
+  MatchResult,
+  Player,
+  PuskasContender,
+  StateFile,
+  TacticalProfile,
+} from '../types/gcff';
+
+export interface GoalDocumentationContext {
+  season: number;
+  week: number;
+  competition: string;
+  stage?: string;
+  league?: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+  homeTier?: 1 | 2 | 'INTL';
+  awayTier?: 1 | 2 | 'INTL';
+  isNationMatch?: boolean;
+  isDerby?: boolean;
+  rivalryLabel?: string;
+  attLineup: Player[];
+  defLineup: Player[];
+  defLeaguePlayers?: Player[];
+}
+
+export function selectSyncedGoalType(
+  shooter: Player,
+  attProfile: TacticalProfile,
+  defProfile: TacticalProfile,
+  attStyle: string,
+  shotXg: number,
+  rng: RNG
+): GoalType {
+  const attrs = shooter.attributes || ({} as Player['attributes']);
+  const traits = shooter.traits || [];
+  const height = shooter.height_cm ?? 180;
+  const heading = attrs.Heading ?? 65;
+  const jumping = attrs.Jumping_Reach ?? 65;
+  const longshots = attrs.Longshots ?? 65;
+  const dribbling = attrs.Dribbling ?? 65;
+  const flair = attrs.Flair ?? 65;
+  const technique = attrs.Technique ?? 65;
+  const finishing = attrs.Finishing ?? 65;
+  const pace = attrs.Pace ?? 65;
+  const crossing = attrs.Crossing ?? 65;
+  const composure = attrs.Composure ?? 65;
+
+  const isAerial =
+    height >= 186 ||
+    heading >= 78 ||
+    jumping >= 79 ||
+    traits.includes('Aerial Titan');
+
+  const weights: Array<[GoalType, number]> = [
+    ['Open Play', 28 + (finishing >= 78 ? 6 : 0)],
+    [
+      'Counter',
+      9 +
+        (attProfile.counterAttack ? 12 : 0) +
+        (attStyle === 'Counter-Attack' ? 10 : 0) +
+        (defProfile.defensiveLine >= 4 ? 5 : 0) +
+        (traits.includes('Speed Merchant') ? 6 : 0),
+    ],
+    [
+      'Header',
+      5 +
+        (isAerial ? 18 : 0) +
+        (height >= 191 ? 8 : 0) +
+        (attProfile.hitEarlyCrosses ? 8 : 0) +
+        (traits.includes('Aerial Titan') ? 10 : 0),
+    ],
+    [
+      'Long Shot',
+      4 +
+        (longshots >= 78 ? 11 : 0) +
+        (traits.includes('Long-Range Cannon') ? 12 : 0) +
+        (attProfile.shootOnSight ? 7 : 0) +
+        (shotXg < 0.09 ? 9 : 0),
+    ],
+    [
+      'Curler',
+      4 +
+        (technique >= 77 ? 9 : 0) +
+        (traits.includes('Finesse Shot') ? 12 : 0) +
+        (['LW', 'RW', 'CAM', 'LM', 'RM'].includes(shooter.position) ? 6 : 0),
+    ],
+    [
+      'Near-Post Blast',
+      4 +
+        (finishing >= 80 && shotXg >= 0.14 ? 7 : 0) +
+        (traits.includes('Clinical Finisher') ? 8 : 0),
+    ],
+    [
+      'Volley',
+      (technique >= 78 ? 5 : 1.5) +
+        (flair >= 76 ? 4 : 0) +
+        (finishing >= 80 ? 3 : 0),
+    ],
+    [
+      'Chip',
+      (flair >= 80 && composure >= 78 ? 5.5 : 1.2) +
+        (traits.includes('Finesse Shot') ? 3 : 0),
+    ],
+    [
+      'Tap-In',
+      (attProfile.workBallIntoBox ? 11 : 5) +
+        (shotXg >= 0.25 ? 10 : 0) +
+        (['ST', 'LW', 'RW'].includes(shooter.position) ? 4 : 0),
+    ],
+    [
+      'Free Kick',
+      (traits.includes('Set-Piece Specialist') ? 7 : 1.8) +
+        (technique >= 82 && longshots >= 78 ? 4 : 0),
+    ],
+    [
+      'Solo Run',
+      (traits.includes('Dribble Wizard') ? 8 : 2) +
+        (dribbling >= 83 && pace >= 80 ? 5 : 0) +
+        (attProfile.runAtDefence ? 5 : 0),
+    ],
+    [
+      'Acrobatic',
+      (flair >= 82 && technique >= 80 ? 3.2 : 0.4) +
+        (jumping >= 80 ? 1.5 : 0),
+    ],
+    [
+      'Bicycle Kick',
+      (flair >= 84 && jumping >= 80 && technique >= 80 ? 2.2 : 0.18),
+    ],
+    [
+      'Direct Corner',
+      (traits.includes('Set-Piece Specialist') && crossing >= 85 && technique >= 85 ? 0.65 : 0.04),
+    ],
+    ['Penalty', 4.5],
+  ];
+
+  const total = weights.reduce((s, [, w]) => s + Math.max(0.01, w), 0);
+  let roll = rng.uniform(0, total);
+  for (const [type, w] of weights) {
+    roll -= Math.max(0.01, w);
+    if (roll <= 0) return type;
+  }
+  return 'Open Play';
+}
+
+const GOAL_TYPE_SPECTACLE: Record<GoalType, number> = {
+  'Bicycle Kick': 34,
+  'Direct Corner': 32,
+  'Acrobatic': 28,
+  'Solo Run': 27,
+  'Volley': 22,
+  'Long Shot': 20,
+  'Chip': 19,
+  'Curler': 16,
+  'Free Kick': 16,
+  'Near-Post Blast': 11,
+  'Header': 10,
+  'Counter': 9,
+  'Open Play': 6,
+  'Tap-In': 2,
+  'Penalty': 1,
+};
+
+export function computeGoalPuskasScore(params: {
+  goalType: GoalType;
+  competition: string;
+  stage?: string;
+  scorerOvr: number;
+  scorerFlair: number;
+  defendersBeatenCount: number;
+  bestDefenderOvr?: number;
+  minute: number;
+  isClutch: boolean;
+  shotXg: number;
+}): number {
+  const {
+    goalType,
+    competition,
+    stage = '',
+    scorerOvr,
+    scorerFlair,
+    defendersBeatenCount,
+    bestDefenderOvr = 75,
+    minute,
+    isClutch,
+    shotXg,
+  } = params;
+
+  const compLower = competition.toLowerCase();
+  const stageLower = stage.toLowerCase();
+  let stageMult = 1.0;
+  if (compLower.includes('world cup')) stageMult = 1.38;
+  else if (compLower.includes('champions cup') && !compLower.includes('2nd')) stageMult = 1.3;
+  else if (compLower.includes('cwc') || compLower.includes('club world')) stageMult = 1.28;
+  else if (compLower.includes('nations') || compLower.includes('allover')) stageMult = 1.18;
+
+  if (stageLower.includes('final')) stageMult += 0.22;
+  else if (stageLower.includes('semi')) stageMult += 0.14;
+  else if (stageLower.includes('quarter')) stageMult += 0.08;
+
+  const base = GOAL_TYPE_SPECTACLE[goalType] ?? 8;
+  const skillBonus = (scorerFlair - 70) * 0.22 + Math.max(0, scorerOvr - 75) * 0.18;
+  const dribbleBonus = defendersBeatenCount * 3.8 + (bestDefenderOvr >= 86 ? 5 : bestDefenderOvr >= 82 ? 2.5 : 0);
+  const clutchBonus = isClutch ? 6 : minute >= 85 ? 3 : 0;
+  const lowXgBonus = shotXg < 0.08 ? 5 : shotXg < 0.15 ? 2.5 : 0;
+
+  return Number(((base + skillBonus + dribbleBonus + clutchBonus + lowXgBonus) * stageMult).toFixed(1));
+}
+
+function buildIconicGoalNarrative(params: {
+  scorerName: string;
+  scorerClub: string;
+  opponent: string;
+  season: number;
+  week: number;
+  minute: number;
+  competition: string;
+  stage: string;
+  scoreline: string;
+  goalType: GoalType;
+  defendersBeaten: Array<{ name: string; ovr: number; pos: string }>;
+  bestDefender?: { name: string; ovr: number; pos: string } | null;
+  rng: RNG;
+}): string {
+  const {
+    scorerName,
+    scorerClub,
+    opponent,
+    season,
+    week,
+    minute,
+    competition,
+    stage,
+    scoreline,
+    goalType,
+    defendersBeaten,
+    bestDefender,
+    rng,
+  } = params;
+
+  const stagePart = stage ? `${competition} (${stage})` : competition;
+  const defenderList = defendersBeaten.map((d) => d.name).join(', ');
+  const bestNote = bestDefender
+    ? bestDefender.ovr >= 88
+      ? ` Among those left trailing was ${bestDefender.name} (${bestDefender.ovr} OVR), widely regarded as one of the finest defenders of the ${season} era.`
+      : bestDefender.ovr >= 83
+        ? ` The sequence included breezing past ${bestDefender.name}, one of ${opponent}'s premier defenders.`
+        : ''
+    : '';
+
+  if (goalType === 'Solo Run' || defendersBeaten.length >= 3) {
+    return `A goal destined to live in football folklore: in ${season} (Wk ${week}) against ${opponent} in ${stagePart}, ${scorerName} picked up possession and wove past ${defendersBeaten.length} ${opponent} defenders (${defenderList}) before burying a breathtaking ${goalType.toLowerCase()} in the ${minute}' minute (${scoreline}).${bestNote}`;
+  }
+
+  if (goalType === 'Bicycle Kick' || goalType === 'Acrobatic' || goalType === 'Volley') {
+    const templates = [
+      `An unforgettable ${season} moment (${stagePart}, Wk ${week}): rising high above ${defenderList || opponent + "'s backline"} in the ${minute}' minute, ${scorerName} unleashed an audacious ${goalType.toLowerCase()} for ${scorerClub} against ${opponent} (${scoreline}).${bestNote}`,
+      `Pure stadium disbelief in ${season}: in the ${minute}' minute of ${scorerClub} vs ${opponent} (${stagePart}, Wk ${week}), ${scorerName} met the ball in mid-air for a sensational ${goalType.toLowerCase()} past ${defenderList || 'a stunned defence'}.${bestNote}`,
+    ];
+    return rng.choice(templates);
+  }
+
+  if (goalType === 'Direct Corner' || goalType === 'Free Kick' || goalType === 'Long Shot' || goalType === 'Curler') {
+    return `A strike replayed for decades: during ${season}'s ${stagePart} clash against ${opponent} (Wk ${week}, ${minute}'), ${scorerName} left ${defenderList || opponent} helpless with a blistering ${goalType.toLowerCase()} into the top corner (${scoreline}).${bestNote}`;
+  }
+
+  return `A signature ${season} triumph: in Wk ${week} of ${stagePart}, ${scorerName} produced an iconic ${goalType.toLowerCase()} in the ${minute}' minute for ${scorerClub} against ${opponent}, outfoxing ${defenderList || 'the backline'} (${scoreline}).${bestNote}`;
+}
+
+/**
+ * Rare full Iconic Goal documentation generator.
+ * Heavily favors Tier 1 clubs, elite players, and major stages (Champions Cup, CWC, World Cup, Finals).
+ */
+export function maybeCreateIconicGoalDocumentation(params: {
+  shooter: Player;
+  scorerClub: string;
+  opponent: string;
+  scorerTier: 1 | 2 | 'INTL';
+  goalType: GoalType;
+  minute: number;
+  shotXg: number;
+  isClutch: boolean;
+  ctx: GoalDocumentationContext;
+  rng: RNG;
+}): IconicGoalRecord | null {
+  const {
+    shooter,
+    scorerClub,
+    opponent,
+    scorerTier,
+    goalType,
+    minute,
+    shotXg,
+    isClutch,
+    ctx,
+    rng,
+  } = params;
+
+  const compLower = ctx.competition.toLowerCase();
+  const stageLower = (ctx.stage || '').toLowerCase();
+
+  const isMajorStage =
+    compLower.includes('world cup') ||
+    compLower.includes('champions cup') && !compLower.includes('2nd') ||
+    compLower.includes('cwc') ||
+    compLower.includes('club world') ||
+    stageLower.includes('final') ||
+    stageLower.includes('semi');
+
+  // Spectacular goal types are far more likely to trigger folklore documentation
+  const spectacularTypes: GoalType[] = [
+    'Bicycle Kick',
+    'Direct Corner',
+    'Acrobatic',
+    'Solo Run',
+    'Volley',
+    'Long Shot',
+    'Chip',
+    'Curler',
+    'Free Kick',
+  ];
+  const isSpectacular = spectacularTypes.includes(goalType);
+  if (goalType === 'Penalty' || goalType === 'Tap-In') {
+    // Only ultra-rare last-minute Champions/WC Final drama
+    if (!(isMajorStage && stageLower.includes('final') && isClutch)) return null;
+  }
+
+  // Very rare base chance (~0.18% for routine league goals, rising to ~2.8%-4.5% for major stage Tier 1 wonder-goals)
+  let prob = 0.0014;
+  if (scorerTier === 1 || scorerTier === 'INTL') prob *= 2.4;
+  else prob *= 0.35; // Tier 2 rarely gets full folklore unless extraordinary
+  if (isMajorStage) prob *= 3.2;
+  if (stageLower.includes('final')) prob *= 2.1;
+  if (ctx.isDerby) prob *= 1.65;
+  if (isSpectacular) prob *= 3.0;
+  if (goalType === 'Bicycle Kick' || goalType === 'Direct Corner' || goalType === 'Solo Run') prob *= 1.9;
+  if (shooter.overall >= 88) prob *= 1.85;
+  else if (shooter.overall >= 83) prob *= 1.3;
+  if (isClutch) prob *= 1.45;
+
+  // Hard cap so even a World Cup Final Bicycle Kick remains special
+  prob = Math.min(0.11, prob);
+  if (rng.random() >= prob) return null;
+
+  // Identify real opponent defenders on pitch / in squad
+  const defCandidates = [...(ctx.defLineup || []), ...(ctx.defLeaguePlayers || [])]
+    .filter((p) => ['CB', 'LB', 'RB', 'CDM'].includes(p.position))
+    .reduce<Player[]>((acc, cur) => {
+      if (!acc.some((x) => x.id === cur.id || x.name === cur.name)) acc.push(cur);
+      return acc;
+    }, []);
+
+  const beatenCount =
+    goalType === 'Solo Run'
+      ? rng.randint(3, 5)
+      : isSpectacular
+        ? rng.randint(2, 4)
+        : rng.randint(1, 3);
+
+  const pool = [...defCandidates];
+  rng.shuffle(pool);
+  const beatenPlayers = pool.slice(0, Math.min(beatenCount, pool.length));
+  const bestDef =
+    beatenPlayers.length > 0
+      ? [...beatenPlayers].sort((a, b) => (b.overall ?? 70) - (a.overall ?? 70))[0]
+      : null;
+
+  const scoreline = `${ctx.homeScore}-${ctx.awayScore}`;
+  const puskasScore = computeGoalPuskasScore({
+    goalType,
+    competition: ctx.competition,
+    stage: ctx.stage,
+    scorerOvr: shooter.overall,
+    scorerFlair: shooter.attributes?.Flair ?? 75,
+    defendersBeatenCount: beatenPlayers.length,
+    bestDefenderOvr: bestDef?.overall ?? 75,
+    minute,
+    isClutch,
+    shotXg,
+  });
+
+  const narrative = buildIconicGoalNarrative({
+    scorerName: shooter.name,
+    scorerClub,
+    opponent,
+    season: ctx.season,
+    week: ctx.week,
+    minute,
+    competition: ctx.competition,
+    stage: ctx.stage || '',
+    scoreline,
+    goalType,
+    defendersBeaten: beatenPlayers.map((d) => ({ name: d.name, ovr: d.overall, pos: d.position })),
+    bestDefender: bestDef ? { name: bestDef.name, ovr: bestDef.overall, pos: bestDef.position } : null,
+    rng,
+  });
+
+  return {
+    id: `iconic_${ctx.season}_${ctx.week}_${shooter.id}_${minute}_${Math.random().toString(36).slice(2, 6)}`,
+    season: ctx.season,
+    week: ctx.week,
+    competition: ctx.competition,
+    stage: ctx.stage || (ctx.league ? `${ctx.league} Matchday` : 'Tournament'),
+    league: ctx.league ?? null,
+    minute,
+    scorerId: shooter.id,
+    scorerName: shooter.name,
+    scorerClub,
+    scorerPos: shooter.position,
+    scorerOvr: shooter.overall,
+    scorerTier,
+    opponent,
+    isNationMatch: ctx.isNationMatch,
+    homeTeam: ctx.homeTeam,
+    awayTeam: ctx.awayTeam,
+    scoreline,
+    goalType,
+    defendersBeatenCount: beatenPlayers.length,
+    defendersBeatenNames: beatenPlayers.map((d) => d.name),
+    bestDefenderBeaten: bestDef
+      ? { name: bestDef.name, ovr: bestDef.overall, pos: bestDef.position, club: opponent }
+      : null,
+    narrative,
+    puskasScore,
+  };
+}
+
+export function computeSeasonPuskasAward(
+  state: StateFile,
+  matchesDb: MatchesDatabase | null | undefined,
+  live?: LiveSeasonSchedule | null
+): { winner: PuskasContender | null; top5: PuskasContender[] } {
+  const season = state.meta?.year || 2026;
+  const playerMap = new Map<string, { player: Player; club: string; league: string }>();
+  for (const [lgCode, lg] of Object.entries(state.players || {})) {
+    for (const [clubName, club] of Object.entries(lg.clubs || {})) {
+      for (const p of club.players || []) {
+        playerMap.set(p.name, { player: p, club: clubName, league: lgCode });
+        playerMap.set(p.id, { player: p, club: clubName, league: lgCode });
+      }
+    }
+  }
+
+  const candidates: PuskasContender[] = [];
+  const seenKeys = new Set<string>();
+
+  // 1. Prioritize all documented Iconic Goals from this season
+  const iconicPool: IconicGoalRecord[] = [
+    ...(live?.iconicGoals || []),
+    ...(state.iconic_goals || []).filter((g) => g.season === season),
+  ];
+
+  for (const ig of iconicPool) {
+    if (ig.season !== season) continue;
+    const key = `${ig.scorerName}_${ig.minute}_${ig.homeTeam}_${ig.awayTeam}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    candidates.push({
+      rank: 0,
+      goalId: ig.id,
+      playerId: ig.scorerId,
+      playerName: ig.scorerName,
+      club: ig.scorerClub,
+      league: ig.league || playerMap.get(ig.scorerName)?.league || 'Global',
+      position: ig.scorerPos,
+      opponent: ig.opponent,
+      competition: ig.competition,
+      stage: ig.stage,
+      season: ig.season,
+      week: ig.week,
+      minute: ig.minute,
+      scoreline: ig.scoreline,
+      goalType: ig.goalType,
+      defendersBeatenCount: ig.defendersBeatenCount,
+      bestDefenderBeatenName: ig.bestDefenderBeaten?.name || null,
+      puskasScore: ig.puskasScore + 6, // Iconic folklore bonus
+      narrative: ig.narrative,
+      aiFolklore: ig.aiFolklore,
+    });
+  }
+
+  // 2. Scan match events from MatchesDatabase for high-spectacle goals so there is ALWAYS a rich Top 5
+  const scanMatch = (
+    m: Omit<Partial<MatchResult>, 'pens'> & {
+      h?: string;
+      a?: string;
+      home?: string;
+      away?: string;
+      sc?: string;
+      score?: string;
+      ev?: MatchResult['ev'];
+      week?: number;
+      pens?: { H: number; A: number } | null;
+    },
+    competition: string,
+    stage: string,
+    leagueCode: string
+  ) => {
+    const home = m.h || m.home || '';
+    const away = m.a || m.away || '';
+    const sc = m.sc || m.score || '0-0';
+    const wk = m.week || 15;
+    for (const ev of m.ev || []) {
+      if (ev[1] !== 'G') continue;
+      const min = ev[0];
+      const side = ev[2];
+      const scorerName = ev[3];
+      const gType = (ev[5] || 'Open Play') as GoalType;
+      if (gType === 'Penalty' || gType === 'Tap-In' || gType === 'Open Play') continue;
+
+      const key = `${scorerName}_${min}_${home}_${away}`;
+      if (seenKeys.has(key)) continue;
+
+      const found = playerMap.get(scorerName);
+      const club = side === 'H' ? home : away;
+      const opponent = side === 'H' ? away : home;
+      const p = found?.player;
+      const score = computeGoalPuskasScore({
+        goalType: gType,
+        competition,
+        stage,
+        scorerOvr: p?.overall ?? 78,
+        scorerFlair: p?.attributes?.Flair ?? 74,
+        defendersBeatenCount: gType === 'Solo Run' ? 3 : gType === 'Bicycle Kick' || gType === 'Acrobatic' ? 2 : 1,
+        minute: min,
+        isClutch: min >= 82,
+        shotXg: gType === 'Long Shot' || gType === 'Direct Corner' ? 0.06 : 0.14,
+      });
+
+      if (score < 22) continue;
+      seenKeys.add(key);
+
+      candidates.push({
+        rank: 0,
+        playerId: p?.id,
+        playerName: scorerName,
+        club,
+        league: found?.league || leagueCode,
+        position: p?.position || 'FWD',
+        opponent,
+        competition,
+        stage,
+        season,
+        week: wk,
+        minute: min,
+        scoreline: sc,
+        goalType: gType,
+        defendersBeatenCount: gType === 'Solo Run' ? 3 : 1,
+        puskasScore: score,
+        narrative: `${scorerName} struck a sensational ${gType.toLowerCase()} in the ${min}' minute for ${club} against ${opponent} in ${competition}${stage ? ` (${stage})` : ''} (${sc}).`,
+      });
+    }
+  };
+
+  if (matchesDb) {
+    for (const [lgCode, lgData] of Object.entries(matchesDb.leagues || {})) {
+      (lgData.weeks || []).forEach((wkMatches, idx) => {
+        for (const m of wkMatches) {
+          scanMatch(m, `${lgData.name}`, `MW ${idx + 1}`, lgCode);
+        }
+      });
+    }
+    for (const dc of Object.values(matchesDb.domestic_cups || {})) {
+      for (const [rnd, ms] of Object.entries(dc.rounds || {})) {
+        for (const m of ms) scanMatch(m, dc.name, rnd, dc.tier1Code);
+      }
+    }
+    if (matchesDb.champions_cup) {
+      for (const ms of Object.values(matchesDb.champions_cup.group_results || {})) {
+        for (const m of ms as MatchResult[]) scanMatch(m, 'Champions Cup', 'Group Stage', 'EU');
+      }
+      for (const m of matchesDb.champions_cup.semis || []) scanMatch(m, 'Champions Cup', 'Semi-Finals', 'EU');
+      if (matchesDb.champions_cup.final) scanMatch(matchesDb.champions_cup.final, 'Champions Cup', 'Final', 'EU');
+    }
+    if (matchesDb.world_cup) {
+      for (const [rnd, ms] of Object.entries(matchesDb.world_cup.knockout || {})) {
+        for (const m of ms || []) scanMatch(m, 'FIFA World Cup', rnd, 'INTL');
+      }
+    }
+  } else if (live?.thisWeekMatches) {
+    for (const item of live.thisWeekMatches) {
+      scanMatch(item.match, item.competition, '', item.league || 'Global');
+    }
+  }
+
+  candidates.sort((a, b) => b.puskasScore - a.puskasScore);
+  const top5 = candidates.slice(0, 5).map((c, idx) => ({ ...c, rank: idx + 1 }));
+  return { winner: top5[0] || null, top5 };
+}

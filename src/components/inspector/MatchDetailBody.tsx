@@ -1,12 +1,18 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, Play } from 'lucide-react';
+import { ArrowLeftRight, Play, Sparkles } from 'lucide-react';
 import { getNationalTeamClubProxy } from '../../engine/international';
 import { getMatchRivalryInfo } from '../../engine/leadership';
+import { enhanceIconicGoalFolklore, formatFolkloreText } from '../../utils/aiFolklore';
+import {
+  formatWeekTag,
+  getLeagueMwWeekMap,
+  resolveMatchCalendarWeek,
+} from '../../utils/matchWeekHelpers';
 import {
   isNationalTeamName,
   resolveNationalTeamState,
 } from '../../utils/nationHelpers';
-import type { Club, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
+import type { Club, IconicGoalRecord, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
 import { NationFlag } from '../common/NationFlag';
 import { StudioIcon } from '../common/StudioIcon';
 import { MatchHighlightsModal } from './MatchHighlightsModal';
@@ -22,18 +28,22 @@ interface MatchDetailBodyProps {
   subtitle?: string;
   state: StateFile;
   onInspect: (t: InspectorTarget) => void;
+  onUpdateState?: (newState: StateFile) => void;
 }
 
 type MatchTab = 'pitch' | 'stats' | 'ratings';
 type EventFilter = 'ALL' | 'G' | 'S' | 'T' | 'C';
 
-export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDetailBodyProps) {
+export function MatchDetailBody({ match, subtitle, state, onInspect, onUpdateState }: MatchDetailBodyProps) {
   const [tab, setTab] = useState<MatchTab>('pitch');
   const [activeSide, setActiveSide] = useState<'H' | 'A'>('H');
   const [showAfterSubs, setShowAfterSubs] = useState<boolean>(true);
   const [formationPhase, setFormationPhase] = useState<'in' | 'out'>('in');
   const [eventFilter, setEventFilter] = useState<EventFilter>('ALL');
   const [showHighlights, setShowHighlights] = useState<boolean>(false);
+  const [enhancingGoalId, setEnhancingGoalId] = useState<string | null>(null);
+  const [enhanceError, setEnhanceError] = useState<string | null>(null);
+  const [localFolkloreOverrides, setLocalFolkloreOverrides] = useState<Record<string, string>>({});
 
   const {
     homeClub,
@@ -302,6 +312,82 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
     return resolved.isDerby ? resolved : null;
   }, [match.isDerby, match.rivalryLabel, match.rivalryIntensity, match.h, match.a, homeClub, awayClub, homeIsNation, awayIsNation]);
 
+  const calWeek = useMemo(
+    () =>
+      resolveMatchCalendarWeek(match, {
+        competition: match.competition || subtitle,
+        leagueMwWeekMap: getLeagueMwWeekMap(state.live_season),
+      }),
+    [match, subtitle, state.live_season]
+  );
+
+  const matchIconicGoals = useMemo<IconicGoalRecord[]>(() => {
+    const byKey = new Map<string, IconicGoalRecord>();
+    const putGoal = (g: IconicGoalRecord, prefer = false) => {
+      const key = g.id || `${g.season}_${g.week}_${g.scorerName}_${g.minute}`;
+      const existing = byKey.get(key);
+      if (!existing || prefer || (g.aiFolklore && !existing.aiFolklore)) {
+        byKey.set(key, g);
+      }
+    };
+    for (const g of match.iconicGoals || []) {
+      putGoal(g);
+    }
+    for (const g of state.iconic_goals || []) {
+      const sameTeams = g.homeTeam === match.h && g.awayTeam === match.a && g.scoreline === match.sc;
+      const sameWeek = !calWeek || g.week === calWeek;
+      if (sameTeams && sameWeek) {
+        putGoal(g, true);
+      }
+    }
+    return Array.from(byKey.values()).map((g) => {
+      const override = localFolkloreOverrides[g.id];
+      return override ? { ...g, aiFolklore: override } : g;
+    });
+  }, [match.iconicGoals, match.h, match.a, match.sc, state.iconic_goals, calWeek, localFolkloreOverrides]);
+
+  const handleEnhanceGoal = async (goal: IconicGoalRecord) => {
+    setEnhanceError(null);
+    setEnhancingGoalId(goal.id);
+    try {
+      const res = await enhanceIconicGoalFolklore(goal);
+      const formatted = formatFolkloreText(res);
+      setLocalFolkloreOverrides((prev) => ({ ...prev, [goal.id]: formatted }));
+
+      if (onUpdateState) {
+        const nextState = structuredClone(state) as StateFile;
+        const applyList = (arr?: IconicGoalRecord[]) => {
+          if (!arr) return;
+          for (const item of arr) {
+            if (
+              item.id === goal.id ||
+              (item.scorerName === goal.scorerName &&
+                item.season === goal.season &&
+                item.week === goal.week &&
+                item.minute === goal.minute)
+            ) {
+              item.aiFolklore = formatted;
+            }
+          }
+        };
+        applyList(nextState.iconic_goals);
+        applyList(nextState.live_season?.iconicGoals);
+        for (const lg of Object.values(nextState.players || {})) {
+          for (const cl of Object.values(lg.clubs || {})) {
+            for (const p of cl.players || []) {
+              applyList(p.iconic_goals);
+            }
+          }
+        }
+        onUpdateState(nextState);
+      }
+    } catch (err) {
+      setEnhanceError(err instanceof Error ? err.message : 'Failed to enhance goal folklore.');
+    } finally {
+      setEnhancingGoalId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Match Scoreboard Banner */}
@@ -373,6 +459,11 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
+          {calWeek && (
+            <span className="rounded border border-sky-400/35 bg-sky-400/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-300 tabular-nums">
+              {formatWeekTag(calWeek)}
+            </span>
+          )}
           {match.pens && (
             <span className="font-mono text-amber-300 tabular-nums">
               Penalties: {match.pens.H}–{match.pens.A} (Winner: {match.winner})
@@ -433,6 +524,111 @@ export function MatchDetailBody({ match, subtitle, state, onInspect }: MatchDeta
           )}
         </div>
       </div>
+
+      {/* Iconic Goal Documentation */}
+      {matchIconicGoals.length > 0 && (
+        <div className="space-y-3">
+          {enhanceError && (
+            <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
+              {enhanceError}
+            </div>
+          )}
+          {matchIconicGoals.map((goal) => (
+            <div
+              key={goal.id}
+              className="rounded-lg border border-amber-400/35 bg-gradient-to-br from-amber-500/[0.08] via-[#121824] to-[#121824] p-4 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded border border-amber-400/45 bg-amber-400/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    Iconic Goal Documentation
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-sky-300">
+                    {formatWeekTag(goal.week)} · {goal.minute}&apos; · {goal.goalType}
+                  </span>
+                  <span className="rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tabular-nums">
+                    Puskás {goal.puskasScore.toFixed(1)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={enhancingGoalId === goal.id}
+                  onClick={() => handleEnhanceGoal(goal)}
+                  className="inline-flex items-center gap-1.5 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    {enhancingGoalId === goal.id
+                      ? 'Enhancing Chronicle...'
+                      : goal.aiFolklore
+                      ? 'Regenerate AI Folklore'
+                      : 'Enhance Folklore (AI)'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onInspect({
+                      kind: 'player',
+                      name: goal.scorerName,
+                      id: goal.scorerId,
+                      club: goal.isNationMatch ? undefined : goal.scorerClub,
+                    })
+                  }
+                  className="font-semibold text-amber-300 hover:underline"
+                >
+                  {goal.scorerName} ({goal.scorerPos}, {goal.scorerOvr} OVR)
+                </button>
+                <span className="text-slate-500">·</span>
+                <span>{goal.scorerClub}</span>
+                {goal.defendersBeatenCount > 0 && (
+                  <>
+                    <span className="text-slate-500">·</span>
+                    <span className="font-mono text-[11px] text-slate-200">
+                      Beat {goal.defendersBeatenCount} defender{goal.defendersBeatenCount === 1 ? '' : 's'}
+                      {goal.defendersBeatenNames.length > 0
+                        ? `: ${goal.defendersBeatenNames.join(', ')}`
+                        : ''}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {goal.bestDefenderBeaten && (
+                <div className="rounded border border-white/10 bg-[#0B0F17]/75 px-3 py-1.5 text-[11px] text-slate-300">
+                  Best Defender Beaten:{' '}
+                  <button
+                    type="button"
+                    onClick={() => onInspect({ kind: 'player', name: goal.bestDefenderBeaten!.name })}
+                    className="font-semibold text-sky-300 hover:underline"
+                  >
+                    {goal.bestDefenderBeaten.name}
+                  </button>{' '}
+                  <span className="font-mono text-slate-400">
+                    ({goal.bestDefenderBeaten.pos}, {goal.bestDefenderBeaten.ovr} OVR
+                    {goal.bestDefenderBeaten.club ? ` · ${goal.bestDefenderBeaten.club}` : ''})
+                  </span>
+                </div>
+              )}
+
+              <p className="text-xs leading-relaxed text-slate-200">{goal.narrative}</p>
+
+              {goal.aiFolklore && (
+                <div className="rounded-md border border-amber-400/25 bg-[#0B0F17]/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-100">
+                  <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                    <Sparkles className="h-3 w-3" />
+                    <span>Archival AI Chronicle</span>
+                  </div>
+                  {goal.aiFolklore}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Sub-page Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">

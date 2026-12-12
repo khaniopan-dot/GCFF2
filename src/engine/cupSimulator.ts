@@ -1,3 +1,4 @@
+import { getLeagueTier } from './constants';
 import { clampFloat } from './generator';
 import { RNG } from './rng';
 import type {
@@ -5,6 +6,7 @@ import type {
   Club,
   CustomCupTemplate,
   DynamicCupData,
+  IconicGoalRecord,
   LeagueEntry,
   MatchResult,
   StandingRow,
@@ -25,6 +27,12 @@ export type SimulateMatchFn = (
     maxSubs?: number;
     extraSubInET?: boolean;
     neutralVenue?: boolean;
+    season?: number;
+    week?: number;
+    competitionLabel?: string;
+    stage?: string;
+    clubTierMap?: Record<string, 1 | 2>;
+    onIconicGoal?: (g: IconicGoalRecord) => void;
   }
 ) => MatchResult;
 
@@ -118,6 +126,9 @@ function toKoMatch(m: MatchResult, overrideScore?: string, overrideWinner?: stri
     goalTypes: m.goalTypes,
     ev: m.ev,
     ratings: m.ratings,
+    ...(m.week !== undefined ? { week: m.week } : {}),
+    ...(m.competition ? { competition: m.competition } : {}),
+    ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
   };
 }
 
@@ -140,7 +151,8 @@ export function simulateCustomCup(
   recoverInjuriesFn: (clubs: Record<string, Club>, teamNames?: string[]) => void,
   rng: RNG,
   season: number,
-  onRoundComplete?: () => void
+  onRoundComplete?: () => void,
+  onIconicGoal?: (g: IconicGoalRecord) => void
 ): DynamicCupData | null {
   if (cup.frequency === 'BIENNIAL' && season % 2 !== 0) return null;
   if (cup.frequency === 'QUADRENNIAL' && season % 4 !== 0) return null;
@@ -292,6 +304,12 @@ export function simulateCustomCup(
     }
   };
 
+  const clubTierMap: Record<string, 1 | 2> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const t = getLeagueTier(lgCode, lgInfo);
+    for (const cn of Object.keys(lgInfo.clubs || {})) clubTierMap[cn] = t;
+  }
+
   const allowET = cup.extraTimeRule === 'EXTRA_TIME_AND_PENS';
   const allowPens = cup.extraTimeRule !== 'NO_PENS';
   const baseOpts = {
@@ -300,6 +318,11 @@ export function simulateCustomCup(
     maxSubs: cup.maxSubs || 5,
     extraSubInET: cup.extraSubInET ?? true,
     neutralVenue: cup.neutralFinal,
+    season,
+    week: 40,
+    competitionLabel: cup.name,
+    clubTierMap,
+    onIconicGoal,
   };
 
   const groupsOut: Record<string, StandingRow[]> = {};
@@ -318,6 +341,7 @@ export function simulateCustomCup(
       recoverInjuriesFn(clubLookup, [home, away]);
       const leg1 = simulateMatchFn(home, away, clubLookup[home], clubLookup[away], rng, false, 'cup', `${roundLabel} Leg 1`, {
         ...baseOpts,
+        stage: `${roundLabel} Leg 1`,
         neutralVenue: false,
       });
       recordMatchStats(leg1);
@@ -325,6 +349,7 @@ export function simulateCustomCup(
       recoverInjuriesFn(clubLookup, [home, away]);
       const leg2 = simulateMatchFn(away, home, clubLookup[away], clubLookup[home], rng, false, 'cup', `${roundLabel} Leg 2`, {
         ...baseOpts,
+        stage: `${roundLabel} Leg 2`,
         neutralVenue: false,
       });
       recordMatchStats(leg2);
@@ -353,7 +378,7 @@ export function simulateCustomCup(
           true,
           'cup',
           `${roundLabel} Decider`,
-          { ...baseOpts, neutralVenue: false }
+          { ...baseOpts, stage: `${roundLabel} Decider`, neutralVenue: false }
         );
         // Treat decider goals/pens as resolution when agg level
         winner = decider.winner || (rng.random() < 0.5 ? home : away);
@@ -383,7 +408,7 @@ export function simulateCustomCup(
       true,
       'cup',
       roundLabel,
-      { ...baseOpts, neutralVenue: neutral }
+      { ...baseOpts, stage: roundLabel, neutralVenue: neutral }
     );
     recordMatchStats(m, neutral);
     const w = m.winner || (m.hg >= m.ag ? hTeam : aTeam);
@@ -408,6 +433,7 @@ export function simulateCustomCup(
       for (const [home, away] of wk) {
         const m = simulateMatchFn(home, away, clubLookup[home], clubLookup[away], rng, false, 'cup', `${cup.shortName} MD${wIdx + 1}`, {
           ...baseOpts,
+          stage: `MD${wIdx + 1}`,
           neutralVenue: false,
         });
         recordMatchStats(m);
@@ -490,7 +516,7 @@ export function simulateCustomCup(
               false,
               'cup',
               `${cup.shortName} Grp ${gs.letter} MD${wIdx + 1}`,
-              { ...baseOpts, neutralVenue: false }
+              { ...baseOpts, stage: `Group ${gs.letter}`, neutralVenue: false }
             );
             recordMatchStats(m);
             gs.gMatches.push(m);

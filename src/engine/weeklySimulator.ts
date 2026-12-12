@@ -35,6 +35,7 @@ import {
   finalizeDomesticCupsData,
   initLiveDomesticCupsForSeason,
 } from './domesticCup';
+import { computeSeasonPuskasAward } from './goalDocumentation';
 import {
   buildLoanNewsEvent,
   evaluateWinterLoanRecalls,
@@ -123,6 +124,11 @@ import {
   starterAvg,
   type TransferValuationQuote,
 } from './simulator';
+import {
+  advanceClubOngoingTasksWeek,
+  autoScheduleClubTrainingTasks,
+  evaluateAndPruneLostTraits,
+} from './traitsAndTraining';
 import type {
   AlloverLeagueSeasonData,
   BallonDorResult,
@@ -134,6 +140,8 @@ import type {
   CupData,
   DynamicCupData,
   GoalType,
+  HistoricalHattrickRecord,
+  IconicGoalRecord,
   LeagueEntry,
   LiveBallonDorContender,
   LiveChampionsCupState,
@@ -148,6 +156,7 @@ import type {
   PoolManager,
   PreAgreedTransfer,
   PromotionRelegationSummary,
+  PuskasContender,
   RepChangeEntry,
   SeasonAwardWinnersSummary,
   SeasonBundle,
@@ -596,6 +605,8 @@ function mapKoMatch(m: MatchResult): ChampionsKnockoutMatch {
     goalTypes: m.goalTypes,
     ev: m.ev,
     ratings: m.ratings,
+    ...(m.week !== undefined ? { week: m.week } : {}),
+    ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
   };
 }
 
@@ -1014,6 +1025,10 @@ function applyWeeklyPlayerDevelopment(
         }
       }
 
+      if (stepDir < 0) {
+        evaluateAndPruneLostTraits(p);
+      }
+
       if (age >= (p.position === 'GK' ? 34 : 31)) {
         p.potential = Math.max(p.overall, Math.min(p.potential ?? p.overall, p.overall));
       } else if (age >= 28 && p.overall < cur) {
@@ -1237,6 +1252,9 @@ function buildLiveDigestAndText(
     domesticCupAwards: YearbookDigest['domesticCupAwards'];
     managerOfSeason: YearbookDigest['managerOfSeason'];
     worldHealth: WorldHealthStats;
+    puskas: PuskasContender | null;
+    puskasTop5: PuskasContender[];
+    iconicGoals: IconicGoalRecord[];
   }>
 ): { digest: YearbookDigest; yearbookText: string } {
   const domesticAwardsFromLive =
@@ -1247,6 +1265,25 @@ function buildLiveDigestAndText(
           return Object.keys(fin.awards).length ? fin.awards : undefined;
         })()
       : undefined);
+
+  const seasonHattricks: HistoricalHattrickRecord[] = [
+    ...(live.allHattricks || []),
+    ...(live.championsHattricks || []),
+    ...(live.secondChampionsHattricks || []),
+  ].map((h, idx) => ({
+    id: `ht_${live.season}_${idx}_${h.player}`,
+    year: h.year ?? live.season,
+    week: h.week,
+    player: h.player,
+    club: h.club,
+    opponent: h.opponent,
+    score: h.score,
+    goals: h.goals,
+    minutes: h.minutes,
+    competition: h.competition,
+    league: h.league,
+    motm: h.motm,
+  }));
 
   const digest = buildYearbookDigest(state, matchesDb, {
     retiredThisYear: live.retiredThisYear,
@@ -1268,6 +1305,10 @@ function buildLiveDigestAndText(
     abandonedFacilitiesCount: live.abandonedFacilitiesCount,
     boardActions: live.boardActions,
     managerChanges: live.managerChanges,
+    puskas: live.puskasWinner ?? null,
+    puskasTop5: live.puskasTop5 ?? [],
+    iconicGoals: live.iconicGoals ?? [],
+    seasonHattricks,
     ...extra,
     ...(domesticAwardsFromLive ? { domesticCupAwards: domesticAwardsFromLive } : {}),
   });
@@ -1394,6 +1435,9 @@ export function initializeLiveSeason(
     preAgreedExecutedThisWindow: 0,
     seasonLoans: [],
     live_domestic_cups: initLiveDomesticCupsForSeason(state, season, rng, preSeasonPredictions),
+    iconicGoals: [],
+    puskasWinner: null,
+    puskasTop5: [],
     allHattricks: [],
     championsHattricks: [],
     secondChampionsHattricks: [],
@@ -1481,7 +1525,9 @@ function runChampionsMatchday(
   rng: RNG,
   hattricksOut: LiveSeasonSchedule['championsHattricks'],
   thisWeekMatches: LiveSeasonSchedule['thisWeekMatches'],
-  newsQueue: WeeklyNewsEvent[]
+  newsQueue: WeeklyNewsEvent[],
+  clubTierMap: Record<string, 1 | 2>,
+  onIconicGoal: (g: IconicGoalRecord) => void
 ) {
   const compKey = isSecondTier ? 'second_champions' : 'champions';
   const compLabel = isSecondTier ? 'Second Champions Cup' : 'Champions Cup';
@@ -1504,7 +1550,14 @@ function runChampionsMatchday(
       false,
       compKey,
       `${compLabel} Group ${letter}`,
-      { season }
+      {
+        season,
+        week,
+        competitionLabel: compLabel,
+        stage: `Group ${letter}`,
+        clubTierMap,
+        onIconicGoal,
+      }
     );
     const hFin = clubLookup[home]?.finances;
     if (hFin) {
@@ -1513,7 +1566,7 @@ function runChampionsMatchday(
       hFin.balance += gateM;
       hFin.season_revenue.matchday_tickets += gateM;
     }
-    hattricksOut.push(...extractHattricks(m, `${compLabel} Group ${letter}`, null));
+    hattricksOut.push(...extractHattricks(m, `${compLabel} Group ${letter}`, null, week, season));
     liveChamp.allMatches.push(m);
     gm.matchRecords.push(m);
     gm.mdPlayed += 1;
@@ -1612,6 +1665,27 @@ export function simulateSingleWeek(
   const weekNews: WeeklyNewsEvent[] = [];
   const thisWeekMatches: LiveSeasonSchedule['thisWeekMatches'] = [];
   const { clubLookup, clubLeague } = buildClubMaps(db);
+  const clubTierMap: Record<string, 1 | 2> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const t = getLeagueTier(lgCode, lgInfo);
+    for (const cn of Object.keys(lgInfo.clubs || {})) clubTierMap[cn] = t;
+  }
+  const onIconicGoal = (g: IconicGoalRecord) => {
+    live.iconicGoals = [...(live.iconicGoals || []), g];
+    state.iconic_goals = [...(state.iconic_goals || []), g].slice(-300);
+    weekNews.push({
+      id: `news_iconic_${g.id}`,
+      week: nextWeek,
+      season,
+      category: 'match',
+      importance: 'major',
+      title: `Iconic Goal Documented: ${g.scorerName} (${g.scorerClub})`,
+      detail: g.narrative,
+      entityType: 'player',
+      entityName: g.scorerName,
+      secondaryClub: g.opponent,
+    });
+  };
 
   const standingsBefore = buildStandingsSummary(db, live.league_tables);
   const prevSettledMap: Record<string, { tv: number; comm: number }> =
@@ -1667,10 +1741,14 @@ export function simulateSingleWeek(
     }
   }
 
-  // 2. Injury Recovery & Player Weekly Development
+  // 2. Injury Recovery, Club Ongoing Training Tasks & Player Weekly Development
   for (const lgInfo of Object.values(db)) {
     recoverInjuries(lgInfo.clubs, undefined, rng);
   }
+  if (nextWeek === 1 || nextWeek === 21) {
+    autoScheduleClubTrainingTasks(state, season, nextWeek, rng);
+  }
+  advanceClubOngoingTasksWeek(state, live, season, nextWeek, weekNews, rng);
 
   // 3. Transfer Windows (Summer Wks 1-6, Winter Wks 20-23) & Pre-Agreed Deals
   const windowState = getWindowStateForWeek(nextWeek);
@@ -2136,9 +2214,16 @@ export function simulateSingleWeek(
           false,
           'league',
           `League MW${scheduledMw}`,
-          { season }
+          {
+            season,
+            week: nextWeek,
+            competitionLabel: lgInfo.name,
+            stage: `MW ${scheduledMw}`,
+            clubTierMap,
+            onIconicGoal,
+          }
         );
-        live.allHattricks.push(...extractHattricks(match, `League MW${scheduledMw}`, lgCode));
+        live.allHattricks.push(...extractHattricks(match, `${lgInfo.name} MW${scheduledMw}`, lgCode, nextWeek, season));
 
         const hFin = clubs[home].finances;
         if (hFin) {
@@ -2289,7 +2374,9 @@ export function simulateSingleWeek(
         rng,
         live.championsHattricks,
         thisWeekMatches,
-        weekNews
+        weekNews,
+        clubTierMap,
+        onIconicGoal
       );
     }
     if (live.live_second_champions) {
@@ -2305,7 +2392,9 @@ export function simulateSingleWeek(
         rng,
         live.secondChampionsHattricks,
         thisWeekMatches,
-        weekNews
+        weekNews,
+        clubTierMap,
+        onIconicGoal
       );
     }
   }
@@ -2341,7 +2430,14 @@ export function simulateSingleWeek(
           true,
           compKey,
           `${compLabel} SF${idx + 1}`,
-          { season }
+          {
+            season,
+            week: nextWeek,
+            competitionLabel: compLabel,
+            stage: `Semi-Final ${idx + 1}`,
+            clubTierMap,
+            onIconicGoal,
+          }
         );
         for (const cn of [home, away]) {
           const fin = clubLookup[cn]?.finances;
@@ -2353,7 +2449,7 @@ export function simulateSingleWeek(
           }
         }
         (isSecondTier ? live.secondChampionsHattricks : live.championsHattricks).push(
-          ...extractHattricks(m, `${compLabel} SF${idx + 1}`, null)
+          ...extractHattricks(m, `${compLabel} SF${idx + 1}`, null, nextWeek, season)
         );
         lc.semis.push(m);
         lc.allMatches.push(m);
@@ -2395,7 +2491,14 @@ export function simulateSingleWeek(
         true,
         compKey,
         `${compLabel} FINAL`,
-        { season }
+        {
+          season,
+          week: nextWeek,
+          competitionLabel: compLabel,
+          stage: 'Final',
+          clubTierMap,
+          onIconicGoal,
+        }
       );
       const gateBase = isSecondTier ? 0.48 * 1.3 : 1.0 * 1.3;
       for (const cn of [home, away]) {
@@ -2408,7 +2511,7 @@ export function simulateSingleWeek(
         }
       }
       (isSecondTier ? live.secondChampionsHattricks : live.championsHattricks).push(
-        ...extractHattricks(m, `${compLabel} FINAL`, null)
+        ...extractHattricks(m, `${compLabel} FINAL`, null, nextWeek, season)
       );
       lc.finalMatch = m;
       lc.allMatches.push(m);
@@ -2489,14 +2592,23 @@ export function simulateSingleWeek(
       simulateMatch,
       weekNews,
       thisWeekMatches,
-      live.allHattricks
+      live.allHattricks,
+      recoverInjuries,
+      onIconicGoal
     );
   }
 
   // 6. International Breaks (Weeks 10, 17, 26)
   const breakWindow = INTL_BREAK_WEEK_MAP[nextWeek];
   if (breakWindow && state.international_cycle?.active) {
-    const intlMatches = runInternationalBreakWindow(state, season, breakWindow, rng, { simulateMatch });
+    const intlMatches = runInternationalBreakWindow(
+      state,
+      season,
+      breakWindow,
+      rng,
+      { simulateMatch, onIconicGoal },
+      nextWeek
+    );
     for (const im of intlMatches) {
       thisWeekMatches.push({ competition: im.competition, match: im.match });
     }
@@ -2784,18 +2896,25 @@ export function simulateSingleWeek(
             false,
             'cup',
             `CWC Group ${letter}`,
-            { season }
+            {
+              season,
+              week: nextWeek,
+              competitionLabel: 'Club World Cup',
+              stage: `Group ${letter}`,
+              clubTierMap,
+              onIconicGoal,
+            }
           );
           creditCwcGate(home, away, 1.0);
-          live.allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null));
+          live.allHattricks.push(...extractHattricks(m, `CWC Group ${letter}`, null, nextWeek, season));
           const { hg, ag } = m;
           const table = meta.table;
           table[home].P += 1;
           table[away].P += 1;
           table[home].GF += hg;
-          table[home].GA += ag;
           table[away].GF += ag;
           table[away].GA += hg;
+          table[home].GA += ag;
           if (hg > ag) {
             table[home].W += 1;
             table[home].Pts += 3;
@@ -2849,9 +2968,16 @@ export function simulateSingleWeek(
       creditCwcPrize(home, isExpandedCwc ? 0.75 : 1.1);
       creditCwcPrize(away, isExpandedCwc ? 0.75 : 1.1);
       recoverInjuries(clubLookup, [home, away]);
-      const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${firstRoundName}`, { season });
+      const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${firstRoundName}`, {
+        season,
+        week: nextWeek,
+        competitionLabel: 'Club World Cup',
+        stage: firstRoundName,
+        clubTierMap,
+        onIconicGoal,
+      });
       creditCwcGate(home, away, isExpandedCwc ? 1.0 : 1.2);
-      live.allHattricks.push(...extractHattricks(m, `CWC ${firstRoundName}`, null));
+      live.allHattricks.push(...extractHattricks(m, `CWC ${firstRoundName}`, null, nextWeek, season));
       firstRoundRes.push(m);
       winners.push(m.winner!);
     }
@@ -2870,9 +2996,16 @@ export function simulateSingleWeek(
         creditCwcPrize(home, koBonuses[rname] || 2.0);
         creditCwcPrize(away, koBonuses[rname] || 2.0);
         recoverInjuries(clubLookup, [home, away]);
-        const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${rname}`, { season });
+        const m = simulateMatch(home, away, clubLookup[home], clubLookup[away], rng, true, 'cup', `CWC ${rname}`, {
+          season,
+          week: nextWeek,
+          competitionLabel: 'Club World Cup',
+          stage: rname,
+          clubTierMap,
+          onIconicGoal,
+        });
         creditCwcGate(home, away, koGates[rname] ?? 1.5);
-        live.allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null));
+        live.allHattricks.push(...extractHattricks(m, `CWC ${rname}`, null, nextWeek, season));
         res.push(m);
         winners.push(m.winner!);
       }
@@ -2881,9 +3014,16 @@ export function simulateSingleWeek(
     }
 
     recoverInjuries(clubLookup, [winners[0], winners[1]]);
-    const finalMatch = simulateMatch(winners[0], winners[1], clubLookup[winners[0]], clubLookup[winners[1]], rng, true, 'cup', 'CWC FINAL', { season });
+    const finalMatch = simulateMatch(winners[0], winners[1], clubLookup[winners[0]], clubLookup[winners[1]], rng, true, 'cup', 'CWC FINAL', {
+      season,
+      week: nextWeek,
+      competitionLabel: 'Club World Cup',
+      stage: 'Final',
+      clubTierMap,
+      onIconicGoal,
+    });
     creditCwcGate(winners[0], winners[1], 2.2);
-    live.allHattricks.push(...extractHattricks(finalMatch, 'CWC FINAL', null));
+    live.allHattricks.push(...extractHattricks(finalMatch, 'CWC FINAL', null, nextWeek, season));
     knockoutRounds.FINAL = [finalMatch];
     const cupWinner = finalMatch.winner!;
     const cupRunnerUp = cupWinner === finalMatch.h ? finalMatch.a : finalMatch.h;
@@ -2934,7 +3074,8 @@ export function simulateSingleWeek(
         recoverInjuries,
         rng,
         season,
-        () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers)
+        () => processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers),
+        onIconicGoal
       );
       if (res) {
         customCupsDb[cupTemplate.id] = res;
@@ -2956,11 +3097,11 @@ export function simulateSingleWeek(
   }
 
   if (nextWeek === WORLD_CUP_WEEK && isWorldCupYear && !prevMatches.world_cup) {
-    const wcData = simulateWorldCup(state, season, rng, { simulateMatch });
+    const wcData = simulateWorldCup(state, season, rng, { simulateMatch, onIconicGoal });
     prevMatches.world_cup = wcData;
     for (const grpWeeks of Object.values(wcData.group_results)) {
       for (const wk of grpWeeks) {
-        for (const m of wk) live.allHattricks.push(...extractHattricks(m, 'World Cup', null));
+        for (const m of wk) live.allHattricks.push(...extractHattricks(m, 'World Cup', null, m.week ?? nextWeek, season));
       }
     }
     weekNews.push({
@@ -2980,7 +3121,7 @@ export function simulateSingleWeek(
   if (nextWeek === INTL_FINALS_WEEK) {
     const concludesIntlCycle = season % 2 === 0 && Boolean(state.international_cycle?.active);
     if (concludesIntlCycle) {
-      const finalized = finalizeInternationalCycle(state, season, rng, { simulateMatch });
+      const finalized = finalizeInternationalCycle(state, season, rng, { simulateMatch, onIconicGoal });
       prevMatches.nations_league = finalized.nationsLeague;
       prevMatches.allover_league = finalized.alloverLeague;
       recomputeWorldRanks(state.nations || {}, season);
@@ -3438,6 +3579,62 @@ export function simulateSingleWeek(
       }
     }
 
+    const puskasRes = computeSeasonPuskasAward(state, builtMatches, live);
+    live.puskasWinner = puskasRes.winner;
+    live.puskasTop5 = puskasRes.top5;
+    if (puskasRes.winner) {
+      const pEntry = allActive.find((e) =>
+        puskasRes.winner?.playerId
+          ? playerKey(e.player) === puskasRes.winner.playerId
+          : e.player.name === puskasRes.winner?.playerName
+      );
+      if (pEntry) {
+        pEntry.player.career_stats.puskas_wins = (pEntry.player.career_stats.puskas_wins || 0) + 1;
+      }
+      weekNews.push({
+        id: `puskas_${season}`,
+        week: nextWeek,
+        season,
+        category: 'award',
+        importance: 'major',
+        title: `Puskás Award ${season}: ${puskasRes.winner.playerName} (${puskasRes.winner.club})`,
+        detail: `${puskasRes.winner.goalType} (${puskasRes.winner.minute}') in ${puskasRes.winner.competition} vs ${puskasRes.winner.opponent}.`,
+        entityType: 'player',
+        entityName: puskasRes.winner.playerName,
+        secondaryClub: puskasRes.winner.club,
+      });
+    }
+
+    const seasonHts: HistoricalHattrickRecord[] = [
+      ...(live.allHattricks || []),
+      ...(live.championsHattricks || []),
+      ...(live.secondChampionsHattricks || []),
+    ].map((h, idx) => ({
+      id: `ht_${season}_${idx}_${h.player}`,
+      year: h.year ?? season,
+      week: h.week,
+      player: h.player,
+      club: h.club,
+      opponent: h.opponent,
+      score: h.score,
+      goals: h.goals,
+      minutes: h.minutes,
+      competition: h.competition,
+      league: h.league,
+      motm: h.motm,
+    }));
+    const existingHts = state.historical_hattricks || [];
+    const seenHt = new Set(existingHts.map((x) => `${x.year}_${x.player}_${x.opponent}_${x.score}`));
+    const mergedHts = [...existingHts];
+    for (const h of seasonHts) {
+      const k = `${h.year}_${h.player}_${h.opponent}_${h.score}`;
+      if (!seenHt.has(k)) {
+        seenHt.add(k);
+        mergedHts.push(h);
+      }
+    }
+    state.historical_hattricks = mergedHts.slice(-500);
+
     for (const [lgCode, lgInfo] of Object.entries(db)) {
       const lgTier = getLeagueTier(lgCode, lgInfo);
       for (const [cname, cinfo] of Object.entries(lgInfo.clubs)) {
@@ -3753,6 +3950,8 @@ export function simulateSingleWeek(
               avg_rating: digest.goldenBoy[0].avg_rating,
             }
           : null,
+        puskas: digest.puskas ?? null,
+        puskas_top5: digest.puskasTop5 ?? [],
         league_awards: Object.fromEntries(
           Object.entries(digest.leagueAwards).map(([lg, aw]) => [
             lg,
@@ -3799,6 +3998,7 @@ export function simulateSingleWeek(
         promotions_relegations: live.promotionsRelegations,
         ballon_dor: digest.ballonDor?.winner ?? null,
         golden_boy: digest.goldenBoy?.[0]?.name ?? null,
+        puskas: digest.puskas?.playerName ?? null,
         world: digest.worldHealth,
         award_winners: awardSummary,
       });

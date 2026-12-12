@@ -46,6 +46,7 @@ const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM
 export function AwardsView({ state, matchesDb = null, digest, onInspect }: AwardsViewProps) {
   const [tab, setTab] = useState<AwardsTab>('ballon');
   const [transferFilter, setTransferFilter] = useState<'all' | 'bdor' | 'inform' | 'veteran'>('all');
+  const [loanStatusFilter, setLoanStatusFilter] = useState<'ALL' | 'ACTIVE' | 'RETURNED' | 'RECALLED' | 'OPTION_EXERCISED'>('ALL');
   const [transferSearch, setTransferSearch] = useState<string>('');
   const [bdorLimit, setBdorLimit] = useState<number>(25);
   const [bdorSearch, setBdorSearch] = useState<string>('');
@@ -92,7 +93,7 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
     () =>
       tab === 'past_winners'
         ? getAwardPastWinners(state)
-        : { ballonDor: [], worldGoldenBoot: [], managerOfSeason: [], leagueHistory: [] },
+        : { ballonDor: [], worldGoldenBoot: [], managerOfSeason: [], puskas: [], leagueHistory: [] },
     [tab, state]
   );
   const secCupPastWinners = useMemo(
@@ -667,6 +668,168 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
               </table>
             </section>
           </div>
+
+          {/* FIFA Puskas Award — Goal of the Season & Top 5 Contenders */}
+          {(() => {
+            const puskasWinner = digest.puskas || state.live_season?.puskasWinner || null;
+            const puskasTop5 = (digest.puskasTop5 && digest.puskasTop5.length > 0)
+              ? digest.puskasTop5
+              : state.live_season?.puskasTop5 || [];
+            if (!puskasWinner && puskasTop5.length === 0) return null;
+            return (
+              <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-amber-300">
+                      FIFA Puskás Award — Goal of the Season
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      Scored by goal technical difficulty, stage leverage, defenders beaten, opponent quality, and distance
+                    </p>
+                  </div>
+                  <span className="rounded border border-amber-400/35 bg-amber-400/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    {isCeremonyComplete ? `Official ${digest.year} Winner` : `Live Contenders · Wk ${liveWeek}`}
+                  </span>
+                </div>
+
+                {puskasWinner && (
+                  <div className="rounded-lg border border-amber-400/35 bg-gradient-to-br from-amber-400/[0.08] via-[#0B0F17] to-[#0B0F17] p-4 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-300">
+                            #1 Puskás Winner
+                          </span>
+                          <span className="rounded border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                            {puskasWinner.goalType}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            {puskasWinner.minute}&apos;{puskasWinner.week ? ` · Wk ${puskasWinner.week}` : ''}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: puskasWinner.playerName,
+                                club: puskasWinner.club,
+                                league: puskasWinner.league,
+                                id: puskasWinner.playerId,
+                              })
+                            }
+                            className="font-display text-lg font-bold text-slate-100 hover:text-amber-300 hover:underline text-left"
+                          >
+                            {puskasWinner.playerName}
+                          </button>
+                          <span className="font-mono text-xs text-slate-400">{puskasWinner.position}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'club',
+                                name: puskasWinner.club,
+                                league: puskasWinner.league,
+                              })
+                            }
+                            className="text-xs font-medium text-emerald-300 hover:text-amber-300 hover:underline"
+                          >
+                            {puskasWinner.club} ({puskasWinner.league})
+                          </button>
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-400">
+                          vs <span className="text-slate-200 font-medium">{puskasWinner.opponent}</span> ·{' '}
+                          {puskasWinner.competition} ({puskasWinner.stage}) · Final Score {puskasWinner.scoreline}
+                          {puskasWinner.defendersBeatenCount > 0 && (
+                            <span className="text-sky-300">
+                              {' '}· Beat {puskasWinner.defendersBeatenCount} defender{puskasWinner.defendersBeatenCount > 1 ? 's' : ''}
+                              {puskasWinner.bestDefenderBeatenName ? ` (incl. ${puskasWinner.bestDefenderBeatenName})` : ''}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-mono text-[10px] uppercase text-slate-400">Puskás Index</div>
+                        <div className="font-mono text-2xl font-bold text-amber-300 tabular-nums">
+                          {puskasWinner.puskasScore.toFixed(1)}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      {puskasWinner.aiFolklore || puskasWinner.narrative}
+                    </p>
+                  </div>
+                )}
+
+                {puskasTop5.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2 pr-2 font-medium">#</th>
+                          <th className="py-2 pr-3 font-medium">Scorer &amp; Club</th>
+                          <th className="py-2 pr-3 font-medium">Goal Type</th>
+                          <th className="py-2 pr-3 font-medium">Fixture &amp; Stage</th>
+                          <th className="py-2 pr-3 font-medium">Time</th>
+                          <th className="py-2 text-right font-medium">Score</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {puskasTop5.map((c) => (
+                          <tr key={`${c.rank}-${c.playerName}-${c.minute}`} className="hover:bg-white/[0.03]">
+                            <td className="py-2 pr-2 font-mono font-bold text-amber-400 tabular-nums">{c.rank}</td>
+                            <td className="py-2 pr-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: c.playerName,
+                                    club: c.club,
+                                    league: c.league,
+                                    id: c.playerId,
+                                  })
+                                }
+                                className="font-semibold text-slate-100 hover:text-amber-300 hover:underline text-left"
+                              >
+                                {c.playerName}
+                              </button>
+                              <div className="text-[11px] text-slate-400">
+                                {c.club} ({c.league}) · {c.position}
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3">
+                              <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                                {c.goalType}
+                              </span>
+                              {c.defendersBeatenCount > 0 && (
+                                <div className="mt-0.5 text-[10px] text-slate-500">
+                                  Beat {c.defendersBeatenCount} def{c.bestDefenderBeatenName ? ` · ${c.bestDefenderBeatenName}` : ''}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3 text-slate-300">
+                              <div>vs {c.opponent} ({c.scoreline})</div>
+                              <div className="text-[11px] text-slate-500">
+                                {c.competition} · {c.stage}
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-slate-300 tabular-nums whitespace-nowrap">
+                              {c.minute}&apos;{c.week ? ` · Wk ${c.week}` : ''}
+                            </td>
+                            <td className="py-2 text-right font-mono font-bold text-amber-300 tabular-nums">
+                              {c.puskasScore.toFixed(1)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
         </div>
       )}
 
@@ -1552,97 +1715,174 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
             const seasonLoans = digest.thisSeasonLoans || state.live_season?.seasonLoans || [];
             if (seasonLoans.length === 0) return null;
             const q = deferredTransferSearch.trim().toLowerCase();
+            const activeCount = seasonLoans.filter((l) => l.status === 'ACTIVE').length;
+            const returnedCount = seasonLoans.filter((l) => l.status === 'RETURNED' || l.status === 'RECALLED').length;
+            const optionExercisedCount = seasonLoans.filter((l) => l.status === 'OPTION_EXERCISED').length;
+            const avgWageSplit = Math.round(
+              seasonLoans.reduce((s, l) => s + (l.wageSplitPct || 0), 0) / Math.max(1, seasonLoans.length)
+            );
             const filteredLoans = seasonLoans.filter((l) => {
+              if (loanStatusFilter !== 'ALL' && l.status !== loanStatusFilter) return false;
               if (!q) return true;
               return (
                 l.playerName.toLowerCase().includes(q) ||
                 l.from.toLowerCase().includes(q) ||
                 l.to.toLowerCase().includes(q) ||
+                l.position.toLowerCase().includes(q) ||
                 (l.reason || '').toLowerCase().includes(q)
               );
             });
             return (
-              <section className="rounded-lg border border-emerald-400/25 bg-[#121824] p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <section className="rounded-lg border border-emerald-400/25 bg-[#121824] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                   <div>
                     <h2 className="font-display text-base font-semibold text-emerald-300">
-                      Loan Deals — Season {digest.year} ({filteredLoans.length})
+                      Loan Deals — Season {digest.year} ({filteredLoans.length}/{seasonLoans.length})
                     </h2>
                     <p className="text-[11px] text-slate-400">
-                      Development, depth &amp; austerity loans with wage splits, fees, and option-to-buy clauses
+                      Development, depth &amp; austerity loans with wage splits, loan fees, option-to-buy clauses &amp; OVR growth
                     </p>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(['ALL', 'ACTIVE', 'RETURNED', 'RECALLED', 'OPTION_EXERCISED'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setLoanStatusFilter(st)}
+                        className={`rounded px-2.5 py-1 text-[11px] font-mono ${
+                          loanStatusFilter === st
+                            ? 'bg-emerald-400 text-[#0B0F17] font-semibold'
+                            : 'border border-white/10 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {st === 'ALL' ? 'All' : st.replace(/_/g, ' ')}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="mt-3 max-h-[340px] overflow-auto">
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                    <div className="text-[10px] uppercase text-slate-500">Total Loans</div>
+                    <div className="font-mono text-base font-bold text-slate-100 tabular-nums">{seasonLoans.length}</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                    <div className="text-[10px] uppercase text-slate-500">Active</div>
+                    <div className="font-mono text-base font-bold text-emerald-300 tabular-nums">{activeCount}</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                    <div className="text-[10px] uppercase text-slate-500">Returned / Permanent</div>
+                    <div className="font-mono text-base font-bold text-amber-300 tabular-nums">
+                      {returnedCount} / {optionExercisedCount}
+                    </div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
+                    <div className="text-[10px] uppercase text-slate-500">Avg Wage Paid</div>
+                    <div className="font-mono text-base font-bold text-sky-300 tabular-nums">{avgWageSplit}%</div>
+                  </div>
+                </div>
+
+                <div className="max-h-[380px] overflow-auto">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 bg-[#121824]">
                       <tr className="border-b border-white/10 text-slate-400">
-                        <th className="py-2">Player</th>
-                        <th className="py-2">Window</th>
-                        <th className="py-2">Loan Move</th>
-                        <th className="py-2 text-right">Terms</th>
-                        <th className="py-2 text-right">Loan Output</th>
-                        <th className="py-2 pl-3">Status</th>
+                        <th className="py-2 pr-2">Player</th>
+                        <th className="py-2 pr-2">Window · Wk</th>
+                        <th className="py-2 pr-2">Loan Move &amp; Reason</th>
+                        <th className="py-2 text-right pr-2">Terms</th>
+                        <th className="py-2 text-right pr-2">Loan Output</th>
+                        <th className="py-2 pl-2">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
-                      {filteredLoans.map((l) => (
-                        <tr key={l.id} className="hover:bg-white/[0.04]">
-                          <td className="py-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onInspect({
-                                  kind: 'player',
-                                  name: l.playerName,
-                                  club: l.to,
-                                  league: l.to_lg,
-                                  id: l.playerId,
-                                })
-                              }
-                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
-                            >
-                              {l.playerName}
-                            </button>
-                            <div className="font-mono text-[11px] text-slate-400">
-                              {l.position} · {l.age}yo · {l.ovr}/{l.potential}
-                            </div>
-                          </td>
-                          <td className="py-2 text-slate-400">{l.window}</td>
-                          <td className="py-2">
-                            <button
-                              type="button"
-                              onClick={() => onInspect({ kind: 'club', name: l.from, league: l.from_lg })}
-                              className="text-slate-300 hover:text-amber-400 hover:underline"
-                            >
-                              {l.from} ({l.from_lg})
-                            </button>{' '}
-                            <span className="text-slate-500">→</span>{' '}
-                            <button
-                              type="button"
-                              onClick={() => onInspect({ kind: 'club', name: l.to, league: l.to_lg })}
-                              className="font-medium text-emerald-300 hover:text-amber-400 hover:underline"
-                            >
-                              {l.to} ({l.to_lg})
-                            </button>
-                            <div className="text-[10px] text-slate-500">{l.reason}</div>
-                          </td>
-                          <td className="py-2 text-right font-mono tabular-nums text-slate-300">
-                            {l.wageSplitPct}% wage
-                            {l.loanFeeM > 0 ? ` · $${l.loanFeeM.toFixed(1)}M` : ''}
-                            {l.optionToBuyM != null ? ` · Opt $${l.optionToBuyM.toFixed(1)}M` : ''}
-                          </td>
-                          <td className="py-2 text-right font-mono tabular-nums text-slate-300">
-                            {l.appsAtLoanClub}a · {l.goalsAtLoanClub}G/{l.assistsAtLoanClub}A · OVR{' '}
-                            <span className={(l.ovrDelta ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                              {(l.ovrDelta ?? 0) >= 0 ? `+${l.ovrDelta ?? 0}` : l.ovrDelta}
-                            </span>
-                          </td>
-                          <td className="py-2 pl-3 font-mono text-[11px] text-amber-300">
-                            {l.status.replace(/_/g, ' ')}
+                      {filteredLoans.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-slate-500">
+                            No loans match the active filter.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredLoans.map((l) => (
+                          <tr key={l.id} className="hover:bg-white/[0.04]">
+                            <td className="py-2 pr-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: l.playerName,
+                                    club: l.to,
+                                    league: l.to_lg,
+                                    id: l.playerId,
+                                  })
+                                }
+                                className="font-semibold text-slate-100 hover:text-amber-400 hover:underline text-left"
+                              >
+                                {l.playerName}
+                              </button>
+                              <div className="font-mono text-[11px] text-slate-400">
+                                {l.position} · {l.age}yo · {l.ovr}/{l.potential} POT
+                              </div>
+                            </td>
+                            <td className="py-2 pr-2 text-slate-400 whitespace-nowrap font-mono text-[11px]">
+                              <div>{l.window}</div>
+                              <div className="text-[10px] text-amber-300/80">
+                                S{l.season}{l.returnedSeason ? ` → S${l.returnedSeason}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2 pr-2">
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: l.from, league: l.from_lg })}
+                                className="text-slate-300 hover:text-amber-400 hover:underline"
+                              >
+                                {l.from} ({l.from_lg})
+                              </button>{' '}
+                              <span className="text-slate-500">→</span>{' '}
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: l.to, league: l.to_lg })}
+                                className="font-medium text-emerald-300 hover:text-amber-400 hover:underline"
+                              >
+                                {l.to} ({l.to_lg})
+                              </button>
+                              <div className="text-[10px] text-slate-500">{l.reason}</div>
+                            </td>
+                            <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                              <div>
+                                {l.wageSplitPct}% wage · {l.loanFeeM > 0 ? `$${l.loanFeeM.toFixed(1)}M fee` : 'Free loan'}
+                              </div>
+                              {l.optionToBuyM != null && (
+                                <div className="text-[10px] text-amber-300">
+                                  Option ${l.optionToBuyM.toFixed(1)}M
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                              <div>
+                                {l.appsAtLoanClub}a · {l.goalsAtLoanClub}G/{l.assistsAtLoanClub}A
+                                {l.avgRatingAtLoanClub ? ` · ${l.avgRatingAtLoanClub.toFixed(2)}` : ''}
+                              </div>
+                              <div className={`text-[10px] ${(l.ovrDelta ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                OVR {(l.ovrDelta ?? 0) >= 0 ? `+${l.ovrDelta ?? 0}` : l.ovrDelta}
+                              </div>
+                            </td>
+                            <td className="py-2 pl-2 font-mono text-[11px] whitespace-nowrap">
+                              <span
+                                className={`rounded border px-1.5 py-0.5 ${
+                                  l.status === 'ACTIVE'
+                                    ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300'
+                                    : l.status === 'OPTION_EXERCISED'
+                                    ? 'border-amber-400/35 bg-amber-400/10 text-amber-300'
+                                    : 'border-white/15 bg-white/[0.04] text-slate-300'
+                                }`}
+                              >
+                                {l.status.replace(/_/g, ' ')}
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -2256,6 +2496,63 @@ export function AwardsView({ state, matchesDb = null, digest, onInspect }: Award
                             </td>
                             <td className="py-1.5 text-right font-mono font-bold tabular-nums text-emerald-400">
                               {m.delta >= 0 ? `+${m.delta}` : m.delta}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-lg border border-amber-400/20 bg-[#121824] p-5">
+                <h2 className="font-display text-base font-semibold text-amber-300">
+                  FIFA Puskás Award — Past Winners
+                </h2>
+                {pastAwards.puskas.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Recorded automatically after each simulated season.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-56 overflow-y-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-1.5">Year</th>
+                          <th className="py-1.5">Scorer</th>
+                          <th className="py-1.5">Goal Type &amp; Match</th>
+                          <th className="py-1.5 text-right">Score</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {pastAwards.puskas.map((p) => (
+                          <tr
+                            key={p.year}
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: p.winner,
+                                club: p.details?.club,
+                                league: p.details?.league,
+                                id: p.details?.playerId,
+                              })
+                            }
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-1.5 font-mono font-bold tabular-nums text-amber-400">{p.year}</td>
+                            <td className="py-1.5 font-semibold text-slate-100">
+                              {p.winner}
+                              {p.details?.club ? (
+                                <span className="ml-1.5 font-normal text-slate-400">({p.details.club})</span>
+                              ) : null}
+                            </td>
+                            <td className="py-1.5 text-slate-400">
+                              {p.details
+                                ? `${p.details.goalType} · vs ${p.details.opponent} (${p.details.minute}'${p.details.week ? `, Wk ${p.details.week}` : ''})`
+                                : 'Goal of the Season'}
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold tabular-nums text-amber-300">
+                              {p.details ? p.details.puskasScore.toFixed(1) : '—'}
                             </td>
                           </tr>
                         ))}

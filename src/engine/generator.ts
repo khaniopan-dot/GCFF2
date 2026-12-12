@@ -41,6 +41,7 @@ import { DEFAULT_TECH_BASE_YEAR, ensureClubFacilitiesAndStaff } from './faciliti
 import { hydrateWorldLeadership } from './leadership';
 import { buildAllClubBlueprints, ensureUniverseManagers } from './managerAI';
 import { RNG } from './rng';
+import { syncTraitsForGeneratedPlayer } from './traitsAndTraining';
 import type {
   BoardCulture,
   CareerInternationalStats,
@@ -1007,13 +1008,7 @@ export function generatePlayer(
   };
   applyStyle(attrs, style, isGk);
 
-  const pool = isGk ? GK_TRAITS : OUTFIELD_TRAITS;
   const nTr = effectiveRole === 'Generational' || effectiveRole === 'Star' ? 3 : effectiveRole === 'Important' || effectiveRole === 'Starting' ? 2 : 1;
-  const traits: string[] = [];
-  while (traits.length < nTr) {
-    const t = rng.choice(pool);
-    if (!traits.includes(t)) traits.push(t);
-  }
 
   const { backup_position, backup_skill } = rollBackupPosition(pos, rng);
   const contractYears = rng.randint(1, 5);
@@ -1024,7 +1019,7 @@ export function generatePlayer(
   const weeklyWage = calculateWeeklyWage(ovr, effectiveRole, age, clubRep, wealthTier);
   const releaseClause = calculateReleaseClause(mVal, effectiveRole, ovr, slotIdx + ovr + age);
 
-  return {
+  const playerOut: Player = {
     id: `${clubId}_P${String(slotIdx).padStart(2, '0')}`,
     name,
     nationality,
@@ -1052,7 +1047,7 @@ export function generatePlayer(
     height_cm: height,
     preferred_foot: foot,
     attributes: attrs,
-    traits,
+    traits: [],
     contract_years_remaining: contractYears,
     weekly_wage: weeklyWage,
     release_clause: releaseClause,
@@ -1067,6 +1062,8 @@ export function generatePlayer(
     seasonInternationalStats: blankSeasonInternationalStats(),
     internationalRetired: false,
   };
+  syncTraitsForGeneratedPlayer(playerOut, rng, { maxTraits: nTr });
+  return playerOut;
 }
 
 function rollRoleCounts(rep: number, squadSize: number, rng: RNG, tier: 1 | 2 = 1): Record<string, number> {

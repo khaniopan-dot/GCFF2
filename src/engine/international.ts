@@ -26,6 +26,7 @@ import type {
   Club,
   CycleGroupBucket,
   CyclePlayerAccum,
+  IconicGoalRecord,
   InternationalCycleState,
   MatchResult,
   NationalTeamState,
@@ -53,11 +54,17 @@ export type MatchSimFn = (
     maxSubs?: number;
     extraSubInET?: boolean;
     neutralVenue?: boolean;
+    season?: number;
+    week?: number;
+    competitionLabel?: string;
+    stage?: string;
+    onIconicGoal?: (g: IconicGoalRecord) => void;
   }
 ) => MatchResult;
 
 export interface InternationalSimDeps {
   simulateMatch: MatchSimFn;
+  onIconicGoal?: (g: IconicGoalRecord) => void;
 }
 
 const DEF_POSITIONS = new Set(['CB', 'LB', 'RB']);
@@ -568,6 +575,9 @@ function mapToKnockoutMatch(m: MatchResult): ChampionsKnockoutMatch {
     goalTypes: m.goalTypes,
     ev: m.ev,
     ratings: m.ratings,
+    ...(m.week !== undefined ? { week: m.week } : {}),
+    ...(m.competition ? { competition: m.competition } : {}),
+    ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
   };
 }
 
@@ -706,18 +716,31 @@ function runSingleInternationalMatch(
   bucket: 'world_cup' | 'nations_league' | 'allover_league',
   matchLabel: string,
   importanceWeight: number,
-  neutralVenue: boolean
+  neutralVenue: boolean,
+  season?: number,
+  week?: number
 ): MatchResult {
   const hNat = nations[homeName];
   const aNat = nations[awayName];
   const hFacade = createNationClubFacade(hNat, squads[homeName] || []);
   const aFacade = createNationClubFacade(aNat, squads[awayName] || []);
+  const compLabel =
+    bucket === 'world_cup'
+      ? 'FIFA World Cup'
+      : bucket === 'nations_league'
+        ? 'European Nations League'
+        : 'Allover World League';
   const m = deps.simulateMatch(homeName, awayName, hFacade, aFacade, rng, isKnockout, bucket, matchLabel, {
     neutralVenue,
     allowExtraTime: isKnockout,
     allowPenalties: isKnockout,
     maxSubs: 5,
     extraSubInET: true,
+    season,
+    week,
+    competitionLabel: compLabel,
+    stage: matchLabel,
+    onIconicGoal: deps.onIconicGoal,
   });
   hNat.morale = hFacade.morale ?? hNat.morale;
   aNat.morale = aFacade.morale ?? aNat.morale;
@@ -803,7 +826,9 @@ export function simulateWorldCup(
           'world_cup',
           `World Cup Group ${gm.g} MD${rIdx + 1}`,
           45,
-          true
+          true,
+          season,
+          42
         );
         applyMatchToStandingsTable(gm.table, m);
         wm.push(m);
@@ -853,7 +878,9 @@ export function simulateWorldCup(
         'world_cup',
         label,
         importance,
-        true
+        true,
+        season,
+        42
       );
       matches.push(m);
       const w = m.winner!;
@@ -1194,7 +1221,9 @@ function advanceCycleGroupWindow(
   compBucket: 'nations_league' | 'allover_league',
   labelPrefix: string,
   importanceWeight: number,
-  playerAccum: Record<string, CyclePlayerAccum>
+  playerAccum: Record<string, CyclePlayerAccum>,
+  season?: number,
+  calendarWeek?: number
 ): MatchResult[] {
   const table: Record<string, Omit<StandingRow, 'pos' | 'club'>> = {};
   for (const row of bucket.standings) {
@@ -1215,7 +1244,9 @@ function advanceCycleGroupWindow(
       compBucket,
       labelPrefix,
       importanceWeight,
-      false
+      false,
+      season,
+      calendarWeek
     );
     applyMatchToStandingsTable(table, m);
     bucket.matches.push(m);
@@ -1238,8 +1269,11 @@ export function runInternationalBreakWindow(
   season: number,
   windowIdx: 1 | 2 | 3,
   rng: RNG,
-  deps: InternationalSimDeps
+  deps: InternationalSimDeps,
+  calendarWeek?: number
 ): InternationalBreakPlayedMatch[] {
+  const defaultBreakWeek = windowIdx === 1 ? 10 : windowIdx === 2 ? 17 : 26;
+  const breakWeek = calendarWeek ?? defaultBreakWeek;
   const cycle = state.international_cycle;
   if (!cycle || !cycle.active) return [];
 
@@ -1275,7 +1309,9 @@ export function runInternationalBreakWindow(
       'nations_league',
       `European Nations League A (${gName})`,
       28,
-      cycle.nationsLeague.playerStats
+      cycle.nationsLeague.playerStats,
+      season,
+      breakWeek
     );
     for (const match of ms) playedOut.push({ competition: label, match });
   }
@@ -1291,7 +1327,9 @@ export function runInternationalBreakWindow(
       'nations_league',
       `European Nations League B (${gName})`,
       22,
-      cycle.nationsLeague.playerStats
+      cycle.nationsLeague.playerStats,
+      season,
+      breakWeek
     );
     for (const match of ms) playedOut.push({ competition: label, match });
   }
@@ -1307,7 +1345,9 @@ export function runInternationalBreakWindow(
       'allover_league',
       `Allover World League Group ${gName}`,
       26,
-      cycle.alloverLeague.playerStats
+      cycle.alloverLeague.playerStats,
+      season,
+      breakWeek
     );
     for (const match of ms) playedOut.push({ competition: label, match });
   }
@@ -1405,7 +1445,9 @@ export function finalizeInternationalCycle(
       'nations_league',
       `European Nations League A (${gName})`,
       28,
-      cycle.nationsLeague.playerStats
+      cycle.nationsLeague.playerStats,
+      season,
+      43
     );
   }
   for (const [gName, grp] of Object.entries(cycle.nationsLeague.leagueB)) {
@@ -1419,7 +1461,9 @@ export function finalizeInternationalCycle(
       'nations_league',
       `European Nations League B (${gName})`,
       22,
-      cycle.nationsLeague.playerStats
+      cycle.nationsLeague.playerStats,
+      season,
+      43
     );
   }
   for (const [gName, grp] of Object.entries(cycle.alloverLeague.groups)) {
@@ -1433,7 +1477,9 @@ export function finalizeInternationalCycle(
       'allover_league',
       `Allover World League Group ${gName}`,
       26,
-      cycle.alloverLeague.playerStats
+      cycle.alloverLeague.playerStats,
+      season,
+      43
     );
   }
 
@@ -1454,7 +1500,9 @@ export function finalizeInternationalCycle(
     'nations_league',
     'European Nations League SF1',
     35,
-    true
+    true,
+    season,
+    43
   );
   const enlSf2 = runSingleInternationalMatch(
     a2Table[0].club,
@@ -1467,7 +1515,9 @@ export function finalizeInternationalCycle(
     'nations_league',
     'European Nations League SF2',
     35,
-    true
+    true,
+    season,
+    43
   );
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlSf1, squads, new Set(Object.keys(enlSf1.ratings)));
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlSf2, squads, new Set(Object.keys(enlSf2.ratings)));
@@ -1487,7 +1537,9 @@ export function finalizeInternationalCycle(
     'nations_league',
     'European Nations League 3rd Place',
     32,
-    true
+    true,
+    season,
+    43
   );
   const enlFinal = runSingleInternationalMatch(
     enlSf1.winner!,
@@ -1500,7 +1552,9 @@ export function finalizeInternationalCycle(
     'nations_league',
     'European Nations League Final',
     40,
-    true
+    true,
+    season,
+    43
   );
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlThird, squads, new Set(Object.keys(enlThird.ratings)));
   accumulateCyclePlayerStats(cycle.nationsLeague.playerStats, enlFinal, squads, new Set(Object.keys(enlFinal.ratings)));
@@ -1571,7 +1625,9 @@ export function finalizeInternationalCycle(
       'allover_league',
       'Allover World League QF',
       35,
-      true
+      true,
+      season,
+      43
     );
     accumulateCyclePlayerStats(cycle.alloverLeague.playerStats, m, squads, new Set(Object.keys(m.ratings)));
     alloverQf.push(m);
@@ -1597,7 +1653,9 @@ export function finalizeInternationalCycle(
       'allover_league',
       'Allover World League SF',
       38,
-      true
+      true,
+      season,
+      43
     );
     accumulateCyclePlayerStats(cycle.alloverLeague.playerStats, m, squads, new Set(Object.keys(m.ratings)));
     alloverSf.push(m);
@@ -1617,7 +1675,9 @@ export function finalizeInternationalCycle(
     'allover_league',
     'Allover World League Final',
     42,
-    true
+    true,
+    season,
+    43
   );
   accumulateCyclePlayerStats(cycle.alloverLeague.playerStats, alloverFinal, squads, new Set(Object.keys(alloverFinal.ratings)));
   recoverInternationalRoundFitness(squads, [alloverFinal], alloverFinTeams);

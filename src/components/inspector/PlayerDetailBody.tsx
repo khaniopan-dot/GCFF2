@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ArrowLeftRight, Award, Calendar, CheckCircle2, DollarSign, Flag, Globe, Lock, Shield, Tag, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeftRight, Award, Calendar, CheckCircle2, DollarSign, Flag, Globe, Lock, Shield, Sparkles, Tag, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
 import { ADJACENT_ROLE_MAP, ATTRIBUTE_GROUPS, NATURAL_WING_PAIR, getLeagueTier, isNaturalWingEquivalent, isRedundantClubTrainedRole, normalizeNationality } from '../../engine/constants';
 import {
   careerWithSeason,
@@ -35,10 +35,14 @@ import {
 } from '../../utils/playerForecast';
 import { computePlayerMoraleProfile } from '../../utils/moraleHelpers';
 import { buildAdvancedManagerBlueprint } from '../../engine/managerAI';
+import { isTraitCompatibleWithPlayer } from '../../engine/traitsAndTraining';
+import { formatWeekTag, getLeagueMwWeekMap, resolveMatchCalendarWeek } from '../../utils/matchWeekHelpers';
+import { enhanceIconicGoalFolklore, formatFolkloreText } from '../../utils/aiFolklore';
 import type {
   CareerInternationalStats,
   ChampionsKnockoutMatch,
   Club,
+  IconicGoalRecord,
   InspectorTarget,
   ManagerPlayerAction,
   MatchesDatabase,
@@ -105,6 +109,7 @@ interface RetiredPlayerDetailProps {
   state: StateFile;
   onInspect: (t: InspectorTarget) => void;
   onCompareH2H?: (kind: 'club' | 'player' | 'nation', name: string) => void;
+  onUpdateState?: (newState: StateFile) => void;
 }
 
 type ActivePlayerTab = 'overview' | 'attributes' | 'career' | 'compare' | 'international';
@@ -134,6 +139,9 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     ratings: km.ratings ?? {},
     pens: km.pens ?? undefined,
     winner: km.winner,
+    week: km.week,
+    et: km.et,
+    iconicGoals: km.iconicGoals,
     ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
@@ -932,6 +940,146 @@ function BestSeasonsAndLogSection({
   );
 }
 
+function PlayerIconicGoalsSection({
+  playerName,
+  playerId,
+  extraGoals,
+  state,
+  onInspect,
+  onUpdateState,
+}: {
+  playerName: string;
+  playerId?: string;
+  extraGoals?: IconicGoalRecord[];
+  state: StateFile;
+  onInspect: (t: InspectorTarget) => void;
+  onUpdateState?: (newState: StateFile) => void;
+}) {
+  const [enhancingId, setEnhancingId] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const goals = useMemo(() => {
+    const map = new Map<string, IconicGoalRecord>();
+    const pools = [
+      ...(extraGoals || []),
+      ...(state.live_season?.iconicGoals || []),
+      ...(state.iconic_goals || []),
+    ];
+    for (const g of pools) {
+      if ((playerId && g.scorerId === playerId) || g.scorerName === playerName) {
+        const existing = map.get(g.id);
+        if (!existing || (!existing.aiFolklore && g.aiFolklore)) {
+          map.set(g.id, g);
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.season - a.season || b.puskasScore - a.puskasScore);
+  }, [extraGoals, state.live_season?.iconicGoals, state.iconic_goals, playerId, playerName]);
+
+  if (goals.length === 0) return null;
+
+  const handleEnhance = async (goal: IconicGoalRecord) => {
+    if (enhancingId || !onUpdateState) return;
+    setEnhancingId(goal.id);
+    setErrMsg(null);
+    try {
+      const res = await enhanceIconicGoalFolklore(goal);
+      const formatted = formatFolkloreText(res);
+      const nextState: StateFile = JSON.parse(JSON.stringify(state));
+      if (nextState.iconic_goals) {
+        for (const item of nextState.iconic_goals) {
+          if (item.id === goal.id) item.aiFolklore = formatted;
+        }
+      }
+      if (nextState.live_season?.iconicGoals) {
+        for (const item of nextState.live_season.iconicGoals) {
+          if (item.id === goal.id) item.aiFolklore = formatted;
+        }
+      }
+      for (const lgObj of Object.values(nextState.players || {})) {
+        for (const cl of Object.values(lgObj.clubs || {})) {
+          for (const g of cl.iconic_goals || []) {
+            if (g.id === goal.id) g.aiFolklore = formatted;
+          }
+          for (const pl of cl.players || []) {
+            for (const g of pl.iconic_goals || []) {
+              if (g.id === goal.id) g.aiFolklore = formatted;
+            }
+          }
+        }
+      }
+      onUpdateState(nextState);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to enhance folklore right now.');
+    } finally {
+      setEnhancingId(null);
+    }
+  };
+
+  return (
+    <section className="border-t border-white/10 pt-4 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-display text-sm font-semibold text-amber-300 flex items-center gap-1.5">
+          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+          <span>Documented Iconic Goals ({goals.length})</span>
+        </h3>
+        {errMsg && <span className="text-[11px] text-rose-400">{errMsg}</span>}
+      </div>
+      <div className="space-y-2.5">
+        {goals.map((g) => (
+          <div key={g.id} className="rounded-md border border-amber-400/25 bg-[#121824] p-3 text-xs space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                  S{g.season} · Wk {g.week} · {g.minute}&apos;
+                </span>
+                <span className="font-semibold text-slate-100">{g.goalType}</span>
+                <span className="text-slate-400">
+                  vs{' '}
+                  <button
+                    type="button"
+                    onClick={() => onInspect(g.isNationMatch ? { kind: 'nation', name: g.opponent } : { kind: 'club', name: g.opponent })}
+                    className="text-sky-300 hover:underline"
+                  >
+                    {g.opponent}
+                  </button>{' '}
+                  ({g.scoreline})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                  Puskás {g.puskasScore.toFixed(1)}
+                </span>
+                {onUpdateState && (
+                  <button
+                    type="button"
+                    disabled={enhancingId === g.id}
+                    onClick={() => handleEnhance(g)}
+                    className="inline-flex items-center gap-1 rounded border border-violet-400/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>{enhancingId === g.id ? 'Enhancing...' : g.aiFolklore ? 'Re-enhance Folklore (AI)' : 'Enhance Folklore (AI)'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {g.competition} · {g.stage} · {g.defendersBeatenCount} defenders beaten
+              {g.bestDefenderBeaten ? ` (incl. ${g.bestDefenderBeaten.name}, ${g.bestDefenderBeaten.ovr} OVR)` : ''}
+            </div>
+            <p className="text-slate-200 leading-relaxed">{g.narrative}</p>
+            {g.aiFolklore && (
+              <div className="rounded border border-violet-400/30 bg-violet-500/10 px-2.5 py-2 text-[11px] text-violet-100 italic">
+                {g.aiFolklore}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function ActivePlayerDetailBody({
   player,
   club,
@@ -1214,9 +1362,11 @@ export function ActivePlayerDetailBody({
   // Scan Season Match Log from matchesDb where player recorded rating
   const matchLog = useMemo(() => {
     if (!matchesDb) return [];
+    const leagueMwWeekMap = getLeagueMwWeekMap(state.live_season);
     const items: Array<{
       comp: string;
       stage: string;
+      calWeek: number | null;
       opponent: string;
       isHome: boolean;
       score: string;
@@ -1231,7 +1381,13 @@ export function ActivePlayerDetailBody({
       match: MatchResult;
     }> = [];
 
-    const checkMatch = (comp: string, stage: string, m: MatchResult) => {
+    const checkMatch = (
+      comp: string,
+      stage: string,
+      m: MatchResult,
+      mwIndex?: number,
+      groupMatchIndex?: number
+    ) => {
       const rating = m.ratings?.[player.name];
       if (rating === undefined) return;
       const isHome = m.h === club;
@@ -1256,9 +1412,18 @@ export function ActivePlayerDetailBody({
         }
       }
 
+      const calWeek = resolveMatchCalendarWeek(m, {
+        competition: comp,
+        stage,
+        mwIndex,
+        leagueMwWeekMap,
+        groupMatchIndex,
+      });
+
       items.push({
         comp,
         stage,
+        calWeek,
         opponent: isHome ? m.a : m.h,
         isHome,
         score: m.sc,
@@ -1277,23 +1442,23 @@ export function ActivePlayerDetailBody({
     const lgObj = matchesDb.leagues?.[league];
     if (lgObj) {
       lgObj.weeks.forEach((wk, wIdx) => {
-        for (const m of wk) checkMatch(league, `MW ${wIdx + 1}`, m);
+        for (const m of wk) checkMatch(league, `MW ${wIdx + 1}`, m, wIdx);
       });
     } else {
       for (const [lgCode, lData] of Object.entries(matchesDb.leagues || {})) {
         lData.weeks.forEach((wk, wIdx) => {
-          for (const m of wk) checkMatch(lgCode, `MW ${wIdx + 1}`, m);
+          for (const m of wk) checkMatch(lgCode, `MW ${wIdx + 1}`, m, wIdx);
         });
       }
     }
 
     if (matchesDb.champions_cup) {
       for (const [letter, gms] of Object.entries(matchesDb.champions_cup.group_results || {})) {
-        for (const gm of gms) {
+        gms.forEach((gm, gIdx) => {
           if ('ev' in gm && 'ratings' in gm) {
-            checkMatch('ChCup', `Grp ${letter}`, gm);
+            checkMatch('ChCup', `Grp ${letter}`, gm, undefined, gIdx);
           }
-        }
+        });
       }
       matchesDb.champions_cup.semis?.forEach((km, idx) => {
         checkMatch('ChCup', `SF ${idx + 1}`, knockoutToMatch(km));
@@ -1305,11 +1470,11 @@ export function ActivePlayerDetailBody({
 
     if (matchesDb.second_champions_cup) {
       for (const [letter, gms] of Object.entries(matchesDb.second_champions_cup.group_results || {})) {
-        for (const gm of gms) {
+        gms.forEach((gm, gIdx) => {
           if ('ev' in gm && 'ratings' in gm) {
-            checkMatch('2nd ChCup', `Grp ${letter}`, gm);
+            checkMatch('2nd ChCup', `Grp ${letter}`, gm, undefined, gIdx);
           }
-        }
+        });
       }
       matchesDb.second_champions_cup.semis?.forEach((km, idx) => {
         checkMatch('2nd ChCup', `SF ${idx + 1}`, knockoutToMatch(km));
@@ -1350,8 +1515,8 @@ export function ActivePlayerDetailBody({
       }
     }
 
-    return items;
-  }, [matchesDb, league, club, player.name]);
+    return items.sort((a, b) => (a.calWeek ?? 99) - (b.calWeek ?? 99));
+  }, [matchesDb, league, club, player.name, state.live_season]);
 
   const seasonFormSplits = useMemo(() => {
     if (matchLog.length === 0) return null;
@@ -1730,8 +1895,41 @@ export function ActivePlayerDetailBody({
             );
           })()}
           {player.traits.length > 0 && (
-            <div className="mt-1.5 text-xs text-sky-400">
-              Traits: <span className="text-slate-300">{player.traits.join(' · ')}</span>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400 mr-0.5">Traits:</span>
+              {player.traits.map((tr) => {
+                const compat = isTraitCompatibleWithPlayer(tr, player, { relaxedForTraining: true });
+                const trainedMeta = player.trait_trained_by?.[tr];
+                return (
+                  <span
+                    key={tr}
+                    title={
+                      trainedMeta
+                        ? `Club-trained at ${trainedMeta.club} (S${trainedMeta.season} Wk ${trainedMeta.week}, Quality ${trainedMeta.quality})`
+                        : compat.ok
+                        ? `${tr} (In Sync with attributes & profile)`
+                        : `At risk of fading: ${compat.reason}`
+                    }
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium ${
+                      trainedMeta
+                        ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                        : compat.ok
+                        ? 'border-sky-400/30 bg-sky-500/10 text-sky-300'
+                        : 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                    }`}
+                  >
+                    <span>{tr}</span>
+                    {trainedMeta && (
+                      <span className="font-mono text-[9px] text-emerald-200/80">
+                        ({trainedMeta.club})
+                      </span>
+                    )}
+                    {!compat.ok && (
+                      <span className="font-mono text-[9px] text-amber-300">!</span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           )}
           {player.career_ending_injury && (
@@ -2759,6 +2957,7 @@ export function ActivePlayerDetailBody({
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-white/10 text-slate-400">
+                      <th className="px-2.5 py-2">Wk</th>
                       <th className="px-3 py-2">Stage</th>
                       <th className="px-2 py-2">Opp</th>
                       <th className="px-2 py-2 text-center">Score</th>
@@ -2780,6 +2979,9 @@ export function ActivePlayerDetailBody({
                         }
                         className="cursor-pointer hover:bg-white/[0.04]"
                       >
+                        <td className="px-2.5 py-2 whitespace-nowrap font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+                          {formatWeekTag(item.calWeek)}
+                        </td>
                         <td className="px-3 py-2 whitespace-nowrap text-slate-300">
                           {item.comp} · <span className="font-mono text-slate-400">{item.stage}</span>
                         </td>
@@ -2841,6 +3043,65 @@ export function ActivePlayerDetailBody({
               </div>
             )}
           </section>
+
+          {player.career_stats?.loan_spells && player.career_stats.loan_spells.length > 0 && (
+            <section className="border-t border-white/10 pt-4">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Loan Spells History ({player.career_stats.loan_spells.length})
+              </h3>
+              <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
+                {player.career_stats.loan_spells.map((ls) => {
+                  const wagePct = ls.wageSplitPct <= 1 ? Math.round(ls.wageSplitPct * 100) : Math.round(ls.wageSplitPct);
+                  return (
+                    <div key={ls.id} className="py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-100">
+                          S{ls.season} ({ls.window}) ·{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: ls.from, league: ls.from_lg })}
+                            className="text-sky-400 hover:underline"
+                          >
+                            {ls.from}
+                          </button>{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({ls.from_lg})</span> →{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: ls.to, league: ls.to_lg })}
+                            className="text-emerald-300 hover:underline"
+                          >
+                            {ls.to}
+                          </button>{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({ls.to_lg})</span>
+                        </div>
+                        <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                          {ls.status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                        {wagePct}% wage split
+                        {ls.loanFeeM > 0 ? ` · Fee $${ls.loanFeeM.toFixed(1)}M` : ' · Free loan'}
+                        {ls.optionToBuyM != null ? ` · Option $${ls.optionToBuyM.toFixed(1)}M` : ''}
+                        {' · '}
+                        {ls.appsAtLoanClub ?? 0} apps · {ls.goalsAtLoanClub ?? 0}G {ls.assistsAtLoanClub ?? 0}A ·{' '}
+                        {ls.avgRatingAtLoanClub ? `${ls.avgRatingAtLoanClub.toFixed(2)} avg` : '— avg'} · OVR{' '}
+                        {(ls.ovrDelta ?? 0) >= 0 ? `+${ls.ovrDelta ?? 0}` : ls.ovrDelta}
+                        {ls.reason ? ` · ${ls.reason}` : ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <PlayerIconicGoalsSection
+            playerName={player.name}
+            playerId={player.id}
+            state={state}
+            onInspect={onInspect}
+            onUpdateState={onUpdateState}
+          />
         </div>
       )}
 
@@ -3427,7 +3688,7 @@ export function ActivePlayerDetailBody({
               ))}
             </div>
 
-            <div className="mt-2.5 grid grid-cols-3 gap-2.5 text-xs">
+            <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
               {[
                 {
                   lbl: 'Captain Seasons',
@@ -3443,6 +3704,11 @@ export function ActivePlayerDetailBody({
                   lbl: 'World TOTS Selections',
                   val: combinedCareer.tots_selections || 0,
                   tone: (combinedCareer.tots_selections || 0) > 0 ? 'text-sky-300' : 'text-slate-100',
+                },
+                {
+                  lbl: 'Puskás Awards',
+                  val: combinedCareer.puskas_wins || 0,
+                  tone: (combinedCareer.puskas_wins || 0) > 0 ? 'text-amber-400' : 'text-slate-100',
                 },
               ].map((item) => (
                 <div key={item.lbl} className="rounded border border-white/10 bg-[#121824] p-2.5">
@@ -3708,44 +3974,59 @@ export function ActivePlayerDetailBody({
                 Loan Spells History ({player.career_stats.loan_spells.length})
               </h3>
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
-                {player.career_stats.loan_spells.map((ls) => (
-                  <div key={ls.id} className="py-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold text-slate-100">
-                        S{ls.season} ({ls.window}) ·{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: ls.from, league: ls.from_lg })}
-                          className="text-sky-400 hover:underline"
-                        >
-                          {ls.from}
-                        </button>{' '}
-                        <span className="font-mono text-[10px] text-slate-500">({ls.from_lg})</span> →{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: ls.to, league: ls.to_lg })}
-                          className="text-emerald-300 hover:underline"
-                        >
-                          {ls.to}
-                        </button>{' '}
-                        <span className="font-mono text-[10px] text-slate-500">({ls.to_lg})</span>
+                {player.career_stats.loan_spells.map((ls) => {
+                  const wagePct = ls.wageSplitPct <= 1 ? Math.round(ls.wageSplitPct * 100) : Math.round(ls.wageSplitPct);
+                  return (
+                    <div key={ls.id} className="py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-100">
+                          S{ls.season} ({ls.window}) ·{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: ls.from, league: ls.from_lg })}
+                            className="text-sky-400 hover:underline"
+                          >
+                            {ls.from}
+                          </button>{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({ls.from_lg})</span> →{' '}
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: ls.to, league: ls.to_lg })}
+                            className="text-emerald-300 hover:underline"
+                          >
+                            {ls.to}
+                          </button>{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({ls.to_lg})</span>
+                        </div>
+                        <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                          {ls.status.replace(/_/g, ' ')}
+                        </span>
                       </div>
-                      <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                        {ls.status.replace(/_/g, ' ')}
-                      </span>
+                      <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                        {wagePct}% wage split
+                        {ls.loanFeeM > 0 ? ` · Fee $${ls.loanFeeM.toFixed(1)}M` : ' · Free loan'}
+                        {ls.optionToBuyM != null ? ` · Option $${ls.optionToBuyM.toFixed(1)}M` : ''}
+                        {' · '}
+                        {ls.appsAtLoanClub ?? 0} apps · {ls.goalsAtLoanClub ?? 0}G {ls.assistsAtLoanClub ?? 0}A ·{' '}
+                        {ls.avgRatingAtLoanClub ? `${ls.avgRatingAtLoanClub.toFixed(2)} avg` : '— avg'} · OVR{' '}
+                        {(ls.ovrDelta ?? 0) >= 0 ? `+${ls.ovrDelta ?? 0}` : ls.ovrDelta}
+                        {ls.reason ? ` · ${ls.reason}` : ''}
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                      {ls.appsAtLoanClub} apps · {ls.goalsAtLoanClub}G {ls.assistsAtLoanClub}A ·{' '}
-                      {ls.avgRatingAtLoanClub ? `${ls.avgRatingAtLoanClub.toFixed(2)} avg` : '— avg'} · OVR{' '}
-                      {(ls.ovrDelta ?? 0) >= 0 ? `+${ls.ovrDelta ?? 0}` : ls.ovrDelta}
-                      {ls.optionToBuyM != null ? ` · Option $${ls.optionToBuyM.toFixed(1)}M` : ''}
-                      {ls.reason ? ` · ${ls.reason}` : ''}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
+
+          <PlayerIconicGoalsSection
+            playerName={player.name}
+            playerId={player.id}
+            extraGoals={player.iconic_goals}
+            state={state}
+            onInspect={onInspect}
+            onUpdateState={onUpdateState}
+          />
 
           {/* Season Injury Log */}
           {player.season_stats.injury_log?.length > 0 && (
@@ -4557,6 +4838,9 @@ function PlayerInternationalTab({
                 className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs hover:bg-white/[0.04]"
               >
                 <div className="truncate text-left">
+                  <span className="font-mono text-[10px] font-semibold text-amber-300 mr-2">
+                    {formatWeekTag(row.match, { competition: row.compLabel, stage: row.stage })}
+                  </span>
                   <span className="text-slate-400 mr-2">
                     {row.compLabel} · {row.stage}
                   </span>
@@ -4641,6 +4925,7 @@ export function RetiredPlayerDetailBody({
   state,
   onInspect,
   onCompareH2H,
+  onUpdateState,
 }: RetiredPlayerDetailProps) {
   const [tab, setTab] = useState<RetiredPlayerTab>('summary');
   const role = getRoleBucket(player.position);
@@ -5007,6 +5292,12 @@ export function RetiredPlayerDetailBody({
                   <div className="text-[11px] text-amber-400/90">Domestic Cup Titles</div>
                   <div className="mt-0.5 font-mono font-bold text-slate-100 tabular-nums">
                     {c.domestic_cup_wins || 0}
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#121824] p-2.5">
+                  <div className="text-[11px] text-amber-300/90">Puskás Awards</div>
+                  <div className="mt-0.5 font-mono font-bold text-amber-400 tabular-nums">
+                    {c.puskas_wins || 0}
                   </div>
                 </div>
               </div>

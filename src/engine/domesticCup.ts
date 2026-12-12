@@ -16,6 +16,7 @@ import type {
   DomesticCupConfig,
   DomesticCupData,
   DomesticCupGiantKilling,
+  IconicGoalRecord,
   LeagueEntry,
   LiveDomesticCupState,
   MatchResult,
@@ -73,6 +74,11 @@ export type SimulateMatchFn = (
     extraSubInET?: boolean;
     neutralVenue?: boolean;
     season?: number;
+    week?: number;
+    competitionLabel?: string;
+    stage?: string;
+    clubTierMap?: Record<string, 1 | 2>;
+    onIconicGoal?: (g: IconicGoalRecord) => void;
   }
 ) => MatchResult;
 
@@ -95,6 +101,9 @@ function mapKoMatch(m: MatchResult): ChampionsKnockoutMatch {
     goalTypes: m.goalTypes,
     ev: m.ev,
     ratings: m.ratings,
+    ...(m.week !== undefined ? { week: m.week } : {}),
+    ...(m.competition ? { competition: m.competition } : {}),
+    ...(m.iconicGoals?.length ? { iconicGoals: m.iconicGoals } : {}),
     ...(m.isDerby
       ? {
           isDerby: true,
@@ -532,11 +541,19 @@ export function advanceDomesticCupWeek(
     competition: string;
     league: string | null;
     motm: string | null;
+    week?: number;
+    year?: number;
   }>,
-  recoverInjuriesFn?: (clubs: Record<string, Club>, teamNames?: string[], rng?: RNG) => void
+  recoverInjuriesFn?: (clubs: Record<string, Club>, teamNames?: string[], rng?: RNG) => void,
+  onIconicGoal?: (g: IconicGoalRecord) => void
 ): void {
   const db = state.players;
   const { clubLookup, clubLeague } = findClubLookup(db);
+  const clubTierMap: Record<string, 1 | 2> = {};
+  for (const [lgCode, lgInfo] of Object.entries(db)) {
+    const t = getLeagueTier(lgCode, lgInfo);
+    for (const cn of Object.keys(lgInfo.clubs || {})) clubTierMap[cn] = t;
+  }
 
   for (const liveCup of Object.values(liveCups)) {
     const { config } = liveCup;
@@ -577,6 +594,11 @@ export function advanceDomesticCupWeek(
             allowPenalties: rule.allowPenalties,
             neutralVenue: rule.neutralVenue,
             season,
+            week,
+            competitionLabel: config.name,
+            stage: roundKey,
+            clubTierMap,
+            onIconicGoal,
           }
         );
         matches.push(m);
@@ -625,6 +647,8 @@ export function advanceDomesticCupWeek(
                 competition: label,
                 league: config.tier1Code,
                 motm: m.motm,
+                week,
+                year: season,
               });
             }
           }
@@ -745,7 +769,16 @@ export function advanceDomesticCupWeek(
             false,
             'domestic_cup',
             `${config.shortName} SF Leg 2`,
-            { allowExtraTime: false, allowPenalties: false, season }
+            {
+              allowExtraTime: false,
+              allowPenalties: false,
+              season,
+              week,
+              competitionLabel: config.name,
+              stage: 'SF Leg 2',
+              clubTierMap,
+              onIconicGoal,
+            }
           );
           const leg1 = liveCup.semiLeg1Matches[idx];
           const { winner } = resolveTwoLegSecondMatch(leg1, leg2, hClub, aClub, rng);
@@ -787,6 +820,8 @@ export function advanceDomesticCupWeek(
                   competition: `${config.shortName} SF Leg 2`,
                   league: config.tier1Code,
                   motm: leg2.motm,
+                  week,
+                  year: season,
                 });
               }
             }
@@ -1011,7 +1046,8 @@ export function simulateAllDomesticCupsSeason(
   simulateMatch: SimulateMatchFn,
   recoverInjuriesFn: (clubs: Record<string, Club>, teamNames?: string[], rng?: RNG) => void,
   flushRecoveryFn: () => void,
-  preSeasonPredictions?: Record<string, Record<string, number>>
+  preSeasonPredictions?: Record<string, Record<string, number>>,
+  onIconicGoal?: (g: IconicGoalRecord) => void
 ) {
   const liveCups = initLiveDomesticCupsForSeason(state, season, rng, preSeasonPredictions);
   const hattricks: Array<{
@@ -1024,6 +1060,8 @@ export function simulateAllDomesticCupsSeason(
     competition: string;
     league: string | null;
     motm: string | null;
+    week?: number;
+    year?: number;
   }> = [];
 
   const roundWeeks = [
@@ -1047,7 +1085,8 @@ export function simulateAllDomesticCupsSeason(
       undefined,
       undefined,
       hattricks,
-      recoverInjuriesFn
+      recoverInjuriesFn,
+      onIconicGoal
     );
     flushRecoveryFn();
   }

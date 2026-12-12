@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FastForward, History, Play, Sparkles } from 'lucide-react';
+import { ChevronDown, FastForward, History, Play } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
 import type { WeeklyAdvanceMode } from '../engine/weeklySimulator';
 import { Gen11Logo } from './common/Gen11Logo';
@@ -16,7 +16,6 @@ interface TopBarProps {
   onPrimaryAction: () => void;
   isSimulating: boolean;
   onOpenLiveEditor?: () => void;
-  onOpenAskAi?: () => void;
   onOpenUpdates?: () => void;
   onSimulateWeek?: () => void;
   onAdvanceWeeks?: (mode: WeeklyAdvanceMode, count?: number) => void;
@@ -42,7 +41,6 @@ export function TopBar({
   onPrimaryAction,
   isSimulating,
   onOpenLiveEditor,
-  onOpenAskAi,
   onOpenUpdates,
   onSimulateWeek,
   onAdvanceWeeks,
@@ -130,18 +128,6 @@ export function TopBar({
               <History className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Updates</span>
               <Gen11Logo size="xs" />
-            </button>
-          )}
-          {hasActiveWorld && onOpenAskAi && (
-            <button
-              type="button"
-              disabled={isSimulating}
-              onClick={onOpenAskAi}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-300 border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0"
-              title="Ask AI Desk & Universe Oracle"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Ask AI</span>
             </button>
           )}
           {hasActiveWorld && onOpenLiveEditor && (

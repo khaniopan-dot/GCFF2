@@ -9,26 +9,20 @@ import {
   FileText,
   Flame,
   Globe,
-  MessageSquare,
   Newspaper,
   Pin,
   Play,
-  RefreshCw,
-  Sparkles,
   Star,
   TrendingDown,
   TrendingUp,
   Trophy,
 } from 'lucide-react';
-import { AiChatSection } from './AiChatSection';
 import type {
-  AiChatMessage,
   AppSection,
   ChampionsKnockoutMatch,
   InspectorTarget,
   MatchesDatabase,
   MatchResult,
-  SeasonTalkData,
   StateFile,
   WeeklyNewsEvent,
   YearbookDigest,
@@ -53,6 +47,7 @@ import {
   computeSeasonMatchSuperlatives,
   computeWorldNationRankings,
 } from '../utils/worldAnalytics';
+import { formatWeekTag, getLeagueMwWeekMap } from '../utils/matchWeekHelpers';
 import { buildTrackRadar, type TrackRadarCategory } from '../utils/trackRadar';
 
 interface OverviewViewProps {
@@ -60,15 +55,6 @@ interface OverviewViewProps {
   matchesDb: MatchesDatabase | null;
   digest: YearbookDigest;
   yearbookText: string;
-  seasonTalk?: SeasonTalkData;
-  seasonTalkLoading: boolean;
-  seasonTalkError: string | null;
-  onGenerateSeasonTalk: () => void;
-  chatMessages: AiChatMessage[];
-  chatLoading: boolean;
-  chatLoadingStatus?: string | null;
-  onSendChat: (prompt: string, isRetry?: boolean) => void;
-  onClearChat: () => void;
   onInspect: (target: InspectorTarget) => void;
   onNavigate: (section: AppSection) => void;
   onOpenSimModal: () => void;
@@ -89,15 +75,6 @@ export function OverviewView({
   matchesDb,
   digest,
   yearbookText,
-  seasonTalk,
-  seasonTalkLoading,
-  seasonTalkError,
-  onGenerateSeasonTalk,
-  chatMessages,
-  chatLoading,
-  chatLoadingStatus,
-  onSendChat,
-  onClearChat,
   onInspect,
   onNavigate,
   onOpenSimModal,
@@ -115,7 +92,6 @@ export function OverviewView({
   const [showRawYearbook, setShowRawYearbook] = useState(false);
   const [rawFilter, setRawFilter] = useState('');
   const [copied, setCopied] = useState(false);
-  const [aiTab, setAiTab] = useState<'talk' | 'chat'>('chat');
   const [leagueTierView, setLeagueTierView] = useState<'all' | 1 | 2>(1);
   const [newsFilter, setNewsFilter] = useState<'all' | WeeklyNewsEvent['category']>('all');
   const [raceLimit, setRaceLimit] = useState<10 | 25>(10);
@@ -130,6 +106,7 @@ export function OverviewView({
   const [radarFilter, setRadarFilter] = useState<TrackRadarCategory>('ALL');
 
   const live = state.live_season ?? null;
+  const leagueMwWeekMap = useMemo(() => getLeagueMwWeekMap(live), [live]);
   const trackItems = useMemo(
     () => buildTrackRadar(state, matchesDb, digest),
     [state, matchesDb, digest]
@@ -153,20 +130,6 @@ export function OverviewView({
     }
     return total;
   }, [state.players]);
-
-  const entitySets = useMemo(() => {
-    if (!seasonTalk) return null;
-    const clubs = new Set<string>();
-    const players = new Set<string>();
-    for (const lgObj of Object.values(state.players || {})) {
-      for (const [cname, c] of Object.entries(lgObj.clubs || {})) {
-        clubs.add(cname);
-        for (const p of c.players || []) players.add(p.name);
-      }
-    }
-    for (const rp of state.retired_players || []) players.add(rp.name);
-    return { clubs, players };
-  }, [seasonTalk, state.players, state.retired_players]);
 
   const leagueTierStats = useMemo(() => {
     const entries = Object.entries(digest.standings || {});
@@ -233,8 +196,11 @@ export function OverviewView({
       ev: k.ev ?? [],
       motm: k.motm ?? null,
       ratings: k.ratings ?? {},
+      et: k.et,
       pens: k.pens ?? undefined,
       winner: k.winner,
+      week: k.week,
+      iconicGoals: k.iconicGoals,
     };
   };
 
@@ -477,7 +443,6 @@ export function OverviewView({
           { id: 'ov-pulse', label: 'Season Pulse' },
           { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
-          { id: 'ov-ai', label: 'AI Desk & Chat' },
           { id: 'ov-weekbook', label: 'Weekbook' },
           { id: 'ov-yearbook', label: 'Plain-Text Yearbook' },
         ].map((anchor) => (
@@ -958,6 +923,9 @@ export function OverviewView({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                          <span className="rounded border border-white/10 bg-[#0B0F17] px-1.5 py-0.2 font-mono text-[9px] font-semibold text-amber-300 shrink-0">
+                            {formatWeekTag(item.match.week ?? live.currentWeek, { competition: item.competition })}
+                          </span>
                           <span className="truncate">{item.competition}</span>
                           {(item.competition.toLowerCase().includes('cup') || item.competition.includes('·')) && (
                             <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1 font-mono text-[9px] text-amber-300">
@@ -2009,6 +1977,48 @@ export function OverviewView({
             </div>
 
             {(() => {
+              const pk = digest.puskas || live?.puskasWinner;
+              if (!pk) return null;
+              return (
+                <div className="pt-3">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>FIFA Puskás Award</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('awards')}
+                      className="text-[11px] text-amber-400 hover:underline"
+                    >
+                      Top 5 →
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'player',
+                          name: pk.playerName,
+                          club: pk.club,
+                          league: pk.league,
+                          id: pk.playerId,
+                        })
+                      }
+                      className="truncate font-semibold text-amber-300 hover:underline text-left"
+                    >
+                      {pk.playerName} ({pk.club})
+                    </button>
+                    <span className="font-mono text-[11px] text-sky-300 shrink-0">
+                      {pk.goalType} · {pk.puskasScore.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                    vs {pk.opponent} ({pk.minute}&apos;{pk.week ? ` · Wk ${pk.week}` : ''})
+                  </div>
+                </div>
+              );
+            })()}
+
+            {(() => {
               const cupsFromAwards = digest.domesticCupAwards && Object.keys(digest.domesticCupAwards).length > 0 ? digest.domesticCupAwards : null;
               const cupsFromDb = matchesDb?.domestic_cups && Object.keys(matchesDb.domestic_cups).length > 0 ? matchesDb.domestic_cups : null;
               const cupsFromLive = live?.live_domestic_cups && Object.keys(live.live_domestic_cups).length > 0 ? live.live_domestic_cups : null;
@@ -2196,6 +2206,46 @@ export function OverviewView({
                     })}
                 </div>
               )}
+              {(() => {
+                const seasonLoans = digest.thisSeasonLoans || live?.seasonLoans || [];
+                if (seasonLoans.length === 0) return null;
+                return (
+                  <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-sky-300">Top Loans ({seasonLoans.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('awards')}
+                        className="text-amber-400 hover:underline"
+                      >
+                        Ledger →
+                      </button>
+                    </div>
+                    {seasonLoans.slice(0, 3).map((l) => (
+                      <div key={l.id} className="flex items-center justify-between gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspect({
+                              kind: 'player',
+                              name: l.playerName,
+                              club: l.to,
+                              league: l.to_lg,
+                              id: l.playerId,
+                            })
+                          }
+                          className="truncate text-slate-200 hover:text-amber-300 hover:underline text-left"
+                        >
+                          {l.playerName} <span className="text-slate-500">({l.from} → {l.to})</span>
+                        </button>
+                        <span className="font-mono text-[10px] text-emerald-300 shrink-0">
+                          {l.wageSplitPct}%{l.optionToBuyM != null ? ` · Opt $${l.optionToBuyM.toFixed(1)}M` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Column 2: Notable Retirements */}
@@ -2367,7 +2417,7 @@ export function OverviewView({
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
-                        {u.compLabel} · {u.stage}
+                        {formatWeekTag(u.match, { competition: u.compLabel, stage: u.stage, leagueMwWeekMap })} · {u.compLabel} · {u.stage}
                       </div>
                     </button>
                   ))}
@@ -2410,7 +2460,7 @@ export function OverviewView({
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                         <span className="truncate font-mono text-slate-500">
-                          {t.compLabel} · {t.stage}
+                          {formatWeekTag(t.match, { competition: t.compLabel, stage: t.stage, leagueMwWeekMap })} · {t.compLabel} · {t.stage}
                         </span>
                         <span className="font-mono text-sky-400 tabular-nums shrink-0">
                           {t.totalGoals} goals
@@ -2461,7 +2511,7 @@ export function OverviewView({
                         <span className="text-rose-400 shrink-0">-{h.xgGap.toFixed(2)} xG</span>
                       </div>
                       <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
-                        {h.compLabel} · {h.stage}
+                        {formatWeekTag(h.match, { competition: h.compLabel, stage: h.stage, leagueMwWeekMap })} · {h.compLabel} · {h.stage}
                       </div>
                     </button>
                   ))}
@@ -2517,7 +2567,7 @@ export function OverviewView({
                           {bp.match.h} {bp.match.sc} {bp.match.a}
                         </span>
                         <span className="font-mono text-amber-300 tabular-nums shrink-0">
-                          {bp.goals}G {bp.assists}A
+                          {formatWeekTag(bp.match, { competition: bp.compLabel, stage: bp.stage, leagueMwWeekMap })} · {bp.goals}G {bp.assists}A
                         </span>
                       </button>
                     </div>
@@ -2701,158 +2751,6 @@ export function OverviewView({
           )}
         </section>
       </div>
-
-      {/* AI Football Desk: Season Talk + Free Chat / Universe Oracle */}
-      <section id="ov-ai" className="scroll-mt-28 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-md border border-amber-400/30 bg-amber-400/10 p-1.5 text-amber-400">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-100">
-                AI Football Desk &amp; Historical Oracle
-              </h2>
-              <p className="text-xs text-slate-400">
-                Storyline narrative scanner &amp; conversational universe query desk
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setAiTab('chat')}
-              className={`rounded px-3 py-1.5 font-semibold transition-colors flex items-center gap-1.5 ${
-                aiTab === 'chat' ? 'bg-amber-400 text-[#0B0F17]' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <MessageSquare className="h-3 w-3" />
-              Ask AI / Free Chat
-            </button>
-            <button
-              type="button"
-              onClick={() => setAiTab('talk')}
-              className={`rounded px-3 py-1.5 font-semibold transition-colors ${
-                aiTab === 'talk' ? 'bg-amber-400 text-[#0B0F17]' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Season {digest.year} Talk
-            </button>
-          </div>
-        </div>
-
-        {aiTab === 'chat' ? (
-          <AiChatSection
-            state={state}
-            digest={digest}
-            messages={chatMessages}
-            loading={chatLoading}
-            loadingStatus={chatLoadingStatus}
-            onSendMessage={onSendChat}
-            onClearChat={onClearChat}
-            onInspect={onInspect}
-          />
-        ) : (
-          <div className="rounded-lg border border-amber-400/25 bg-[#121824] p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h3 className="font-display text-lg font-semibold text-slate-100">
-                  Season {digest.year} Talk
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Scans tables, multi-year club swings, match xG robberies, transfers, and retirements for the wildest stories
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={seasonTalkLoading || isBootstrapOnly}
-                onClick={onGenerateSeasonTalk}
-                className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#0B0F17] transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${seasonTalkLoading ? 'animate-spin' : ''}`} />
-                {seasonTalkLoading
-                  ? 'Scanning Season Files...'
-                  : seasonTalk
-                  ? 'Fresh Angle'
-                  : 'Generate Season Talk'}
-              </button>
-            </div>
-
-            {seasonTalkError && (
-              <div className="mt-4 rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-                {seasonTalkError}
-              </div>
-            )}
-
-            {isBootstrapOnly ? (
-              <p className="mt-4 text-xs text-slate-500">
-                Simulate Season {digest.year + 1} first so Season Talk has match timelines, title races, transfers, and retirements to scan.
-              </p>
-            ) : seasonTalkLoading && !seasonTalk ? (
-              <div className="mt-4 rounded-md border border-white/10 bg-[#0B0F17]/70 p-5 text-xs text-slate-400">
-                Scanning Season {digest.year} clubs, match xG timelines, historical swings, and retirements...
-              </div>
-            ) : seasonTalk ? (
-              <div className="mt-5 space-y-4">
-                <div className="rounded-md border border-white/10 bg-[#0B0F17]/80 px-4 py-3.5 text-sm leading-relaxed text-slate-200">
-                  {seasonTalk.opener}
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {seasonTalk.takes.map((take, idx) => {
-                    const canInspectClub = take.subject && entitySets?.clubs.has(take.subject);
-                    const canInspectPlayer = take.subject && entitySets?.players.has(take.subject);
-                    const inspectTarget: InspectorTarget | null = canInspectClub
-                      ? { kind: 'club', name: take.subject! }
-                      : canInspectPlayer
-                      ? { kind: 'player', name: take.subject! }
-                      : null;
-
-                    return (
-                      <article
-                        key={idx}
-                        className="flex flex-col justify-between rounded-md border border-white/10 bg-[#0B0F17]/60 p-4"
-                      >
-                        <div>
-                          <h4 className="font-display text-sm font-semibold text-amber-400 leading-snug">
-                            {take.hook}
-                          </h4>
-                          <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                            {take.commentary}
-                          </p>
-                        </div>
-                        {inspectTarget && (
-                          <div className="mt-3 pt-2 border-t border-white/5">
-                            <button
-                              type="button"
-                              onClick={() => onInspect(inspectTarget)}
-                              className="text-[11px] font-medium text-sky-400 hover:text-amber-400 hover:underline"
-                            >
-                              Inspect {take.subject} →
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-
-                {seasonTalk.outro && (
-                  <div className="text-xs italic text-slate-400">
-                    {seasonTalk.outro}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="mt-4 rounded-md border border-dashed border-white/15 bg-[#0B0F17]/40 px-4 py-4 text-xs text-slate-400">
-                No Season Talk generated for {digest.year} yet — hit <span className="font-semibold text-slate-200">Generate Season Talk</span> to scan all files from this season for the wildest storylines.
-              </div>
-            )}
-          </div>
-        )}
-      </section>
 
       {/* Live Weekly Weekbook Dispatch */}
       <section id="ov-weekbook" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6">

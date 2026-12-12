@@ -98,6 +98,9 @@ export function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     et: km.et,
     pens: km.pens ?? undefined,
     winner: km.winner,
+    week: km.week,
+    iconicGoals: km.iconicGoals,
+    ...(km.isDerby ? { isDerby: true, rivalryLabel: km.rivalryLabel, rivalryIntensity: km.rivalryIntensity } : {}),
   };
 }
 
@@ -1129,6 +1132,13 @@ export function getAwardPastWinners(state: StateFile) {
       .map((h) => ({
         year: h.year,
         ...h.award_winners!.manager_of_season!,
+      })),
+    puskas: hist
+      .filter((h) => Boolean(h.award_winners?.puskas || h.puskas))
+      .map((h) => ({
+        year: h.year,
+        winner: h.award_winners?.puskas?.playerName || h.puskas!,
+        details: h.award_winners?.puskas || null,
       })),
     leagueHistory: hist,
   };

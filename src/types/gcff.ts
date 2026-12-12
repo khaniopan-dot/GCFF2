@@ -89,10 +89,18 @@ export type GoalType =
   | 'Counter'
   | 'Header'
   | 'Long Shot'
-  | 'Penalty'
-  | 'Free Kick'
+  | 'Curler'
+  | 'Near-Post Blast'
+  | 'Volley'
+  | 'Chip'
   | 'Tap-In'
-  | 'Solo Run';
+  | 'Free Kick'
+  | 'Solo Run'
+  | 'Acrobatic'
+  | 'Bicycle Kick'
+  | 'Direct Corner'
+  | 'Penalty';
+
 
 export interface SeasonStats {
   apps: number;
@@ -244,6 +252,7 @@ export interface CareerStats {
   captain_seasons?: number;
   golden_boy_wins?: number;
   tots_selections?: number;
+  puskas_wins?: number;
 }
 
 export type Confederation =
@@ -386,6 +395,8 @@ export interface Player {
   _dev_acc?: number;
   retiring_at_contract_end?: boolean;
   loan_info?: PlayerLoanInfo | null;
+  trait_trained_by?: Record<string, { club: string; season: number; week: number; quality: number }>;
+  iconic_goals?: IconicGoalRecord[];
   pending_transfer?: {
     to: string;
     toLg: string;
@@ -481,6 +492,99 @@ export interface TacticalDNA {
   primary_style: string;
   preferred_formation: string;
   mentality_tendency: TacticalMentalityTendency;
+}
+
+export interface ClubOngoingTask {
+  id: string;
+  kind: 'POSITION_TRAINING' | 'TRAIT_TRAINING';
+  playerId: string;
+  playerName: string;
+  playerPos: string;
+  targetPosition?: string;
+  targetTrait?: string;
+  startedSeason: number;
+  startedWeek: number;
+  completionWeek: number;
+  totalWeeks: number;
+  weeksRemaining: number;
+  facilitySpeedMult: number;
+  qualityScore: number;
+  notes: string;
+  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+}
+
+export interface HistoricalHattrickRecord {
+  id: string;
+  year: number;
+  week?: number;
+  player: string;
+  club: string;
+  opponent: string;
+  score: string;
+  goals: number;
+  minutes: number[];
+  competition: string;
+  league: string | null;
+  motm: string | null;
+  aiFolklore?: string;
+  enhancedAt?: string;
+}
+
+export interface IconicGoalRecord {
+  id: string;
+  season: number;
+  week: number;
+  competition: string;
+  stage: string;
+  league: string | null;
+  minute: number;
+  scorerId: string;
+  scorerName: string;
+  scorerClub: string;
+  scorerPos: string;
+  scorerOvr: number;
+  scorerTier: 1 | 2 | 'INTL';
+  opponent: string;
+  isNationMatch?: boolean;
+  homeTeam: string;
+  awayTeam: string;
+  scoreline: string;
+  goalType: GoalType;
+  defendersBeatenCount: number;
+  defendersBeatenNames: string[];
+  bestDefenderBeaten: {
+    name: string;
+    ovr: number;
+    pos: string;
+    club?: string;
+  } | null;
+  narrative: string;
+  puskasScore: number;
+  aiFolklore?: string;
+  enhancedAt?: string;
+}
+
+export interface PuskasContender {
+  rank: number;
+  goalId?: string;
+  playerId?: string;
+  playerName: string;
+  club: string;
+  league: string;
+  position: string;
+  opponent: string;
+  competition: string;
+  stage: string;
+  season: number;
+  week: number;
+  minute: number;
+  scoreline: string;
+  goalType: GoalType;
+  defendersBeatenCount: number;
+  bestDefenderBeatenName?: string | null;
+  puskasScore: number;
+  narrative: string;
+  aiFolklore?: string;
 }
 
 export type ManagerPlayerAction =
@@ -905,6 +1009,8 @@ export interface Club {
   captain_id?: string | null;
   vice_captain_id?: string | null;
   rivalries?: ClubRivalry[];
+  ongoing_tasks?: ClubOngoingTask[];
+  iconic_goals?: IconicGoalRecord[];
   players: Player[];
 }
 
@@ -1028,6 +1134,8 @@ export interface SeasonAwardWinnersSummary {
       young_player: { name: string; club: string; age: number; r: number } | null;
     }
   >;
+  puskas?: PuskasContender | null;
+  puskas_top5?: PuskasContender[];
 }
 
 export interface SeasonHistoryEntry {
@@ -1050,6 +1158,7 @@ export interface SeasonHistoryEntry {
   promotions_relegations?: Record<string, PromotionRelegationSummary>;
   ballon_dor?: string | null;
   golden_boy?: string | null;
+  puskas?: string | null;
   world?: WorldHealthStats;
   award_winners?: SeasonAwardWinnersSummary;
 }
@@ -1250,6 +1359,8 @@ export interface LiveSeasonSchedule {
     competition: string;
     league: string | null;
     motm: string | null;
+    year?: number;
+    week?: number;
   }>;
   championsHattricks: Array<{
     player: string;
@@ -1261,6 +1372,8 @@ export interface LiveSeasonSchedule {
     competition: string;
     league: string | null;
     motm: string | null;
+    year?: number;
+    week?: number;
   }>;
   secondChampionsHattricks: Array<{
     player: string;
@@ -1272,6 +1385,8 @@ export interface LiveSeasonSchedule {
     competition: string;
     league: string | null;
     motm: string | null;
+    year?: number;
+    week?: number;
   }>;
   notableMatches: YearbookDigest['notableMatches'];
   newRecords: YearbookDigest['newRecords'];
@@ -1296,6 +1411,9 @@ export interface LiveSeasonSchedule {
   preAgreedExecutedThisWindow?: number;
   seasonLoans?: LoanAgreementRecord[];
   live_domestic_cups?: Record<string, LiveDomesticCupState>;
+  iconicGoals?: IconicGoalRecord[];
+  puskasWinner?: PuskasContender | null;
+  puskasTop5?: PuskasContender[];
 }
 
 export type DomesticCupRuleVariant =
@@ -1449,6 +1567,8 @@ export interface StateFile {
   manager_pool?: PoolManager[];
   retired_managers?: RetiredManager[];
   live_season?: LiveSeasonSchedule | null;
+  iconic_goals?: IconicGoalRecord[];
+  historical_hattricks?: HistoricalHattrickRecord[];
 }
 
 export type MatchEventTuple =
@@ -1487,6 +1607,11 @@ export interface MatchResult {
   rivalryIntensity?: number;
   homeCaptain?: string | null;
   awayCaptain?: string | null;
+  week?: number;
+  season?: number;
+  competition?: string;
+  stage?: string;
+  iconicGoals?: IconicGoalRecord[];
 }
 
 export interface StandingRow {
@@ -1525,6 +1650,11 @@ export interface ChampionsKnockoutMatch {
   isDerby?: boolean;
   rivalryLabel?: string;
   rivalryIntensity?: number;
+  week?: number;
+  season?: number;
+  competition?: string;
+  stage?: string;
+  iconicGoals?: IconicGoalRecord[];
 }
 
 export interface ChampionsData {
@@ -1927,6 +2057,10 @@ export interface YearbookDigest {
     summary: string;
   }>;
   managerChanges?: ManagerChangeEvent[];
+  puskas?: PuskasContender | null;
+  puskasTop5?: PuskasContender[];
+  iconicGoals?: IconicGoalRecord[];
+  seasonHattricks?: HistoricalHattrickRecord[];
 }
 
 export interface SeasonTalkTake {

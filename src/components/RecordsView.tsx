@@ -1,20 +1,34 @@
 import { useMemo, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { posSuffix } from '../engine/generator';
 import { DOMESTIC_CUP_CONFIGS, getLeagueTier } from '../engine/constants';
 import { NationFlag } from './common/NationFlag';
 import { StudioIcon } from './common/StudioIcon';
+import {
+  enhanceHistoricalHattrickFolklore,
+  enhanceIconicGoalFolklore,
+  formatFolkloreText,
+} from '../utils/aiFolklore';
 import {
   computeAllTimeInternationalLeaders,
   computeDynastyEras,
   computeWorldNationRankings,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
-import type { CareerLeaderEntry, InspectorTarget, StateFile, YearbookDigest } from '../types/gcff';
+import type {
+  CareerLeaderEntry,
+  HistoricalHattrickRecord,
+  IconicGoalRecord,
+  InspectorTarget,
+  StateFile,
+  YearbookDigest,
+} from '../types/gcff';
 
 interface RecordsViewProps {
   state: StateFile;
   digest: YearbookDigest;
   onInspect: (target: InspectorTarget) => void;
+  onUpdateState?: (newState: StateFile) => void;
 }
 
 type RecordsTab =
@@ -25,6 +39,7 @@ type RecordsTab =
   | 'dynasties'
   | 'trajectories'
   | 'chronicle'
+  | 'folklore'
   | 'world_health';
 type LeaderMetric = 'goals' | 'apps' | 'assists' | 'motm' | 'clean_sheets' | 'xg' | 'ballon_dor';
 type IntlLeaderMetric = 'mostCaps' | 'topScorers' | 'topAssists' | 'mostCleanSheets' | 'youngestDebutants' | 'mostTrophies';
@@ -39,12 +54,16 @@ const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof 
   { key: 'ballon_dor', label: "Ballon d'Or Wins", statField: 'ballon_dor_wins' },
 ];
 
-export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
+export function RecordsView({ state, digest, onInspect, onUpdateState }: RecordsViewProps) {
   const [tab, setTab] = useState<RecordsTab>('leaders');
   const [leaderMetric, setLeaderMetric] = useState<LeaderMetric>('goals');
   const [leaderTierFilter, setLeaderTierFilter] = useState<'all' | 1 | 2>('all');
   const [chronicleTier, setChronicleTier] = useState<1 | 2 | 'all'>(1);
   const [intlMetric, setIntlMetric] = useState<IntlLeaderMetric>('mostCaps');
+  const [folkloreFilter, setFolkloreFilter] = useState<'all' | 'goals' | 'hattricks'>('all');
+  const [folkloreSearch, setFolkloreSearch] = useState('');
+  const [enhancingMomentId, setEnhancingMomentId] = useState<string | null>(null);
+  const [folkloreError, setFolkloreError] = useState<string | null>(null);
 
   const hasTier2 = useMemo(
     () => Object.entries(state.players || {}).some(([lg, info]) => getLeagueTier(lg, info) === 2),
@@ -109,6 +128,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
               ['dynasties', 'Dynasties & Eras'],
               ['trajectories', 'Club Trajectories'],
               ['chronicle', 'Season Chronicle'],
+              ['folklore', 'Folklore & Iconic Moments'],
               ['world_health', 'World Health & Rep'],
             ] as const
           ).map(([id, label]) => (
@@ -759,7 +779,8 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                       <th className="px-3 py-2.5">CWC</th>
                       <th className="px-3 py-2.5">International</th>
                       <th className="px-3 py-2.5">Custom Cups</th>
-                      <th className="px-4 py-2.5">Ballon d&apos;Or</th>
+                      <th className="px-3 py-2.5">Ballon d&apos;Or</th>
+                      <th className="px-4 py-2.5">Puskás</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
@@ -950,7 +971,7 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                             '—'
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-amber-300 font-semibold">
+                        <td className="px-3 py-2.5 text-amber-300 font-semibold">
                           {h.ballon_dor ? (
                             <button
                               type="button"
@@ -958,6 +979,19 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                               className="hover:underline"
                             >
                               {h.ballon_dor}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-emerald-300 font-medium">
+                          {h.puskas ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'player', name: h.puskas! })}
+                              className="hover:underline"
+                            >
+                              {h.puskas}
                             </button>
                           ) : (
                             '—'
@@ -1398,6 +1432,362 @@ export function RecordsView({ state, digest, onInspect }: RecordsViewProps) {
                   </section>
                 )}
               </>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* TAB: FOLKLORE & ICONIC MOMENTS */}
+      {tab === 'folklore' && (() => {
+        const goalMap = new Map<string, IconicGoalRecord>();
+        for (const g of [
+          ...(state.iconic_goals || []),
+          ...(state.live_season?.iconicGoals || []),
+          ...(digest.iconicGoals || []),
+        ]) {
+          const existing = goalMap.get(g.id);
+          if (!existing || (!existing.aiFolklore && g.aiFolklore)) {
+            goalMap.set(g.id, g);
+          }
+        }
+        const allIconicGoals = Array.from(goalMap.values()).sort(
+          (a, b) => b.season - a.season || b.puskasScore - a.puskasScore
+        );
+
+        const hattrickMap = new Map<string, HistoricalHattrickRecord>();
+        const htSources: HistoricalHattrickRecord[] = [
+          ...(state.historical_hattricks || []),
+          ...(digest.seasonHattricks || []),
+          ...(state.live_season?.allHattricks || []).map((h) => ({
+            ...h,
+            year: h.year ?? state.meta.year,
+            id: `ht_${h.year ?? state.meta.year}_${h.player}_${h.club}_${h.opponent}_${h.week ?? 0}`,
+          })),
+        ];
+        for (const h of htSources) {
+          const id = h.id || `ht_${h.year}_${h.player}_${h.club}_${h.opponent}_${h.week ?? 0}`;
+          const existing = hattrickMap.get(id);
+          if (!existing || (!existing.aiFolklore && h.aiFolklore)) {
+            hattrickMap.set(id, { ...h, id });
+          }
+        }
+        const allHattricks = Array.from(hattrickMap.values()).sort(
+          (a, b) => b.year - a.year || b.goals - a.goals || (b.week ?? 0) - (a.week ?? 0)
+        );
+
+        const q = folkloreSearch.trim().toLowerCase();
+        const filteredGoals = allIconicGoals.filter((g) => {
+          if (!q) return true;
+          return (
+            g.scorerName.toLowerCase().includes(q) ||
+            g.scorerClub.toLowerCase().includes(q) ||
+            g.opponent.toLowerCase().includes(q) ||
+            g.goalType.toLowerCase().includes(q) ||
+            g.competition.toLowerCase().includes(q)
+          );
+        });
+        const filteredHattricks = allHattricks.filter((h) => {
+          if (!q) return true;
+          return (
+            h.player.toLowerCase().includes(q) ||
+            h.club.toLowerCase().includes(q) ||
+            h.opponent.toLowerCase().includes(q) ||
+            h.competition.toLowerCase().includes(q)
+          );
+        });
+
+        const handleEnhanceGoal = async (g: IconicGoalRecord) => {
+          if (enhancingMomentId || !onUpdateState) return;
+          setEnhancingMomentId(g.id);
+          setFolkloreError(null);
+          try {
+            const res = await enhanceIconicGoalFolklore(g);
+            const formatted = formatFolkloreText(res);
+            const nextState: StateFile = JSON.parse(JSON.stringify(state));
+            if (nextState.iconic_goals) {
+              for (const item of nextState.iconic_goals) {
+                if (item.id === g.id) item.aiFolklore = formatted;
+              }
+            }
+            if (nextState.live_season?.iconicGoals) {
+              for (const item of nextState.live_season.iconicGoals) {
+                if (item.id === g.id) item.aiFolklore = formatted;
+              }
+            }
+            for (const lgObj of Object.values(nextState.players || {})) {
+              for (const cl of Object.values(lgObj.clubs || {})) {
+                for (const item of cl.iconic_goals || []) {
+                  if (item.id === g.id) item.aiFolklore = formatted;
+                }
+                for (const pl of cl.players || []) {
+                  for (const item of pl.iconic_goals || []) {
+                    if (item.id === g.id) item.aiFolklore = formatted;
+                  }
+                }
+              }
+            }
+            onUpdateState(nextState);
+          } catch (err) {
+            setFolkloreError(err instanceof Error ? err.message : 'Unable to enhance folklore.');
+          } finally {
+            setEnhancingMomentId(null);
+          }
+        };
+
+        const handleEnhanceHattrick = async (h: HistoricalHattrickRecord) => {
+          const momentId = h.id || `ht_${h.year}_${h.player}_${h.club}_${h.opponent}`;
+          if (enhancingMomentId || !onUpdateState) return;
+          setEnhancingMomentId(momentId);
+          setFolkloreError(null);
+          try {
+            const res = await enhanceHistoricalHattrickFolklore(h);
+            const formatted = formatFolkloreText(res);
+            const nextState: StateFile = JSON.parse(JSON.stringify(state));
+            nextState.historical_hattricks = nextState.historical_hattricks || [];
+            const matchIdx = nextState.historical_hattricks.findIndex(
+              (item) =>
+                (item.id && item.id === momentId) ||
+                (item.year === h.year &&
+                  item.player === h.player &&
+                  item.opponent === h.opponent &&
+                  item.club === h.club)
+            );
+            if (matchIdx >= 0) {
+              nextState.historical_hattricks[matchIdx].aiFolklore = formatted;
+              nextState.historical_hattricks[matchIdx].id = momentId;
+            } else {
+              nextState.historical_hattricks.push({ ...h, id: momentId, aiFolklore: formatted });
+            }
+            onUpdateState(nextState);
+          } catch (err) {
+            setFolkloreError(err instanceof Error ? err.message : 'Unable to enhance hat-trick folklore.');
+          } finally {
+            setEnhancingMomentId(null);
+          }
+        };
+
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121824] p-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-amber-300 flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-400" />
+                  <span>Folklore &amp; Iconic Moments Archive</span>
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Rare fully documented legendary goals &amp; historic multi-goal performances across eras · Enhance any entry into timeless football folklore
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={folkloreSearch}
+                  onChange={(e) => setFolkloreSearch(e.target.value)}
+                  placeholder="Filter player, club, competition..."
+                  className="w-52 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                  {(
+                    [
+                      ['all', `All (${filteredGoals.length + filteredHattricks.length})`],
+                      ['goals', `Iconic Goals (${filteredGoals.length})`],
+                      ['hattricks', `Hat-Tricks (${filteredHattricks.length})`],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setFolkloreFilter(k)}
+                      className={`rounded px-2.5 py-1 transition-colors ${
+                        folkloreFilter === k
+                          ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {folkloreError && (
+              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+                {folkloreError}
+              </div>
+            )}
+
+            {(folkloreFilter === 'all' || folkloreFilter === 'goals') && (
+              <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-5 space-y-3">
+                <h3 className="font-display text-sm font-semibold text-amber-300">
+                  Rare Documented Iconic Goals ({filteredGoals.length})
+                </h3>
+                {filteredGoals.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">
+                    No rare documented iconic goals recorded yet. Simulate matches across Tier 1, Champions Cup, World Cup, and CWC stages to unlock legendary goal chronicles.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredGoals.map((g) => (
+                      <div key={g.id} className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 text-xs space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                              {g.season} · Wk {g.week} · {g.minute}&apos;
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: g.scorerName,
+                                  club: g.isNationMatch ? undefined : g.scorerClub,
+                                  id: g.scorerId,
+                                })
+                              }
+                              className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                            >
+                              {g.scorerName}
+                            </button>
+                            <span className="text-slate-400">
+                              ({g.scorerClub}) · {g.goalType} vs{' '}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect(
+                                    g.isNationMatch
+                                      ? { kind: 'nation', name: g.opponent }
+                                      : { kind: 'club', name: g.opponent }
+                                  )
+                                }
+                                className="text-sky-300 hover:underline"
+                              >
+                                {g.opponent}
+                              </button>{' '}
+                              ({g.scoreline})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                              Puskás {g.puskasScore.toFixed(1)}
+                            </span>
+                            {onUpdateState && (
+                              <button
+                                type="button"
+                                disabled={enhancingMomentId === g.id}
+                                onClick={() => handleEnhanceGoal(g)}
+                                className="inline-flex items-center gap-1 rounded border border-violet-400/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>
+                                  {enhancingMomentId === g.id
+                                    ? 'Enhancing...'
+                                    : g.aiFolklore
+                                    ? 'Re-enhance Folklore (AI)'
+                                    : 'Enhance Folklore (AI)'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {g.competition} · {g.stage} · {g.defendersBeatenCount} defenders beaten
+                          {g.bestDefenderBeaten
+                            ? ` (incl. ${g.bestDefenderBeaten.name}, ${g.bestDefenderBeaten.ovr} OVR)`
+                            : ''}
+                        </div>
+                        <p className="text-slate-200 leading-relaxed">{g.narrative}</p>
+                        {g.aiFolklore && (
+                          <div className="rounded border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-[11px] text-violet-100 italic">
+                            {g.aiFolklore}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {(folkloreFilter === 'all' || folkloreFilter === 'hattricks') && (
+              <section className="rounded-lg border border-sky-400/25 bg-[#121824] p-5 space-y-3">
+                <h3 className="font-display text-sm font-semibold text-sky-300">
+                  Historical Hat-Tricks &amp; Scoring Masterclasses ({filteredHattricks.length})
+                </h3>
+                {filteredHattricks.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">
+                    No historical hat-tricks archived yet. Simulate seasons or weekly fixtures to build the archive.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {filteredHattricks.slice(0, 80).map((h) => {
+                      const momentId = h.id || `ht_${h.year}_${h.player}_${h.club}_${h.opponent}`;
+                      return (
+                        <div key={momentId} className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-3.5 text-xs space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                                {h.year}{h.week ? ` · Wk ${h.week}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'player', name: h.player, club: h.club })}
+                                className="font-semibold text-slate-100 hover:text-amber-400 hover:underline"
+                              >
+                                {h.player}
+                              </button>
+                              <span className="font-mono font-bold text-amber-400">
+                                {h.goals}G
+                              </span>
+                              <span className="text-slate-400">
+                                ({h.club}) vs{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'club', name: h.opponent })}
+                                  className="text-slate-200 hover:underline"
+                                >
+                                  {h.opponent}
+                                </button>{' '}
+                                ({h.score})
+                              </span>
+                            </div>
+                            {onUpdateState && (
+                              <button
+                                type="button"
+                                disabled={enhancingMomentId === momentId}
+                                onClick={() => handleEnhanceHattrick(h)}
+                                className="inline-flex items-center gap-1 rounded border border-violet-400/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>
+                                  {enhancingMomentId === momentId
+                                    ? 'Enhancing...'
+                                    : h.aiFolklore
+                                    ? 'Re-enhance Match (AI)'
+                                    : 'Enhance Folklore (AI)'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {h.competition}
+                            {h.league ? ` (${h.league})` : ''} · Minutes:{' '}
+                            <span className="font-mono text-slate-300">
+                              {h.minutes.map((m) => `${m}'`).join(', ')}
+                            </span>
+                            {h.motm ? ` · MOTM: ${h.motm}` : ''}
+                          </div>
+                          {h.aiFolklore && (
+                            <div className="rounded border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-[11px] text-violet-100 italic">
+                              {h.aiFolklore}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             )}
           </div>
         );

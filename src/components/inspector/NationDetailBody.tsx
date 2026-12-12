@@ -21,6 +21,7 @@ import {
   resolveNationalTeamState,
   scanSeasonInternationalMatches,
 } from '../../utils/nationHelpers';
+import { formatWeekTag } from '../../utils/matchWeekHelpers';
 import { NationFlag } from '../common/NationFlag';
 import { TacticalProfilePanel } from './TacticalProfilePanel';
 import { selectBestXiForClub, TacticalPitch } from './TacticalPitch';
@@ -911,11 +912,14 @@ export function NationDetailBody({
                       >
                         {won ? 'W' : drew ? 'D' : 'L'}
                       </span>
-                      <div className="truncate text-left">
-                        <span className="text-slate-400 mr-2">
+                      <div className="truncate text-left flex items-center gap-2">
+                        <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 shrink-0 tabular-nums">
+                          {formatWeekTag(m, { competition: row.compLabel, stage: row.stage })}
+                        </span>
+                        <span className="text-slate-400 shrink-0">
                           {row.compLabel} · {row.stage}
                         </span>
-                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-100 truncate">
                           <NationFlag nation={m.h} size="xs" />
                           <span>{m.h}</span>
                           <span className="text-slate-500">vs</span>

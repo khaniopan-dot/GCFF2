@@ -1,6 +1,7 @@
 import { computeGoldenBoyAndTots } from './awardsExtra';
 import { computeBallonDorFromState } from './ballonDor';
 import { getLeagueTier } from './constants';
+import { computeSeasonPuskasAward } from './goalDocumentation';
 import {
   careerWithSeason,
   competitionAvgRating,
@@ -14,11 +15,14 @@ import type {
   ChampionsAwards,
   Club,
   GoldenBoyCandidate,
+  HistoricalHattrickRecord,
+  IconicGoalRecord,
   LeagueAwardBlock,
   LoanAgreementRecord,
   MatchesDatabase,
   Player,
   PromotionRelegationSummary,
+  PuskasContender,
   RejectedTransferRecord,
   RepChangeEntry,
   RetirementReason,
@@ -83,6 +87,8 @@ export interface DigestExtraContext {
     competition: string;
     league: string | null;
     motm: string | null;
+    week?: number;
+    year?: number;
   }>;
   championsHattricks?: Array<{
     player: string;
@@ -94,6 +100,8 @@ export interface DigestExtraContext {
     competition: string;
     league: string | null;
     motm: string | null;
+    week?: number;
+    year?: number;
   }>;
   secondChampionsHattricks?: Array<{
     player: string;
@@ -105,7 +113,13 @@ export interface DigestExtraContext {
     competition: string;
     league: string | null;
     motm: string | null;
+    week?: number;
+    year?: number;
   }>;
+  puskas?: PuskasContender | null;
+  puskasTop5?: PuskasContender[];
+  iconicGoals?: IconicGoalRecord[];
+  seasonHattricks?: HistoricalHattrickRecord[];
   facilityUpgrades?: YearbookDigest['facilityUpgrades'];
   facilityDowngrades?: YearbookDigest['facilityDowngrades'];
   abandonedFacilitiesCount?: YearbookDigest['abandonedFacilitiesCount'];
@@ -1196,6 +1210,51 @@ export function buildYearbookDigest(
     }
   }
 
+  const computedPuskas =
+    extra.puskas !== undefined || extra.puskasTop5 !== undefined
+      ? { winner: extra.puskas ?? null, top5: extra.puskasTop5 ?? [] }
+      : matchesDb
+        ? computeSeasonPuskasAward(state, matchesDb)
+        : { winner: null, top5: [] };
+
+  const puskasWinner = computedPuskas.winner;
+  const puskasTop5 = computedPuskas.top5;
+  const seasonIconicGoals =
+    extra.iconicGoals ??
+    (state.iconic_goals || []).filter((g) => g.season === season);
+  const seasonHattricks: HistoricalHattrickRecord[] =
+    extra.seasonHattricks ??
+    [
+      ...(extra.allHattricks || []),
+      ...(extra.championsHattricks || []),
+      ...(extra.secondChampionsHattricks || []),
+    ].map((h, i) => ({
+      id: `ht_${season}_${h.week ?? 0}_${i}_${h.player.replace(/\s+/g, '_')}`,
+      year: h.year ?? season,
+      week: h.week,
+      player: h.player,
+      club: h.club,
+      opponent: h.opponent,
+      score: h.score,
+      goals: h.goals,
+      minutes: h.minutes,
+      competition: h.competition,
+      league: h.league,
+      motm: h.motm,
+    }));
+
+  if (puskasWinner) {
+    headlines.push(
+      `PUSKÁS AWARD (${season}) — ${puskasWinner.playerName} (${puskasWinner.club}) won Goal of the Year for a ${puskasWinner.goalType} vs ${puskasWinner.opponent} (${puskasWinner.minute}', ${puskasWinner.competition}${puskasWinner.week ? ` · Wk ${puskasWinner.week}` : ''}).`
+    );
+  }
+  if (seasonIconicGoals.length > 0) {
+    const topIcon = [...seasonIconicGoals].sort((a, b) => b.puskasScore - a.puskasScore)[0];
+    headlines.push(
+      `FOLKLORE MOMENT — ${topIcon.scorerName} (${topIcon.scorerClub}) etched a legendary ${topIcon.goalType} against ${topIcon.opponent} in ${topIcon.competition} (${topIcon.minute}', ${topIcon.scoreline}).`
+    );
+  }
+
   return {
     year: season,
     isCupYear,
@@ -1223,6 +1282,10 @@ export function buildYearbookDigest(
     managerOfSeason,
     ballonDor,
     goldenBoy: goldenBoy || [],
+    puskas: puskasWinner,
+    puskasTop5,
+    iconicGoals: seasonIconicGoals,
+    seasonHattricks,
     worldTots: worldTots ?? null,
     leagueTots: leagueTots || {},
     topScorers,
@@ -1997,6 +2060,31 @@ export function renderYearbookText(
     bar();
     digest.goldenBoy.slice(0, 5).forEach((gb) => {
       w(`  #${gb.rank} ${gb.name} (${gb.age}yo ${gb.position}, ${gb.club} · ${gb.league}) — ${gb.avg_rating.toFixed(2)} avg · ${gb.goals}G ${gb.assists}A`);
+    });
+    w();
+  }
+
+  if (digest.puskas) {
+    bar();
+    w(`  PUSKÁS AWARD (GOAL OF THE SEASON) — ${season}`);
+    bar();
+    const pk = digest.puskas;
+    w(`  WINNER: ${pk.playerName} (${pk.club}) — ${pk.goalType} vs ${pk.opponent} (${pk.minute}', ${pk.competition}${pk.week ? `, Wk ${pk.week}` : ''}) · ${pk.puskasScore.toFixed(1)} pts`);
+    if (digest.puskasTop5 && digest.puskasTop5.length > 1) {
+      digest.puskasTop5.slice(1).forEach((c, idx) => {
+        w(`    #${idx + 2} ${c.playerName} (${c.club}) — ${c.goalType} vs ${c.opponent} (${c.minute}', ${c.competition}) · ${c.puskasScore.toFixed(1)} pts`);
+      });
+    }
+    w();
+  }
+
+  if (digest.iconicGoals?.length) {
+    bar();
+    w(`  IMMORTAL ICONIC GOALS ARCHIVED — ${season}`);
+    bar();
+    digest.iconicGoals.slice(0, 8).forEach((ig) => {
+      w(`  [${ig.goalType}] ${ig.scorerName} (${ig.scorerClub}) vs ${ig.opponent} — ${ig.minute}' (${ig.competition}, Wk ${ig.week}, ${ig.scoreline})`);
+      w(`      ${ig.narrative}`);
     });
     w();
   }
