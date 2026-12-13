@@ -1,12 +1,12 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
-import { AwardsView } from './components/AwardsView';
+import { AwardsView, type AwardsTab } from './components/AwardsView';
 import { CompetitionsView } from './components/CompetitionsView';
 import { DatabaseView, type DbMode } from './components/DatabaseView';
 import { ImportModal } from './components/ImportModal';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { OverviewView } from './components/OverviewView';
-import { RecordsView } from './components/RecordsView';
+import { RecordsView, type RecordsTab } from './components/RecordsView';
 import { SeasonEndModal } from './components/SeasonEndModal';
 import { SimModal } from './components/SimModal';
 import { TopBar } from './components/TopBar';
@@ -59,6 +59,8 @@ export default function App() {
   const [section, setSection] = useState<AppSection>('overview');
   const [dbSearch, setDbSearch] = useState('');
   const [dbInitialMode, setDbInitialMode] = useState<DbMode | undefined>(undefined);
+  const [recordsInitialTab, setRecordsInitialTab] = useState<RecordsTab | undefined>(undefined);
+  const [awardsInitialTab, setAwardsInitialTab] = useState<AwardsTab | undefined>(undefined);
   const [initialH2H, setInitialH2H] = useState<{
     mode: 'club' | 'player' | 'nation';
     entityA: string;
@@ -711,6 +713,12 @@ export default function App() {
           if (sec !== 'database') {
             setDbInitialMode(undefined);
           }
+          if (sec !== 'records') {
+            setRecordsInitialTab(undefined);
+          }
+          if (sec !== 'awards') {
+            setAwardsInitialTab(undefined);
+          }
         }}
         hasActiveWorld={hasActiveWorld}
         currentYear={bundle?.year ?? activeSave?.latestYear ?? null}
@@ -814,6 +822,14 @@ export default function App() {
               yearbookText={bundle.yearbookText}
               onInspect={(t) => setInspector(t)}
               onNavigate={(sec) => setSection(sec)}
+              onOpenRecordsTab={(t) => {
+                setRecordsInitialTab(t);
+                setSection('records');
+              }}
+              onOpenAwardsTab={(t) => {
+                setAwardsInitialTab(t);
+                setSection('awards');
+              }}
               onOpenSimModal={() => setSimModalOpen(true)}
               onSimulateWeek={handleSimulateWeek}
               onAdvanceWeeks={handleAdvanceWeeks}
@@ -862,6 +878,7 @@ export default function App() {
               state={bundle.state}
               matchesDb={bundle.matchesDb}
               digest={bundle.digest}
+              initialTab={awardsInitialTab}
               onInspect={(t) => setInspector(t)}
             />
           )}
@@ -869,7 +886,16 @@ export default function App() {
           {section === 'records' && (
             <RecordsView
               state={bundle.state}
+              matchesDb={bundle.matchesDb}
               digest={bundle.digest}
+              initialTab={recordsInitialTab}
+              shortlist={shortlist}
+              onToggleShortlist={handleToggleShortlist}
+              onCompareClubH2H={(clubA, clubB) => {
+                setInitialH2H({ mode: 'club', entityA: clubA, entityB: clubB });
+                setDbInitialMode('h2h');
+                setSection('database');
+              }}
               onInspect={(t) => setInspector(t)}
               onUpdateState={handleSaveLiveEditorState}
             />
