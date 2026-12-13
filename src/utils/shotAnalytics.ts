@@ -315,13 +315,9 @@ export function summarizeSeasonMatchesShots(
       case 'custom':
         accumulateMatchIntoBucket(archive.buckets.custom, m);
         break;
-    }
-  }
-
-  // Friendlies stored directly on MatchesDatabase
-  for (const wkBlock of matchesDb.friendlies || []) {
-    for (const m of wkBlock.matches || []) {
-      accumulateMatchIntoBucket(archive.buckets.friendlies, m);
+      case 'friendly':
+        accumulateMatchIntoBucket(archive.buckets.friendlies, m);
+        break;
     }
   }
 

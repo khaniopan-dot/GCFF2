@@ -65,6 +65,11 @@ import { computeBallonDorFromState } from './ballonDor';
 import { simulateCustomCup } from './cupSimulator';
 import { buildYearbookDigest, computePreSeasonPredictions, renderYearbookText } from './digest';
 import {
+  PRESEASON_END_WEEK,
+  PRESEASON_START_WEEK,
+  generatePreSeasonFriendlies,
+} from './preseason';
+import {
   DEFAULT_TECH_BASE_YEAR,
   coachMatchesPosition,
   computeFacilityReputationDelta,
@@ -5296,9 +5301,81 @@ export function simulateSeason(
     seasonIconicGoals.push(g);
   };
   const clubTierMap: Record<string, 1 | 2> = {};
+  const preSeasonClubMap: Record<string, Club> = {};
   for (const [lgCode, lgInfo] of Object.entries(db)) {
     const t = getLeagueTier(lgCode, lgInfo);
-    for (const cname of Object.keys(lgInfo.clubs || {})) clubTierMap[cname] = t;
+    for (const [cname, cObj] of Object.entries(lgInfo.clubs || {})) {
+      clubTierMap[cname] = t;
+      preSeasonClubMap[cname] = cObj;
+    }
+  }
+
+  // Pre-Season Friendlies (Weeks 1..5): match sharpness, gate revenue & full match records; excluded from Golden Boot & Ballon d'Or
+  onProgress?.('Pre-Season Friendlies', 18);
+  const preSeasonSchedule = generatePreSeasonFriendlies(state, rng);
+  const friendliesByWeek: Array<{ week: number; matches: MatchResult[] }> = [];
+  for (let week = PRESEASON_START_WEEK; week <= PRESEASON_END_WEEK; week++) {
+    for (const lgInfo of Object.values(db)) recoverInjuries(lgInfo.clubs, undefined, rng);
+    const weekFixtures = preSeasonSchedule[week] || [];
+    const weekFriendlyMatches: MatchResult[] = [];
+    for (const fix of weekFixtures) {
+      const hClub = preSeasonClubMap[fix.home];
+      const aClub = preSeasonClubMap[fix.away];
+      if (!hClub || !aClub) continue;
+      const fm = simulateMatch(
+        fix.home,
+        fix.away,
+        hClub,
+        aClub,
+        rng,
+        false,
+        'friendly',
+        fix.friendlyLabel || 'Pre-Season Friendly',
+        {
+          season,
+          week,
+          competitionLabel: fix.isKeyFriendly
+            ? fix.friendlyLabel || 'Key Pre-Season Friendly'
+            : 'Pre-Season Friendly',
+          stage: `Pre-Season Wk ${week}`,
+          maxSubs: 7,
+          clubTierMap,
+          isKeyFriendly: fix.isKeyFriendly,
+          friendlyLabel: fix.friendlyLabel,
+        }
+      );
+      const hFin = hClub.finances;
+      if (hFin) {
+        const hLg = db[fix.homeLeague];
+        const wealthTier = getLeagueWealthTier(fix.homeLeague, hLg);
+        const isTier2 = isTier2League(fix.homeLeague, hLg);
+        const { revenueM } = computeMatchdayDemandAndRevenue(
+          hClub,
+          aClub,
+          8,
+          Math.max(2, Object.keys(hLg?.clubs || {}).length),
+          wealthTier,
+          isTier2,
+          { isDerby: fm.isDerby, rivalryIntensity: fm.rivalryIntensity }
+        );
+        const friendlyGate = revenueM * (fix.isKeyFriendly ? 0.45 : 0.25);
+        hFin.balance += friendlyGate;
+        hFin.season_revenue.matchday_tickets += friendlyGate;
+      }
+      weekFriendlyMatches.push(fm);
+    }
+    if (weekFriendlyMatches.length > 0) {
+      friendliesByWeek.push({ week, matches: weekFriendlyMatches });
+    }
+    processMatchweekRecoveryAndDecay(db, currentMatchweekPlayedPlayers, true);
+  }
+  // Carry pre-season match sharpness into League MW 1 while topping up pre-league fitness
+  for (const lgInfo of Object.values(db)) {
+    for (const club of Object.values(lgInfo.clubs)) {
+      for (const p of club.players || []) {
+        p.condition = clamp((p.condition ?? 100) + 15, 20, 100);
+      }
+    }
   }
 
   // Schedule & resolve batch club training tasks (positions & traits scaled by facilities)
@@ -7622,6 +7699,7 @@ export function simulateSeason(
     world_cup: worldCupData,
     nations_league: nationsLeagueData,
     allover_league: alloverLeagueData,
+    ...(friendliesByWeek.length > 0 ? { friendlies: friendliesByWeek } : {}),
   };
 
   // Final end-of-season dynamic market value sync before yearbook & archives

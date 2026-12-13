@@ -91,7 +91,7 @@ type ClubTab = 'overview' | 'squad' | 'ongoing' | 'strategy' | 'facilities' | 'f
 type PlanFilter = 'ALL' | 'CORE' | 'YOUTH' | 'CONTRACTS_SALES' | 'CONVERSION_SURPLUS';
 type PosGroup = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type SquadSort = 'ovr' | 'pot' | 'age' | 'val' | 'goals' | 'avg' | 'cond' | 'sharp';
-type CompFilter = 'ALL' | 'Derbies' | 'League' | 'Domestic Cup' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups';
+type CompFilter = 'ALL' | 'Derbies' | 'League' | 'Domestic Cup' | 'Champions Cup' | '2nd ChCup' | 'CWC' | 'Custom Cups' | 'Friendlies';
 type BoardCatFilter = 'ALL' | BoardActionLog['category'];
 
 function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
@@ -854,6 +854,16 @@ export function ClubDetailBody({
       }
     }
 
+    for (const fr of matchesDb.friendlies || []) {
+      for (const m of fr.matches || []) {
+        const st = m.friendlyLabel
+          ? `${m.friendlyLabel} · Wk ${fr.week}`
+          : `Pre-Season Wk ${fr.week}`;
+        pushMatch('Friendlies', st, m.week !== undefined ? m : { ...m, week: fr.week });
+      }
+    }
+
+    list.sort((a, b) => (a.calWeek ?? a.match.week ?? 99) - (b.calWeek ?? b.match.week ?? 99));
     return list;
   }, [matchesDb, league, name, state.live_season]);
 
@@ -1005,7 +1015,9 @@ export function ClubDetailBody({
   }, [state, name]);
 
   const seasonAnalytics = useMemo(() => {
-    if (clubMatches.length === 0) return null;
+    const official = clubMatches.filter((m) => m.comp !== 'Friendlies');
+    const pool = official.length > 0 ? official : clubMatches;
+    if (pool.length === 0) return null;
     let gf = 0;
     let ga = 0;
     let xgf = 0;
@@ -1018,7 +1030,7 @@ export function ClubDetailBody({
     const home = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
     const away = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
 
-    for (const cm of clubMatches) {
+    for (const cm of pool) {
       const m = cm.match;
       gf += cm.scoreFor;
       ga += cm.scoreAgainst;
@@ -1043,7 +1055,7 @@ export function ClubDetailBody({
       else if (cm.outcome === 'D') bucket.d++;
       else bucket.l++;
     }
-    const n = clubMatches.length;
+    const n = pool.length;
     return {
       played: n,
       gfPerGame: (gf / n).toFixed(2),
@@ -5153,7 +5165,7 @@ export function ClubDetailBody({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1 rounded border border-white/10 bg-[#121824] p-0.5 text-[11px]">
-                  {(['ALL', 'Derbies', 'League', 'Domestic Cup', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups'] as const).map((cf) => (
+                  {(['ALL', 'Derbies', 'League', 'Domestic Cup', 'Champions Cup', '2nd ChCup', 'CWC', 'Custom Cups', 'Friendlies'] as const).map((cf) => (
                     <button
                       key={cf}
                       type="button"

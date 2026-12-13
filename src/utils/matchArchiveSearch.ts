@@ -176,7 +176,7 @@ export interface MatchStorySummary {
 export interface IndexedArchiveMatch {
   key: string;
   year: number;
-  compKind: NormalizedSeasonMatch['compKind'] | 'friendly';
+  compKind: NormalizedSeasonMatch['compKind'];
   compLabel: string;
   stage: string;
   isKnockout: boolean;
@@ -647,14 +647,14 @@ function indexMatchesFromDb(
   year: number
 ): IndexedArchiveMatch[] {
   const normalized = extractAllMatchesFromDb(matchesDb, year);
-  const out: IndexedArchiveMatch[] = new Array(normalized.length + (matchesDb.friendlies?.length ? 20 : 0));
-  let ptr = 0;
+  const out: IndexedArchiveMatch[] = new Array(normalized.length);
 
   for (let i = 0; i < normalized.length; i++) {
     const nm = normalized[i];
-    const isKnockout = inferIsKnockout(nm.compKind, nm.stage, nm.match);
+    const isFriendly = nm.compKind === 'friendly';
+    const isKnockout = !isFriendly && inferIsKnockout(nm.compKind, nm.stage, nm.match);
     const isInternational = INTL_COMP_KINDS.has(nm.compKind);
-    out[ptr++] = {
+    out[i] = {
       key: `${year}_${nm.compKind}_${nm.compLabel}_${nm.stage}_${i}`,
       year,
       compKind: nm.compKind,
@@ -669,27 +669,6 @@ function indexMatchesFromDb(
     };
   }
 
-  for (const fr of matchesDb.friendlies || []) {
-    for (let j = 0; j < (fr.matches || []).length; j++) {
-      const m = fr.matches[j];
-      const stage = m.stage || `Wk ${fr.week}`;
-      out[ptr++] = {
-        key: `${year}_friendly_${fr.week}_${j}`,
-        year,
-        compKind: 'friendly',
-        compLabel: m.friendlyLabel || 'Friendly',
-        stage,
-        isKnockout: false,
-        isInternational: false,
-        home: m.h,
-        away: m.a,
-        match: m,
-        story: analyzeMatchStory(m, stage, false),
-      };
-    }
-  }
-
-  out.length = ptr;
   return out;
 }
 
@@ -1122,7 +1101,7 @@ export function buildPresetQuery(presetId: MatchPresetId): MatchSearchQuery {
     minGoals: null,
     maxMargin: 3,
     excludeBlowouts: true,
-    includeFriendlies: false,
+    includeFriendlies: true,
     playerCond: { ...DEFAULT_PLAYER_CONDITION },
     sortBy: 'classic_score',
   };

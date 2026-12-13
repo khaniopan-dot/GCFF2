@@ -1105,6 +1105,9 @@ export function DatabaseView({
     for (const dcData of Object.values(matchesDb.domestic_cups || {})) {
       for (const kms of Object.values(dcData.rounds || {})) total += (kms || []).length;
     }
+    for (const fr of matchesDb.friendlies || []) {
+      total += (fr.matches || []).length;
+    }
     return total;
   }, [matchesDb]);
 

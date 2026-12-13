@@ -1162,6 +1162,7 @@ export function ActivePlayerDetailBody({
   const [tab, setTab] = useState<ActivePlayerTab>('overview');
   const [compSplit, setCompSplit] = useState<CompSplit>('total');
   const [showAllMatchLog, setShowAllMatchLog] = useState(false);
+  const [matchLogScope, setMatchLogScope] = useState<'ALL' | 'OFFICIAL' | 'FRIENDLIES'>('ALL');
   const [drillMessage, setDrillMessage] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
   const validClubTrainedOptions = useMemo(
     () =>
@@ -1583,13 +1584,32 @@ export function ActivePlayerDetailBody({
       }
     }
 
+    for (const fr of matchesDb.friendlies || []) {
+      for (const m of fr.matches || []) {
+        const st = m.friendlyLabel
+          ? `${m.friendlyLabel} · Wk ${fr.week}`
+          : `Pre-Season Wk ${fr.week}`;
+        checkMatch('Friendly', st, m.week !== undefined ? m : { ...m, week: fr.week });
+      }
+    }
+
     return items.sort((a, b) => (a.calWeek ?? 99) - (b.calWeek ?? 99));
   }, [matchesDb, league, club, player.name, state.live_season]);
 
+  const filteredMatchLog = useMemo(() => {
+    if (matchLogScope === 'OFFICIAL') return matchLog.filter((m) => m.comp !== 'Friendly');
+    if (matchLogScope === 'FRIENDLIES') return matchLog.filter((m) => m.comp === 'Friendly');
+    return matchLog;
+  }, [matchLog, matchLogScope]);
+
+  const hasFriendlyLog = useMemo(() => matchLog.some((m) => m.comp === 'Friendly'), [matchLog]);
+
   const seasonFormSplits = useMemo(() => {
     if (matchLog.length === 0) return null;
-    const home = matchLog.filter((m) => m.isHome);
-    const away = matchLog.filter((m) => !m.isHome);
+    const competitive = matchLog.filter((m) => m.comp !== 'Friendly');
+    const pool = competitive.length > 0 ? competitive : matchLog;
+    const home = pool.filter((m) => m.isHome);
+    const away = pool.filter((m) => !m.isHome);
     const summarize = (arr: typeof matchLog) => {
       const apps = arr.length;
       const goals = arr.reduce((s, x) => s + x.goals, 0);
@@ -1598,9 +1618,9 @@ export function ActivePlayerDetailBody({
       const avg = apps > 0 ? arr.reduce((s, x) => s + x.rating, 0) / apps : 0;
       return { apps, goals, assists, cleanSheets, avg };
     };
-    const sortedByRtg = [...matchLog].sort((a, b) => b.rating - a.rating);
+    const sortedByRtg = [...pool].sort((a, b) => b.rating - a.rating);
     return {
-      last5: matchLog.slice(-5),
+      last5: pool.slice(-5),
       bestMatch: sortedByRtg[0],
       worstMatch: sortedByRtg[sortedByRtg.length - 1],
       home: summarize(home),
@@ -2995,11 +3015,37 @@ export function ActivePlayerDetailBody({
 
           {/* Season Match Log */}
           <section className="border-t border-white/10 pt-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-slate-100">
-                Season Match Log ({matchLog.length})
-              </h3>
-              {matchLog.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  Season Match Log ({filteredMatchLog.length})
+                </h3>
+                {hasFriendlyLog && (
+                  <div className="inline-flex items-center gap-0.5 rounded border border-white/10 bg-[#121824] p-0.5 text-[11px]">
+                    {(
+                      [
+                        ['ALL', 'All'],
+                        ['OFFICIAL', 'Official'],
+                        ['FRIENDLIES', 'Friendlies'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setMatchLogScope(id)}
+                        className={`rounded px-2 py-0.5 font-medium whitespace-nowrap shrink-0 ${
+                          matchLogScope === id
+                            ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {filteredMatchLog.length > 0 && (
                 <span className="text-[11px] text-slate-400">Click any match to open 2D Pitch</span>
               )}
             </div>
@@ -3008,8 +3054,12 @@ export function ActivePlayerDetailBody({
               <p className="mt-2 text-xs text-slate-500">
                 Load or simulate with a match database to inspect match-by-match appearances and ratings.
               </p>
-            ) : matchLog.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500">No rated appearances recorded for this player in {state.meta.year}.</p>
+            ) : filteredMatchLog.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-500">
+                {matchLog.length > 0
+                  ? 'No appearances match the selected competition filter.'
+                  : `No rated appearances recorded for this player in ${state.meta.year}.`}
+              </p>
             ) : (
               <div className="mt-2 overflow-x-auto rounded-md border border-white/10 bg-[#121824]">
                 <table className="w-full border-collapse text-left text-xs">
@@ -3024,7 +3074,7 @@ export function ActivePlayerDetailBody({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {(showAllMatchLog ? matchLog : matchLog.slice(0, 15)).map((item, idx) => (
+                    {(showAllMatchLog ? filteredMatchLog : filteredMatchLog.slice(0, 15)).map((item, idx) => (
                       <tr
                         key={idx}
                         onClick={() =>
@@ -3087,14 +3137,14 @@ export function ActivePlayerDetailBody({
                     ))}
                   </tbody>
                 </table>
-                {matchLog.length > 15 && (
+                {filteredMatchLog.length > 15 && (
                   <div className="border-t border-white/10 px-3 py-2 text-center">
                     <button
                       type="button"
                       onClick={() => setShowAllMatchLog((prev) => !prev)}
                       className="text-xs font-medium text-amber-400 hover:text-amber-300"
                     >
-                      {showAllMatchLog ? 'Show latest 15 matches' : `Show all ${matchLog.length} matches`}
+                      {showAllMatchLog ? 'Show latest 15 matches' : `Show all ${filteredMatchLog.length} matches`}
                     </button>
                   </div>
                 )}

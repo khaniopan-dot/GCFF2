@@ -1521,7 +1521,7 @@ export function H2HExplorer({
                     <p className="mt-3 text-xs text-slate-500">
                       {scanState === 'scanning'
                         ? 'Scanning saved seasons for fixtures...'
-                        : 'No direct competitive matches found between these two clubs across saved seasons.'}
+                        : 'No direct matches found between these two clubs across saved seasons.'}
                     </p>
                   ) : (
                     <div className="mt-3 overflow-x-auto">

@@ -64,7 +64,7 @@ export interface PositionalRankRow {
 export interface NormalizedSeasonMatch {
   year: number;
   compLabel: string;
-  compKind: 'league' | 'champions' | 'second_champions' | 'cup' | 'domestic_cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league';
+  compKind: 'league' | 'champions' | 'second_champions' | 'cup' | 'domestic_cup' | 'custom' | 'world_cup' | 'nations_league' | 'allover_league' | 'friendly';
   stage: string;
   match: MatchResult;
 }
@@ -430,6 +430,18 @@ export function extractAllMatchesFromDb(
           });
         }
       }
+    }
+  }
+
+  for (const fr of matchesDb.friendlies || []) {
+    for (const m of fr.matches || []) {
+      out.push({
+        year,
+        compLabel: m.friendlyLabel || 'Pre-Season Friendly',
+        compKind: 'friendly',
+        stage: m.stage || `Pre-Season Wk ${fr.week}`,
+        match: m.week !== undefined ? m : { ...m, week: fr.week },
+      });
     }
   }
 
@@ -1191,12 +1203,7 @@ export async function scanClubH2H(
   };
 
   if (currentMatchesDb) {
-    const curCacheKey = `${saveId || 'current'}_${currentYear}`;
-    let curMatches = matchesCacheBySaveYear.get(curCacheKey);
-    if (!curMatches) {
-      curMatches = extractAllMatchesFromDb(currentMatchesDb, currentYear);
-      matchesCacheBySaveYear.set(curCacheKey, curMatches);
-    }
+    const curMatches = extractAllMatchesFromDb(currentMatchesDb, currentYear);
     processMatches(curMatches, currentYear);
     options?.onProgress?.({
       scanned: 1,
@@ -1511,14 +1518,8 @@ export async function scanPlayerH2H(
   };
 
   if (currentMatchesDb && currentYear >= overlapMin && currentYear <= overlapMax) {
-    const curCacheKey = `${saveId || 'current'}_${currentYear}`;
-    let curMatches = matchesCacheBySaveYear.get(curCacheKey);
-    if (!curMatches) {
-      curMatches = extractAllMatchesFromDb(currentMatchesDb, currentYear);
-      matchesCacheBySaveYear.set(curCacheKey, curMatches);
-    }
+    const curMatches = extractAllMatchesFromDb(currentMatchesDb, currentYear);
     const pClub = clubMapForState(currentState);
-    clubMapCacheBySaveYear.set(curCacheKey, pClub);
     scanSeasonMatches(curMatches, pClub, currentYear);
     options?.onProgress?.({
       scanned: 1,
@@ -2510,6 +2511,7 @@ export function computeSeasonMatchSuperlatives(
   const perfCandidates: MatchSuperlativePerformance[] = [];
 
   for (const nm of allMatches) {
+    if (nm.compKind === 'friendly') continue;
     const m = nm.match;
     const isNation =
       nm.compKind === 'world_cup' ||

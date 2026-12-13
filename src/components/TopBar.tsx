@@ -85,19 +85,19 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/[0.98]">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 sm:px-6 py-3">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 py-3">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('overview')}
-          className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0 hover:text-amber-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+          className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0 hover:text-amber-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
         >
           GCFF Studio
         </button>
 
         {/* Zone 2: Non-scrollable navigation links */}
         <nav
-          className="order-3 w-full lg:order-2 lg:w-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 xl:gap-x-6 border-t border-white/5 pt-2 lg:border-t-0 lg:pt-0"
+          className="flex items-center gap-x-3 sm:gap-x-5 xl:gap-x-6 overflow-x-auto no-scrollbar py-0.5 shrink-0 px-2"
           aria-label="Primary navigation"
         >
           {NAV_ITEMS.map((item) => {
@@ -109,7 +109,7 @@ export function TopBar({
                 type="button"
                 disabled={!isClickable}
                 onClick={() => onNavigate(item.id)}
-                className={`relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded ${
+                className={`relative py-1 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded ${
                   !isClickable
                     ? 'text-slate-600 cursor-not-allowed'
                     : isActive
@@ -135,8 +135,8 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Updates + Ask AI + Live Editor + Primary Weekly CTA + Advance + Secondary Season Sim */}
-        <div className="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+        {/* Zone 3: Updates + Live Editor + Primary Weekly CTA + Advance + Secondary Season Sim */}
+        <div className="flex items-center gap-2 shrink-0">
           {onOpenUpdates && (
             <button
               type="button"

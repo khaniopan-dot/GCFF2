@@ -844,6 +844,7 @@ export function computeGoalDnaReport(
   const seasonSumFromPlayers = Object.values(seasonCounts).reduce((a, b) => a + b, 0);
   if (seasonSumFromPlayers === 0 && matchesDb) {
     for (const nm of extractAllMatchesFromDb(matchesDb, state.meta?.year || 2026)) {
+      if (nm.compKind === 'friendly') continue;
       if (!nm.match.goalTypes) continue;
       for (const side of [nm.match.goalTypes.H, nm.match.goalTypes.A]) {
         if (!side) continue;
