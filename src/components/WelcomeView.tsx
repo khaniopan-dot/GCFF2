@@ -1,5 +1,6 @@
 import { useState, type DragEvent } from 'react';
-import { Database, Play, Upload, FileJson, ArrowLeft } from 'lucide-react';
+import { Database, Play, Upload, FileJson, ArrowLeft, Cloud } from 'lucide-react';
+import { GoogleSignInButton } from './DriveSyncModal';
 import { Gen11Logo } from './common/Gen11Logo';
 import { LeagueLogo } from './common/LeagueLogo';
 import { CompetitionLogo } from './common/CompetitionLogo';
@@ -13,6 +14,10 @@ interface WelcomeViewProps {
   progressText: string;
   progressPct: number;
   errorMsg: string | null;
+  driveUserEmail?: string | null;
+  driveNeedsReconnect?: boolean;
+  onDriveSignIn?: () => void;
+  onOpenDriveSync?: () => void;
 }
 
 export function WelcomeView({
@@ -24,6 +29,10 @@ export function WelcomeView({
   progressText,
   progressPct,
   errorMsg,
+  driveUserEmail = null,
+  driveNeedsReconnect = false,
+  onDriveSignIn,
+  onOpenDriveSync,
 }: WelcomeViewProps) {
   const [saveName, setSaveName] = useState('GCFF Universe 2026');
   const [startYear, setStartYear] = useState(2026);
@@ -130,6 +139,41 @@ export function WelcomeView({
               className="h-full bg-amber-400 transition-all duration-200"
               style={{ width: `${progressPct}%` }}
             />
+          </div>
+        </div>
+      )}
+
+      {(onDriveSignIn || onOpenDriveSync) && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-400/25 bg-[#121824] px-4 py-3">
+          <div className="flex items-center gap-2.5 text-xs text-slate-300">
+            <Cloud className="h-4 w-4 text-sky-400 shrink-0" />
+            <span>
+              {driveUserEmail && !driveNeedsReconnect
+                ? `Connected to Google Drive (${driveUserEmail}) — sync or restore cloud universes anytime.`
+                : driveNeedsReconnect
+                ? `Google Drive session (${driveUserEmail}) needs reconnection to check cloud saves.`
+                : 'Sign in with Google to back up universes to your private Google Drive app folder or restore saves from another device.'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {(!driveUserEmail || driveNeedsReconnect) && onDriveSignIn ? (
+              <GoogleSignInButton
+                onClick={onDriveSignIn}
+                disabled={isWorking}
+                label={driveNeedsReconnect ? 'Reconnect Google Drive' : 'Sign in with Google'}
+              />
+            ) : (
+              onOpenDriveSync && (
+                <button
+                  type="button"
+                  onClick={onOpenDriveSync}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/40 bg-sky-400/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-400/25 transition-colors"
+                >
+                  <Cloud className="h-3.5 w-3.5" />
+                  Open Drive Sync
+                </button>
+              )
+            )}
           </div>
         </div>
       )}

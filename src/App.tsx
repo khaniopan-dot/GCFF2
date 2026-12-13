@@ -25,6 +25,8 @@ import {
   runSimulateWeek,
 } from './engine/workerClient';
 import type { WeeklyAdvanceMode } from './engine/weeklySimulator';
+import type { User } from 'firebase/auth';
+import { DriveSyncModal } from './components/DriveSyncModal';
 import {
   deleteSave,
   getActiveSaveId,
@@ -37,10 +39,28 @@ import {
   prefetchAdjacentWeeks,
   renameSave,
   saveSeasonBundle,
+  saveSeasonBundleRaw,
   saveWeekSnapshotsBatch,
   setActiveSaveId,
   truncateWeeksAfter,
 } from './storage/db';
+import {
+  buildDriveSyncPlan,
+  deleteSaveFromDrive,
+  downloadSeasonFromDrive,
+  DriveAuthExpiredError,
+  executeConfirmedDrivePush,
+  listDriveAppDataFiles,
+  pullSelectedCloudSavesToLocal,
+  readKnownDriveSaveIds,
+  type DriveSyncPlan,
+} from './storage/driveSync';
+import {
+  getAccessToken,
+  googleSignIn,
+  initGoogleAuth,
+  logoutGoogle,
+} from './storage/googleAuth';
 import type {
   AppSection,
   InspectorTarget,
@@ -73,7 +93,28 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [liveEditorOpen, setLiveEditorOpen] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [driveSyncOpen, setDriveSyncOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
+
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [driveNeedsReconnect, setDriveNeedsReconnect] = useState(false);
+  const [drivePlan, setDrivePlan] = useState<DriveSyncPlan | null>(null);
+  const [driveChecking, setDriveChecking] = useState(false);
+  const [driveSyncing, setDriveSyncing] = useState(false);
+  const [driveStatusText, setDriveStatusText] = useState('');
+  const [driveErrorMsg, setDriveErrorMsg] = useState<string | null>(null);
+  const [lastDriveSyncedAt, setLastDriveSyncedAt] = useState<string | null>(null);
+  const [localDirtyCount, setLocalDirtyCount] = useState(0);
+  const [pendingDriveDeletes, setPendingDriveDeletes] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('gcff_drive_pending_deletes');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [bookmarks, setBookmarks] = useState<Array<{ type: 'club' | 'league' | 'nation' | 'player'; id: string; label: string; sub?: string }>>([]);
   const [shortlist, setShortlist] = useState<string[]>([]);
@@ -107,6 +148,7 @@ export default function App() {
       } catch {}
       return next;
     });
+    setLocalDirtyCount((c) => c + 1);
     notify(`Updated bookmarks for ${item.label}`);
   };
 
@@ -118,6 +160,7 @@ export default function App() {
       try {
         localStorage.setItem(`gcff_shortlist_${activeSave.id}`, JSON.stringify(next));
       } catch {}
+      setLocalDirtyCount((c) => c + 1);
       notify(exists ? 'Removed player from shortlist' : 'Added player to transfer shortlist!');
       return next;
     });
@@ -154,6 +197,7 @@ export default function App() {
       setBundle(nextBundle);
       setActiveWeek(savedWk);
       setAvailableWeeks(weeks.length ? weeks : [savedWk]);
+      setLocalDirtyCount((c) => c + 1);
       setProgressPct(100);
       const phase = nextBundle.state.live_season?.phaseLabel || `Week ${savedWk}`;
       notify(`Week ${savedWk}/52 complete · ${phase}`);
@@ -199,6 +243,7 @@ export default function App() {
       setBundle(finalBundle);
       setActiveWeek(finalWk);
       setAvailableWeeks(weeks.length ? weeks : [finalWk]);
+      setLocalDirtyCount((c) => c + 1);
       const stepsCount = output.snapshots.length;
       notify(
         stepsCount > 0
@@ -240,6 +285,7 @@ export default function App() {
       setBundle(nextBundle);
       setActiveWeek(0);
       setAvailableWeeks([0]);
+      setLocalDirtyCount((c) => c + 1);
       setSeasonEndModalOpen(false);
       setSection('overview');
       notify(`Season ${nextBundle.year} ready! Click Sim Week 1 to open the Summer Window.`);
@@ -263,6 +309,7 @@ export default function App() {
     setActiveSave(updatedSlot);
     setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
     setBundle(updatedBundle);
+    setLocalDirtyCount((c) => c + 1);
   };
 
   const [isWorking, setIsWorking] = useState(false);
@@ -308,7 +355,22 @@ export default function App() {
       preferredYear && targetSave.years.includes(preferredYear)
         ? preferredYear
         : targetSave.latestYear;
-    const loaded = await loadAndPrepareSeasonBundle(targetSave.id, targetSave.name, targetYear);
+    let loaded = await loadAndPrepareSeasonBundle(targetSave.id, targetSave.name, targetYear);
+    if (!loaded) {
+      const token = getAccessToken();
+      if (token) {
+        try {
+          const files = await listDriveAppDataFiles(token);
+          const remoteBundle = await downloadSeasonFromDrive(token, files, targetSave.id, targetYear);
+          if (remoteBundle) {
+            await saveSeasonBundleRaw(targetSave.name, targetSave.id, remoteBundle, targetSave);
+            loaded = await loadAndPrepareSeasonBundle(targetSave.id, targetSave.name, targetYear);
+          }
+        } catch {
+          // ignore silent cloud fetch error here; user can inspect in Drive Sync modal
+        }
+      }
+    }
     setBundle(loaded);
     if (loaded) {
       const wks = await listWeeksForYear(targetSave.id, loaded.year);
@@ -320,6 +382,47 @@ export default function App() {
       setAvailableWeeks([]);
     }
   }, []);
+
+  const refreshDrivePlan = useCallback(
+    async (tokenOverride?: string | null, deletesOverride?: string[]) => {
+      const token = tokenOverride ?? getAccessToken();
+      if (!token) return null;
+      setDriveChecking(true);
+      setDriveErrorMsg(null);
+      setDriveStatusText('Checking Google Drive app data...');
+      try {
+        const plan = await buildDriveSyncPlan(token, deletesOverride ?? pendingDriveDeletes);
+        setDrivePlan(plan);
+        setLastDriveSyncedAt(new Date().toISOString());
+        return plan;
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          setDriveToken(null);
+          setDriveNeedsReconnect(true);
+        }
+        setDriveErrorMsg(err instanceof Error ? err.message : 'Failed to check Google Drive.');
+        return null;
+      } finally {
+        setDriveChecking(false);
+        setDriveStatusText('');
+      }
+    },
+    [pendingDriveDeletes]
+  );
+
+  useEffect(() => {
+    const unsub = initGoogleAuth((snap) => {
+      setDriveUser(snap.user);
+      setDriveToken(snap.accessToken);
+      setDriveNeedsReconnect(snap.needsReconnect);
+      if (!snap.user) {
+        setDrivePlan(null);
+      } else if (snap.accessToken) {
+        void refreshDrivePlan(snap.accessToken);
+      }
+    });
+    return unsub;
+  }, [refreshDrivePlan]);
 
   useEffect(() => {
     (async () => {
@@ -397,7 +500,20 @@ export default function App() {
 
     setSwitchingYear(year);
     try {
-      const prepared = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, year);
+      let prepared = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, year);
+      if (!prepared) {
+        const token = getAccessToken();
+        if (token) {
+          const files = drivePlan?.remoteFiles || (await listDriveAppDataFiles(token));
+          const remoteBundle = await downloadSeasonFromDrive(token, files, activeSave.id, year);
+          if (remoteBundle) {
+            await saveSeasonBundleRaw(activeSave.name, activeSave.id, remoteBundle, activeSave);
+            prepared = await loadAndPrepareSeasonBundle(activeSave.id, activeSave.name, year);
+          }
+        } else if (driveUser) {
+          notify(`Season ${year} is in Google Drive — reconnect Drive Sync to download it.`);
+        }
+      }
       const wks = await listWeeksForYear(activeSave.id, year);
       if (seq !== selectYearSeqRef.current) return;
       if (prepared) {
@@ -414,6 +530,10 @@ export default function App() {
     } catch (err) {
       if (seq === selectYearSeqRef.current) {
         setSwitchingYear(null);
+        if (err instanceof DriveAuthExpiredError) {
+          setDriveToken(null);
+          setDriveNeedsReconnect(true);
+        }
         setErrorMsg(err instanceof Error ? err.message : `Failed to load Season ${year}.`);
       }
     }
@@ -469,6 +589,7 @@ export default function App() {
       setActiveSave(updatedSlot);
       setSaves((prev) => prev.map((s) => (s.id === updatedSlot.id ? updatedSlot : s)));
       setAvailableWeeks(wks.length ? wks : [activeWeek]);
+      setLocalDirtyCount((c) => c + 1);
       notify(`Timeline rewound to Season ${bundle.year} Week ${activeWeek}. Ready to simulate forward.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to rewind timeline.');
@@ -504,6 +625,7 @@ export default function App() {
       };
       await saveSeasonBundle(saveName, saveId, newBundle);
       await refreshFromDb(saveId, newBundle.year);
+      setLocalDirtyCount((c) => c + 1);
       setShowNewWorld(false);
       setSection('overview');
       notify(`Created ${saveName} (${newBundle.year})`);
@@ -555,6 +677,7 @@ export default function App() {
       }
 
       await refreshFromDb(activeSave.id, lastYear);
+      setLocalDirtyCount((c) => c + 1);
       setSimModalOpen(false);
       setSection('overview');
       if (simAbortRef.current && completedCount < seasonsCount) {
@@ -620,6 +743,7 @@ export default function App() {
       };
       await saveSeasonBundle(saveLabel, saveId, newBundle);
       await refreshFromDb(saveId, newBundle.year);
+      setLocalDirtyCount((c) => c + 1);
       setImportModalOpen(false);
       setShowNewWorld(false);
       setSection('overview');
@@ -656,6 +780,7 @@ export default function App() {
       };
       await saveSeasonBundle(activeSave.name, activeSave.id, updatedBundle);
       setBundle(updatedBundle);
+      setLocalDirtyCount((c) => c + 1);
       notify(`Attached match database for Season ${bundle.year}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to attach match database.');
@@ -670,14 +795,209 @@ export default function App() {
     setSaves(updated);
     const matched = updated.find((s) => s.id === saveId);
     if (matched) setActiveSave(matched);
+    setLocalDirtyCount((c) => c + 1);
     notify(`Renamed universe to "${newName}"`);
   };
 
   const handleDeleteSave = async (saveId: string) => {
+    const saveName = saves.find((s) => s.id === saveId)?.name || 'Universe';
     await deleteSave(saveId);
     await refreshFromDb(null);
     setInspector(null);
-    notify('Universe deleted');
+
+    const token = driveToken ?? getAccessToken();
+    const existsRemotely = Boolean(drivePlan?.remoteManifest?.saves?.[saveId]);
+    const knownRemotely = readKnownDriveSaveIds().includes(saveId);
+    const unknownRemote = Boolean(driveUser && !drivePlan?.remoteManifest);
+
+    if (token) {
+      setDriveSyncing(true);
+      setDriveStatusText(`Deleting "${saveName}" from Google Drive...`);
+      setDriveErrorMsg(null);
+      try {
+        const res = await deleteSaveFromDrive(token, saveId);
+        const nextDeletes = pendingDriveDeletes.filter((id) => id !== saveId);
+        if (nextDeletes.length !== pendingDriveDeletes.length) {
+          setPendingDriveDeletes(nextDeletes);
+          try {
+            if (nextDeletes.length > 0) {
+              localStorage.setItem('gcff_drive_pending_deletes', JSON.stringify(nextDeletes));
+            } else {
+              localStorage.removeItem('gcff_drive_pending_deletes');
+            }
+          } catch {}
+        }
+        await refreshDrivePlan(token, nextDeletes);
+        if (res.deletedFilesCount > 0 || res.hadRemoteManifestEntry) {
+          notify(
+            `Deleted "${saveName}" from browser & Google Drive (${res.deletedFilesCount} cloud file${
+              res.deletedFilesCount === 1 ? '' : 's'
+            } removed)`
+          );
+        } else {
+          notify(`Deleted "${saveName}"`);
+        }
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          setDriveToken(null);
+          setDriveNeedsReconnect(true);
+        }
+        setPendingDriveDeletes((prev) => {
+          if (prev.includes(saveId)) return prev;
+          const next = [...prev, saveId];
+          try {
+            localStorage.setItem('gcff_drive_pending_deletes', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        setLocalDirtyCount((c) => c + 1);
+        setDriveErrorMsg(
+          err instanceof Error
+            ? `Failed to delete "${saveName}" from Google Drive: ${err.message}`
+            : `Failed to delete "${saveName}" from Google Drive.`
+        );
+        notify(`Deleted "${saveName}" locally. Open Drive Sync to also delete it from Google Drive.`);
+      } finally {
+        setDriveSyncing(false);
+        setDriveStatusText('');
+      }
+      return;
+    }
+
+    if (existsRemotely || knownRemotely || unknownRemote) {
+      setPendingDriveDeletes((prev) => {
+        if (prev.includes(saveId)) return prev;
+        const next = [...prev, saveId];
+        try {
+          localStorage.setItem('gcff_drive_pending_deletes', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      setLocalDirtyCount((c) => c + 1);
+      notify(
+        driveUser
+          ? `Deleted "${saveName}" locally. Reconnect Google Drive to also delete its cloud backup.`
+          : `Deleted "${saveName}" locally. Sign in to Google Drive to also delete its cloud backup.`
+      );
+      return;
+    }
+
+    notify(`Deleted "${saveName}"`);
+  };
+
+  const handleDriveSignIn = async () => {
+    setDriveErrorMsg(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setDriveUser(user);
+      setDriveToken(accessToken);
+      setDriveNeedsReconnect(false);
+      await refreshDrivePlan(accessToken);
+      setDriveSyncOpen(true);
+    } catch (err) {
+      setDriveToken(null);
+      setDriveNeedsReconnect(true);
+      setDriveErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setDriveSyncOpen(true);
+    }
+  };
+
+  const handleDriveSignOut = async () => {
+    await logoutGoogle();
+    setDriveUser(null);
+    setDriveToken(null);
+    setDriveNeedsReconnect(false);
+    setDrivePlan(null);
+    notify('Disconnected from Google Drive');
+  };
+
+  const handleOpenDriveSync = async () => {
+    setDriveSyncOpen(true);
+    if (driveToken) {
+      await refreshDrivePlan(driveToken);
+    }
+  };
+
+  const handleDownloadCloudSaves = async (saveIds?: string[]) => {
+    const token = driveToken ?? getAccessToken();
+    if (!token || !drivePlan) return;
+    setDriveSyncing(true);
+    setDriveErrorMsg(null);
+    try {
+      const res = await pullSelectedCloudSavesToLocal(token, drivePlan, saveIds, (msg) =>
+        setDriveStatusText(msg)
+      );
+      await refreshFromDb(activeSave?.id || res.updatedSaveIds[0] || null);
+      // Reload active bookmarks/shortlist in case cloud updated them
+      const curId = activeSave?.id || res.updatedSaveIds[0];
+      if (curId) {
+        try {
+          const b = localStorage.getItem(`gcff_bookmarks_${curId}`);
+          if (b) setBookmarks(JSON.parse(b));
+          const s = localStorage.getItem(`gcff_shortlist_${curId}`);
+          if (s) setShortlist(JSON.parse(s));
+        } catch {}
+      }
+      await refreshDrivePlan(token);
+      notify(`Downloaded ${res.downloadedCount} season archive(s) from Google Drive`);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        setDriveToken(null);
+        setDriveNeedsReconnect(true);
+      }
+      setDriveErrorMsg(err instanceof Error ? err.message : 'Failed to download from Google Drive.');
+    } finally {
+      setDriveSyncing(false);
+      setDriveStatusText('');
+    }
+  };
+
+  const handleConfirmPushToDrive = async (options: {
+    uploadSeasons: boolean;
+    deleteFromDrive: boolean;
+    updateMetadata: boolean;
+  }) => {
+    const token = driveToken ?? getAccessToken();
+    if (!token || !drivePlan) return;
+    setDriveSyncing(true);
+    setDriveErrorMsg(null);
+    try {
+      const res = await executeConfirmedDrivePush(token, drivePlan, options, (msg) =>
+        setDriveStatusText(msg)
+      );
+      let nextDeletes = pendingDriveDeletes;
+      if (options.deleteFromDrive) {
+        nextDeletes = [];
+        setPendingDriveDeletes([]);
+        try {
+          localStorage.removeItem('gcff_drive_pending_deletes');
+        } catch {}
+      }
+      setLocalDirtyCount(0);
+      await refreshDrivePlan(token, nextDeletes);
+      notify(
+        `Google Drive synced (${res.uploadedCount} uploaded, ${res.deletedCount} removed)`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        setDriveToken(null);
+        setDriveNeedsReconnect(true);
+      }
+      setDriveErrorMsg(err instanceof Error ? err.message : 'Failed to sync with Google Drive.');
+    } finally {
+      setDriveSyncing(false);
+      setDriveStatusText('');
+    }
+  };
+
+  const handleDiscardPendingDeletes = async () => {
+    setPendingDriveDeletes([]);
+    try {
+      localStorage.removeItem('gcff_drive_pending_deletes');
+    } catch {}
+    if (driveToken) {
+      await refreshDrivePlan(driveToken, []);
+    }
   };
 
 
@@ -728,6 +1048,17 @@ export default function App() {
         isSimulating={isWorking}
         onOpenLiveEditor={() => setLiveEditorOpen(true)}
         onOpenUpdates={() => setUpdatesOpen(true)}
+        onOpenDriveSync={() => void handleOpenDriveSync()}
+        driveConnected={Boolean(driveUser && driveToken && !driveNeedsReconnect)}
+        driveNeedsReconnect={driveNeedsReconnect}
+        drivePendingCount={
+          driveUser
+            ? (drivePlan?.toUploadSeasons.length ?? 0) +
+                (drivePlan?.toDownloadSaves.length ?? 0) +
+                (drivePlan?.toDeleteFromDrive.length ?? 0) +
+                (drivePlan?.metadataOnlyUpdates.length ?? 0) || localDirtyCount
+            : 0
+        }
         onSimulateWeek={handleSimulateWeek}
         onAdvanceWeeks={handleAdvanceWeeks}
         onStartNextSeason={handleStartNextSeason}
@@ -775,6 +1106,7 @@ export default function App() {
           }}
           bookmarksCount={bookmarks.length}
           shortlistCount={shortlist.length}
+          driveConnected={Boolean(driveUser && driveToken && !driveNeedsReconnect)}
         />
       )}
 
@@ -811,6 +1143,10 @@ export default function App() {
           progressText={progressText}
           progressPct={progressPct}
           errorMsg={errorMsg}
+          driveUserEmail={driveUser?.email ?? null}
+          driveNeedsReconnect={driveNeedsReconnect}
+          onDriveSignIn={() => void handleDriveSignIn()}
+          onOpenDriveSync={() => void handleOpenDriveSync()}
         />
       ) : (
         <main className="pb-16">
@@ -878,8 +1214,11 @@ export default function App() {
               state={bundle.state}
               matchesDb={bundle.matchesDb}
               digest={bundle.digest}
+              saveId={activeSave?.id}
+              years={activeSave?.years}
               initialTab={awardsInitialTab}
               onInspect={(t) => setInspector(t)}
+              onAttachMatchesFile={handleAttachMatchesFile}
             />
           )}
 
@@ -986,6 +1325,25 @@ export default function App() {
       <UpdatesModal
         open={updatesOpen}
         onClose={() => setUpdatesOpen(false)}
+      />
+
+      <DriveSyncModal
+        open={driveSyncOpen}
+        user={driveUser}
+        needsReconnect={driveNeedsReconnect}
+        isChecking={driveChecking}
+        isSyncing={driveSyncing}
+        statusText={driveStatusText}
+        errorMsg={driveErrorMsg}
+        plan={drivePlan}
+        lastSyncedAt={lastDriveSyncedAt}
+        onClose={() => setDriveSyncOpen(false)}
+        onSignIn={() => void handleDriveSignIn()}
+        onSignOut={() => void handleDriveSignOut()}
+        onRefreshPlan={() => void refreshDrivePlan()}
+        onDownloadCloudSaves={(ids) => void handleDownloadCloudSaves(ids)}
+        onConfirmPushToDrive={(opts) => void handleConfirmPushToDrive(opts)}
+        onDiscardPendingDeletes={() => void handleDiscardPendingDeletes()}
       />
 
       {showBackToTop && (

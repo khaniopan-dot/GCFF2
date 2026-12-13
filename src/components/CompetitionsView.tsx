@@ -76,6 +76,7 @@ function knockoutToMatchResult(k: ChampionsKnockoutMatch): MatchResult {
     fouls: k.fouls,
     bigChances: k.bigChances,
     goalTypes: k.goalTypes,
+    shotTypes: k.shotTypes,
     ev: k.ev ?? [],
     motm: k.motm ?? null,
     ratings: k.ratings ?? {},

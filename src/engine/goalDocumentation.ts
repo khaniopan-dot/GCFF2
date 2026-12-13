@@ -31,13 +31,17 @@ export interface GoalDocumentationContext {
   defLeaguePlayers?: Player[];
 }
 
-export function selectSyncedGoalType(
+export function selectSyncedShotType(
   shooter: Player,
   attProfile: TacticalProfile,
   defProfile: TacticalProfile,
   attStyle: string,
   shotXg: number,
-  rng: RNG
+  rng: RNG,
+  options?: {
+    shooterTier?: 1 | 2 | 'INTL';
+    isTier2Match?: boolean;
+  }
 ): GoalType {
   const attrs = shooter.attributes || ({} as Player['attributes']);
   const traits = shooter.traits || [];
@@ -53,94 +57,159 @@ export function selectSyncedGoalType(
   const crossing = attrs.Crossing ?? 65;
   const composure = attrs.Composure ?? 65;
 
+  const isTier2 = Boolean(options?.isTier2Match || options?.shooterTier === 2);
+
+  // Player flair multiplier: higher flair substantially boosts spectacle shot attempts
+  const flairNorm = Math.max(-0.52, Math.min(1.15, (flair - 68) / 25));
+  const flairHighMult = Math.max(0.26, 1 + flairNorm * 1.15);
+  const flairTechMult = Math.max(0.45, 1 + flairNorm * 0.72);
+
+  // Team tactical style multiplier: creative freedom & attacking intent enable flair expression
+  const cfShift = (attProfile.creativeFreedom - 3) * 0.22;
+  let styleBonus = 0;
+  if (attStyle === 'Samba Football') styleBonus += 0.18;
+  else if (attStyle === 'Park the Bus' || attStyle === 'Catenaccio' || attStyle === 'Route One') {
+    styleBonus -= 0.12;
+  }
+  const tacticSpectacleMult = Math.max(
+    0.4,
+    1.0 + cfShift + styleBonus + (attProfile.runAtDefence ? 0.14 : 0) - (attProfile.lowBlock ? 0.2 : 0)
+  );
+  const boxPatientPenalty = attProfile.workBallIntoBox ? 0.84 : 1.0;
+
   const isAerial =
     height >= 186 ||
     heading >= 78 ||
     jumping >= 79 ||
     traits.includes('Aerial Titan');
 
-  const weights: Array<[GoalType, number]> = [
+  const rawWeights: Array<[GoalType, number]> = [
     ['Open Play', 28 + (finishing >= 78 ? 6 : 0)],
     [
       'Counter',
-      9 +
-        (attProfile.counterAttack ? 12 : 0) +
-        (attStyle === 'Counter-Attack' ? 10 : 0) +
-        (defProfile.defensiveLine >= 4 ? 5 : 0) +
-        (traits.includes('Speed Merchant') ? 6 : 0),
+      8.5 +
+        (attProfile.counterAttack ? 11 : 0) +
+        (attStyle === 'Counter-Attack' ? 9 : 0) +
+        (defProfile.defensiveLine >= 4 ? 4.5 : 0) +
+        (traits.includes('Speed Merchant') ? 5.5 : 0),
     ],
     [
       'Header',
-      5 +
-        (isAerial ? 18 : 0) +
-        (height >= 191 ? 8 : 0) +
-        (attProfile.hitEarlyCrosses ? 8 : 0) +
-        (traits.includes('Aerial Titan') ? 10 : 0),
+      8.5 +
+        (isAerial ? 21 : 0) +
+        (height >= 191 ? 9 : 0) +
+        (attProfile.hitEarlyCrosses ? 10 : 0) +
+        (attProfile.attackingWidth >= 4 ? 3 : 0) +
+        (traits.includes('Aerial Titan') ? 11 : 0),
     ],
     [
       'Long Shot',
-      4 +
-        (longshots >= 78 ? 11 : 0) +
-        (traits.includes('Long-Range Cannon') ? 12 : 0) +
-        (attProfile.shootOnSight ? 7 : 0) +
-        (shotXg < 0.09 ? 9 : 0),
+      (3.8 +
+        (longshots >= 78 ? 8.5 : 0) +
+        (traits.includes('Long-Range Cannon') ? 9.5 : 0) +
+        (attProfile.shootOnSight ? 6 : 0) +
+        (shotXg < 0.09 ? 8 : 0)) *
+        (attProfile.workBallIntoBox ? 0.82 : 1.0),
     ],
     [
       'Curler',
-      4 +
-        (technique >= 77 ? 9 : 0) +
-        (traits.includes('Finesse Shot') ? 12 : 0) +
-        (['LW', 'RW', 'CAM', 'LM', 'RM'].includes(shooter.position) ? 6 : 0),
+      (2.4 +
+        (technique >= 77 ? 6.5 : 0) +
+        (traits.includes('Finesse Shot') ? 9 : 0) +
+        (['LW', 'RW', 'CAM', 'LM', 'RM'].includes(shooter.position) ? 4 : 0)) *
+        flairTechMult *
+        (0.55 + 0.45 * tacticSpectacleMult),
     ],
     [
       'Near-Post Blast',
-      4 +
+      4.2 +
         (finishing >= 80 && shotXg >= 0.14 ? 7 : 0) +
         (traits.includes('Clinical Finisher') ? 8 : 0),
     ],
     [
       'Volley',
-      (technique >= 78 ? 5 : 1.5) +
-        (flair >= 76 ? 4 : 0) +
-        (finishing >= 80 ? 3 : 0),
+      ((technique >= 78 ? 4.4 : 1.4) +
+        (flair >= 76 ? 3.5 : 0) +
+        (finishing >= 80 ? 2.6 : 0)) *
+        flairHighMult *
+        tacticSpectacleMult *
+        boxPatientPenalty,
     ],
     [
       'Chip',
-      (flair >= 80 && composure >= 78 ? 5.5 : 1.2) +
-        (traits.includes('Finesse Shot') ? 3 : 0),
+      ((flair >= 78 && composure >= 76 ? 4.2 : 0.9) +
+        (traits.includes('Finesse Shot') ? 2.2 : 0)) *
+        flairHighMult *
+        tacticSpectacleMult,
     ],
     [
       'Tap-In',
-      (attProfile.workBallIntoBox ? 11 : 5) +
-        (shotXg >= 0.25 ? 10 : 0) +
-        (['ST', 'LW', 'RW'].includes(shooter.position) ? 4 : 0),
+      (attProfile.workBallIntoBox ? 11.5 : 6.2) +
+        (shotXg >= 0.24 ? 11 : shotXg >= 0.16 ? 4 : 0) +
+        (['ST', 'LW', 'RW'].includes(shooter.position) ? 4.5 : 0) +
+        (attProfile.overlapUnderlap ? 2.5 : 0),
     ],
     [
       'Free Kick',
-      (traits.includes('Set-Piece Specialist') ? 7 : 1.8) +
-        (technique >= 82 && longshots >= 78 ? 4 : 0),
+      ((traits.includes('Set-Piece Specialist') ? 7.5 : 2.1) +
+        (technique >= 82 && longshots >= 78 ? 4.2 : 0)) *
+        (0.8 + 0.2 * flairTechMult),
     ],
     [
       'Solo Run',
-      (traits.includes('Dribble Wizard') ? 8 : 2) +
-        (dribbling >= 83 && pace >= 80 ? 5 : 0) +
-        (attProfile.runAtDefence ? 5 : 0),
+      ((traits.includes('Dribble Wizard') ? 4.8 : 1.0) +
+        (dribbling >= 83 && pace >= 80 ? 3.2 : 0) +
+        (attProfile.runAtDefence ? 3.2 : 0)) *
+        flairHighMult *
+        tacticSpectacleMult,
     ],
     [
       'Acrobatic',
-      (flair >= 82 && technique >= 80 ? 3.2 : 0.4) +
-        (jumping >= 80 ? 1.5 : 0),
+      ((flair >= 80 && technique >= 78 ? 2.8 : 0.4) +
+        (jumping >= 80 ? 1.3 : 0)) *
+        flairHighMult *
+        tacticSpectacleMult *
+        boxPatientPenalty,
     ],
     [
       'Bicycle Kick',
-      (flair >= 84 && jumping >= 80 && technique >= 80 ? 2.2 : 0.18),
+      (flair >= 82 && jumping >= 78 && technique >= 78 ? 2.1 : 0.18) *
+        flairHighMult *
+        tacticSpectacleMult *
+        boxPatientPenalty,
     ],
     [
       'Direct Corner',
-      (traits.includes('Set-Piece Specialist') && crossing >= 85 && technique >= 85 ? 0.65 : 0.04),
+      (traits.includes('Set-Piece Specialist') && crossing >= 84 && technique >= 84 ? 0.65 : 0.04) *
+        flairTechMult *
+        (0.65 + 0.35 * tacticSpectacleMult),
     ],
-    ['Penalty', 4.5],
+    // Penalty attempts ~0.65% of total shots (~0.14 attempts/match -> ~0.11 penalty goals/match at ~76% conversion)
+    ['Penalty', 0.65],
   ];
+
+  // Tier 2 leagues have far fewer flashy spectacle attempts (except long-range strikes)
+  const tier2Mult: Partial<Record<GoalType, number>> = {
+    'Bicycle Kick': 0.26,
+    'Acrobatic': 0.32,
+    'Direct Corner': 0.28,
+    'Chip': 0.4,
+    'Solo Run': 0.45,
+    'Volley': 0.58,
+    'Curler': 0.62,
+    'Free Kick': 0.74,
+    'Long Shot': 0.95,
+    'Open Play': 1.12,
+    'Header': 1.15,
+    'Tap-In': 1.1,
+    'Counter': 1.08,
+    'Near-Post Blast': 1.08,
+  };
+
+  const weights: Array<[GoalType, number]> = rawWeights.map(([type, w]) => [
+    type,
+    isTier2 ? w * (tier2Mult[type] ?? 1.0) : w,
+  ]);
 
   const total = weights.reduce((s, [, w]) => s + Math.max(0.01, w), 0);
   let roll = rng.uniform(0, total);
@@ -149,6 +218,107 @@ export function selectSyncedGoalType(
     if (roll <= 0) return type;
   }
   return 'Open Play';
+}
+
+export const selectSyncedGoalType = selectSyncedShotType;
+
+/**
+ * Adjusts per-shot xG & on-target probability based on the shot type so every shot classification
+ * produces realistic conversion rates (e.g. Penalty ~76%, Tap-In ~30%+, Bicycle Kick ~6-8%, Long Shot ~5%).
+ */
+export function calibrateShotByType(
+  shotType: GoalType,
+  baseXg: number,
+  baseOnTargetProb: number,
+  shooter: Player
+): { shotXg: number; onTargetProb: number } {
+  const attrs = shooter.attributes || ({} as Player['attributes']);
+  const comp = attrs.Composure ?? 65;
+  const fin = attrs.Finishing ?? 65;
+  const tech = attrs.Technique ?? 65;
+  const longshots = attrs.Longshots ?? 65;
+  const crossing = attrs.Crossing ?? 65;
+
+  const clampNum = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+  switch (shotType) {
+    case 'Penalty':
+      return {
+        shotXg: clampNum(0.73 + (comp - 65) * 0.002 + (fin - 65) * 0.001, 0.64, 0.85),
+        onTargetProb: clampNum(0.84 + (comp - 65) * 0.002, 0.76, 0.92),
+      };
+    case 'Tap-In':
+      return {
+        shotXg: clampNum(Math.max(baseXg * 1.15, 0.22), 0.01, 0.65),
+        onTargetProb: clampNum(baseOnTargetProb + 0.14, 0.35, 0.78),
+      };
+    case 'Near-Post Blast':
+      return {
+        shotXg: clampNum(baseXg * 1.08, 0.01, 0.65),
+        onTargetProb: clampNum(baseOnTargetProb + 0.05, 0.25, 0.68),
+      };
+    case 'Counter':
+      return {
+        shotXg: clampNum(baseXg * 1.08, 0.01, 0.65),
+        onTargetProb: clampNum(baseOnTargetProb + 0.04, 0.25, 0.66),
+      };
+    case 'Solo Run':
+      return {
+        shotXg: clampNum(baseXg * 1.06, 0.01, 0.65),
+        onTargetProb: clampNum(baseOnTargetProb + 0.03, 0.25, 0.65),
+      };
+    case 'Chip':
+      return {
+        shotXg: clampNum(baseXg * 1.02, 0.01, 0.62),
+        onTargetProb: clampNum(baseOnTargetProb - 0.02, 0.22, 0.60),
+      };
+    case 'Curler':
+      return {
+        shotXg: clampNum(baseXg * 0.96, 0.01, 0.62),
+        onTargetProb: clampNum(baseOnTargetProb + 0.02, 0.24, 0.64),
+      };
+    case 'Header':
+      return {
+        shotXg: clampNum(baseXg * 0.95, 0.01, 0.60),
+        onTargetProb: clampNum(baseOnTargetProb - 0.02, 0.24, 0.60),
+      };
+    case 'Volley':
+      return {
+        shotXg: clampNum(baseXg * 0.88, 0.01, 0.58),
+        onTargetProb: clampNum(baseOnTargetProb - 0.04, 0.22, 0.58),
+      };
+    case 'Free Kick':
+      return {
+        shotXg: clampNum(0.055 + (tech - 65) * 0.001 + (longshots - 65) * 0.0008, 0.032, 0.125),
+        onTargetProb: clampNum(0.36 + (tech - 65) * 0.0025, 0.25, 0.54),
+      };
+    case 'Long Shot':
+      return {
+        shotXg: clampNum(baseXg * 0.76, 0.01, 0.42),
+        onTargetProb: clampNum(baseOnTargetProb - 0.07, 0.20, 0.52),
+      };
+    case 'Acrobatic':
+      return {
+        shotXg: clampNum(baseXg * 0.76, 0.01, 0.50),
+        onTargetProb: clampNum(baseOnTargetProb - 0.06, 0.20, 0.52),
+      };
+    case 'Bicycle Kick':
+      return {
+        shotXg: clampNum(baseXg * 0.66, 0.01, 0.45),
+        onTargetProb: clampNum(baseOnTargetProb - 0.09, 0.18, 0.48),
+      };
+    case 'Direct Corner':
+      return {
+        shotXg: clampNum(0.028 + (crossing - 65) * 0.0005, 0.018, 0.055),
+        onTargetProb: clampNum(0.22 + (tech - 65) * 0.002, 0.14, 0.36),
+      };
+    case 'Open Play':
+    default:
+      return {
+        shotXg: baseXg,
+        onTargetProb: baseOnTargetProb,
+      };
+  }
 }
 
 const GOAL_TYPE_SPECTACLE: Record<GoalType, number> = {

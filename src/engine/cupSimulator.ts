@@ -124,6 +124,7 @@ function toKoMatch(m: MatchResult, overrideScore?: string, overrideWinner?: stri
     fouls: m.fouls,
     bigChances: m.bigChances,
     goalTypes: m.goalTypes,
+    shotTypes: m.shotTypes,
     ev: m.ev,
     ratings: m.ratings,
     ...(m.week !== undefined ? { week: m.week } : {}),

@@ -42,6 +42,7 @@ import { hydrateWorldLeadership } from './leadership';
 import { buildAllClubBlueprints, ensureUniverseManagers } from './managerAI';
 import { RNG } from './rng';
 import { syncTraitsForGeneratedPlayer } from './traitsAndTraining';
+import { mergeShotTypeMaps } from '../utils/shotTypeHelpers';
 import type {
   BoardCulture,
   CareerInternationalStats,
@@ -125,6 +126,7 @@ export function blankSeasonStats(): SeasonStats {
     rating_count: 0,
     xg: 0.0,
     goal_types: {},
+    shot_types: {},
     injury_log: [],
     league: blankCompetitionStats(),
     cup: blankCompetitionStats(),
@@ -160,6 +162,7 @@ export function blankCareerStats(): CareerStats {
     injuries: 0,
     injured_weeks: 0,
     goal_types: {},
+    shot_types: {},
     season_history: [],
   };
 }

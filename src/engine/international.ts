@@ -573,6 +573,7 @@ function mapToKnockoutMatch(m: MatchResult): ChampionsKnockoutMatch {
     fouls: m.fouls,
     bigChances: m.bigChances,
     goalTypes: m.goalTypes,
+    shotTypes: m.shotTypes,
     ev: m.ev,
     ratings: m.ratings,
     ...(m.week !== undefined ? { week: m.week } : {}),

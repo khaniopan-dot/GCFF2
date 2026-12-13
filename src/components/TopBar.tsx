@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FastForward, History, Play } from 'lucide-react';
+import { ChevronDown, Cloud, CloudOff, FastForward, History, Play } from 'lucide-react';
 import { CURRENT_GENERATION } from '../data/changelog';
 import {
   SUMMER_WINDOW_END,
@@ -21,6 +21,10 @@ interface TopBarProps {
   isSimulating: boolean;
   onOpenLiveEditor?: () => void;
   onOpenUpdates?: () => void;
+  onOpenDriveSync?: () => void;
+  driveConnected?: boolean;
+  driveNeedsReconnect?: boolean;
+  drivePendingCount?: number;
   onSimulateWeek?: () => void;
   onAdvanceWeeks?: (mode: WeeklyAdvanceMode, count?: number) => void;
   onStartNextSeason?: () => void;
@@ -47,6 +51,10 @@ export function TopBar({
   isSimulating,
   onOpenLiveEditor,
   onOpenUpdates,
+  onOpenDriveSync,
+  driveConnected = false,
+  driveNeedsReconnect = false,
+  drivePendingCount = 0,
   onSimulateWeek,
   onAdvanceWeeks,
   onStartNextSeason,
@@ -139,6 +147,40 @@ export function TopBar({
               <History className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Updates</span>
               <Gen11Logo size="xs" />
+            </button>
+          )}
+          {onOpenDriveSync && (
+            <button
+              type="button"
+              onClick={onOpenDriveSync}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                driveNeedsReconnect
+                  ? 'border-amber-400/40 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20'
+                  : driveConnected
+                  ? 'border-sky-400/40 bg-sky-400/10 text-sky-200 hover:bg-sky-400/20'
+                  : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09] hover:text-white'
+              }`}
+              title={
+                driveNeedsReconnect
+                  ? 'Google Drive session expired — click to reconnect'
+                  : driveConnected
+                  ? 'Google Drive Sync connected'
+                  : 'Connect Google Drive for cloud backup & sync'
+              }
+            >
+              {driveConnected ? (
+                <Cloud className="h-3.5 w-3.5 text-sky-400" />
+              ) : (
+                <CloudOff className="h-3.5 w-3.5 text-slate-400" />
+              )}
+              <span className="hidden md:inline">
+                {driveNeedsReconnect ? 'Reconnect Drive' : driveConnected ? 'Drive Sync' : 'Cloud Sync'}
+              </span>
+              {drivePendingCount > 0 && (
+                <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0B0F17] leading-none">
+                  {drivePendingCount}
+                </span>
+              )}
             </button>
           )}
           {hasActiveWorld && onOpenLiveEditor && (

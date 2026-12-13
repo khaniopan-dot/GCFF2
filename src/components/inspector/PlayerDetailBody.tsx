@@ -38,10 +38,12 @@ import { buildAdvancedManagerBlueprint } from '../../engine/managerAI';
 import { isTraitCompatibleWithPlayer } from '../../engine/traitsAndTraining';
 import { formatWeekTag, getLeagueMwWeekMap, resolveMatchCalendarWeek } from '../../utils/matchWeekHelpers';
 import { enhanceIconicGoalFolklore, formatFolkloreText } from '../../utils/aiFolklore';
+import { unpackShotTypeEntry } from '../../utils/shotTypeHelpers';
 import type {
   CareerInternationalStats,
   ChampionsKnockoutMatch,
   Club,
+  GoalType,
   IconicGoalRecord,
   InspectorTarget,
   ManagerPlayerAction,
@@ -52,9 +54,74 @@ import type {
   RetiredPlayer,
   RetirementReason,
   SeasonInternationalStats,
+  ShotTypeEntry,
   StateFile,
   YearbookDigest,
 } from '../../types/gcff';
+
+function ShotAndGoalTypeCards({
+  title,
+  goalTypes,
+  shotTypes,
+}: {
+  title: string;
+  goalTypes?: Record<string, number>;
+  shotTypes?: Partial<Record<GoalType, ShotTypeEntry>>;
+}) {
+  const keys = Array.from(
+    new Set([...Object.keys(goalTypes || {}), ...Object.keys(shotTypes || {})])
+  );
+  if (keys.length === 0) return null;
+
+  const items = keys
+    .map((gt) => {
+      const goals = goalTypes?.[gt] || 0;
+      const unpacked = unpackShotTypeEntry(shotTypes?.[gt as GoalType]);
+      const shots = unpacked.shots > 0 ? Math.max(goals, unpacked.shots) : 0;
+      const wasted = shots > 0 ? Math.max(0, shots - goals) : 0;
+      const convPct = shots > 0 ? Math.round((goals / shots) * 1000) / 10 : null;
+      return { gt, goals, shots, wasted, convPct };
+    })
+    .filter((it) => it.goals > 0 || it.shots > 0)
+    .sort((a, b) => b.shots - a.shots || b.goals - a.goals);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="mt-3 rounded border border-white/10 bg-[#121824] p-3">
+      <div className="text-[11px] font-semibold text-slate-300 mb-2">{title}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((it) => (
+          <span
+            key={it.gt}
+            className="inline-flex items-center gap-1.5 rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 text-[11px]"
+            title={
+              it.shots > 0
+                ? `${it.gt}: ${it.goals}G from ${it.shots} shots (${it.wasted} wasted · ${it.convPct?.toFixed(1)}% conv)`
+                : `${it.gt}: ${it.goals}G`
+            }
+          >
+            <span className="text-slate-300">{it.gt}</span>
+            {it.shots > 0 ? (
+              <span className="font-mono font-bold tabular-nums">
+                <span className="text-amber-400">{it.goals}</span>
+                <span className="text-slate-500">/</span>
+                <span className="text-sky-300">{it.shots}</span>
+                <span className="text-slate-500 font-normal ml-1">
+                  ({it.convPct?.toFixed(0)}%)
+                </span>
+              </span>
+            ) : (
+              <span className="font-mono font-bold text-amber-400 tabular-nums">
+                {it.goals}
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function formatRetirementReasonBadge(reason?: RetirementReason): { label: string; cls: string } {
   switch (reason) {
@@ -134,6 +201,7 @@ function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     fouls: km.fouls,
     bigChances: km.bigChances,
     goalTypes: km.goalTypes,
+    shotTypes: km.shotTypes,
     ev: km.ev ?? [],
     motm: km.motm ?? null,
     ratings: km.ratings ?? {},
@@ -2764,26 +2832,16 @@ export function ActivePlayerDetailBody({
               </span>
             </div>
 
-            {compSplit === 'total' &&
-              role !== 'GK' &&
-              s?.goal_types &&
-              Object.keys(s.goal_types).length > 0 && (
-              <div className="mt-3 rounded border border-white/10 bg-[#121824] p-3">
-                <div className="text-[11px] font-semibold text-slate-300 mb-2">Season Goal Types</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(s.goal_types)
-                    .sort((a, b) => (b[1] || 0) - (a[1] || 0))
-                    .map(([gt, cnt]) => (
-                      <span
-                        key={gt}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 text-[11px]"
-                      >
-                        <span className="text-slate-300">{gt}</span>
-                        <span className="font-mono font-bold text-amber-400 tabular-nums">{cnt}</span>
-                      </span>
-                    ))}
-                </div>
-              </div>
+            {compSplit === 'total' && role !== 'GK' && (
+              <ShotAndGoalTypeCards
+                title={
+                  s?.shot_types && Object.keys(s.shot_types).length > 0
+                    ? 'Season Shots & Goals by Type (Goals / Attempts)'
+                    : 'Season Goal Types'
+                }
+                goalTypes={s?.goal_types}
+                shotTypes={s?.shot_types}
+              />
             )}
           </section>
 
@@ -3769,6 +3827,17 @@ export function ActivePlayerDetailBody({
                 </div>
               );
             })()}
+            {role !== 'GK' && (
+              <ShotAndGoalTypeCards
+                title={
+                  combinedCareer.shot_types && Object.keys(combinedCareer.shot_types).length > 0
+                    ? 'Career Shots & Goals by Type (Goals / Attempts)'
+                    : 'Career Goal Types'
+                }
+                goalTypes={combinedCareer.goal_types}
+                shotTypes={combinedCareer.shot_types}
+              />
+            )}
           </section>
 
           <BestSeasonsAndLogSection
@@ -5303,6 +5372,18 @@ export function RetiredPlayerDetailBody({
               </div>
             );
           })()}
+
+          {role !== 'GK' && (
+            <ShotAndGoalTypeCards
+              title={
+                c.shot_types && Object.keys(c.shot_types).length > 0
+                  ? 'Career Shots & Goals by Type (Goals / Attempts)'
+                  : 'Career Goal Types'
+              }
+              goalTypes={c.goal_types}
+              shotTypes={c.shot_types}
+            />
+          )}
 
           <section className="border-t border-white/10 pt-4">
             <h3 className="font-display text-sm font-semibold text-slate-100">Career Longevity &amp; Efficiency</h3>

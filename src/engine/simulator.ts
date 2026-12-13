@@ -124,11 +124,13 @@ import {
 } from './leadership';
 import { simulateAllDomesticCupsSeason } from './domesticCup';
 import {
+  calibrateShotByType,
   computeSeasonPuskasAward,
   maybeCreateIconicGoalDocumentation,
-  selectSyncedGoalType,
+  selectSyncedShotType,
   type GoalDocumentationContext,
 } from './goalDocumentation';
+import { addShotTypeCount, mergeShotTypeMaps } from '../utils/shotTypeHelpers';
 import {
   evaluateWinterLoanRecalls,
   resolveEndOfSeasonLoans,
@@ -175,6 +177,7 @@ import type {
   RetirementReason,
   SeasonAwardWinnersSummary,
   SeasonStats,
+  ShotTypeEntry,
   StandingRow,
   StateFile,
   TacticalProfile,
@@ -2762,19 +2765,24 @@ interface MatchTrack {
   started: boolean;
   xg: number;
   goal_types: Partial<Record<GoalType, number>>;
+  shot_types: Partial<Record<GoalType, ShotTypeEntry>>;
   team_conceded?: number;
   assignedSlot?: string;
 }
 
-function chooseGoalType(
+function chooseShotType(
   shooter: Player,
   attProfile: TacticalProfile,
   defProfile: TacticalProfile,
   attStyle: string,
   shotXg: number,
-  rng: RNG
+  rng: RNG,
+  options?: {
+    shooterTier?: 1 | 2 | 'INTL';
+    isTier2Match?: boolean;
+  }
 ): GoalType {
-  return selectSyncedGoalType(shooter, attProfile, defProfile, attStyle, shotXg, rng);
+  return selectSyncedShotType(shooter, attProfile, defProfile, attStyle, shotXg, rng, options);
 }
 
 function calculateRating(
@@ -2858,6 +2866,9 @@ export function simulateMatch(
 ): MatchResult {
   const isFriendly = bucket === 'friendly';
   const isClubMatch = bucket !== 'world_cup' && bucket !== 'nations_league' && bucket !== 'allover_league';
+  const homeTier: 1 | 2 | 'INTL' = !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[homeName] ?? 1;
+  const awayTier: 1 | 2 | 'INTL' = !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[awayName] ?? 1;
+  const isTier2Match = isClubMatch && homeTier === 2 && awayTier === 2;
   const rivalry = isClubMatch
     ? getMatchRivalryInfo(homeName, awayName, hInfo, aInfo)
     : { isDerby: false, intensity: 0, isHistoric: false };
@@ -2931,6 +2942,7 @@ export function simulateMatch(
         started: Boolean(assignedSlot),
         xg: 0.0,
         goal_types: {},
+        shot_types: {},
         assignedSlot,
       };
       playerSide[p.name] = side;
@@ -3114,6 +3126,10 @@ export function simulateMatch(
   const matchGoalTypes: {
     H: Partial<Record<GoalType, number>>;
     A: Partial<Record<GoalType, number>>;
+  } = { H: {}, A: {} };
+  const matchShotTypes: {
+    H: Partial<Record<GoalType, ShotTypeEntry>>;
+    A: Partial<Record<GoalType, ShotTypeEntry>>;
   } = { H: {}, A: {} };
   const matchIconicGoals: IconicGoalRecord[] = [];
 
@@ -3785,11 +3801,14 @@ export function simulateMatch(
       return SHOT_BASE * edge * flow * boost * ownModMult * oppAllowedMult * (isET ? ET_SHOT_SCALE : 1.0);
     };
 
+    const tier2ShotRateMult = isTier2Match ? 0.9 : 1.0;
     const hWindowMean =
       shotRate90(hAtt, aDef, segHPoss, homeEdge ? HOME_SHOT_BOOST : 1.0, modH.shotRateMult, modA.oppShotMult) *
+      tier2ShotRateMult *
       (wLen / MATCH_MINUTES);
     const aWindowMean =
       shotRate90(aAtt, hDef, 100 - segHPoss, homeEdge ? 1.0 / HOME_SHOT_BOOST : 1.0, modA.shotRateMult, modH.oppShotMult) *
+      tier2ShotRateMult *
       (wLen / MATCH_MINUTES);
 
     const hNoise = Math.max(0, rng.gauss(hWindowMean, Math.sqrt(SHOT_NOISE * (wLen / MATCH_MINUTES))));
@@ -3973,6 +3992,7 @@ export function simulateMatch(
           oppGkReflexes
         );
         shotXg *= attMod.xgMult * defMod.oppXgMult;
+        if (isTier2Match) shotXg *= 0.72;
         const menDown = Math.max(0, 11 - onFieldArr[side].length);
         const oppMenDown = Math.max(0, 11 - onFieldArr[defSide].length);
         shotXg *= Math.max(0.72, 1.0 - 0.07 * menDown + 0.035 * oppMenDown);
@@ -3996,13 +4016,6 @@ export function simulateMatch(
           shotXg *= Math.max(0.90, 1.0 - (60 - shooterSharp) * 0.0025);
         }
         shotXg = Math.max(0.01, Math.min(0.65, shotXg));
-        if (shotXg >= 0.24) {
-          if (side === 'H') homeBigChances++;
-          else awayBigChances++;
-        }
-        track[shooterName].xg = Math.round((track[shooterName].xg + shotXg) * 1000) / 1000;
-        if (side === 'H') homeXgTotal += shotXg;
-        else awayXgTotal += shotXg;
 
         const traits = shooter.traits || [];
         const tech = shooter.attributes?.Technique ?? 65;
@@ -4011,8 +4024,36 @@ export function simulateMatch(
         if (shooterSharp < 60) onTargetProb -= (60 - shooterSharp) * 0.0018;
         else if (shooterSharp >= 85) onTargetProb += (shooterSharp - 85) * 0.001;
         onTargetProb = Math.max(0.25, Math.min(0.62, onTargetProb));
+
+        const shooterClubName = side === 'H' ? homeName : awayName;
+        const scorerTier: 1 | 2 | 'INTL' = !isClubMatch
+          ? 'INTL'
+          : matchOpts?.clubTierMap?.[shooterClubName] ?? 1;
+        const shotType = chooseShotType(shooter, attProfile, defProfile, attStyle, shotXg, rng, {
+          shooterTier: scorerTier,
+          isTier2Match,
+        });
+        const calibrated = calibrateShotByType(shotType, shotXg, onTargetProb, shooter);
+        shotXg = calibrated.shotXg;
+        onTargetProb = calibrated.onTargetProb;
+
+        if (shotType === 'Penalty') {
+          if (defSide === 'H') homeFouls += 1;
+          else awayFouls += 1;
+        }
+        if (shotXg >= 0.24) {
+          if (side === 'H') homeBigChances++;
+          else awayBigChances++;
+        }
+        track[shooterName].xg = Math.round((track[shooterName].xg + shotXg) * 1000) / 1000;
+        if (side === 'H') homeXgTotal += shotXg;
+        else awayXgTotal += shotXg;
+
         const isGoal = rng.random() < shotXg;
         const isOnTarget = isGoal || rng.random() < onTargetProb;
+
+        addShotTypeCount(track[shooterName].shot_types, shotType, 1, isOnTarget ? 1 : 0);
+        addShotTypeCount(matchShotTypes[side], shotType, 1, isOnTarget ? 1 : 0);
 
         if (isOnTarget) {
           track[shooterName].on_target += 1;
@@ -4020,13 +4061,11 @@ export function simulateMatch(
           else awayOnTarget++;
           if (isGoal) {
             track[shooterName].goals += 1;
-            const goalType = chooseGoalType(shooter, attProfile, defProfile, attStyle, shotXg, rng);
+            const oppClubName = side === 'H' ? awayName : homeName;
+            const oppClubObj = defSide === 'H' ? hInfo : aInfo;
+            const goalType = shotType;
             track[shooterName].goal_types[goalType] = (track[shooterName].goal_types[goalType] || 0) + 1;
             matchGoalTypes[side][goalType] = (matchGoalTypes[side][goalType] || 0) + 1;
-            if (goalType === 'Penalty') {
-              if (defSide === 'H') homeFouls += 1;
-              else awayFouls += 1;
-            }
 
             const activeGk = currentGk(defSide);
             if (activeGk) track[activeGk.name].conceded += 1;
@@ -4064,12 +4103,6 @@ export function simulateMatch(
             if (side === 'H') homeGoals++;
             else awayGoals++;
 
-            const shooterClubName = side === 'H' ? homeName : awayName;
-            const oppClubName = side === 'H' ? awayName : homeName;
-            const oppClubObj = defSide === 'H' ? hInfo : aInfo;
-            const scorerTier: 1 | 2 | 'INTL' = !isClubMatch
-              ? 'INTL'
-              : matchOpts?.clubTierMap?.[shooterClubName] ?? 1;
             const docCtx: GoalDocumentationContext = {
               season: matchOpts?.season || 2026,
               week: matchOpts?.week ?? 1,
@@ -4080,8 +4113,8 @@ export function simulateMatch(
               awayTeam: awayName,
               homeScore: homeGoals,
               awayScore: awayGoals,
-              homeTier: !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[homeName] ?? 1,
-              awayTier: !isClubMatch ? 'INTL' : matchOpts?.clubTierMap?.[awayName] ?? 1,
+              homeTier,
+              awayTier,
               isNationMatch: !isClubMatch,
               isDerby: rivalry.isDerby,
               rivalryLabel: rivalry.label,
@@ -4514,6 +4547,8 @@ export function simulateMatch(
     for (const [gt, cnt] of Object.entries(entry.goal_types) as Array<[GoalType, number]>) {
       if (cnt > 0) s.goal_types[gt] = (s.goal_types[gt] || 0) + cnt;
     }
+    s.shot_types = s.shot_types || {};
+    mergeShotTypeMaps(s.shot_types, entry.shot_types);
     if (p.position === 'GK') {
       s.saves += entry.saves;
       s.goals_conceded += entry.conceded;
@@ -4658,6 +4693,7 @@ export function simulateMatch(
     offsides: [homeOffsides, awayOffsides],
     bigChances: [homeBigChances, awayBigChances],
     goalTypes: matchGoalTypes,
+    shotTypes: matchShotTypes,
     ev: compactEvents,
     motm,
     ratings: validRatings,
@@ -5035,6 +5071,10 @@ export function simulateSeason(
             for (const [gt, cnt] of Object.entries(s.goal_types) as Array<[GoalType, number]>) {
               if (cnt > 0) c.goal_types[gt] = (c.goal_types[gt] || 0) + cnt;
             }
+          }
+          if (s.shot_types) {
+            c.shot_types = c.shot_types || {};
+            mergeShotTypeMaps(c.shot_types, s.shot_types);
           }
         }
         if ((s.injuries || 0) > 0) {
@@ -5907,6 +5947,7 @@ export function simulateSeason(
         fouls: m.fouls,
         bigChances: m.bigChances,
         goalTypes: m.goalTypes,
+        shotTypes: m.shotTypes,
         ev: m.ev,
         ratings: m.ratings,
         ...(m.week !== undefined ? { week: m.week } : {}),
@@ -6267,6 +6308,7 @@ export function simulateSeason(
         fouls: m.fouls,
         bigChances: m.bigChances,
         goalTypes: m.goalTypes,
+        shotTypes: m.shotTypes,
         ev: m.ev,
         ratings: m.ratings,
         ...(m.week !== undefined ? { week: m.week } : {}),
@@ -6552,6 +6594,7 @@ export function simulateSeason(
         fouls: m.fouls,
         bigChances: m.bigChances,
         goalTypes: m.goalTypes,
+        shotTypes: m.shotTypes,
         ev: m.ev,
         ratings: m.ratings,
         ...(m.week !== undefined ? { week: m.week } : {}),

@@ -92,6 +92,7 @@ export function knockoutToMatch(km: ChampionsKnockoutMatch): MatchResult {
     fouls: km.fouls,
     bigChances: km.bigChances,
     goalTypes: km.goalTypes,
+    shotTypes: km.shotTypes,
     ev: km.ev ?? [],
     motm: km.motm ?? null,
     ratings: km.ratings ?? {},

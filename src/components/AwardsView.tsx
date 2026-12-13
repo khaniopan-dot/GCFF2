@@ -13,12 +13,9 @@ import {
   getSecondChampionsCupPastWinners,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
-import {
-  ALL_GOAL_TYPES,
-  computeGoalDnaReport,
-  computeLoanAndMarketRoi,
-} from '../utils/universeObservatory';
-import type { GoalType, InspectorTarget, MatchesDatabase, RetirementReason, StateFile, YearbookDigest } from '../types/gcff';
+import { computeLoanAndMarketRoi } from '../utils/universeObservatory';
+import { ShotBreakdownPanel } from './ShotBreakdownPanel';
+import type { InspectorTarget, MatchesDatabase, RetirementReason, StateFile, YearbookDigest } from '../types/gcff';
 
 function getRetirementTag(reason?: RetirementReason): { label: string; cls: string } | null {
   switch (reason) {
@@ -43,16 +40,26 @@ interface AwardsViewProps {
   state: StateFile;
   matchesDb?: MatchesDatabase | null;
   digest: YearbookDigest;
+  saveId?: string;
+  years?: number[];
   initialTab?: AwardsTab;
   onInspect: (target: InspectorTarget) => void;
+  onAttachMatchesFile?: (file: File) => void;
 }
 
 const BDOR_POS_FILTERS = ['ALL', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
 
-export function AwardsView({ state, matchesDb = null, digest, initialTab, onInspect }: AwardsViewProps) {
+export function AwardsView({
+  state,
+  matchesDb = null,
+  digest,
+  saveId,
+  years = [],
+  initialTab,
+  onInspect,
+  onAttachMatchesFile,
+}: AwardsViewProps) {
   const [tab, setTab] = useState<AwardsTab>(initialTab || 'ballon');
-  const [goalDnaScope, setGoalDnaScope] = useState<'season' | 'career'>('season');
-  const [selectedGoalType, setSelectedGoalType] = useState<GoalType>('Bicycle Kick');
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
@@ -113,10 +120,6 @@ export function AwardsView({ state, matchesDb = null, digest, initialTab, onInsp
     [tab, state]
   );
   const miscAwards = useMemo(() => computeMiscAwards(state), [state]);
-  const goalDnaReport = useMemo(
-    () => (tab === 'goal_dna' ? computeGoalDnaReport(state, matchesDb ?? null, digest) : null),
-    [tab, state, matchesDb, digest]
-  );
   const loanMarketRoi = useMemo(
     () => (tab === 'transfers' ? computeLoanAndMarketRoi(state, digest) : null),
     [tab, state, digest]
@@ -302,7 +305,7 @@ export function AwardsView({ state, matchesDb = null, digest, initialTab, onInsp
               tab === 'goal_dna' ? 'bg-amber-400 text-[#0B0F17] font-semibold' : 'text-slate-300 hover:text-white'
             }`}
           >
-            Goal DNA &amp; Puskás Lab
+            Goal &amp; Shot DNA
           </button>
         </div>
       </div>
@@ -3391,294 +3394,18 @@ export function AwardsView({ state, matchesDb = null, digest, initialTab, onInsp
         </div>
       )}
 
-      {/* TAB: GOAL DNA & PUSKAS LAB */}
-      {tab === 'goal_dna' && goalDnaReport && (() => {
-        const activeBreakdown =
-          goalDnaScope === 'season'
-            ? goalDnaReport.seasonBreakdown
-            : goalDnaReport.careerBreakdown;
-        const activeTotal =
-          goalDnaScope === 'season' ? goalDnaReport.seasonTotal : goalDnaReport.careerTotal;
-        const maxCount = Math.max(1, activeBreakdown[0]?.count || 1);
-        const specialists =
-          goalDnaReport.specialistsByType[selectedGoalType]?.[goalDnaScope] || [];
-        const matchingIconic = goalDnaReport.iconicGoalsByType[selectedGoalType] || [];
-
-        return (
-          <div className="space-y-6">
-            {/* Header & Scope Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121824] p-5">
-              <div>
-                <h2 className="font-display text-base font-semibold text-amber-300">
-                  Goal DNA &amp; Puskás Finishing Lab
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Breakdown across all 15 Gen-13 goal classifications — click any goal style to inspect its deadliest specialists &amp; folklore goals
-                </p>
-              </div>
-              <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setGoalDnaScope('season')}
-                  className={`rounded px-3 py-1.5 font-medium transition-colors ${
-                    goalDnaScope === 'season'
-                      ? 'bg-amber-400 text-[#0B0F17] font-semibold'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Season {digest.year} ({goalDnaReport.seasonTotal.toLocaleString()})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGoalDnaScope('career')}
-                  className={`rounded px-3 py-1.5 font-medium transition-colors ${
-                    goalDnaScope === 'career'
-                      ? 'bg-amber-400 text-[#0B0F17] font-semibold'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  All-Time Universe ({goalDnaReport.careerTotal.toLocaleString()})
-                </button>
-              </div>
-            </div>
-
-            {activeTotal === 0 ? (
-              <div className="rounded-lg border border-white/10 bg-[#121824] p-8 text-center text-xs text-slate-400">
-                No classified goal types recorded yet for this scope. Simulate matches to populate the Goal DNA Lab.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                {/* Left: 15-Type Distribution Bars */}
-                <section className="lg:col-span-6 rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                    <h3 className="font-display text-sm font-semibold text-slate-100">
-                      15 Goal Archetypes ({activeTotal.toLocaleString()} goals)
-                    </h3>
-                    <span className="text-[10px] font-mono text-amber-300">Click row to inspect</span>
-                  </div>
-                  <div className="space-y-2">
-                    {activeBreakdown.map((row) => {
-                      const isSel = selectedGoalType === row.goalType;
-                      const barPct = Math.max(2, Math.round((row.count / maxCount) * 100));
-                      return (
-                        <button
-                          key={row.goalType}
-                          type="button"
-                          onClick={() => setSelectedGoalType(row.goalType)}
-                          className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
-                            isSel
-                              ? 'border-amber-400/60 bg-amber-400/10'
-                              : 'border-white/5 bg-[#0B0F17]/65 hover:border-white/20'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="flex items-center gap-2 font-medium text-slate-100">
-                              <span>{row.goalType}</span>
-                              {row.isSpectacular && (
-                                <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.2 font-mono text-[9px] uppercase text-sky-300">
-                                  Spectacle
-                                </span>
-                              )}
-                            </span>
-                            <span className="font-mono tabular-nums text-slate-300">
-                              {row.count.toLocaleString()}{' '}
-                              <span className="text-slate-500">({row.pct.toFixed(1)}%)</span>
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                            <div
-                              className={`h-full rounded-full ${
-                                row.isSpectacular
-                                  ? 'bg-gradient-to-r from-sky-400 to-amber-400'
-                                  : 'bg-slate-400'
-                              }`}
-                              style={{ width: `${barPct}%` }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {/* Right: Selected Goal Type Specialists + Documented Iconic Goals */}
-                <section className="lg:col-span-6 space-y-5">
-                  <div className="rounded-lg border border-amber-400/25 bg-[#121824] p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                      <div>
-                        <h3 className="font-display text-sm font-semibold text-amber-300">
-                          {selectedGoalType} Specialists ({goalDnaScope === 'season' ? `S${digest.year}` : 'All-Time'})
-                        </h3>
-                        <p className="text-[11px] text-slate-400">
-                          Players scoring the most {selectedGoalType.toLowerCase()} finishes
-                        </p>
-                      </div>
-                      <select
-                        value={selectedGoalType}
-                        onChange={(e) => setSelectedGoalType(e.target.value as GoalType)}
-                        aria-label="Select goal type"
-                        className="rounded border border-white/10 bg-[#0B0F17] px-2.5 py-1 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
-                      >
-                        {ALL_GOAL_TYPES.map((gt) => (
-                          <option key={gt} value={gt}>
-                            {gt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {specialists.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-slate-500">
-                        No player-level {selectedGoalType} records logged in this scope yet.
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-white/5 text-xs">
-                        {specialists.map((sp, idx) => (
-                          <div
-                            key={`${sp.id}-${idx}`}
-                            className="flex items-center justify-between gap-2 py-2"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-5 font-mono font-bold text-amber-400 tabular-nums">
-                                #{idx + 1}
-                              </span>
-                              <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onInspect({
-                                      kind: 'player',
-                                      name: sp.name,
-                                      club: sp.club,
-                                      league: sp.league,
-                                      retired: sp.status === 'retired',
-                                    })
-                                  }
-                                  className="truncate font-semibold text-slate-100 hover:text-amber-300 hover:underline text-left block"
-                                >
-                                  {sp.name}
-                                </button>
-                                <div className="text-[11px] text-slate-400 truncate">
-                                  {sp.position} · {sp.club} ({sp.league}){sp.status === 'retired' ? ' · Retired' : ''}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="text-right font-mono tabular-nums shrink-0">
-                              <div className="font-bold text-sky-300">{sp.count}</div>
-                              <div className="text-[10px] text-slate-500">
-                                {sp.sharePct}% of {sp.totalGoals}G
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {matchingIconic.length > 0 && (
-                    <div className="rounded-lg border border-sky-400/25 bg-[#121824] p-5 space-y-3">
-                      <h3 className="font-display text-sm font-semibold text-sky-300">
-                        Documented Iconic {selectedGoalType} Goals ({matchingIconic.length})
-                      </h3>
-                      <div className="space-y-2.5">
-                        {matchingIconic.slice(0, 4).map((ig) => (
-                          <div
-                            key={ig.id}
-                            className="rounded border border-white/10 bg-[#0B0F17]/80 p-3 text-xs space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onInspect({
-                                    kind: 'player',
-                                    name: ig.scorerName,
-                                    club: ig.isNationMatch ? undefined : ig.scorerClub,
-                                    id: ig.scorerId,
-                                  })
-                                }
-                                className="font-semibold text-slate-100 hover:text-amber-300 hover:underline text-left"
-                              >
-                                {ig.scorerName} ({ig.scorerClub})
-                              </button>
-                              <span className="font-mono text-[11px] font-bold text-amber-300 tabular-nums">
-                                Puskás {ig.puskasScore.toFixed(1)}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {ig.season} · Wk {ig.week} · {ig.minute}&apos; vs {ig.opponent} ({ig.scoreline}) · {ig.competition}
-                            </div>
-                            <p className="text-[11px] text-slate-300 leading-relaxed">
-                              {ig.aiFolklore || ig.narrative}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              </div>
-            )}
-
-            {/* League Scoring Personality Matrix */}
-            {goalDnaReport.leagueDna.length > 0 && (
-              <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
-                <h3 className="font-display text-base font-semibold text-slate-100">
-                  League Scoring Personality — Season {digest.year}
-                </h3>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-white/10 text-slate-400">
-                        <th className="py-2 pr-3">League</th>
-                        <th className="py-2 pr-3 text-right">Goals</th>
-                        <th className="py-2 pr-3 text-right">Spectacle %</th>
-                        <th className="py-2 pr-3 text-right">Long-Range %</th>
-                        <th className="py-2 pr-3 text-right">Set-Piece %</th>
-                        <th className="py-2 pr-3 text-right">Aerial (Header) %</th>
-                        <th className="py-2">Signature Non-Routine Finish</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {goalDnaReport.leagueDna.map((lg) => (
-                        <tr key={lg.league} className="hover:bg-white/[0.03]">
-                          <td className="py-2 pr-3">
-                            <button
-                              type="button"
-                              onClick={() => onInspect({ kind: 'league', code: lg.league })}
-                              className="font-semibold text-slate-100 hover:text-amber-300 hover:underline text-left"
-                            >
-                              {lg.league} — {lg.leagueName}
-                            </button>
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums text-slate-300">
-                            {lg.totalGoals}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums font-semibold text-amber-300">
-                            {lg.spectacularPct.toFixed(1)}%
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums text-sky-300">
-                            {lg.longRangePct.toFixed(1)}%
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums text-emerald-300">
-                            {lg.setPiecePct.toFixed(1)}%
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums text-slate-300">
-                            {lg.aerialPct.toFixed(1)}%
-                          </td>
-                          <td className="py-2 font-mono text-[11px] text-amber-200">
-                            {lg.signatureType || '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
-          </div>
-        );
-      })()}
+      {/* TAB: GOAL & SHOT DNA */}
+      {tab === 'goal_dna' && (
+        <ShotBreakdownPanel
+          state={state}
+          matchesDb={matchesDb ?? null}
+          digest={digest}
+          saveId={saveId}
+          years={years}
+          onInspect={onInspect}
+          onAttachMatchesFile={onAttachMatchesFile}
+        />
+      )}
     </div>
   );
 }

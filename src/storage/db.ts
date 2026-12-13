@@ -185,6 +185,10 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
         wSet.add(wk);
         weeksByYear[bundle.year] = Array.from(wSet).sort((a, b) => a - b);
       }
+      const seasonUpdatedAt: Record<number, string> = {
+        ...(existing?.seasonUpdatedAt || {}),
+        [bundle.year]: bundle.updatedAt || now,
+      };
       const slot: SaveSlot = {
         id: saveId,
         name: existing?.name || saveName,
@@ -192,6 +196,7 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
         latestYear: years[years.length - 1],
         currentWeek: wk ?? existing?.currentWeek,
         weeksByYear,
+        seasonUpdatedAt,
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };
@@ -265,6 +270,10 @@ export async function saveWeekSnapshotsBatch(
         }
       }
 
+      const seasonUpdatedAt: Record<number, string> = {
+        ...(existing?.seasonUpdatedAt || {}),
+        [year]: finalBundle.updatedAt || now,
+      };
       const slot: SaveSlot = {
         id: saveId,
         name: existing?.name || saveName,
@@ -272,6 +281,7 @@ export async function saveWeekSnapshotsBatch(
         latestYear: years[years.length - 1],
         currentWeek: finalWk,
         weeksByYear,
+        seasonUpdatedAt,
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };
@@ -393,6 +403,10 @@ export async function truncateWeeksAfter(
         weeksByYear[year].sort((a, b) => a - b);
       }
 
+      const seasonUpdatedAt: Record<number, string> = {
+        ...(existing?.seasonUpdatedAt || {}),
+        [year]: restoredBundle.updatedAt || now,
+      };
       const slot: SaveSlot = {
         id: saveId,
         name: existing?.name || saveName,
@@ -400,6 +414,7 @@ export async function truncateWeeksAfter(
         latestYear: year,
         currentWeek: keepThroughWeek,
         weeksByYear,
+        seasonUpdatedAt,
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };
@@ -455,6 +470,100 @@ export async function loadSeasonBundle(saveId: string, year: number): Promise<Se
     const req = store.get([saveId, year]);
     req.onsuccess = () => resolve((req.result as SeasonBundle) || null);
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveSeasonBundleRaw(
+  saveName: string,
+  saveId: string,
+  bundle: SeasonBundle,
+  remoteSlot?: SaveSlot
+): Promise<SaveSlot> {
+  const db = await openDb();
+  const wk = bundle.state?.live_season?.currentWeek ?? bundle.state?.meta?.currentWeek;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');
+    const savesStore = tx.objectStore(SAVES_STORE);
+    const seasonsStore = tx.objectStore(SEASONS_STORE);
+    const weeksStore = tx.objectStore(WEEKS_STORE);
+
+    const getReq = savesStore.get(saveId);
+    getReq.onsuccess = () => {
+      const existing = getReq.result as SaveSlot | undefined;
+      const now = new Date().toISOString();
+      const years = Array.from(
+        new Set([...(existing?.years || []), ...(remoteSlot?.years || []), bundle.year])
+      ).sort((a, b) => a - b);
+      const weeksByYear: Record<number, number[]> = { ...(existing?.weeksByYear || {}) };
+      if (wk !== undefined) {
+        const wSet = new Set<number>(weeksByYear[bundle.year] || []);
+        wSet.add(wk);
+        weeksByYear[bundle.year] = Array.from(wSet).sort((a, b) => a - b);
+      }
+      const seasonUpdatedAt: Record<number, string> = {
+        ...(existing?.seasonUpdatedAt || {}),
+        ...(remoteSlot?.seasonUpdatedAt || {}),
+        [bundle.year]: bundle.updatedAt || remoteSlot?.updatedAt || now,
+      };
+      const slot: SaveSlot = {
+        id: saveId,
+        name: remoteSlot?.name || existing?.name || saveName,
+        years,
+        latestYear: years[years.length - 1],
+        currentWeek:
+          bundle.year === years[years.length - 1]
+            ? wk ?? remoteSlot?.currentWeek ?? existing?.currentWeek
+            : existing?.currentWeek ?? remoteSlot?.currentWeek,
+        weeksByYear,
+        seasonUpdatedAt,
+        createdAt: existing?.createdAt || remoteSlot?.createdAt || now,
+        updatedAt: remoteSlot?.updatedAt || existing?.updatedAt || now,
+      };
+      savesStore.put(slot);
+      seasonsStore.put({ ...bundle, saveId });
+      if (wk !== undefined) {
+        weeksStore.put({ saveId, year: bundle.year, week: wk, bundle: { ...bundle, saveId } });
+      }
+      tx.oncomplete = () => {
+        setCachedSeasonBundle(saveId, { ...bundle, saveId });
+        if (wk !== undefined) setCachedWeekBundle(saveId, bundle.year, wk, { ...bundle, saveId });
+        resolve(slot);
+      };
+    };
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function upsertSaveSlotMetadata(remoteSlot: SaveSlot): Promise<SaveSlot> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SAVES_STORE, 'readwrite');
+    const savesStore = tx.objectStore(SAVES_STORE);
+    const getReq = savesStore.get(remoteSlot.id);
+    getReq.onsuccess = () => {
+      const existing = getReq.result as SaveSlot | undefined;
+      const years = Array.from(
+        new Set([...(existing?.years || []), ...(remoteSlot.years || [])])
+      ).sort((a, b) => a - b);
+      const merged: SaveSlot = {
+        ...remoteSlot,
+        years,
+        latestYear: years[years.length - 1] ?? remoteSlot.latestYear,
+        weeksByYear: existing?.weeksByYear || remoteSlot.weeksByYear,
+        seasonUpdatedAt: {
+          ...(existing?.seasonUpdatedAt || {}),
+          ...(remoteSlot.seasonUpdatedAt || {}),
+        },
+        createdAt: existing?.createdAt || remoteSlot.createdAt,
+        updatedAt:
+          existing && new Date(existing.updatedAt).getTime() > new Date(remoteSlot.updatedAt).getTime()
+            ? existing.updatedAt
+            : remoteSlot.updatedAt,
+      };
+      savesStore.put(merged);
+      tx.oncomplete = () => resolve(merged);
+    };
+    tx.onerror = () => reject(tx.error);
   });
 }
 
@@ -880,6 +989,15 @@ export async function renameSave(saveId: string, newName: string): Promise<void>
 
 export async function deleteSave(saveId: string): Promise<void> {
   invalidateSaveCache(saveId);
+  try {
+    localStorage.removeItem(`gcff_bookmarks_${saveId}`);
+    localStorage.removeItem(`gcff_shortlist_${saveId}`);
+    if (getActiveSaveId() === saveId) {
+      setActiveSaveId(null);
+    }
+  } catch {
+    // ignore storage errors
+  }
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');

@@ -1,6 +1,7 @@
 import { getLeagueTier } from '../engine/constants';
 import { careerWithSeason, playerAvgRating } from '../engine/generator';
 import { extractAllMatchesFromDb } from './worldAnalytics';
+import { mergeShotTypeMaps, unpackShotTypeEntry } from './shotTypeHelpers';
 import type {
   GoalType,
   IconicGoalRecord,
@@ -8,6 +9,7 @@ import type {
   MatchesDatabase,
   MatchResult,
   Player,
+  ShotTypeEntry,
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
@@ -576,6 +578,10 @@ export interface GoalTypeSpecialist {
   count: number;
   totalGoals: number;
   sharePct: number;
+  shotAttempts?: number;
+  shotOnTarget?: number;
+  shotWasted?: number;
+  conversionPct?: number;
 }
 
 export interface LeagueGoalDnaRow {
@@ -597,6 +603,7 @@ export interface GoalDnaReport {
   careerBreakdown: GoalTypeBreakdownRow[];
   leagueDna: LeagueGoalDnaRow[];
   specialistsByType: Record<string, { season: GoalTypeSpecialist[]; career: GoalTypeSpecialist[] }>;
+  attemptLeadersByType: Record<string, { season: GoalTypeSpecialist[]; career: GoalTypeSpecialist[] }>;
   iconicGoalsByType: Record<string, IconicGoalRecord[]>;
 }
 
@@ -611,11 +618,15 @@ export function computeGoalDnaReport(
 
   const seasonSpecMap: Record<string, GoalTypeSpecialist[]> = {};
   const careerSpecMap: Record<string, GoalTypeSpecialist[]> = {};
+  const seasonAttemptMap: Record<string, GoalTypeSpecialist[]> = {};
+  const careerAttemptMap: Record<string, GoalTypeSpecialist[]> = {};
   for (const gt of ALL_GOAL_TYPES) {
     seasonCounts[gt] = 0;
     careerCounts[gt] = 0;
     seasonSpecMap[gt] = [];
     careerSpecMap[gt] = [];
+    seasonAttemptMap[gt] = [];
+    careerAttemptMap[gt] = [];
   }
 
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
@@ -624,10 +635,13 @@ export function computeGoalDnaReport(
       for (const p of club.players || []) {
         const sTypes = p.season_stats?.goal_types;
         const cTypes = p.career_stats?.goal_types;
+        const sShotTypes = p.season_stats?.shot_types;
+        const cShotTypes = p.career_stats?.shot_types;
         const sGoalsTotal = p.season_stats?.goals || 0;
         const cGoalsTotal = (p.career_stats?.goals || 0) + sGoalsTotal;
         const pid = p.id || p.name;
 
+        const seasonSeenForAttempts = new Set<string>();
         if (sTypes) {
           for (const [gt, rawCount] of Object.entries(sTypes)) {
             const cnt = rawCount || 0;
@@ -635,24 +649,59 @@ export function computeGoalDnaReport(
             seasonCounts[gt] = (seasonCounts[gt] || 0) + cnt;
             lgBucket.counts[gt] = (lgBucket.counts[gt] || 0) + cnt;
             lgBucket.total += cnt;
-            if (seasonSpecMap[gt]) {
-              seasonSpecMap[gt].push({
-                id: pid,
-                name: p.name,
-                club: cname,
-                league: lgCode,
-                position: p.position,
-                overall: p.overall,
-                status: 'active',
-                count: cnt,
-                totalGoals: Math.max(cnt, sGoalsTotal),
-                sharePct: Math.round((cnt / Math.max(1, sGoalsTotal)) * 100),
-              });
+            const sEntry = unpackShotTypeEntry(sShotTypes?.[gt as GoalType]);
+            const shotAttempts = sEntry.shots > 0 ? Math.max(cnt, sEntry.shots) : undefined;
+            const shotOnTarget = shotAttempts !== undefined ? Math.min(shotAttempts, Math.max(cnt, sEntry.onTarget)) : undefined;
+            const shotWasted = shotAttempts !== undefined ? Math.max(0, shotAttempts - cnt) : undefined;
+            const conversionPct = shotAttempts && shotAttempts > 0 ? Math.round((cnt / shotAttempts) * 1000) / 10 : undefined;
+            const specRow: GoalTypeSpecialist = {
+              id: pid,
+              name: p.name,
+              club: cname,
+              league: lgCode,
+              position: p.position,
+              overall: p.overall,
+              status: 'active',
+              count: cnt,
+              totalGoals: Math.max(cnt, sGoalsTotal),
+              sharePct: Math.round((cnt / Math.max(1, sGoalsTotal)) * 100),
+              shotAttempts,
+              shotOnTarget,
+              shotWasted,
+              conversionPct,
+            };
+            if (seasonSpecMap[gt]) seasonSpecMap[gt].push(specRow);
+            if (shotAttempts && seasonAttemptMap[gt]) {
+              seasonAttemptMap[gt].push(specRow);
+              seasonSeenForAttempts.add(gt);
             }
           }
         }
+        if (sShotTypes) {
+          for (const [gt, rawShot] of Object.entries(sShotTypes)) {
+            if (seasonSeenForAttempts.has(gt)) continue;
+            const sEntry = unpackShotTypeEntry(rawShot);
+            if (sEntry.shots <= 0 || !seasonAttemptMap[gt]) continue;
+            seasonAttemptMap[gt].push({
+              id: pid,
+              name: p.name,
+              club: cname,
+              league: lgCode,
+              position: p.position,
+              overall: p.overall,
+              status: 'active',
+              count: 0,
+              totalGoals: sGoalsTotal,
+              sharePct: 0,
+              shotAttempts: sEntry.shots,
+              shotOnTarget: sEntry.onTarget,
+              shotWasted: sEntry.shots,
+              conversionPct: 0,
+            });
+          }
+        }
 
-        // Combined career + season goal_types
+        // Combined career + season goal_types & shot_types
         const mergedCareer: Record<string, number> = {};
         if (cTypes) {
           for (const [gt, v] of Object.entries(cTypes)) {
@@ -664,41 +713,86 @@ export function computeGoalDnaReport(
             if ((v || 0) > 0) mergedCareer[gt] = (mergedCareer[gt] || 0) + (v || 0);
           }
         }
+        const mergedCareerShots: Partial<Record<GoalType, ShotTypeEntry>> = {};
+        mergeShotTypeMaps(mergedCareerShots, cShotTypes);
+        mergeShotTypeMaps(mergedCareerShots, sShotTypes);
+
+        const careerSeenForAttempts = new Set<string>();
         for (const [gt, cnt] of Object.entries(mergedCareer)) {
           if (cnt <= 0) continue;
           careerCounts[gt] = (careerCounts[gt] || 0) + cnt;
-          if (careerSpecMap[gt]) {
-            careerSpecMap[gt].push({
-              id: pid,
-              name: p.name,
-              club: cname,
-              league: lgCode,
-              position: p.position,
-              overall: p.overall,
-              status: 'active',
-              count: cnt,
-              totalGoals: Math.max(cnt, cGoalsTotal),
-              sharePct: Math.round((cnt / Math.max(1, cGoalsTotal)) * 100),
-            });
+          const cEntry = unpackShotTypeEntry(mergedCareerShots[gt as GoalType]);
+          const shotAttempts = cEntry.shots > 0 ? Math.max(cnt, cEntry.shots) : undefined;
+          const shotOnTarget = shotAttempts !== undefined ? Math.min(shotAttempts, Math.max(cnt, cEntry.onTarget)) : undefined;
+          const shotWasted = shotAttempts !== undefined ? Math.max(0, shotAttempts - cnt) : undefined;
+          const conversionPct = shotAttempts && shotAttempts > 0 ? Math.round((cnt / shotAttempts) * 1000) / 10 : undefined;
+          const specRow: GoalTypeSpecialist = {
+            id: pid,
+            name: p.name,
+            club: cname,
+            league: lgCode,
+            position: p.position,
+            overall: p.overall,
+            status: 'active',
+            count: cnt,
+            totalGoals: Math.max(cnt, cGoalsTotal),
+            sharePct: Math.round((cnt / Math.max(1, cGoalsTotal)) * 100),
+            shotAttempts,
+            shotOnTarget,
+            shotWasted,
+            conversionPct,
+          };
+          if (careerSpecMap[gt]) careerSpecMap[gt].push(specRow);
+          if (shotAttempts && careerAttemptMap[gt]) {
+            careerAttemptMap[gt].push(specRow);
+            careerSeenForAttempts.add(gt);
           }
+        }
+        for (const [gt, rawShot] of Object.entries(mergedCareerShots)) {
+          if (careerSeenForAttempts.has(gt)) continue;
+          const cEntry = unpackShotTypeEntry(rawShot);
+          if (cEntry.shots <= 0 || !careerAttemptMap[gt]) continue;
+          careerAttemptMap[gt].push({
+            id: pid,
+            name: p.name,
+            club: cname,
+            league: lgCode,
+            position: p.position,
+            overall: p.overall,
+            status: 'active',
+            count: 0,
+            totalGoals: cGoalsTotal,
+            sharePct: 0,
+            shotAttempts: cEntry.shots,
+            shotOnTarget: cEntry.onTarget,
+            shotWasted: cEntry.shots,
+            conversionPct: 0,
+          });
         }
       }
     }
     leagueTypeCounts[lgCode] = lgBucket;
   }
 
-  // Retired players career goal types
+  // Retired players career goal types & shot types
   for (const rp of state.retired_players || []) {
     const cTypes = rp.career_stats?.goal_types;
-    if (!cTypes) continue;
+    const cShotTypes = rp.career_stats?.shot_types;
+    if (!cTypes && !cShotTypes) continue;
     const cTotal = rp.career_stats?.goals || 0;
     const pid = rp.id || rp.name;
-    for (const [gt, rawCount] of Object.entries(cTypes)) {
-      const cnt = rawCount || 0;
-      if (cnt <= 0) continue;
-      careerCounts[gt] = (careerCounts[gt] || 0) + cnt;
-      if (careerSpecMap[gt]) {
-        careerSpecMap[gt].push({
+    const seenRetAttempts = new Set<string>();
+    if (cTypes) {
+      for (const [gt, rawCount] of Object.entries(cTypes)) {
+        const cnt = rawCount || 0;
+        if (cnt <= 0) continue;
+        careerCounts[gt] = (careerCounts[gt] || 0) + cnt;
+        const cEntry = unpackShotTypeEntry(cShotTypes?.[gt as GoalType]);
+        const shotAttempts = cEntry.shots > 0 ? Math.max(cnt, cEntry.shots) : undefined;
+        const shotOnTarget = shotAttempts !== undefined ? Math.min(shotAttempts, Math.max(cnt, cEntry.onTarget)) : undefined;
+        const shotWasted = shotAttempts !== undefined ? Math.max(0, shotAttempts - cnt) : undefined;
+        const conversionPct = shotAttempts && shotAttempts > 0 ? Math.round((cnt / shotAttempts) * 1000) / 10 : undefined;
+        const specRow: GoalTypeSpecialist = {
           id: pid,
           name: rp.name,
           club: rp.club_at_retirement,
@@ -709,6 +803,38 @@ export function computeGoalDnaReport(
           count: cnt,
           totalGoals: Math.max(cnt, cTotal),
           sharePct: Math.round((cnt / Math.max(1, cTotal)) * 100),
+          shotAttempts,
+          shotOnTarget,
+          shotWasted,
+          conversionPct,
+        };
+        if (careerSpecMap[gt]) careerSpecMap[gt].push(specRow);
+        if (shotAttempts && careerAttemptMap[gt]) {
+          careerAttemptMap[gt].push(specRow);
+          seenRetAttempts.add(gt);
+        }
+      }
+    }
+    if (cShotTypes) {
+      for (const [gt, rawShot] of Object.entries(cShotTypes)) {
+        if (seenRetAttempts.has(gt)) continue;
+        const cEntry = unpackShotTypeEntry(rawShot);
+        if (cEntry.shots <= 0 || !careerAttemptMap[gt]) continue;
+        careerAttemptMap[gt].push({
+          id: pid,
+          name: rp.name,
+          club: rp.club_at_retirement,
+          league: rp.league_at_retirement,
+          position: rp.position,
+          overall: rp.peak_overall ?? rp.overall_at_retirement,
+          status: 'retired',
+          count: 0,
+          totalGoals: cTotal,
+          sharePct: 0,
+          shotAttempts: cEntry.shots,
+          shotOnTarget: cEntry.onTarget,
+          shotWasted: cEntry.shots,
+          conversionPct: 0,
         });
       }
     }
@@ -744,13 +870,22 @@ export function computeGoalDnaReport(
     }).sort((a, b) => b.count - a.count);
 
   const specialistsByType: GoalDnaReport['specialistsByType'] = {};
+  const attemptLeadersByType: GoalDnaReport['attemptLeadersByType'] = {};
   for (const gt of ALL_GOAL_TYPES) {
     specialistsByType[gt] = {
       season: (seasonSpecMap[gt] || [])
-        .sort((a, b) => b.count - a.count || b.overall - a.overall)
+        .sort((a, b) => b.count - a.count || (b.conversionPct || 0) - (a.conversionPct || 0) || b.overall - a.overall)
         .slice(0, 12),
       career: (careerSpecMap[gt] || [])
-        .sort((a, b) => b.count - a.count || b.overall - a.overall)
+        .sort((a, b) => b.count - a.count || (b.conversionPct || 0) - (a.conversionPct || 0) || b.overall - a.overall)
+        .slice(0, 12),
+    };
+    attemptLeadersByType[gt] = {
+      season: (seasonAttemptMap[gt] || [])
+        .sort((a, b) => (b.shotAttempts || 0) - (a.shotAttempts || 0) || b.count - a.count || b.overall - a.overall)
+        .slice(0, 12),
+      career: (careerAttemptMap[gt] || [])
+        .sort((a, b) => (b.shotAttempts || 0) - (a.shotAttempts || 0) || b.count - a.count || b.overall - a.overall)
         .slice(0, 12),
     };
   }
@@ -813,6 +948,7 @@ export function computeGoalDnaReport(
     careerBreakdown: toBreakdown(careerCounts, careerTotal),
     leagueDna,
     specialistsByType,
+    attemptLeadersByType,
     iconicGoalsByType,
   };
 }

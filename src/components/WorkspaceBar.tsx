@@ -60,6 +60,7 @@ interface WorkspaceBarProps {
   onOpenBookmarks?: () => void;
   bookmarksCount?: number;
   shortlistCount?: number;
+  driveConnected?: boolean;
 }
 
 interface QuickHit {
@@ -108,6 +109,7 @@ export function WorkspaceBar({
   onOpenBookmarks,
   bookmarksCount = 0,
   shortlistCount = 0,
+  driveConnected = false,
 }: WorkspaceBarProps) {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -157,6 +159,7 @@ export function WorkspaceBar({
   useEffect(() => {
     setRenaming(false);
     setConfirmRewind(false);
+    setConfirmDelete(false);
   }, [activeSave?.id, activeYear, activeWeek]);
 
   const quickHits = useMemo<QuickHit[]>(() => {
@@ -614,7 +617,7 @@ export function WorkspaceBar({
                 }}
                 className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-500 whitespace-nowrap"
               >
-                Confirm Delete
+                {driveConnected ? 'Confirm Delete (Local + Drive)' : 'Confirm Delete'}
               </button>
               <button
                 type="button"
@@ -628,7 +631,7 @@ export function WorkspaceBar({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              title="Delete current universe"
+              title={driveConnected ? 'Delete current universe (from browser & Google Drive)' : 'Delete current universe'}
               className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.03] p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-400 transition-colors"
             >
               <Trash2 className="h-3.5 w-3.5" />

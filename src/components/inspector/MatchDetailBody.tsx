@@ -12,7 +12,8 @@ import {
   isNationalTeamName,
   resolveNationalTeamState,
 } from '../../utils/nationHelpers';
-import type { Club, IconicGoalRecord, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
+import { unpackShotTypeEntry } from '../../utils/shotTypeHelpers';
+import type { Club, GoalType, IconicGoalRecord, InspectorTarget, MatchResult, Player, StateFile } from '../../types/gcff';
 import { NationFlag } from '../common/NationFlag';
 import { StudioIcon } from '../common/StudioIcon';
 import { MatchHighlightsModal } from './MatchHighlightsModal';
@@ -281,22 +282,51 @@ export function MatchDetailBody({ match, subtitle, state, onInspect, onUpdateSta
     return evs.filter((e) => e[1] === 'Y' || e[1] === 'R' || e[1] === 'I');
   }, [match.ev, eventFilter]);
 
-  const goalTypesSummary = useMemo(() => {
-    const hMap: Record<string, number> = { ...(match.goalTypes?.H || {}) };
-    const aMap: Record<string, number> = { ...(match.goalTypes?.A || {}) };
-    if (Object.keys(hMap).length === 0 && Object.keys(aMap).length === 0) {
+  const shotAndGoalTypesSummary = useMemo(() => {
+    const hGoalsMap: Record<string, number> = { ...(match.goalTypes?.H || {}) };
+    const aGoalsMap: Record<string, number> = { ...(match.goalTypes?.A || {}) };
+    if (Object.keys(hGoalsMap).length === 0 && Object.keys(aGoalsMap).length === 0) {
       for (const ev of match.ev || []) {
         if (ev[1] === 'G') {
           const gt = ev[5] || 'Open Play';
-          if (ev[2] === 'H') hMap[gt] = (hMap[gt] || 0) + 1;
-          else aMap[gt] = (aMap[gt] || 0) + 1;
+          if (ev[2] === 'H') hGoalsMap[gt] = (hGoalsMap[gt] || 0) + 1;
+          else aGoalsMap[gt] = (aGoalsMap[gt] || 0) + 1;
         }
       }
     }
-    const keys = Array.from(new Set([...Object.keys(hMap), ...Object.keys(aMap)]));
-    keys.sort((k1, k2) => (hMap[k2] || 0) + (aMap[k2] || 0) - ((hMap[k1] || 0) + (aMap[k1] || 0)));
-    return keys.map((k) => ({ type: k, h: hMap[k] || 0, a: aMap[k] || 0 }));
-  }, [match.goalTypes, match.ev]);
+
+    const hasShotTypes = Boolean(match.shotTypes && (Object.keys(match.shotTypes.H || {}).length > 0 || Object.keys(match.shotTypes.A || {}).length > 0));
+    const keysSet = new Set<string>([
+      ...Object.keys(hGoalsMap),
+      ...Object.keys(aGoalsMap),
+      ...Object.keys(match.shotTypes?.H || {}),
+      ...Object.keys(match.shotTypes?.A || {}),
+    ]);
+    const rows = Array.from(keysSet).map((k) => {
+      const hGoal = hGoalsMap[k] || 0;
+      const aGoal = aGoalsMap[k] || 0;
+      const hShotInfo = unpackShotTypeEntry(match.shotTypes?.H?.[k as GoalType]);
+      const aShotInfo = unpackShotTypeEntry(match.shotTypes?.A?.[k as GoalType]);
+      const hShots = hasShotTypes ? Math.max(hGoal, hShotInfo.shots) : 0;
+      const aShots = hasShotTypes ? Math.max(aGoal, aShotInfo.shots) : 0;
+      return {
+        type: k,
+        h: hGoal,
+        a: aGoal,
+        hShots,
+        aShots,
+        hSot: hasShotTypes ? Math.min(hShots, Math.max(hGoal, hShotInfo.onTarget)) : 0,
+        aSot: hasShotTypes ? Math.min(aShots, Math.max(aGoal, aShotInfo.onTarget)) : 0,
+      };
+    });
+    rows.sort((r1, r2) => {
+      if (hasShotTypes) {
+        return r2.hShots + r2.aShots - (r1.hShots + r1.aShots) || r2.h + r2.a - (r1.h + r1.a);
+      }
+      return r2.h + r2.a - (r1.h + r1.a);
+    });
+    return { hasShotTypes, rows };
+  }, [match.goalTypes, match.shotTypes, match.ev]);
 
   const rivalryMeta = useMemo(() => {
     if (homeIsNation || awayIsNation) return null;
@@ -996,28 +1026,49 @@ export function MatchDetailBody({ match, subtitle, state, onInspect, onUpdateSta
             </div>
           )}
 
-          {/* Goal Types Breakdown */}
-          {goalTypesSummary.length > 0 && (
+          {/* Shots & Goal Types Breakdown */}
+          {shotAndGoalTypesSummary.rows.length > 0 && (
             <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
-              <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-3">
-                <h3 className="font-display text-xs font-semibold text-slate-100">Goal Types Breakdown</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2 mb-3">
+                <h3 className="font-display text-xs font-semibold text-slate-100">
+                  {shotAndGoalTypesSummary.hasShotTypes
+                    ? 'Shots & Goals Breakdown (Goals / Attempts)'
+                    : 'Goal Types Breakdown'}
+                </h3>
                 <div className="flex items-center gap-3 text-[11px] font-mono">
                   <span className="text-amber-400">{match.h}</span>
                   <span className="text-sky-400">{match.a}</span>
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {goalTypesSummary.map((gt) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                {shotAndGoalTypesSummary.rows.map((gt) => (
                   <div
                     key={gt.type}
                     className="flex items-center justify-between rounded border border-white/10 bg-[#0B0F17]/75 px-2.5 py-1.5 text-xs"
+                    title={
+                      shotAndGoalTypesSummary.hasShotTypes
+                        ? `${gt.type}: ${match.h} ${gt.h}G/${gt.hShots}Att (${gt.hSot} SoT) · ${match.a} ${gt.a}G/${gt.aShots}Att (${gt.aSot} SoT)`
+                        : undefined
+                    }
                   >
                     <span className="text-slate-300 truncate">{gt.type}</span>
-                    <span className="font-mono text-[11px] font-bold tabular-nums shrink-0 ml-2">
-                      <span className="text-amber-400">{gt.h}</span>
-                      <span className="text-slate-600 mx-0.5">-</span>
-                      <span className="text-sky-400">{gt.a}</span>
-                    </span>
+                    {shotAndGoalTypesSummary.hasShotTypes ? (
+                      <span className="font-mono text-[11px] font-bold tabular-nums shrink-0 ml-2">
+                        <span className="text-amber-400">
+                          {gt.h}/{gt.hShots}
+                        </span>
+                        <span className="text-slate-600 mx-1">·</span>
+                        <span className="text-sky-400">
+                          {gt.a}/{gt.aShots}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[11px] font-bold tabular-nums shrink-0 ml-2">
+                        <span className="text-amber-400">{gt.h}</span>
+                        <span className="text-slate-600 mx-0.5">-</span>
+                        <span className="text-sky-400">{gt.a}</span>
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

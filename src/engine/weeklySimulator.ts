@@ -74,6 +74,7 @@ import {
   recalculatePlayerMarketValue,
   roleFor,
 } from './generator';
+import { mergeShotTypeMaps } from '../utils/shotTypeHelpers';
 import {
   ensureNationsInitialized,
   finalizeInternationalCycle,
@@ -618,6 +619,7 @@ function mapKoMatch(m: MatchResult): ChampionsKnockoutMatch {
     fouls: m.fouls,
     bigChances: m.bigChances,
     goalTypes: m.goalTypes,
+    shotTypes: m.shotTypes,
     ev: m.ev,
     ratings: m.ratings,
     ...(m.week !== undefined ? { week: m.week } : {}),
@@ -2506,6 +2508,7 @@ export function simulateSingleWeek(
               : 'Pre-Season Friendly',
             stage: `Pre-Season Wk ${nextWeek}`,
             maxSubs: 7,
+            clubTierMap,
             isKeyFriendly: fix.isKeyFriendly,
             friendlyLabel: fix.friendlyLabel,
           }
@@ -4492,6 +4495,10 @@ export function startNextSeasonFromWeek52(
             for (const [gt, cnt] of Object.entries(s.goal_types) as Array<[GoalType, number]>) {
               if (cnt > 0) c.goal_types[gt] = (c.goal_types[gt] || 0) + cnt;
             }
+          }
+          if (s.shot_types) {
+            c.shot_types = c.shot_types || {};
+            mergeShotTypeMaps(c.shot_types, s.shot_types);
           }
         }
         if ((s.injuries || 0) > 0) {

@@ -101,6 +101,13 @@ export type GoalType =
   | 'Direct Corner'
   | 'Penalty';
 
+/**
+ * Compact per-shot-type counter:
+ * - number: total shots taken of this type (when on-target breakdown isn't stored separately)
+ * - [shots, onTarget]: total shots taken + shots on target (saved + scored)
+ */
+export type ShotTypeEntry = number | [number, number];
+
 
 export interface SeasonStats {
   apps: number;
@@ -123,6 +130,7 @@ export interface SeasonStats {
   rating_count: number;
   xg: number;
   goal_types?: Partial<Record<GoalType, number>>;
+  shot_types?: Partial<Record<GoalType, ShotTypeEntry>>;
   injury_log: InjuryLogEntry[];
   league: CompetitionStats;
   cup: CompetitionStats;
@@ -247,6 +255,7 @@ export interface CareerStats {
   injuries?: number;
   injured_weeks?: number;
   goal_types?: Partial<Record<GoalType, number>>;
+  shot_types?: Partial<Record<GoalType, ShotTypeEntry>>;
   season_history?: PlayerSeasonSnapshot[];
   loan_spells?: LoanAgreementRecord[];
   captain_seasons?: number;
@@ -1617,6 +1626,10 @@ export interface MatchResult {
     H: Partial<Record<GoalType, number>>;
     A: Partial<Record<GoalType, number>>;
   };
+  shotTypes?: {
+    H: Partial<Record<GoalType, ShotTypeEntry>>;
+    A: Partial<Record<GoalType, ShotTypeEntry>>;
+  };
   ev: MatchEventTuple[];
   motm: string | null;
   ratings: Record<string, number>;
@@ -1668,6 +1681,10 @@ export interface ChampionsKnockoutMatch {
   goalTypes?: {
     H: Partial<Record<GoalType, number>>;
     A: Partial<Record<GoalType, number>>;
+  };
+  shotTypes?: {
+    H: Partial<Record<GoalType, ShotTypeEntry>>;
+    A: Partial<Record<GoalType, ShotTypeEntry>>;
   };
   ev?: MatchEventTuple[];
   ratings?: Record<string, number>;
@@ -2121,6 +2138,7 @@ export interface SaveSlot {
   latestYear: number;
   currentWeek?: number;
   weeksByYear?: Record<number, number[]>;
+  seasonUpdatedAt?: Record<number, string>;
   createdAt: string;
   updatedAt: string;
 }
