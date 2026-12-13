@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeftRight, Flame, Pin, Sparkles, Target, Trophy } from 'lucide-react';
 import { posSuffix } from '../engine/generator';
 import { DOMESTIC_CUP_CONFIGS, getLeagueTier } from '../engine/constants';
 import { NationFlag } from './common/NationFlag';
@@ -15,24 +15,26 @@ import {
   computeWorldNationRankings,
   getWorldCupPastWinners,
 } from '../utils/worldAnalytics';
+import {
+  computeMilestoneWatch,
+  computeRivalryAlmanac,
+  type MilestoneCategory,
+} from '../utils/universeObservatory';
+import { formatWeekTag, getLeagueMwWeekMap } from '../utils/matchWeekHelpers';
 import type {
   CareerLeaderEntry,
   HistoricalHattrickRecord,
   IconicGoalRecord,
   InspectorTarget,
+  MatchesDatabase,
   StateFile,
   YearbookDigest,
 } from '../types/gcff';
 
-interface RecordsViewProps {
-  state: StateFile;
-  digest: YearbookDigest;
-  onInspect: (target: InspectorTarget) => void;
-  onUpdateState?: (newState: StateFile) => void;
-}
-
-type RecordsTab =
+export type RecordsTab =
   | 'leaders'
+  | 'milestones'
+  | 'rivalries'
   | 'international'
   | 'records'
   | 'trophies'
@@ -41,6 +43,18 @@ type RecordsTab =
   | 'chronicle'
   | 'folklore'
   | 'world_health';
+
+interface RecordsViewProps {
+  state: StateFile;
+  matchesDb?: MatchesDatabase | null;
+  digest: YearbookDigest;
+  initialTab?: RecordsTab;
+  shortlist?: string[];
+  onToggleShortlist?: (playerIdOrName: string) => void;
+  onCompareClubH2H?: (clubA: string, clubB: string) => void;
+  onInspect: (target: InspectorTarget) => void;
+  onUpdateState?: (newState: StateFile) => void;
+}
 type LeaderMetric = 'goals' | 'apps' | 'assists' | 'motm' | 'clean_sheets' | 'xg' | 'ballon_dor';
 type IntlLeaderMetric = 'mostCaps' | 'topScorers' | 'topAssists' | 'mostCleanSheets' | 'youngestDebutants' | 'mostTrophies';
 
@@ -54,8 +68,18 @@ const METRIC_LABELS: Array<{ key: LeaderMetric; label: string; statField: keyof 
   { key: 'ballon_dor', label: "Ballon d'Or Wins", statField: 'ballon_dor_wins' },
 ];
 
-export function RecordsView({ state, digest, onInspect, onUpdateState }: RecordsViewProps) {
-  const [tab, setTab] = useState<RecordsTab>('leaders');
+export function RecordsView({
+  state,
+  matchesDb = null,
+  digest,
+  initialTab,
+  shortlist = [],
+  onToggleShortlist,
+  onCompareClubH2H,
+  onInspect,
+  onUpdateState,
+}: RecordsViewProps) {
+  const [tab, setTab] = useState<RecordsTab>(initialTab || 'leaders');
   const [leaderMetric, setLeaderMetric] = useState<LeaderMetric>('goals');
   const [leaderTierFilter, setLeaderTierFilter] = useState<'all' | 1 | 2>('all');
   const [chronicleTier, setChronicleTier] = useState<1 | 2 | 'all'>(1);
@@ -64,6 +88,15 @@ export function RecordsView({ state, digest, onInspect, onUpdateState }: Records
   const [folkloreSearch, setFolkloreSearch] = useState('');
   const [enhancingMomentId, setEnhancingMomentId] = useState<string | null>(null);
   const [folkloreError, setFolkloreError] = useState<string | null>(null);
+  const [milestoneCatFilter, setMilestoneCatFilter] = useState<'ALL' | MilestoneCategory>('ALL');
+  const [milestoneSearch, setMilestoneSearch] = useState('');
+  const [rivalryFilter, setRivalryFilter] = useState<'all' | 'historic' | 'emerging' | 'season'>('all');
+  const [rivalryLeagueFilter, setRivalryLeagueFilter] = useState<string>('ALL');
+  const [rivalrySearch, setRivalrySearch] = useState('');
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
 
   const hasTier2 = useMemo(
     () => Object.entries(state.players || {}).some(([lg, info]) => getLeagueTier(lg, info) === 2),
@@ -105,6 +138,18 @@ export function RecordsView({ state, digest, onInspect, onUpdateState }: Records
         : { clubDynasties: [], nationDynasties: [], eraTimeline: [] },
     [tab, state]
   );
+  const milestoneReport = useMemo(
+    () => (tab === 'milestones' ? computeMilestoneWatch(state, digest) : { recordChases: [], imminentMilestones: [] }),
+    [tab, state, digest]
+  );
+  const rivalryReport = useMemo(
+    () =>
+      tab === 'rivalries'
+        ? computeRivalryAlmanac(state, matchesDb)
+        : { pairs: [], seasonDerbies: [], historicCount: 0, emergingCount: 0, fiercestPair: null },
+    [tab, state, matchesDb]
+  );
+  const leagueMwWeekMap = useMemo(() => getLeagueMwWeekMap(state.live_season), [state.live_season]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -114,7 +159,7 @@ export function RecordsView({ state, digest, onInspect, onUpdateState }: Records
             All-Time Hall of Fame &amp; Historical Archive
           </h1>
           <p className="mt-1 text-xs text-slate-400">
-            Career &amp; international leaderboards · Record book · Trophy cabinet · Club trajectories
+            Career &amp; international leaderboards · Milestone chases · World rivalries · Record book · Folklore
           </p>
         </div>
 
@@ -122,6 +167,8 @@ export function RecordsView({ state, digest, onInspect, onUpdateState }: Records
           {(
             [
               ['leaders', 'Career Leaders'],
+              ['milestones', 'Milestone Watch'],
+              ['rivalries', 'Rivalries & Derbies'],
               ['international', 'International Records'],
               ['records', 'Record Book'],
               ['trophies', 'Trophy Cabinet'],
@@ -288,6 +335,551 @@ export function RecordsView({ state, digest, onInspect, onUpdateState }: Records
           </section>
         </div>
       )}
+
+      {/* TAB: MILESTONE WATCH & RECORD CHASES */}
+      {tab === 'milestones' && (() => {
+        const q = milestoneSearch.trim().toLowerCase();
+        const filteredImminent = milestoneReport.imminentMilestones.filter((m) => {
+          if (milestoneCatFilter !== 'ALL' && m.category !== milestoneCatFilter) return false;
+          if (!q) return true;
+          return (
+            m.playerName.toLowerCase().includes(q) ||
+            m.club.toLowerCase().includes(q) ||
+            m.league.toLowerCase().includes(q) ||
+            m.categoryLabel.toLowerCase().includes(q)
+          );
+        });
+        return (
+          <div className="space-y-6">
+            {/* Chasing the Immortals */}
+            <section className="rounded-lg border border-amber-400/25 bg-[#121824] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-display text-base font-semibold text-amber-300">
+                    <Trophy className="h-4 w-4 text-amber-400" />
+                    <span>Chasing the Immortals — All-Time Record Watch</span>
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Current universe record holders alongside the nearest active chasers and estimated seasons to catch the crown
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {milestoneReport.recordChases.map((track) => (
+                  <div
+                    key={track.key}
+                    className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                      <span className="font-display text-xs font-semibold text-slate-100">
+                        {track.label}
+                      </span>
+                      <span className="font-mono text-[10px] uppercase text-amber-400">
+                        {track.unit}
+                      </span>
+                    </div>
+
+                    {track.holder ? (
+                      <div className="rounded border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase text-amber-300">
+                          <span>Record Holder ({track.holder.status === 'retired' ? 'Retired' : 'Active'})</span>
+                          <span>{track.holder.league}</span>
+                        </div>
+                        <div className="mt-1 flex items-baseline justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: track.holder!.name,
+                                club: track.holder!.club,
+                                league: track.holder!.league,
+                                retired: track.holder!.status === 'retired',
+                              })
+                            }
+                            className="truncate text-sm font-bold text-slate-100 hover:text-amber-300 hover:underline text-left"
+                          >
+                            {track.holder.name}
+                          </button>
+                          <span className="font-mono text-base font-bold text-amber-300 tabular-nums shrink-0">
+                            {track.holder.value}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {track.holder.position} · {track.holder.club} · Age {track.holder.age}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">No record logged yet.</p>
+                    )}
+
+                    {track.chasers.length > 0 && (
+                      <div className="divide-y divide-white/5 text-xs">
+                        {track.chasers.map((ch) => (
+                          <div key={`${track.key}-${ch.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspect({
+                                    kind: 'player',
+                                    name: ch.name,
+                                    club: ch.club,
+                                    league: ch.league,
+                                    id: ch.id,
+                                  })
+                                }
+                                className="truncate font-medium text-slate-200 hover:text-amber-300 hover:underline text-left block"
+                              >
+                                {ch.name}
+                              </button>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {ch.club} ({ch.league}) · {ch.age}yo
+                              </div>
+                            </div>
+                            <div className="text-right font-mono tabular-nums shrink-0">
+                              <div className="font-semibold text-slate-100">{ch.value}</div>
+                              <div className="text-[10px] text-sky-300">
+                                -{ch.gap}
+                                {ch.estSeasonsLeft ? ` · ~${ch.estSeasonsLeft}s` : ''}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Imminent Career Landmark Milestones */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-100">
+                    <Target className="h-4 w-4 text-emerald-400" />
+                    <span>Approaching Career Landmarks ({filteredImminent.length})</span>
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Active players closing in on century &amp; career milestones — pin any player to your Shortlist to follow along
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={milestoneSearch}
+                    onChange={(e) => setMilestoneSearch(e.target.value)}
+                    placeholder="Filter player or club..."
+                    className="w-44 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                    {(
+                      [
+                        ['ALL', 'All'],
+                        ['goals', 'Goals'],
+                        ['assists', 'Assists'],
+                        ['apps', 'Apps'],
+                        ['clean_sheets', 'Clean Sheets'],
+                        ['caps', "Int'l Caps"],
+                      ] as const
+                    ).map(([cat, lbl]) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setMilestoneCatFilter(cat)}
+                        className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap ${
+                          milestoneCatFilter === cat
+                            ? 'bg-amber-400 text-[#0B0F17] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {filteredImminent.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  No active players currently within striking range of this landmark category. Simulate more matches to build career totals!
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {filteredImminent.slice(0, 48).map((item) => {
+                    const isPinned = shortlist.includes(item.playerId);
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-3.5 space-y-2 hover:border-amber-400/35 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                                {item.categoryLabel} → {item.target}
+                              </span>
+                              <span className="font-mono text-[10px] text-amber-300 font-bold">
+                                {item.remaining} away
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspect({
+                                  kind: 'player',
+                                  name: item.playerName,
+                                  club: item.club,
+                                  league: item.league,
+                                  id: item.playerId,
+                                })
+                              }
+                              className="mt-1.5 block truncate font-display text-sm font-bold text-slate-100 hover:text-amber-300 hover:underline text-left"
+                            >
+                              {item.playerName}
+                            </button>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {item.position} · {item.club} ({item.league}) · {item.age}yo · {item.overall} OVR
+                            </div>
+                          </div>
+                          {onToggleShortlist && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleShortlist(item.playerId)}
+                              title={isPinned ? 'Remove from shortlist' : 'Pin to transfer shortlist'}
+                              className={`rounded border p-1.5 transition-colors shrink-0 ${
+                                isPinned
+                                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-white/10 text-slate-500 hover:text-white'
+                              }`}
+                            >
+                              <Pin className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                            <span className="text-slate-300">
+                              {item.current} / {item.target}
+                            </span>
+                            <span className="text-slate-400">
+                              {item.seasonGain > 0 ? `+${item.seasonGain} this season` : `${item.progressPct}%`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400"
+                              style={{ width: `${item.progressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Unlocked This Season */}
+            {digest.seasonMilestones.length > 0 && (
+              <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-3">
+                <h2 className="font-display text-base font-semibold text-amber-300">
+                  Unlocked in Season {digest.year} ({digest.seasonMilestones.length})
+                </h2>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                  {digest.seasonMilestones.slice(0, 30).map((sm, idx) => (
+                    <button
+                      key={`${sm.player}-${sm.milestone}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({ kind: 'player', name: sm.player, club: sm.club })
+                      }
+                      className="flex items-center justify-between rounded border border-white/10 bg-[#0B0F17]/75 px-3 py-2 text-left hover:border-amber-400/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-100 truncate">{sm.player}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {sm.club} · Age {sm.age}
+                        </div>
+                      </div>
+                      <span className="ml-2 shrink-0 rounded border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                        {sm.milestone}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* TAB: WORLD RIVALRIES & DERBIES ALMANAC */}
+      {tab === 'rivalries' && (() => {
+        const q = rivalrySearch.trim().toLowerCase();
+        const leagueCodes = Object.keys(state.players || {});
+        const filteredPairs = rivalryReport.pairs.filter((p) => {
+          if (rivalryFilter === 'historic' && !p.isHistoric) return false;
+          if (rivalryFilter === 'emerging' && p.isHistoric) return false;
+          if (rivalryFilter === 'season' && p.seasonMatches.length === 0) return false;
+          if (rivalryLeagueFilter !== 'ALL' && p.leagueA !== rivalryLeagueFilter && p.leagueB !== rivalryLeagueFilter) {
+            return false;
+          }
+          if (q) {
+            return (
+              p.label.toLowerCase().includes(q) ||
+              p.clubA.toLowerCase().includes(q) ||
+              p.clubB.toLowerCase().includes(q) ||
+              p.reason.toLowerCase().includes(q)
+            );
+          }
+          return true;
+        });
+
+        return (
+          <div className="space-y-6">
+            {/* Summary KPIs */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                <div className="text-xs text-slate-400">Active World Rivalries</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-slate-100 tabular-nums">
+                  {rivalryReport.pairs.length}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  {rivalryReport.historicCount} historic · {rivalryReport.emergingCount} emerging
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#121824] p-4">
+                <div className="text-xs text-slate-400">Season {digest.year} Derby Fixtures</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-rose-300 tabular-nums">
+                  {rivalryReport.seasonDerbies.length}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  Across leagues, cups &amp; Europe
+                </div>
+              </div>
+              <div className="col-span-2 rounded-lg border border-rose-400/25 bg-[#121824] p-4">
+                <div className="text-xs text-rose-300">Fiercest Rivalry in the Universe</div>
+                {rivalryReport.fiercestPair ? (
+                  <>
+                    <div className="mt-1 font-display text-base font-bold text-slate-100 truncate">
+                      {rivalryReport.fiercestPair.label} ({rivalryReport.fiercestPair.intensity}/100)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                      {rivalryReport.fiercestPair.clubA} vs {rivalryReport.fiercestPair.clubB} · {rivalryReport.fiercestPair.reason}
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-1 text-xs text-slate-500">No rivalries tracked yet.</div>
+                )}
+              </div>
+            </div>
+
+            {/* Season Derby Fireworks */}
+            {rivalryReport.seasonDerbies.length > 0 && (
+              <section className="rounded-lg border border-rose-400/25 bg-[#121824] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <h2 className="flex items-center gap-2 font-display text-base font-semibold text-rose-300">
+                    <Flame className="h-4 w-4 text-rose-400" />
+                    <span>Season {digest.year} Derby Fireworks (Top Clashes)</span>
+                  </h2>
+                  <span className="text-[11px] text-slate-400">Click any fixture for full Box Score &amp; 2D Highlights</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+                  {rivalryReport.seasonDerbies.slice(0, 9).map((sd, idx) => (
+                    <button
+                      key={`${sd.rivalryLabel}-${sd.match.h}-${sd.match.a}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onInspect({
+                          kind: 'match',
+                          match: sd.match,
+                          title: `${sd.rivalryLabel} · ${sd.compLabel}`,
+                          subtitle: sd.stage,
+                        })
+                      }
+                      className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-3 text-left hover:border-rose-400/45 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="truncate font-semibold text-rose-300">{sd.rivalryLabel}</span>
+                        <span className="text-slate-400 shrink-0">
+                          {formatWeekTag(sd.match, { competition: sd.compLabel, stage: sd.stage, leagueMwWeekMap })}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-semibold text-slate-100">
+                          {sd.match.h} vs {sd.match.a}
+                        </span>
+                        <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                          {sd.match.sc}{sd.match.pens ? ' (p)' : ''}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-500 truncate">
+                        {sd.compLabel} · {sd.stage}{sd.match.motm ? ` · MOTM: ${sd.match.motm}` : ''}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* World Rivalry Almanac */}
+            <section className="rounded-lg border border-white/10 bg-[#121824] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-100">
+                    Global Rivalry Almanac ({filteredPairs.length})
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    All historic city derbies &amp; emergent title/knockout feuds with lifetime H2H splits
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={rivalrySearch}
+                    onChange={(e) => setRivalrySearch(e.target.value)}
+                    placeholder="Search club or derby..."
+                    className="w-44 rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <select
+                    value={rivalryLeagueFilter}
+                    onChange={(e) => setRivalryLeagueFilter(e.target.value)}
+                    aria-label="Filter rivalries by league"
+                    className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="ALL">All Leagues</option>
+                    {leagueCodes.map((lg) => (
+                      <option key={lg} value={lg}>
+                        {lg}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0F17] p-0.5 text-xs">
+                    {(
+                      [
+                        ['all', 'All'],
+                        ['historic', 'Historic'],
+                        ['emerging', 'Emerging'],
+                        ['season', 'Played This Year'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setRivalryFilter(k)}
+                        className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap ${
+                          rivalryFilter === k
+                            ? 'bg-rose-400 text-[#0B0F17] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {filteredPairs.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  No rivalries match this filter. Simulate seasons to allow emergent rivalries to ignite!
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {filteredPairs.slice(0, 50).map((p) => {
+                    const totalH2H = Math.max(1, p.winsA + p.draws + p.winsB);
+                    const pctA = Math.round((p.winsA / totalH2H) * 100);
+                    const pctD = Math.round((p.draws / totalH2H) * 100);
+                    const pctB = Math.max(0, 100 - pctA - pctD);
+                    return (
+                      <div
+                        key={p.key}
+                        className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                                p.isHistoric
+                                  ? 'border-amber-400/40 bg-amber-400/10 text-amber-300'
+                                  : 'border-sky-400/40 bg-sky-500/10 text-sky-300'
+                              }`}
+                            >
+                              {p.isHistoric ? 'Historic' : 'Emerging'}
+                            </span>
+                            <span className="font-display text-sm font-bold text-slate-100 truncate">
+                              {p.label}
+                            </span>
+                          </div>
+                          <span className="font-mono text-xs font-bold text-rose-300 tabular-nums shrink-0">
+                            Intensity {p.intensity}/100
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: p.clubA, league: p.leagueA })}
+                            className="font-semibold text-emerald-300 hover:underline truncate text-left"
+                          >
+                            {p.clubA} <span className="text-slate-500">({p.leagueA})</span>
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-500 shrink-0">vs</span>
+                          <button
+                            type="button"
+                            onClick={() => onInspect({ kind: 'club', name: p.clubB, league: p.leagueB })}
+                            className="font-semibold text-sky-300 hover:underline truncate text-right"
+                          >
+                            {p.clubB} <span className="text-slate-500">({p.leagueB})</span>
+                          </button>
+                        </div>
+
+                        {p.matches > 0 ? (
+                          <div className="space-y-1">
+                            <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/10">
+                              <div className="bg-emerald-400" style={{ width: `${pctA}%` }} />
+                              <div className="bg-slate-500" style={{ width: `${pctD}%` }} />
+                              <div className="bg-sky-400" style={{ width: `${pctB}%` }} />
+                            </div>
+                            <div className="flex items-center justify-between font-mono text-[10px] text-slate-400 tabular-nums">
+                              <span className="text-emerald-300">{p.winsA}W</span>
+                              <span>{p.draws}D ({p.matches} mtgs)</span>
+                              <span className="text-sky-300">{p.winsB}W</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-500">{p.reason}</div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2 text-[11px]">
+                          <span className="text-slate-400 truncate">
+                            {p.lastResultSummary
+                              ? `Last: ${p.lastResultSummary}`
+                              : p.reason}
+                          </span>
+                          {onCompareClubH2H && (
+                            <button
+                              type="button"
+                              onClick={() => onCompareClubH2H(p.clubA, p.clubB)}
+                              className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-amber-300 hover:border-amber-400/50 shrink-0"
+                            >
+                              <ArrowLeftRight className="h-3 w-3" />
+                              Compare H2H
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* TAB: INTERNATIONAL RECORDS & WORLD RANKINGS */}
       {tab === 'international' && (

@@ -48,6 +48,11 @@ import {
   computeSeasonMatchSuperlatives,
   computeWorldNationRankings,
 } from '../utils/worldAnalytics';
+import {
+  computeGoalDnaReport,
+  computeMilestoneWatch,
+  computeRivalryAlmanac,
+} from '../utils/universeObservatory';
 import { formatWeekTag, getLeagueMwWeekMap } from '../utils/matchWeekHelpers';
 import { buildTrackRadar, type TrackRadarCategory } from '../utils/trackRadar';
 
@@ -58,6 +63,8 @@ interface OverviewViewProps {
   yearbookText: string;
   onInspect: (target: InspectorTarget) => void;
   onNavigate: (section: AppSection) => void;
+  onOpenRecordsTab?: (tab: 'milestones' | 'rivalries') => void;
+  onOpenAwardsTab?: (tab: 'goal_dna' | 'transfers') => void;
   onOpenSimModal: () => void;
   onSimulateWeek?: () => void;
   onAdvanceWeeks?: (mode: WeeklyAdvanceMode, count?: number) => void;
@@ -78,6 +85,8 @@ export function OverviewView({
   yearbookText,
   onInspect,
   onNavigate,
+  onOpenRecordsTab,
+  onOpenAwardsTab,
   onOpenSimModal,
   onSimulateWeek,
   onAdvanceWeeks,
@@ -262,6 +271,27 @@ export function OverviewView({
     () => computeSeasonMatchSuperlatives(state, matchesDb, digest),
     [state, matchesDb, digest]
   );
+  const observatoryPulse = useMemo(() => {
+    if (isBootstrapOnly) {
+      return {
+        imminent: [],
+        topRivalries: [],
+        topSeasonDerbies: [],
+        spectacularGoals: [],
+        seasonGoalsTotal: 0,
+      };
+    }
+    const ms = computeMilestoneWatch(state, digest);
+    const riv = computeRivalryAlmanac(state, matchesDb);
+    const dna = computeGoalDnaReport(state, matchesDb, digest);
+    return {
+      imminent: ms.imminentMilestones.slice(0, 4),
+      topRivalries: riv.pairs.slice(0, 3),
+      topSeasonDerbies: riv.seasonDerbies.slice(0, 3),
+      spectacularGoals: dna.seasonBreakdown.filter((r) => r.isSpectacular && r.count > 0).slice(0, 5),
+      seasonGoalsTotal: dna.seasonTotal,
+    };
+  }, [isBootstrapOnly, state, digest, matchesDb]);
 
   const filteredNews = useMemo(() => {
     if (!live?.weeklyNews) return [];
@@ -468,6 +498,7 @@ export function OverviewView({
           { id: 'ov-kpis', label: 'Key Metrics' },
           { id: 'ov-champions', label: 'League Champions & Honors' },
           { id: 'ov-pulse', label: 'Season Pulse' },
+          ...(!isBootstrapOnly ? [{ id: 'ov-observatory', label: 'Observatory' }] : []),
           { id: 'ov-drama', label: 'Matchday Superlatives' },
           { id: 'ov-intl', label: 'International' },
           { id: 'ov-weekbook', label: 'Weekbook' },
@@ -2425,7 +2456,8 @@ export function OverviewView({
                           {l.playerName} <span className="text-slate-500">({l.from} → {l.to})</span>
                         </button>
                         <span className="font-mono text-[10px] text-emerald-300 shrink-0">
-                          {l.wageSplitPct}%{l.optionToBuyM != null ? ` · Opt $${l.optionToBuyM.toFixed(1)}M` : ''}
+                          {l.wageSplitPct <= 1 ? Math.round(l.wageSplitPct * 100) : Math.round(l.wageSplitPct)}%
+                          {l.optionToBuyM != null ? ` · Opt $${l.optionToBuyM.toFixed(1)}M` : ''}
                         </span>
                       </div>
                     ))}
@@ -2541,6 +2573,189 @@ export function OverviewView({
           </div>
         </section>
       )}
+
+      {/* Universe Observatory: Milestone Watch, Derbies & Goal DNA */}
+      {!isBootstrapOnly &&
+        (observatoryPulse.imminent.length > 0 ||
+          observatoryPulse.topRivalries.length > 0 ||
+          observatoryPulse.seasonGoalsTotal > 0) && (
+          <section id="ov-observatory" className="scroll-mt-28 rounded-lg border border-white/10 bg-[#121824] p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-100">
+                  Universe Observatory: Milestones, Derbies &amp; Goal DNA
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Players closing in on career landmarks, fiercest derby storylines, and Gen-13 finishing styles across the world
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {/* Column 1: Imminent Career Milestones */}
+              <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="text-xs font-semibold text-emerald-400">Imminent Milestones</span>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenRecordsTab ? onOpenRecordsTab('milestones') : onNavigate('records'))}
+                    className="text-[11px] font-medium text-amber-400 hover:underline"
+                  >
+                    Milestone Watch →
+                  </button>
+                </div>
+                {observatoryPulse.imminent.length === 0 ? (
+                  <p className="text-xs text-slate-500">Simulate more matches to surface active milestone chases.</p>
+                ) : (
+                  <div className="divide-y divide-white/5 text-xs">
+                    {observatoryPulse.imminent.map((m) => (
+                      <div key={m.id} className="py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: m.playerName,
+                                club: m.club,
+                                league: m.league,
+                                id: m.playerId,
+                              })
+                            }
+                            className="truncate font-semibold text-slate-100 hover:text-amber-300 hover:underline text-left"
+                          >
+                            {m.playerName}
+                          </button>
+                          <span className="font-mono text-[11px] font-bold text-emerald-300 tabular-nums shrink-0">
+                            {m.remaining} away
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span className="truncate">{m.club} ({m.league})</span>
+                          <span className="font-mono text-slate-300 shrink-0">
+                            {m.current}/{m.target} {m.categoryLabel}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Column 2: Fiercest Derbies & Rivalries */}
+              <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="text-xs font-semibold text-rose-400">Derby &amp; Rivalry Watch</span>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenRecordsTab ? onOpenRecordsTab('rivalries') : onNavigate('records'))}
+                    className="text-[11px] font-medium text-amber-400 hover:underline"
+                  >
+                    Rivalry Almanac →
+                  </button>
+                </div>
+                {observatoryPulse.topSeasonDerbies.length > 0 ? (
+                  <div className="divide-y divide-white/5 text-xs">
+                    {observatoryPulse.topSeasonDerbies.map((sd, idx) => (
+                      <button
+                        key={`${sd.rivalryLabel}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onInspect({
+                            kind: 'match',
+                            match: sd.match,
+                            title: `${sd.rivalryLabel} · ${sd.compLabel}`,
+                            subtitle: sd.stage,
+                          })
+                        }
+                        className="w-full py-2 text-left hover:bg-white/[0.03] rounded px-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                          <span className="truncate text-rose-300">{sd.rivalryLabel}</span>
+                          <span className="text-slate-500 shrink-0">{sd.compLabel}</span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-slate-100">
+                            {sd.match.h} vs {sd.match.a}
+                          </span>
+                          <span className="font-mono font-bold text-amber-400 tabular-nums shrink-0">
+                            {sd.match.sc}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : observatoryPulse.topRivalries.length > 0 ? (
+                  <div className="divide-y divide-white/5 text-xs">
+                    {observatoryPulse.topRivalries.map((rp) => (
+                      <div key={rp.key} className="py-2 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-slate-100">{rp.label}</span>
+                          <span className="font-mono text-[10px] text-rose-300 shrink-0">
+                            {rp.intensity}/100
+                          </span>
+                        </div>
+                        <div className="truncate text-[11px] text-slate-400">
+                          {rp.clubA} vs {rp.clubB}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">No derby fixtures recorded yet.</p>
+                )}
+              </div>
+
+              {/* Column 3: Season Goal DNA & Puskás */}
+              <div className="rounded-md border border-white/10 bg-[#0B0F17]/75 p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="text-xs font-semibold text-sky-400">Season Goal DNA</span>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenAwardsTab ? onOpenAwardsTab('goal_dna') : onNavigate('awards'))}
+                    className="text-[11px] font-medium text-amber-400 hover:underline"
+                  >
+                    Goal DNA Lab →
+                  </button>
+                </div>
+                {observatoryPulse.seasonGoalsTotal === 0 ? (
+                  <p className="text-xs text-slate-500">Goal type telemetry populates as matches are simulated.</p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    <div className="text-[11px] text-slate-400">
+                      Top spectacular finishes across{' '}
+                      <span className="font-mono font-semibold text-slate-200 tabular-nums">
+                        {observatoryPulse.seasonGoalsTotal.toLocaleString()}
+                      </span>{' '}
+                      classified goals:
+                    </div>
+                    <div className="space-y-1.5">
+                      {observatoryPulse.spectacularGoals.map((g) => (
+                        <div key={g.goalType} className="flex items-center justify-between gap-2">
+                          <span className="text-slate-200">{g.goalType}</span>
+                          <span className="font-mono text-sky-300 tabular-nums">
+                            {g.count.toLocaleString()} <span className="text-slate-500">({g.pct.toFixed(1)}%)</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {(digest.puskas || live?.puskasWinner) && (
+                      <div className="mt-2 rounded border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-[11px]">
+                        <span className="font-mono text-amber-300">Puskás Leader:</span>{' '}
+                        <span className="font-semibold text-slate-100">
+                          {(digest.puskas || live?.puskasWinner)!.playerName}
+                        </span>{' '}
+                        <span className="text-slate-400">
+                          ({(digest.puskas || live?.puskasWinner)!.goalType})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
 
       {/* Matchday Superlatives & Giant-Killings */}
       {!isBootstrapOnly && matchSuperlatives.totalMatches > 0 && (
