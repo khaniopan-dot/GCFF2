@@ -6,6 +6,8 @@ import {
   EXTRA_TIME_MINUTES,
   FAST_DECLINE_ATTRS,
   FORMATIONS,
+  GEN_GK_ATTRS,
+  GEN_STYLE_MODS,
   GK_ATTRS,
   GK_TRAITS,
   HEIGHT_RANGE,
@@ -695,6 +697,30 @@ function progressPlayer(
     } else if (p.contract_years_remaining <= 0) {
       // Deliberately stays at 0 -> enters Summer window as a Bosman $0 Free Agent!
       p.contract_years_remaining = 0;
+      p.transfer_listed = false;
+      p.transfer_list_reason = undefined;
+    } else if (p.contract_years_remaining === 1) {
+      // Refused extension or club wants to cash in before Bosman free -> talk & transfer-list valuable players; let low-value fringe expire
+      const valM = (p.market_value || 0) / 1_000_000;
+      const hasResaleValue = valM >= (isTier2 ? 2.5 : 10) && p.overall >= (isTier2 ? 64 : 74) && p.age <= 32;
+      if (hasResaleValue) {
+        p.transfer_listed = true;
+        p.transfer_list_reason = !clubWantsRenewal
+          ? 'Club Cash-In Before Expiry'
+          : 'Refused Extension — Listed for Cash-In';
+        p.morale_drivers = [
+          ...(p.morale_drivers || []).filter((d) => d.id !== 'transfer_listed'),
+          {
+            id: 'transfer_listed',
+            label: 'Transfer Listed After Talks',
+            delta: -2,
+            impact: 'negative',
+            detail: !clubWantsRenewal
+              ? 'Club opted to market player for a transfer fee rather than renew.'
+              : 'Declined contract extension to explore a move; club listed player to recoup value.',
+          },
+        ];
+      }
     }
   }
 
@@ -870,7 +896,26 @@ export function generateNewgen(
   clubObj?: Club,
   techBaseYear = DEFAULT_TECH_BASE_YEAR
 ): Player {
-  const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
+  const academyStyle = clubObj?.academy_focus || clubObj?.playing_style || 'Balanced';
+  if (clubObj && !clubObj.academy_focus) clubObj.academy_focus = academyStyle;
+  const styleBiasSlots = new Set<string>(
+    academyStyle.includes('Wing')
+      ? ['LW', 'RW', 'LB', 'RB']
+      : academyStyle.includes('Tiki') || academyStyle.includes('Possession') || academyStyle.includes('Positional')
+      ? ['CM', 'CAM', 'CDM']
+      : academyStyle.includes('Catenaccio') || academyStyle.includes('Park') || academyStyle.includes('Low-Block')
+      ? ['CB', 'CDM', 'GK']
+      : academyStyle.includes('Counter')
+      ? ['ST', 'LW', 'RW']
+      : ['CB', 'CM', 'ST']
+  );
+  const styleMatchedNeeded = neededPos.filter((np) => styleBiasSlots.has(np));
+  const pos =
+    styleMatchedNeeded.length > 0 && rng.random() < 0.65
+      ? rng.choice(styleMatchedNeeded)
+      : neededPos.length
+      ? rng.choice(neededPos)
+      : rng.choice(SQUAD_POSITIONS);
   const age = rng.randint(16, 19);
 
   const canGenerational = allowGenerational && !isTier2;
@@ -957,6 +1002,15 @@ export function generateNewgen(
     Tempo: clamp(initial + rng.randint(-5, 5)),
     Moral: clamp(rng.randint(68, 86)),
   };
+
+  // Shape newgen attributes to reflect club's academy & tactical style focus
+  const styleMods = GEN_STYLE_MODS[academyStyle] || {};
+  const academyScale = academyScore >= 78 ? 1.0 : 0.78;
+  for (const [k, delta] of Object.entries(styleMods)) {
+    if (!(k in attrs)) continue;
+    if (isGk && !GEN_GK_ATTRS.has(k)) continue;
+    (attrs as Record<string, number>)[k] = clamp((attrs as Record<string, number>)[k] + Math.round(delta * academyScale));
+  }
 
   const nTr = rng.weightedChoice([1, 2, 3], [50, 35, 15]);
 
@@ -1435,7 +1489,8 @@ export function evaluateTransferTerms(
       );
   const sellerWantsCashout =
     !isUnattachedFA &&
-    (sellerPlayerPlan?.action === 'SELL_HIGH' ||
+    (Boolean(target.transfer_listed) ||
+      sellerPlayerPlan?.action === 'SELL_HIGH' ||
       sellerPlayerPlan?.action === 'EXPIRING_CASHOUT' ||
       sellerPlayerPlan?.action === 'SURPLUS_OFFLOAD' ||
       (sellerStance === 'ACADEMY_PIPELINE' && target.age >= 27 && sellerPlayerPlan?.action !== 'CORNERSTONE'));
@@ -1534,13 +1589,17 @@ export function evaluateTransferTerms(
     const sellerHealthy =
       !sFin || (sFin.balance > (sTier === 2 ? 7 : 20) && (sFin.consecutive_deficit_years || 0) === 0);
     const clauseTriggered = Boolean(target.release_clause && offeredFeeM >= target.release_clause);
+    const isStarOrGen = target.squad_role === 'Generational' || target.squad_role === 'Star';
+    const isUntouchableCore =
+      sellerPlayerPlan?.action === 'CORNERSTONE' || isOneClubLoyal(target, seller);
     if (
       sellerHealthy &&
       !sellerWantsCashout &&
-      (target.squad_role === 'Generational' || target.squad_role === 'Star') &&
+      !target.transfer_listed &&
       contractLeft >= 2 &&
       !clauseTriggered &&
-      offeredFeeM < fairFeeM * 1.24
+      ((isUntouchableCore && offeredFeeM < fairFeeM * 1.42) ||
+        (isStarOrGen && offeredFeeM < fairFeeM * 1.28))
     ) {
       return {
         isFreeAgent,
@@ -1569,11 +1628,11 @@ export function evaluateTransferTerms(
         rejectReason: 'In-Form Surge Premium Not Met',
       };
     }
-    const minAcceptRatio = isExpiringBargain || sellerWantsCashout ? 0.82 : 0.9;
+    const minAcceptRatio = target.transfer_listed ? 0.78 : isExpiringBargain || sellerWantsCashout ? 0.82 : 0.9;
     if (kind !== 'surplus' && offeredFeeM < fairFeeM * minAcceptRatio) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Fee Below Valuation' };
     }
-    if (isDirectRival && !clauseTriggered && offeredFeeM < fairFeeM * 1.1) {
+    if (isDirectRival && !target.transfer_listed && !clauseTriggered && offeredFeeM < fairFeeM * 1.1) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Direct Rival Refusal' };
     }
   }
@@ -1639,6 +1698,8 @@ export function executeTransferMove(
   target.weekly_wage = resolved.offeredWage;
   target.pending_transfer = null;
   target.loan_info = undefined;
+  target.transfer_listed = false;
+  target.transfer_list_reason = undefined;
   const repStep = isUnattachedFA ? 0.25 : (buyer.reputation ?? 3.5) - (seller.reputation ?? 3.5);
   const transferMoraleBoost = repStep >= 0.2 ? 4 : repStep >= -0.2 ? 2 : 0;
   if (transferMoraleBoost > 0) {
@@ -1991,6 +2052,17 @@ export function runTransferWindow(
     }
   }
 
+  const computeStyleFitBonus = (player: Player, clubStyle?: string): number => {
+    const mods = GEN_STYLE_MODS[clubStyle || 'Balanced'];
+    if (!mods) return 0;
+    let fit = 0;
+    const attrs = player.attributes as Record<string, number>;
+    for (const [k, w] of Object.entries(mods)) {
+      if (k in attrs) fit += ((attrs[k] - 68) * w) / 95;
+    }
+    return Math.max(-1.2, Math.min(2.2, fit));
+  };
+
   // 1) Ambition & Depth Paid Transfers: clubs execute primary paid targets BEFORE free-agent sweeps
   const maxAmbitionPasses = isSummer ? 8 : 4;
   const runAmbitionPasses = (passStart: number, passEnd: number) => {
@@ -2030,16 +2102,19 @@ export function runTransferWindow(
           .sort((a, b) => a[1] - b[1])
           .slice(0, 5)
           .map(([pos]) => pos);
+        const criticalOrHighNeeds = (bPlan?.recruitmentPriorities || [])
+          .filter((rp) => rp.urgency === 'Critical' || rp.urgency === 'High')
+          .map((rp) => rp.position);
         const plannedNeeds = (bPlan?.recruitmentPriorities || []).map((rp) => rp.position);
         const combinedTargets = isDepthPass
-          ? [...new Set([...shallowPositions, ...weakPositions, ...plannedNeeds])]
-          : [...new Set([...plannedNeeds, ...weakPositions])];
+          ? [...new Set([...criticalOrHighNeeds, ...shallowPositions, ...weakPositions, ...plannedNeeds])]
+          : [...new Set([...criticalOrHighNeeds, ...plannedNeeds, ...weakPositions])];
         const targetPos = combinedTargets[pass % Math.max(1, combinedTargets.length)] || 'ST';
         const targetPriority = bPlan?.recruitmentPriorities?.find((rp) => rp.position === targetPos);
         const priorityUrgencyBoost =
           bStance === 'WARCHEST_PUSH'
-            ? targetPriority?.urgency === 'Critical' ? 2.8 : targetPriority?.urgency === 'High' ? 1.2 : 0.4
-            : targetPriority?.urgency === 'Critical' ? 1.4 : targetPriority?.urgency === 'High' ? 0.6 : 0;
+            ? targetPriority?.urgency === 'Critical' ? 3.2 : targetPriority?.urgency === 'High' ? 1.5 : 0.4
+            : targetPriority?.urgency === 'Critical' ? 1.8 : targetPriority?.urgency === 'High' ? 0.9 : 0;
         const currentNeedOvr = starters[targetPos] ?? 70;
         const hasBigWarchest =
           (buyer.finances?.transfer_budget ?? 0) >= (bTier === 2 ? 6 : 24) || bStance === 'WARCHEST_PUSH';
@@ -2070,7 +2145,7 @@ export function runTransferWindow(
             p.overall >= Math.max(72, currentNeedOvr - 3);
           if (p.overall < minOvrFloor && !isEliteProspect) continue;
           if (!canMoveOut(sName, seller, p)) continue;
-          if (isOneClubLoyal(p, seller)) continue;
+          if (isOneClubLoyal(p, seller) && !p.transfer_listed) continue;
           if (allowT2ToT1) {
             const isExceptionalT2 =
               p.overall >= 74 || (p.age <= 23 && (p.potential ?? p.overall) >= 82 && p.overall >= 69);
@@ -2084,20 +2159,22 @@ export function runTransferWindow(
           const sellerPlan = sellerPlans.get(p.id) || sellerPlans.get(p.name);
           const isSellerStarter = sellerStarters.has(playerKey(p));
           const isPlannedSale =
+            Boolean(p.transfer_listed) ||
             sellerPlan?.action === 'SELL_HIGH' ||
             sellerPlan?.action === 'EXPIRING_CASHOUT' ||
             sellerPlan?.action === 'SURPLUS_OFFLOAD' ||
             (sellerStance === 'ACADEMY_PIPELINE' &&
               p.age >= 27 &&
               !isSellerStarter &&
-              p.market_value >= (sTier === 2 ? 3 : 14));
+              p.market_value >= (sTier === 2 ? 3 : 14) * 1_000_000);
           const isProtectedCore =
             sellerPlan?.action === 'CORNERSTONE' ||
             sellerPlan?.action === 'WONDERKID_FAST_TRACK' ||
             sellerPlan?.action === 'SUCCESSION_HEIR';
 
           if (!allowT2ToT1 && repGap < 0.05 && isSellerStarter && !isPlannedSale && !isDepthPass) continue;
-          if (isProtectedCore && repGap < 0.7 && (p.contract_years_remaining ?? 2) > 1) continue;
+          // Allow occasional marquee attempts on protected stars when repGap >= 0.15 so star rejections get recorded cleanly
+          if (isProtectedCore && !p.transfer_listed && repGap < 0.15 && (p.contract_years_remaining ?? 2) > 1) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
           const valInfo = getValInfo(p);
           const isHotSurge = valInfo.formMultiplier >= 1.1 || valInfo.momentumMultiplier >= 1.07;
@@ -2111,13 +2188,14 @@ export function runTransferWindow(
           const settledPenalty =
             prevTransfers.length > 0 && season - prevTransfers[prevTransfers.length - 1].season === 2 ? -1.5 : 0;
 
-          const bargainBoost = contractLeft <= 1 ? 3.2 : 0;
+          const bargainBoost = contractLeft <= 1 || p.transfer_listed ? 3.2 : 0;
           const surgeBoost = (valInfo.formMultiplier - 1.0) * 7.5 + (valInfo.momentumMultiplier - 1.0) * 5.0;
           const planSaleBonus =
-            isPlannedSale ? (sellerStance === 'ACADEMY_PIPELINE' || sellerStance === 'FFP_AUSTERITY' ? 3.8 : 2.6) : 0;
+            isPlannedSale ? (p.transfer_listed || sellerStance === 'ACADEMY_PIPELINE' || sellerStance === 'FFP_AUSTERITY' ? 3.8 : 2.6) : 0;
           const buyerYouthPref =
             bStance === 'ACADEMY_PIPELINE' ? (p.age <= 23 ? 2.5 : p.age >= 28 ? -3.5 : 0) : 0;
           const prospectPotentialBonus = isEliteProspect ? ((p.potential ?? p.overall) - currentNeedOvr) * 0.9 : 0;
+          const styleFitBonus = computeStyleFitBonus(p, buyer.playing_style || buyer.academy_focus);
 
           const score =
             (p.overall - currentNeedOvr) * 2.0 +
@@ -2128,11 +2206,12 @@ export function runTransferWindow(
             planSaleBonus +
             buyerYouthPref +
             priorityUrgencyBoost +
+            styleFitBonus +
             (isSellerStarter ? 0 : 2.4) +
             repGap * 1.4 +
             (allowT2ToT1 ? 2.5 : 0) +
             settledPenalty +
-            rng.uniform(-1.5, 1.5);
+            rng.uniform(-1.2, 1.2);
 
           const kind = isDepthPass && !isSellerStarter ? 'surplus' : 'ambition';
           const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, kind, rng, sTier, bTier, valInfo);
@@ -2354,6 +2433,7 @@ export function runTransferWindow(
   });
   rng.shuffle(donors);
   for (const [sLg, sName, seller] of donors) {
+    if ((sellsCount[sName] || 0) >= maxSellsPerClub) continue;
     const sellerStance = seller.manager?.season_plan?.financialStance;
     const isOverBudget = Boolean(
       seller.finances &&
@@ -2370,7 +2450,7 @@ export function runTransferWindow(
     const sTier = tierOf(sLg);
     for (let op = 0; op < outgoingPasses; op++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
-      if (seller.players.length <= minKeep) break;
+      if (seller.players.length <= minKeep || (sellsCount[sName] || 0) >= maxSellsPerClub) break;
 
       const sellerStarters = buildStartersSet(seller);
       const sellerPlanMap = getClubPlanMap(seller);
@@ -2379,34 +2459,48 @@ export function runTransferWindow(
         (seller.finances?.consecutive_deficit_years || 0) >= 1 ||
         Boolean(seller.finances && seller.finances.weekly_wage_bill > seller.finances.wage_budget * 1.02);
       const isPipelineSeller = sellerStance === 'ACADEMY_PIPELINE';
+      const minCashOutM = sTier === 2 ? 0.9 : 3.5;
+
       const cands = seller.players.filter((p) => {
         if (!canMoveOut(sName, seller, p)) return false;
         const plan = sellerPlanMap.get(p.id) || sellerPlanMap.get(p.name);
-        if (plan?.action === 'WONDERKID_FAST_TRACK' || plan?.action === 'SUCCESSION_HEIR' || plan?.action === 'CORNERSTONE') {
+        if (!p.transfer_listed && (plan?.action === 'WONDERKID_FAST_TRACK' || plan?.action === 'SUCCESSION_HEIR' || plan?.action === 'CORNERSTONE')) {
           return false;
         }
-        if (plan?.action === 'SELL_HIGH' || plan?.action === 'EXPIRING_CASHOUT' || plan?.action === 'SURPLUS_OFFLOAD') {
+        if (p.transfer_listed || plan?.action === 'SELL_HIGH' || plan?.action === 'EXPIRING_CASHOUT' || plan?.action === 'SURPLUS_OFFLOAD') {
           return true;
+        }
+        // Let truly low-value expiring deadwood wind down their contract instead of forcing pointless transfers
+        const valM = (p.market_value || 0) / 1_000_000;
+        if ((p.contract_years_remaining ?? 1) <= 1 && valM < minCashOutM && !inFFP) {
+          return false;
         }
         const isStarter = sellerStarters.has(playerKey(p));
         if (!isStarter) return true;
         if (inFFP && p.overall >= (sTier === 2 ? 66 : 76) && !isOneClubLoyal(p, seller)) return true;
-        if (isPipelineSeller && p.age >= 27 && p.market_value >= (sTier === 2 ? 3 : 15) && !isOneClubLoyal(p, seller)) return true;
+        if (isPipelineSeller && p.age >= 27 && valM >= (sTier === 2 ? 3 : 15) && !isOneClubLoyal(p, seller)) return true;
         return p.age >= 31 && (p.contract_years_remaining ?? 1) <= 2 && !isOneClubLoyal(p, seller);
       });
       if (!cands.length) break;
 
       const plannedOut = cands.filter((p) => {
         const a = (sellerPlanMap.get(p.id) || sellerPlanMap.get(p.name))?.action;
-        return a === 'SELL_HIGH' || a === 'EXPIRING_CASHOUT' || a === 'SURPLUS_OFFLOAD';
+        return Boolean(p.transfer_listed) || a === 'SELL_HIGH' || a === 'EXPIRING_CASHOUT' || a === 'SURPLUS_OFFLOAD';
       });
       const expOrVet = cands.filter((p) => (p.contract_years_remaining ?? 1) <= 2 || p.age >= 29);
       const pool = plannedOut.length ? plannedOut : inFFP ? cands : expOrVet.length ? expOrVet : cands;
-      const player = inFFP
-        ? [...pool].sort((a, b) => (b.weekly_wage || 0) - (a.weekly_wage || 0))[0]
-        : isPipelineSeller
-        ? [...pool].sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0]
-        : rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 4));
+      const scoredPool = [...pool].sort((a, b) => {
+        const aListed = a.transfer_listed ? 1 : 0;
+        const bListed = b.transfer_listed ? 1 : 0;
+        if (aListed !== bListed) return bListed - aListed;
+        if (inFFP) return (b.weekly_wage || 0) - (a.weekly_wage || 0);
+        if (isPipelineSeller) return (b.market_value || 0) - (a.market_value || 0);
+        // Prioritize highest surplus market value or excess wage earners over random selection
+        const aUtilityVal = ((a.market_value || 0) / 1_000_000) + (a.weekly_wage || 0) * 0.15;
+        const bUtilityVal = ((b.market_value || 0) / 1_000_000) + (b.weekly_wage || 0) * 0.15;
+        return bUtilityVal - aUtilityVal;
+      });
+      const player = scoredPool[0];
 
       const pValInfo = getValInfo(player);
       let best: { score: number; bLg: string; bName: string; b: Club; quote: TransferValuationQuote } | null = null;
@@ -2421,7 +2515,8 @@ export function runTransferWindow(
         if (gain < -4) continue;
         const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng, sTier, bTier, pValInfo);
         if (!quote.canAfford) continue;
-        const score = gain - Math.abs(seller.reputation - b.reputation) * 1.4 + rng.uniform(-1.5, 1.5);
+        const needBonus = (b.manager?.season_plan?.recruitmentPriorities || []).some((rp) => rp.position === player.position) ? 1.8 : 0;
+        const score = gain + needBonus + computeStyleFitBonus(player, b.playing_style || b.academy_focus) - Math.abs(seller.reputation - b.reputation) * 1.3 + rng.uniform(-1.0, 1.0);
         if (!best || score > best.score) {
           best = { score, bLg, bName, b, quote };
         }
@@ -2505,13 +2600,19 @@ export function finalizeTransferWindowTargets(
       const aStarter = starters.has(playerKey(a)) ? 1 : 0;
       const bStarter = starters.has(playerKey(b)) ? 1 : 0;
       if (aStarter !== bStarter) return aStarter - bStarter;
+      // Avoid releasing valuable transfer-listed players for free when low-value deadwood exists
+      const aListed = a.transfer_listed ? 1 : 0;
+      const bListed = b.transfer_listed ? 1 : 0;
+      if (aListed !== bListed) return aListed - bListed;
       const aExp = (a.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
       const bExp = (b.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
       if (aExp !== bExp) return aExp - bExp;
       const aWage = a.weekly_wage || 0;
       const bWage = b.weekly_wage || 0;
-      const aScore = a.overall * 0.72 + (a.potential ?? a.overall) * 0.28 - (a.age >= 29 ? 3.5 : 0) - aWage * 0.04;
-      const bScore = b.overall * 0.72 + (b.potential ?? b.overall) * 0.28 - (b.age >= 29 ? 3.5 : 0) - bWage * 0.04;
+      const aValBoost = (a.market_value || 0) / 1_000_000 * 0.45;
+      const bValBoost = (b.market_value || 0) / 1_000_000 * 0.45;
+      const aScore = a.overall * 0.72 + (a.potential ?? a.overall) * 0.28 + aValBoost - (a.age >= 29 ? 3.5 : 0) - aWage * 0.04;
+      const bScore = b.overall * 0.72 + (b.potential ?? b.overall) * 0.28 + bValBoost - (b.age >= 29 ? 3.5 : 0) - bWage * 0.04;
       return aScore - bScore;
     });
     return candidates[0] || null;
@@ -3317,7 +3418,7 @@ function unitRating(
         (attrs.Composure ?? 60) * 0.18 +
         (attrs.Heading ?? 60) * 0.18;
     }
-    value += ((attrs.Moral ?? 75) - 75) * 0.04;
+    value += ((attrs.Moral ?? 75) - 75) * 0.025;
     value -= slotFitPenalty(p, slot);
     if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
     if (staminaMap) {
@@ -3349,7 +3450,7 @@ function goalkeeperRating(gk: Player | null | undefined): number {
     (attrs.Reflexes ?? attrs.Goalkeeping ?? 60) * 0.34 +
     (attrs.Composure ?? 60) * 0.14 +
     (attrs.Jumping_Reach ?? 60) * 0.08 +
-    ((attrs.Moral ?? 75) - 75) * 0.04;
+    ((attrs.Moral ?? 75) - 75) * 0.025;
   const traits = gk.traits || [];
   if (traits.includes('One-on-One Wall') || traits.includes('Reflex Cat')) val += 2.5;
   if (traits.includes('Commanding Presence')) val += 1.5;
@@ -3377,7 +3478,7 @@ function calcStrengths(
   const modAtt = (styleMod?.att ?? 0) + (managerBonus?.att ?? 0);
   const modMid = (styleMod?.mid ?? 0) + (managerBonus?.mid ?? 0);
   const modDef = (styleMod?.def ?? 0) + (managerBonus?.def ?? 0);
-  const moraleShift = (morale - 75.0) * 0.08;
+  const moraleShift = (morale - 75.0) * 0.035;
 
   let gk: Player | undefined;
   const attPairs: Array<[string, Player]> = [];
@@ -5632,16 +5733,16 @@ export function simulateMatch(
   if (decidedOnPens) {
     const winnerSide = result.winner === homeName ? 'H' : 'A';
     const loserShield = winnerSide === 'H' ? aLossShield : hLossShield;
-    adjustMorale(winnerSide === 'H' ? hInfo : aInfo, +1.5 * derbyMoraleMult);
-    adjustMorale(winnerSide === 'H' ? aInfo : hInfo, Math.min(-0.4, (-1.2 + loserShield) * derbyMoraleMult));
+    adjustMorale(winnerSide === 'H' ? hInfo : aInfo, +1.0 * derbyMoraleMult);
+    adjustMorale(winnerSide === 'H' ? aInfo : hInfo, Math.min(-0.3, (-0.8 + loserShield) * derbyMoraleMult));
   } else if (homeGoals > awayGoals) {
-    const boost = homeGoals - awayGoals >= 3 ? 0.7 : 0.0;
-    adjustMorale(hInfo, (+1.8 + boost) * derbyMoraleMult);
-    adjustMorale(aInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + aLossShield) * derbyMoraleMult));
+    const boost = homeGoals - awayGoals >= 3 ? 0.35 : 0.0;
+    adjustMorale(hInfo, (+1.1 + boost) * derbyMoraleMult);
+    adjustMorale(aInfo, Math.min(-0.4 * moraleScale, (-0.9 - boost + aLossShield) * derbyMoraleMult));
   } else if (awayGoals > homeGoals) {
-    const boost = awayGoals - homeGoals >= 3 ? 0.7 : 0.0;
-    adjustMorale(aInfo, (+2.0 + boost) * derbyMoraleMult);
-    adjustMorale(hInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + hLossShield) * derbyMoraleMult));
+    const boost = awayGoals - homeGoals >= 3 ? 0.35 : 0.0;
+    adjustMorale(aInfo, (+1.2 + boost) * derbyMoraleMult);
+    adjustMorale(hInfo, Math.min(-0.4 * moraleScale, (-0.9 - boost + hLossShield) * derbyMoraleMult));
   } else {
     adjustMorale(hInfo, +0.1 * moraleScale);
     adjustMorale(aInfo, +0.1 * moraleScale);

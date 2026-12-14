@@ -12,6 +12,7 @@ import {
   playerAvgRating,
   recalculatePlayerMarketValue,
 } from './generator';
+import { getEffectiveFacilityLevel } from './facilities';
 import type { RNG } from './rng';
 import type {
   Club,
@@ -279,21 +280,64 @@ export function runLoanMarketWindow(
     const isStarter = isStarterForClub(lender.club, p);
     if (isStarter) return { ok: false, priority: 0, reason: '' };
 
+    // Never loan away protected stars or transfer-listed players awaiting permanent sale
+    const pPlan = lender.club.manager?.season_plan?.playerPlans?.find(
+      (pp) => pp.playerId === p.id || pp.playerName === p.name
+    );
+    if (
+      p.transfer_listed ||
+      pPlan?.action === 'CORNERSTONE' ||
+      pPlan?.action === 'SELL_HIGH' ||
+      pPlan?.action === 'EXPIRING_CASHOUT'
+    ) {
+      return { ok: false, priority: 0, reason: '' };
+    }
+
     const potGap = (p.potential ?? p.overall) - p.overall;
     const appsSoFar = p.season_stats?.apps || 0;
     const minsSoFar = p.season_stats?.minutes || 0;
+    const avgFacility =
+      (getEffectiveFacilityLevel(lender.club, 'academy', season) +
+        getEffectiveFacilityLevel(lender.club, 'training_complex', season)) /
+      2;
+    const starterOvr = getPosStarterOvr(lender.club.players, p.position);
+    const gapToStarter = starterOvr - p.overall;
+    const isFastTrackPlan =
+      pPlan?.action === 'WONDERKID_FAST_TRACK' || pPlan?.action === 'SUCCESSION_HEIR';
 
-    // 1) Youth Development Loan: young player blocked behind starter lacking minutes
+    // 1) Facility-Aware Youth Development Loan: not every U21/newgen is blindly loan-listed.
+    // Clubs with strong facilities (>= 74) keep high-ceiling / near-XI U21s in-house unless buried in a logjam.
     if (p.age <= 26 && (potGap >= 2 || (p.potential ?? p.overall) >= (lender.tier === 1 ? 76 : 69))) {
+      const strongFacilities = avgFacility >= 74;
+      const keepInHouseForFacilities =
+        p.age <= 21 &&
+        strongFacilities &&
+        (isFastTrackPlan || gapToStarter <= 6 || (p.potential ?? p.overall) >= (lender.tier === 1 ? 82 : 73)) &&
+        posDepth <= minReq + 1 &&
+        (isSummer || appsSoFar >= 4);
+      if (keepInHouseForFacilities) {
+        return { ok: false, priority: 0, reason: '' };
+      }
+
       const blockedWinter = !isSummer && appsSoFar <= 8 && minsSoFar <= 540;
-      const blockedSummer = isSummer && posDepth >= minReq + 1;
-      if (blockedWinter || blockedSummer || potGap >= 3) {
+      const blockedSummer =
+        isSummer &&
+        (posDepth >= minReq + 2 || (posDepth >= minReq + 1 && (!strongFacilities || gapToStarter >= 7)));
+      if (blockedWinter || blockedSummer || (!strongFacilities && potGap >= 3)) {
+        const facilityBonus = avgFacility < 65 ? 2.2 : strongFacilities ? -1.4 : 0;
         const prio =
           potGap * 1.4 +
-          (26 - p.age) * 0.5 +
+          (26 - p.age) * 0.45 +
           (posDepth - minReq) * 1.8 +
+          facilityBonus +
           (!isSummer && appsSoFar <= 4 ? 3.5 : 0);
-        return { ok: true, priority: prio, reason: 'Youth Development Pathway' };
+        if (prio > 1.5) {
+          return {
+            ok: true,
+            priority: prio,
+            reason: strongFacilities ? 'First-Team Minutes (Logjam)' : 'Youth Development Pathway',
+          };
+        }
       }
     }
 
@@ -424,10 +468,13 @@ export function runLoanMarketWindow(
 
         const natBonus = sameNationPreferred(lender.lg) ? 2.4 : 0;
         const playingTimeGuarantee = diffFromStarter >= -1 ? 3.4 : 1.0;
+        const borrowerTraining = getEffectiveFacilityLevel(bSlot.club, 'training_complex', season);
+        const facilityFit = p.age <= 22 && borrowerTraining >= 72 ? 1.4 : 0;
         const score =
           elig.priority +
           playingTimeGuarantee +
           natBonus +
+          facilityFit +
           (diffFromStarter >= 1 ? 2.0 : 0) +
           rng.uniform(-0.8, 0.8);
 

@@ -537,6 +537,18 @@ export function buildAdvancedManagerBlueprint(
   const wageRatio = fin && fin.wage_budget > 0 ? fin.weekly_wage_bill / fin.wage_budget : 0.78;
   const isFfpTight = deficitYears >= 1 || cash < (isTier2 ? 1.5 : 5.0) * wealthTier || wageRatio > 0.96;
 
+  // Detect weak/thin starter positions so clubs can offload redundant high-OVR assets to fund upgrades
+  const weakOrThinUnits = new Set<string>(thinSlots);
+  for (const slot of inSlots) {
+    const matching = roster
+      .filter((p) => isNaturalWingEquivalent(p.position, slot))
+      .sort((a, b) => b.overall - a.overall);
+    const best = matching[0];
+    if (!best || avgTop11 - best.overall >= 2.5) {
+      weakOrThinUnits.add(slot);
+    }
+  }
+
   // Build per-player plans
   const playerPlans: ManagerPlayerPlan[] = [];
   for (const p of roster) {
@@ -579,7 +591,30 @@ export function buildAdvancedManagerBlueprint(
           ) || eligibleConversionTargets[0]
         : undefined;
 
-    if (
+    const valM = (p.market_value || 0) / 1_000_000;
+    const minSellValM = isTier2 ? 2.2 : 12;
+    const isSurplusHighAsset =
+      !isStarter &&
+      !heir &&
+      p.position !== 'GK' &&
+      valM >= (isTier2 ? 3.5 : 18) &&
+      (posRank >= slotReq + 2 || (weakOrThinUnits.size > 0 && !weakOrThinUnits.has(p.position) && p.overall >= avgTop11 - 5 && p.age >= 22));
+    const isOverpaidUnneeded =
+      !isStarter &&
+      (p.weekly_wage ?? 0) >= (isTier2 ? 14 : 52) &&
+      p.overall < avgTop11 - 4 &&
+      valM >= minSellValM;
+
+    if (p.transfer_listed) {
+      action = 'EXPIRING_CASHOUT';
+      targetMinutesPct = isStarter ? 55 : 22;
+      contractDirective = 'Sell Before Expiry';
+      trainingFocus = 'Showcase Value & Transfer Exit Readiness';
+      reasoning.push(
+        p.transfer_list_reason || `Listed for sale ($${valM.toFixed(1)}M) after declining long-term renewal.`,
+        'Club prefers recouping a transfer fee rather than losing asset for free.'
+      );
+    } else if (
       (p.squad_role === 'Generational' ||
         (p.overall >= avgTop11 + 3 && p.age <= 29) ||
         (p.age <= 24 && (p.potential ?? p.overall) >= (isTier2 ? 78 : 89))) &&
@@ -652,7 +687,7 @@ export function buildAdvancedManagerBlueprint(
     } else if (
       yrsLeft <= 1 &&
       ((isFfpTight && (p.weekly_wage ?? 20) >= (isTier2 ? 12 : 48)) ||
-        (!isStarter && p.overall >= (isTier2 ? 64 : 74) && p.market_value >= (isTier2 ? 2 : 12)))
+        (!isStarter && p.overall >= (isTier2 ? 64 : 74) && valM >= (isTier2 ? 2 : 12)))
     ) {
       action = 'EXPIRING_CASHOUT';
       targetMinutesPct = isStarter ? 62 : 28;
@@ -663,19 +698,22 @@ export function buildAdvancedManagerBlueprint(
         'Cash in via transfer market before value drops to Bosman free.'
       );
     } else if (
-      p.age >= 27 &&
-      p.age <= 30 &&
-      !isStarter &&
-      p.market_value >= (isTier2 ? 3.5 : 18) &&
-      (threeYrOvr <= p.overall - 2 || posRank >= slotReq + 2)
+      (isSurplusHighAsset || isOverpaidUnneeded) ||
+      (p.age >= 27 &&
+        p.age <= 30 &&
+        !isStarter &&
+        valM >= (isTier2 ? 3.5 : 18) &&
+        (threeYrOvr <= p.overall - 2 || posRank >= slotReq + 2))
     ) {
       action = 'SELL_HIGH';
-      targetMinutesPct = 35;
+      targetMinutesPct = 32;
       contractDirective = 'Sell Before Expiry';
       trainingFocus = 'Keep Sharp for Window Valuation';
+      const rebalanceSlot = [...weakOrThinUnits][0];
       reasoning.push(
-        `Peak market window ($${p.market_value.toFixed(1)}M) before projected decline (${threeYrOvr} OVR in 3 yrs).`,
-        'Selling unlocks reinvestment funds for younger starter upgrades.'
+        isSurplusHighAsset && rebalanceSlot
+          ? `High-value ${p.position} (#${posRank} in unit, $${valM.toFixed(1)}M) unneeded behind starter; sell to fund ${rebalanceSlot} upgrade.`
+          : `Peak market window ($${valM.toFixed(1)}M) with squad depth or wage savings prioritized.`
       );
     } else if (plannedConversionTarget) {
       action = 'POSITION_CONVERSION';
@@ -697,17 +735,23 @@ export function buildAdvancedManagerBlueprint(
         'Protect condition during congested weeks to sustain league output.'
       );
     } else if (
-      (posRank > slotReq + 1 && p.age >= 24 && headroom <= 2) ||
+      (posRank > slotReq + 1 && p.age >= 23 && headroom <= 2) ||
       (p.age >= 32 && !isStarter)
     ) {
       action = p.age >= 32 ? 'TWILIGHT_MENTOR' : 'SURPLUS_OFFLOAD';
       targetMinutesPct = p.age >= 32 ? 25 : 18;
-      contractDirective = 'Let Expire / Offload';
+      // Sell if club can get a fee; let contract expire if low-value fringe on final year
+      contractDirective =
+        valM >= minSellValM && yrsLeft >= 1 && p.age <= 30
+          ? 'Sell Before Expiry'
+          : 'Let Expire / Offload';
       trainingFocus = 'Maintain Bench Readiness';
       reasoning.push(
         p.age >= 32
           ? `Depth veteran (${p.age}yo) behind younger options; transition out smoothly.`
-          : `Surplus to depth (#${posRank} at ${p.position} with capped growth at ${p.potential} POT).`
+          : contractDirective === 'Sell Before Expiry'
+          ? `Surplus depth (#${posRank} at ${p.position}); sell to free wages & raise funds.`
+          : `Low-value fringe depth (#${posRank} at ${p.position}); let contract wind down.`
       );
     } else {
       action = 'ROTATION_BRIDGE';
@@ -743,6 +787,20 @@ export function buildAdvancedManagerBlueprint(
 
   playerPlans.sort((a, b) => b.targetMinutesPct - a.targetMinutesPct || b.overall - a.overall);
 
+  // Style-preferred recruitment focus positions (so clubs genuinely follow tactical identity)
+  const clubStyle = club.playing_style || club.academy_focus || 'Balanced';
+  const styleFocusPos = new Set<string>(
+    clubStyle.includes('Wing')
+      ? ['LW', 'RW', 'LB', 'RB']
+      : clubStyle.includes('Tiki') || clubStyle.includes('Possession') || clubStyle.includes('Positional')
+      ? ['CM', 'CAM', 'CDM']
+      : clubStyle.includes('Catenaccio') || clubStyle.includes('Park') || clubStyle.includes('Low-Block')
+      ? ['CB', 'CDM', 'GK']
+      : clubStyle.includes('Counter')
+      ? ['ST', 'LW', 'RW', 'CM']
+      : ['CB', 'CM', 'ST']
+  );
+
   // Recruitment priorities (positions needing OVR boost or facing aging cliff)
   const recruitmentPriorities: ManagerSeasonBlueprint['recruitmentPriorities'] = [];
   const checkedPos = new Set<string>();
@@ -776,7 +834,8 @@ export function buildAdvancedManagerBlueprint(
   }
   recruitmentPriorities.sort((a, b) => {
     const rank = { Critical: 0, High: 1, Monitor: 2 };
-    return rank[a.urgency] - rank[b.urgency];
+    if (rank[a.urgency] !== rank[b.urgency]) return rank[a.urgency] - rank[b.urgency];
+    return (styleFocusPos.has(b.position) ? 1 : 0) - (styleFocusPos.has(a.position) ? 1 : 0);
   });
 
   // Non-Player Plan 1: Financial Stance

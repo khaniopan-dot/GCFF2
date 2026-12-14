@@ -2119,7 +2119,10 @@ export function simulateSingleWeek(
         if (buyerEntry.club.players.length >= 28) continue;
 
         const bStarters = starterAvg(buyerEntry.club.players);
-        const weakestPos = Object.entries(bStarters).sort((a, b) => a[1] - b[1])[0]?.[0];
+        const plannedFocus = buyerEntry.club.manager?.season_plan?.recruitmentPriorities?.find(
+          (rp) => rp.urgency === 'Critical' || rp.urgency === 'High'
+        )?.position;
+        const weakestPos = plannedFocus || Object.entries(bStarters).sort((a, b) => a[1] - b[1])[0]?.[0];
         if (!weakestPos) continue;
         const weakOvr = bStarters[weakestPos] ?? 68;
 
@@ -2141,7 +2144,7 @@ export function simulateSingleWeek(
             if (p.position !== weakestPos || p.pending_transfer || p.loan_info?.active) continue;
             if (p.retiring_at_contract_end || p.career_ending_injury) continue;
             if ((p.season_stats?.injured_weeks || 0) >= 16) continue;
-            if (isOneClubLoyal(p, sellerEntry.club)) continue;
+            if (isOneClubLoyal(p, sellerEntry.club) && !p.transfer_listed) continue;
             if (buyerEntry.tier === 1 && p.overall < 72) continue;
             if (buyerEntry.tier === 2 && sellerEntry.tier === 1 && p.overall >= 78) continue;
 
@@ -2190,7 +2193,14 @@ export function simulateSingleWeek(
               : rawQuote;
             if (!quote.canAfford) continue;
 
-            const sc = gain * 2.2 + ((p.potential ?? p.overall) - p.overall) * 0.4 + rng.uniform(-0.8, 0.8);
+            const styleBonus = sellerEntry.club.playing_style === buyerEntry.club.playing_style ? 0.6 : 0;
+            const listedBonus = p.transfer_listed ? 2.2 : 0;
+            const sc =
+              gain * 2.2 +
+              ((p.potential ?? p.overall) - p.overall) * 0.4 +
+              styleBonus +
+              listedBonus +
+              rng.uniform(-0.8, 0.8);
             if (!bestDeal || sc > bestDeal.score) {
               bestDeal = { seller: sellerEntry, player: p, quote, score: sc, isBosmanPre };
             }
@@ -4003,26 +4013,44 @@ export function simulateSingleWeek(
               });
             }
           } else {
-            // Expiring player not retiring (and not on loan): attempt renewal or let enter Bosman 0yr pool
+            // Expiring player not retiring (and not on loan): attempt renewal or transfer-list valuable players / let fringe run out
             if (!isOnLoan && (p.contract_years_remaining ?? 1) <= 1) {
               const marketWage = calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age, club.reputation ?? 3.5, wealthTier);
               const fin = club.finances;
               const isStrained = Boolean(
                 fin && (fin.weekly_wage_bill > fin.wage_budget || fin.balance < (isTier2 ? 1.5 : 4.0))
               );
+              const pPlan = club.manager?.season_plan?.playerPlans?.find(
+                (pp) => pp.playerId === p.id || pp.playerName === p.name
+              );
+              const wantsExitPlan =
+                pPlan?.contractDirective === 'Sell Before Expiry' ||
+                pPlan?.contractDirective === 'Let Expire / Offload';
               const renewProb =
-                p.squad_role === 'Key' || p.squad_role === 'Star'
-                  ? 0.68
-                  : p.squad_role === 'Youngster' || p.squad_role === 'Generational'
-                  ? 0.66
+                wantsExitPlan
+                  ? 0.08
+                  : p.squad_role === 'Generational' || p.squad_role === 'Star' || p.squad_role === 'Important'
+                  ? 0.72
+                  : p.squad_role === 'Starting'
+                  ? 0.64
                   : p.age >= 30
-                  ? 0.42
-                  : 0.50;
+                  ? 0.36
+                  : 0.48;
               if (!isStrained && rng.random() < renewProb) {
-                p.contract_years_remaining = rng.randint(2, 4);
+                p.contract_years_remaining = pPlan?.contractDirective === 'Lock Long-Term' ? rng.randint(4, 5) : rng.randint(2, 4);
                 p.weekly_wage = Math.max(isTier2 ? 2 : 3, Math.round(marketWage * rng.uniform(0.96, 1.1)));
+                p.transfer_listed = false;
+                p.transfer_list_reason = undefined;
                 recalculatePlayerMarketValue(p);
                 p.release_clause = calculateReleaseClause(p.market_value, p.squad_role || 'Squad', p.overall, season + p.overall);
+              } else if ((p.contract_years_remaining ?? 1) === 1 && !p.transfer_listed) {
+                const valM = (p.market_value || 0) / 1_000_000;
+                if (valM >= (isTier2 ? 2.5 : 10) && p.overall >= (isTier2 ? 64 : 74) && p.age <= 32) {
+                  p.transfer_listed = true;
+                  p.transfer_list_reason = wantsExitPlan
+                    ? 'Club Cash-In Before Expiry'
+                    : 'Refused Extension — Listed for Cash-In';
+                }
               }
             }
             survivors.push(p);
