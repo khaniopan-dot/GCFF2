@@ -23,12 +23,13 @@ import type {
 } from '../types/gcff';
 
 const MIN_KEEP_LOAN_OUT = 19;
-const MAX_LOAN_IN_SQUAD = 28;
-const MAX_LOANEES_IN_PER_CLUB = 3;
+const MAX_LOAN_IN_SQUAD = 29;
+const MAX_LOANEES_IN_PER_CLUB = 4;
+const MAX_LOANEES_IN_PROMOTED = 5;
 
 const LOAN_MIN_POS_DEPTH: Record<string, number> = {
   GK: 2,
-  CB: 3,
+  CB: 2,
   LB: 1,
   RB: 1,
   CDM: 1,
@@ -36,7 +37,7 @@ const LOAN_MIN_POS_DEPTH: Record<string, number> = {
   CAM: 1,
   LW: 1,
   RW: 1,
-  ST: 2,
+  ST: 1,
 };
 
 export interface LoanExecutedEvent {
@@ -138,13 +139,20 @@ export function runLoanMarketWindow(
   rng: RNG,
   options?: {
     maxLoans?: number;
+    maxPerClubThisCall?: number;
     seasonLoansLog?: LoanAgreementRecord[];
     touchedClubsOut?: Set<Club>;
     onLoanExecuted?: (ev: LoanExecutedEvent) => void;
+    remainingArrivalsByClub?: Map<string, number>;
+    maxLoansInByClub?: Map<string, number>;
+    promotedClubNames?: Set<string>;
   }
 ): number {
-  const maxLoans = options?.maxLoans ?? (windowName === 'Summer' ? 26 : 16);
+  const maxLoans = options?.maxLoans ?? (windowName === 'Summer' ? 280 : 110);
   const isSummer = windowName === 'Summer';
+  const remainingArrivalsByClub = options?.remainingArrivalsByClub;
+  const maxLoansInByClub = options?.maxLoansInByClub;
+  const promotedClubNames = options?.promotedClubNames;
 
   // Gather candidate borrowers with positional starter needs, depth shortages, or austerity targets
   interface BorrowerSlot {
@@ -157,6 +165,7 @@ export function runLoanMarketWindow(
     starterOvr: number;
     needScore: number;
     reasonTag: string;
+    isPromoted: boolean;
   }
 
   const borrowerSlots: BorrowerSlot[] = [];
@@ -169,13 +178,18 @@ export function runLoanMarketWindow(
       lenderList.push({ lg: lgCode, cname, club, tier, wealth });
       const squad = club.players || [];
       if (squad.length >= MAX_LOAN_IN_SQUAD) continue;
-      if (activeLoaneesInCount(club) >= MAX_LOANEES_IN_PER_CLUB) continue;
+      const isPromoted =
+        promotedClubNames?.has(cname) ||
+        club.division_history?.[String(season - 1)]?.status === 'PROMOTED';
+      const maxClubLoanees = isPromoted ? MAX_LOANEES_IN_PROMOTED : MAX_LOANEES_IN_PER_CLUB;
+      if (activeLoaneesInCount(club) >= maxClubLoanees) continue;
+      if (remainingArrivalsByClub && (remainingArrivalsByClub.get(cname) ?? 0) <= 0) continue;
 
       const stance = club.manager?.season_plan?.financialStance;
       const fin = club.finances;
       const tightBudget =
         stance === 'FFP_AUSTERITY' ||
-        Boolean(fin && fin.transfer_budget < (tier === 2 ? 2.5 : 10));
+        Boolean(fin && fin.transfer_budget < (tier === 2 ? 3.5 : 14));
 
       const byPos: Record<string, Player[]> = {};
       for (const p of squad) {
@@ -199,6 +213,9 @@ export function runLoanMarketWindow(
         if (shortage > 0) {
           needScore += shortage * 5.5;
           reasonTag = 'Injury / Depth Cover';
+        } else if (list.length <= (pos === 'CB' || pos === 'CM' || pos === 'ST' ? 2 : 1)) {
+          needScore += 1.6;
+          reasonTag = 'Squad Rotation Cover';
         }
         if (plannedUrgency === 'Critical') {
           needScore += 4.2;
@@ -206,15 +223,16 @@ export function runLoanMarketWindow(
         } else if (plannedUrgency === 'High') {
           needScore += 2.6;
         }
-        const tierBaseline = tier === 2 ? 67 : 75;
+        const tierBaseline = tier === 2 ? 69 : 77;
         if (stOvr < tierBaseline) {
-          needScore += (tierBaseline - stOvr) * 0.45;
+          needScore += (tierBaseline - stOvr) * 0.5;
           if (reasonTag === 'First-Team Minutes & Cover' && tightBudget) {
             reasonTag = 'FFP Budget Cover';
           }
         }
-        if (tightBudget) needScore += 1.6;
-        if (needScore >= 2.2) {
+        if (tightBudget) needScore += 1.8;
+        if (isPromoted) needScore += 2.4;
+        if (needScore >= 1.1) {
           borrowerSlots.push({
             lg: lgCode,
             cname,
@@ -225,6 +243,7 @@ export function runLoanMarketWindow(
             starterOvr: stOvr,
             needScore: needScore + rng.uniform(-0.8, 0.8),
             reasonTag,
+            isPromoted,
           });
         }
       }
@@ -234,28 +253,25 @@ export function runLoanMarketWindow(
   borrowerSlots.sort((a, b) => b.needScore - a.needScore);
   rng.shuffle(lenderList);
 
-  // Build eligible loan-out candidates (blocked wonderkids & fringe depth)
   const loanOutEligible = (
     lender: { lg: string; cname: string; club: Club; tier: 1 | 2 },
-    p: Player,
-    targetPos: string
+    p: Player
   ): { ok: boolean; priority: number; reason: string } => {
-    if (p.position !== targetPos) return { ok: false, priority: 0, reason: '' };
     if (p.loan_info?.active || p.pending_transfer) return { ok: false, priority: 0, reason: '' };
     if (p.career_ending_injury || p.retiring_at_contract_end) return { ok: false, priority: 0, reason: '' };
-    if ((p.season_stats?.injured_weeks || 0) >= 6) return { ok: false, priority: 0, reason: '' };
-    if ((p.contract_years_remaining ?? 0) <= 0) return { ok: false, priority: 0, reason: '' }; // Bosman stays for permanent market
+    if ((p.season_stats?.injured_weeks || 0) >= 8) return { ok: false, priority: 0, reason: '' };
+    if ((p.contract_years_remaining ?? 0) <= 0) return { ok: false, priority: 0, reason: '' };
     if (p.is_captain) return { ok: false, priority: 0, reason: '' };
     if ((p.career_stats?.loan_spells || []).some((ls) => ls.season === season)) {
       return { ok: false, priority: 0, reason: '' };
     }
-    if ((p.career_stats?.transfers || []).some((t) => t.season === season)) {
+    if ((p.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) {
       return { ok: false, priority: 0, reason: '' };
     }
     if (lender.club.players.length <= MIN_KEEP_LOAN_OUT) return { ok: false, priority: 0, reason: '' };
 
     const posDepth = lender.club.players.filter(
-      (sp) => sp.position === p.position && !sp.loan_info?.active && (sp.season_stats?.injured_weeks || 0) <= 2
+      (sp) => sp.position === p.position && !sp.loan_info?.active && (sp.season_stats?.injured_weeks || 0) <= 3
     ).length;
     const minReq = LOAN_MIN_POS_DEPTH[p.position] ?? 1;
     if (posDepth <= minReq) return { ok: false, priority: 0, reason: '' };
@@ -267,28 +283,28 @@ export function runLoanMarketWindow(
     const appsSoFar = p.season_stats?.apps || 0;
     const minsSoFar = p.season_stats?.minutes || 0;
 
-    // 1) Youth Development Loan: high-potential young player blocked behind starter lacking minutes
-    if (p.age <= 23 && (potGap >= 4 || (p.potential ?? p.overall) >= (lender.tier === 1 ? 80 : 73))) {
-      const blockedWinter = !isSummer && appsSoFar <= 6 && minsSoFar <= 420;
+    // 1) Youth Development Loan: young player blocked behind starter lacking minutes
+    if (p.age <= 26 && (potGap >= 2 || (p.potential ?? p.overall) >= (lender.tier === 1 ? 76 : 69))) {
+      const blockedWinter = !isSummer && appsSoFar <= 8 && minsSoFar <= 540;
       const blockedSummer = isSummer && posDepth >= minReq + 1;
-      if (blockedWinter || blockedSummer || potGap >= 5) {
+      if (blockedWinter || blockedSummer || potGap >= 3) {
         const prio =
           potGap * 1.4 +
-          (23 - p.age) * 0.6 +
+          (26 - p.age) * 0.5 +
           (posDepth - minReq) * 1.8 +
-          (!isSummer && appsSoFar <= 3 ? 3.5 : 0);
+          (!isSummer && appsSoFar <= 4 ? 3.5 : 0);
         return { ok: true, priority: prio, reason: 'Youth Development Pathway' };
       }
     }
 
-    // 2) Fringe / Surplus Rotational Loan (age <= 28 seeking minutes or wage relief)
-    if (p.age <= 28 && posDepth >= minReq + 1 && (isSummer || appsSoFar <= 5)) {
+    // 2) Fringe / Surplus Rotational Loan (age <= 31 seeking minutes or wage relief)
+    if (p.age <= 31 && posDepth >= minReq + 1 && (isSummer || appsSoFar <= 8)) {
       if (p.squad_role === 'Generational' || p.squad_role === 'Star') {
         return { ok: false, priority: 0, reason: '' };
       }
       return {
         ok: true,
-        priority: 2.0 + (posDepth - minReq) * 1.5,
+        priority: 2.2 + (posDepth - minReq) * 1.5,
         reason: 'First-Team Minutes',
       };
     }
@@ -296,55 +312,86 @@ export function runLoanMarketWindow(
     return { ok: false, priority: 0, reason: '' };
   };
 
-  let loansDone = 0;
-  const borrowedThisPass = new Set<string>();
-  const loanedOutByClub: Record<string, number> = {};
-
-  for (const bSlot of borrowerSlots) {
-    if (loansDone >= maxLoans) break;
-    if (borrowedThisPass.has(bSlot.cname)) continue;
-    if (bSlot.club.players.length >= MAX_LOAN_IN_SQUAD) continue;
-    if (activeLoaneesInCount(bSlot.club) >= MAX_LOANEES_IN_PER_CLUB) continue;
-
-    let bestCandidate: {
+  // Pre-index eligible loan-out candidates by position for O(1) lookup per borrower slot
+  const eligibleByPos: Record<
+    string,
+    Array<{
       lender: (typeof lenderList)[number];
       p: Player;
-      score: number;
-      reason: string;
-      wageSplitPct: number;
-      loanFeeM: number;
-      optionToBuyM: number | null;
-    } | null = null;
+      elig: { ok: boolean; priority: number; reason: string };
+    }>
+  > = {};
+  for (const lender of lenderList) {
+    for (const p of lender.club.players) {
+      const elig = loanOutEligible(lender, p);
+      if (!elig.ok) continue;
+      if (!eligibleByPos[p.position]) eligibleByPos[p.position] = [];
+      eligibleByPos[p.position].push({ lender, p, elig });
+    }
+  }
 
-    const pairedCode = getPairedLeague(bSlot.lg, db[bSlot.lg]);
-    const sameNationPreferred = (lg: string) => lg === bSlot.lg || lg === pairedCode;
+  let loansDone = 0;
+  const borrowedThisPass: Record<string, number> = {};
+  const loanedOutByClub: Record<string, number> = {};
+  const maxLoansOutPerClub = isSummer ? 5 : 3;
 
-    for (const lender of lenderList) {
-      if (lender.cname === bSlot.cname) continue;
-      if ((loanedOutByClub[lender.cname] || 0) >= 3) continue;
-      if (lender.club.players.length <= MIN_KEEP_LOAN_OUT) continue;
+  // Run multi-round over borrower slots so clubs needing 2-4 loans (especially promoted clubs) can fill multiple positions
+  const maxRounds = options?.maxPerClubThisCall ?? (isSummer ? 3 : 2);
+  for (let round = 0; round < maxRounds; round++) {
+    for (const bSlot of borrowerSlots) {
+      if (loansDone >= maxLoans) break;
+      if ((borrowedThisPass[bSlot.cname] || 0) > round) continue;
+      const clubPerCallCap = Math.min(
+        maxLoansInByClub?.get(bSlot.cname) ?? 99,
+        options?.maxPerClubThisCall ?? (bSlot.isPromoted ? (isSummer ? 4 : 2) : isSummer ? 2 : 1)
+      );
+      if ((borrowedThisPass[bSlot.cname] || 0) >= clubPerCallCap) continue;
+      if (remainingArrivalsByClub && (remainingArrivalsByClub.get(bSlot.cname) ?? 0) <= 0) continue;
+      if (bSlot.club.players.length >= MAX_LOAN_IN_SQUAD) continue;
+      const maxClubLoanees = bSlot.isPromoted ? MAX_LOANEES_IN_PROMOTED : MAX_LOANEES_IN_PER_CLUB;
+      if (activeLoaneesInCount(bSlot.club) >= maxClubLoanees) continue;
 
-      // Realistic loan flow: don't loan stars down only to sit, and prefer same-tier or higher-tier -> lower-tier
-      if (lender.tier === 2 && bSlot.tier === 1 && lender.club.reputation < 3.0) {
-        // Tier 2 -> Tier 1 loans are rare unless exceptional talent
-        if (rng.random() < 0.75) continue;
-      }
+      const posPool = eligibleByPos[bSlot.targetPos] || [];
+      if (!posPool.length) continue;
 
-      for (const p of lender.club.players) {
-        const elig = loanOutEligible(lender, p, bSlot.targetPos);
-        if (!elig.ok) continue;
+      let bestCandidate: {
+        lender: (typeof lenderList)[number];
+        p: Player;
+        score: number;
+        reason: string;
+        wageSplitPct: number;
+        loanFeeM: number;
+        optionToBuyM: number | null;
+      } | null = null;
 
-        // Quality fit: borrower actually needs/uses the player (will play meaningful minutes!)
+      const pairedCode = getPairedLeague(bSlot.lg, db[bSlot.lg]);
+      const sameNationPreferred = (lg: string) => lg === bSlot.lg || lg === pairedCode;
+
+      for (const entry of posPool) {
+        const { lender, p, elig } = entry;
+        if (lender.cname === bSlot.cname) continue;
+        if (p.loan_info?.active) continue;
+        if ((loanedOutByClub[lender.cname] || 0) >= maxLoansOutPerClub) continue;
+        if (lender.club.players.length <= MIN_KEEP_LOAN_OUT) continue;
+
+        const lenderPosDepth = lender.club.players.filter(
+          (sp) => sp.position === p.position && !sp.loan_info?.active && (sp.season_stats?.injured_weeks || 0) <= 3
+        ).length;
+        if (lenderPosDepth <= (LOAN_MIN_POS_DEPTH[p.position] ?? 1)) continue;
+
+        if (lender.tier === 2 && bSlot.tier === 1 && lender.club.reputation < 3.0) {
+          if (rng.random() < 0.72) continue;
+        }
+
         const diffFromStarter = p.overall - bSlot.starterOvr;
-        if (bSlot.tier === 1 && p.overall < 67) continue;
-        if (bSlot.tier === 2 && p.overall < 59) continue;
-        if (bSlot.tier === 2 && p.overall >= 80) continue; // Elite stars don't drop to Tier 2 on loan
-        if (diffFromStarter < -4) continue; // Borrower wants someone who can push for minutes
+        if (bSlot.tier === 1 && p.overall < 66) continue;
+        if (bSlot.tier === 2 && p.overall < 58) continue;
+        if (bSlot.tier === 2 && p.overall >= 80) continue;
+        if (diffFromStarter < (bSlot.isPromoted ? -7 : -6)) continue;
 
         const curWage =
           p.weekly_wage ??
           calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age, lender.club.reputation, lender.wealth);
-        // Wage share borrower covers
         let wageSplitPct = 0.75;
         if (bSlot.tier === 2 && lender.tier === 1) wageSplitPct = 0.5;
         else if (bSlot.wealth < lender.wealth * 0.8) wageSplitPct = 0.6;
@@ -353,11 +400,10 @@ export function runLoanMarketWindow(
 
         const borrowerWageCostK = Math.max(1, Math.round(curWage * wageSplitPct));
         const bFin = bSlot.club.finances;
-        if (bFin && bFin.weekly_wage_bill + borrowerWageCostK > bFin.wage_budget * 1.04) {
+        if (bFin && bFin.weekly_wage_bill + borrowerWageCostK > bFin.wage_budget * 1.14) {
           continue;
         }
 
-        // Loan fee
         let loanFeeM = 0;
         const valM = Math.max(0.5, (p.market_value || 2_000_000) / 1_000_000);
         if (bSlot.tier === 1 && p.overall >= 74 && bSlot.club.manager?.season_plan?.financialStance !== 'FFP_AUSTERITY') {
@@ -369,7 +415,6 @@ export function runLoanMarketWindow(
           loanFeeM = 0;
         }
 
-        // Option to buy: rare for elite youth wonderkids; common for rotation/surplus loanees
         const isProtectedWonderkid =
           p.age <= 22 && ((p.potential ?? p.overall) >= 83 || lender.club.board?.culture === 'ACADEMY_FACTORY');
         let optionToBuyM: number | null = null;
@@ -398,14 +443,13 @@ export function runLoanMarketWindow(
           };
         }
       }
-    }
 
-    if (!bestCandidate) continue;
+      if (!bestCandidate) continue;
 
-    const { lender, p, wageSplitPct, loanFeeM, optionToBuyM, reason } = bestCandidate;
-    const origWage =
-      p.weekly_wage ??
-      calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age, lender.club.reputation, lender.wealth);
+      const { lender, p, wageSplitPct, loanFeeM, optionToBuyM, reason } = bestCandidate;
+      const origWage =
+        p.weekly_wage ??
+        calculateWeeklyWage(p.overall, p.squad_role || 'Squad', p.age, lender.club.reputation, lender.wealth);
     const loanWage = Math.max(1, Math.round(origWage * wageSplitPct));
 
     // Move player physically to borrowing club for the season
@@ -503,7 +547,10 @@ export function runLoanMarketWindow(
     options?.seasonLoansLog?.push(record);
     options?.touchedClubsOut?.add(lender.club);
     options?.touchedClubsOut?.add(bSlot.club);
-    borrowedThisPass.add(bSlot.cname);
+    borrowedThisPass[bSlot.cname] = (borrowedThisPass[bSlot.cname] || 0) + 1;
+    if (remainingArrivalsByClub) {
+      remainingArrivalsByClub.set(bSlot.cname, Math.max(0, (remainingArrivalsByClub.get(bSlot.cname) ?? 0) - 1));
+    }
     loanedOutByClub[lender.cname] = (loanedOutByClub[lender.cname] || 0) + 1;
     loansDone++;
 
@@ -519,6 +566,8 @@ export function runLoanMarketWindow(
       optionToBuyM,
       reason,
     });
+    }
+    if (loansDone >= maxLoans) break;
   }
 
   return loansDone;
@@ -539,11 +588,13 @@ export function evaluateWinterLoanRecalls(
   for (const [loanLg, lgInfo] of Object.entries(db)) {
     for (const [loanCname, loanClub] of Object.entries(lgInfo.clubs)) {
       if (recalled >= maxRecalls) break;
+      if (loanClub.players.length <= 18) continue;
       const toRecall: Player[] = [];
       for (const p of loanClub.players) {
         if (recalled + toRecall.length >= maxRecalls) break;
         const li = p.loan_info;
         if (!li?.active || !li.recallEligible || li.window === 'Winter') continue;
+        if (p.position === 'GK' && loanClub.players.filter((sp) => sp.position === 'GK').length <= 2) continue;
         const parentFound = findClubInDb(db, li.parentClub, li.parentLeague);
         if (!parentFound) continue;
         if (parentFound.club.players.length >= 28) continue;

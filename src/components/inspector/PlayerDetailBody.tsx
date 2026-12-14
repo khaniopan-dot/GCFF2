@@ -4027,36 +4027,54 @@ export function ActivePlayerDetailBody({
             ) : (
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
                 {player.career_stats.transfers.map((t, i) => {
+                  const isRelease = Boolean(t.kind === 'release' || t.to === 'Free Agency');
                   const isFree = Boolean(t.is_free_agent || t.fee_paid === 0);
-                  const feeLabel = isFree
+                  const feeLabel = isRelease
+                    ? 'Released to Free Agency'
+                    : isFree
                     ? 'Free Transfer (Bosman)'
                     : t.fee_paid !== undefined
                     ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
                     : `Val ${formatMarketValue(t.market_value_at_transfer)}`;
-                  const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
-                  const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+                  const fromFA = t.from === 'Free Agency' || t.from_lg === 'FA';
+                  const toFA = t.to === 'Free Agency' || t.to_lg === 'FA';
+                  const fromTier = fromFA ? undefined : t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                  const toTier = toFA ? undefined : t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
                   return (
                     <div key={i} className="py-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-semibold text-slate-100">
                           {t.season} ({t.window || 'Summer'}) ·{' '}
-                          <button
-                            type="button"
-                            onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
-                            className="text-sky-400 hover:underline"
-                          >
-                            {t.from}
-                          </button>{' '}
-                          <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span> →{' '}
-                          <button
-                            type="button"
-                            onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
-                            className="text-amber-400 hover:underline"
-                          >
-                            {t.to}
-                          </button>{' '}
-                          <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
-                          {fromTier !== toTier && (
+                          {fromFA ? (
+                            <span className="text-slate-300">Free Agency</span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
+                                className="text-sky-400 hover:underline"
+                              >
+                                {t.from}
+                              </button>{' '}
+                              <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span>
+                            </>
+                          )}{' '}
+                          →{' '}
+                          {toFA ? (
+                            <span className="text-slate-300">Free Agency</span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
+                                className="text-amber-400 hover:underline"
+                              >
+                                {t.to}
+                              </button>{' '}
+                              <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
+                            </>
+                          )}
+                          {fromTier && toTier && fromTier !== toTier && (
                             <span
                               className={`ml-1.5 font-mono text-[10px] ${
                                 fromTier > toTier ? 'text-emerald-400' : 'text-rose-400'
@@ -4068,7 +4086,7 @@ export function ActivePlayerDetailBody({
                         </div>
                         <span
                           className={`font-mono tabular-nums ${
-                            isFree ? 'text-emerald-400 font-semibold' : 'text-amber-400'
+                            isRelease ? 'text-slate-400' : isFree ? 'text-emerald-400 font-semibold' : 'text-amber-400'
                           }`}
                         >
                           {feeLabel}
@@ -4076,7 +4094,7 @@ export function ActivePlayerDetailBody({
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
                         Age {t.age_at_transfer} · OVR {t.overall_at_transfer}
-                        {t.wage_agreed !== undefined ? ` · Wage $${t.wage_agreed}K/wk` : ''} · Prev season:{' '}
+                        {t.wage_agreed !== undefined && !isRelease ? ` · Wage $${t.wage_agreed}K/wk` : ''} · Prev season:{' '}
                         {t.prev_goals}G {t.prev_assists}A ({t.prev_rating?.toFixed?.(2) ?? '—'} rtg)
                       </div>
                     </div>
@@ -5566,35 +5584,53 @@ export function RetiredPlayerDetailBody({
             ) : (
               <div className="mt-2 divide-y divide-white/5 rounded-md border border-white/10 bg-[#121824] px-3 text-xs">
                 {c.transfers.map((t, i) => {
+                  const isRelease = Boolean(t.kind === 'release' || t.to === 'Free Agency');
                   const isFree = Boolean(t.is_free_agent || t.fee_paid === 0);
-                  const feeLabel = isFree
+                  const feeLabel = isRelease
+                    ? 'Released'
+                    : isFree
                     ? 'Free (Bosman)'
                     : t.fee_paid !== undefined
                     ? `Fee ${formatMarketValue(t.fee_paid * 1_000_000)}`
                     : formatMarketValue(t.market_value_at_transfer);
-                  const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
-                  const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+                  const fromFA = t.from === 'Free Agency' || t.from_lg === 'FA';
+                  const toFA = t.to === 'Free Agency' || t.to_lg === 'FA';
+                  const fromTier = fromFA ? undefined : t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                  const toTier = toFA ? undefined : t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
                   return (
                     <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                       <div className="text-slate-200">
                         <span className="font-mono text-slate-400">{t.season}</span> ({t.window || 'Summer'}):{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
-                          className="text-sky-400 hover:underline font-medium"
-                        >
-                          {t.from}
-                        </button>{' '}
-                        <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span> →{' '}
-                        <button
-                          type="button"
-                          onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
-                          className="text-amber-400 hover:underline font-medium"
-                        >
-                          {t.to}
-                        </button>{' '}
-                        <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
-                        {fromTier !== toTier && (
+                        {fromFA ? (
+                          <span className="text-slate-300 font-medium">Free Agency</span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: t.from, league: t.from_lg })}
+                              className="text-sky-400 hover:underline font-medium"
+                            >
+                              {t.from}
+                            </button>{' '}
+                            <span className="font-mono text-[10px] text-slate-500">({t.from_lg} · T{fromTier})</span>
+                          </>
+                        )}{' '}
+                        →{' '}
+                        {toFA ? (
+                          <span className="text-slate-300 font-medium">Free Agency</span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: t.to, league: t.to_lg })}
+                              className="text-amber-400 hover:underline font-medium"
+                            >
+                              {t.to}
+                            </button>{' '}
+                            <span className="font-mono text-[10px] text-slate-500">({t.to_lg} · T{toTier})</span>
+                          </>
+                        )}
+                        {fromTier && toTier && fromTier !== toTier && (
                           <span
                             className={`ml-1.5 font-mono text-[10px] ${
                               fromTier > toTier ? 'text-emerald-400' : 'text-rose-400'
@@ -5606,8 +5642,10 @@ export function RetiredPlayerDetailBody({
                       </div>
                       <span className="font-mono text-slate-400 tabular-nums">
                         {t.overall_at_transfer} OVR ·{' '}
-                        <span className={isFree ? 'text-emerald-400' : 'text-amber-400'}>{feeLabel}</span>
-                        {t.wage_agreed !== undefined ? ` · $${t.wage_agreed}K/wk` : ''}
+                        <span className={isRelease ? 'text-slate-400' : isFree ? 'text-emerald-400' : 'text-amber-400'}>
+                          {feeLabel}
+                        </span>
+                        {t.wage_agreed !== undefined && !isRelease ? ` · $${t.wage_agreed}K/wk` : ''}
                       </span>
                     </div>
                   );

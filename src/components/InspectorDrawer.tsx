@@ -72,6 +72,17 @@ export function InspectorDrawer({
           if (found) return { kind: 'active_player' as const, player: found, club: cname, league: lgCode };
         }
       }
+      const faMatch = (state.free_agents || []).find(
+        (fa) => (target.id && fa.id === target.id) || fa.name === target.name
+      );
+      if (faMatch) {
+        return {
+          kind: 'active_player' as const,
+          player: faMatch,
+          club: 'Free Agency',
+          league: 'FA',
+        };
+      }
       for (const nat of Object.values(state.nations || {})) {
         const res = (nat.reserve_players || []).find(
           (rp) => (target.id && rp.id === target.id) || rp.name === target.name

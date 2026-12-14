@@ -260,10 +260,7 @@ export function summarizeSeasonMatchesShots(
     byLeague: {},
   };
 
-  // Use extra non-bucketed international slots inside world_cup / friendly buckets?
-  // Better: keep nations_league & allover_league inside world_cup bucket ONLY when requested via 'international' — wait:
-  // Let's keep world_cup strict and store intlOther separately inside a non-public map? No, even simpler:
-  // Let's add intlOther on SeasonShotArchive or keep exact compKinds!
+  const intlOther = createEmptyBucket();
   const allMatches: NormalizedSeasonMatch[] = extractAllMatchesFromDb(matchesDb, year);
   for (const nm of allMatches) {
     const m = nm.match;
@@ -310,7 +307,7 @@ export function summarizeSeasonMatchesShots(
         break;
       case 'nations_league':
       case 'allover_league':
-        // Store under international extra bucket if needed — let's fold into intlOther via WeakMap or extended field
+        accumulateMatchIntoBucket(intlOther, m);
         break;
       case 'custom':
         accumulateMatchIntoBucket(archive.buckets.custom, m);
@@ -320,6 +317,8 @@ export function summarizeSeasonMatchesShots(
         break;
     }
   }
+
+  intlOtherWeakMap.set(archive, intlOther);
 
   let cacheMap = byYr;
   if (!cacheMap) {
@@ -333,26 +332,13 @@ export function summarizeSeasonMatchesShots(
 // Keep a side WeakMap for non-WC international (Nations League + Allover World League) so 'international' & 'all' include 100% of DB matches without distorting 'world_cup'
 const intlOtherWeakMap = new WeakMap<SeasonShotArchive, BucketShotCounts>();
 
-function ensureIntlOtherBucket(archive: SeasonShotArchive, matchesDb: MatchesDatabase, year: number): BucketShotCounts {
-  const cached = intlOtherWeakMap.get(archive);
-  if (cached) return cached;
-  const bucket = createEmptyBucket();
-  for (const nm of extractAllMatchesFromDb(matchesDb, year)) {
-    if (nm.compKind === 'nations_league' || nm.compKind === 'allover_league') {
-      accumulateMatchIntoBucket(bucket, nm.match);
-    }
-  }
-  intlOtherWeakMap.set(archive, bucket);
-  return bucket;
-}
-
 export function summarizeSeasonWithIntl(
   matchesDb: MatchesDatabase,
   year: number,
   state?: StateFile | null
 ): { archive: SeasonShotArchive; intlOther: BucketShotCounts } {
   const archive = summarizeSeasonMatchesShots(matchesDb, year, state);
-  const intlOther = ensureIntlOtherBucket(archive, matchesDb, year);
+  const intlOther = intlOtherWeakMap.get(archive) || createEmptyBucket();
   return { archive, intlOther };
 }
 
@@ -565,11 +551,12 @@ export async function loadMultiSeasonShotArchives(params: {
   const { saveId, years, currentYear, currentMatchesDb, currentState, onProgress, signal } = params;
   const targetYears = years.length > 0 ? [...years].sort((a, b) => b - a) : [currentYear];
   const results: Array<{ archive: SeasonShotArchive; intlOther?: BucketShotCounts }> = [];
+  let lastEmitMs = Date.now();
+  let uncachedCount = 0;
 
   for (let i = 0; i < targetYears.length; i++) {
     if (signal?.aborted) break;
     const yr = targetYears[i];
-    onProgress?.(i, targetYears.length, yr);
 
     if (yr === currentYear && currentMatchesDb) {
       results.push(summarizeSeasonWithIntl(currentMatchesDb, yr, currentState));
@@ -587,9 +574,19 @@ export async function loadMultiSeasonShotArchives(params: {
           historicalSeasonShotCache.set(cacheKey, item.archive);
           results.push(item);
         }
+        uncachedCount++;
       }
     }
-    onProgress?.(i + 1, targetYears.length, yr);
+
+    const now = Date.now();
+    const isLast = i === targetYears.length - 1;
+    if (isLast || now - lastEmitMs >= 75) {
+      lastEmitMs = now;
+      onProgress?.(i + 1, targetYears.length, yr);
+      if (!isLast && uncachedCount > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
   }
 
   return results;

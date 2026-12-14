@@ -63,6 +63,7 @@ import type {
   DerbyMatchRecord,
   IconicGoalRecord,
   InspectorTarget,
+  LoanAgreementRecord,
   ManagerPlayerAction,
   MatchesDatabase,
   MatchResult,
@@ -927,7 +928,7 @@ export function ClubDetailBody({
   );
 
   const clubTransfers = useMemo(() => {
-    const arrivals: Array<{
+    type ClubTransferRow = {
       player: string;
       season: number;
       window?: string;
@@ -939,31 +940,27 @@ export function ClubDetailBody({
       feePaid?: number;
       wageAgreed?: number;
       isFree?: boolean;
-    }> = [];
-    const departures: Array<{
-      player: string;
-      season: number;
-      window?: string;
-      otherClub: string;
-      fromTier?: 1 | 2;
-      toTier?: 1 | 2;
-      ovr: number;
-      val: number;
-      feePaid?: number;
-      wageAgreed?: number;
-      isFree?: boolean;
-    }> = [];
+      isLoan?: boolean;
+      isRelease?: boolean;
+    };
+    const arrivals: ClubTransferRow[] = [];
+    const departures: ClubTransferRow[] = [];
 
-    const scanTransfers = (pName: string, transfers: TransferRecord[]) => {
+    const scanTransfersAndLoans = (
+      pName: string,
+      transfers: TransferRecord[],
+      loans?: LoanAgreementRecord[]
+    ) => {
       for (const tr of transfers || []) {
+        const isRelease = tr.kind === 'release' || tr.to === 'Free Agency';
         const feeVal =
           tr.is_free_agent || tr.fee_paid === 0
             ? 0
             : tr.fee_paid !== undefined
             ? tr.fee_paid * 1_000_000
             : tr.market_value_at_transfer;
-        const fromTier = tr.from_tier ?? getLeagueTier(tr.from_lg, state.players?.[tr.from_lg]);
-        const toTier = tr.to_tier ?? getLeagueTier(tr.to_lg, state.players?.[tr.to_lg]);
+        const fromTier = tr.from_lg === 'FA' ? undefined : tr.from_tier ?? getLeagueTier(tr.from_lg, state.players?.[tr.from_lg]);
+        const toTier = tr.to_lg === 'FA' ? undefined : tr.to_tier ?? getLeagueTier(tr.to_lg, state.players?.[tr.to_lg]);
         if (tr.to === name) {
           arrivals.push({
             player: pName,
@@ -991,6 +988,38 @@ export function ClubDetailBody({
             feePaid: tr.fee_paid,
             wageAgreed: tr.wage_agreed,
             isFree: tr.is_free_agent,
+            isRelease,
+          });
+        }
+      }
+      for (const ls of loans || []) {
+        const fromTier = ls.from_lg === 'FA' ? undefined : getLeagueTier(ls.from_lg, state.players?.[ls.from_lg]);
+        const toTier = ls.to_lg === 'FA' ? undefined : getLeagueTier(ls.to_lg, state.players?.[ls.to_lg]);
+        if (ls.to === name) {
+          arrivals.push({
+            player: pName,
+            season: ls.season,
+            window: ls.window,
+            otherClub: ls.from,
+            fromTier,
+            toTier,
+            ovr: ls.ovr,
+            val: (ls.loanFeeM || 0) * 1_000_000,
+            feePaid: ls.loanFeeM ?? 0,
+            isLoan: true,
+          });
+        } else if (ls.from === name) {
+          departures.push({
+            player: pName,
+            season: ls.season,
+            window: ls.window,
+            otherClub: ls.to,
+            fromTier,
+            toTier,
+            ovr: ls.ovr,
+            val: (ls.loanFeeM || 0) * 1_000_000,
+            feePaid: ls.loanFeeM ?? 0,
+            isLoan: true,
           });
         }
       }
@@ -999,12 +1028,15 @@ export function ClubDetailBody({
     for (const lgObj of Object.values(state.players || {})) {
       for (const c of Object.values(lgObj.clubs || {})) {
         for (const p of c.players || []) {
-          scanTransfers(p.name, p.career_stats?.transfers || []);
+          scanTransfersAndLoans(p.name, p.career_stats?.transfers || [], p.career_stats?.loan_spells);
         }
       }
     }
+    for (const fa of state.free_agents || []) {
+      scanTransfersAndLoans(fa.name, fa.career_stats?.transfers || [], fa.career_stats?.loan_spells);
+    }
     for (const rp of state.retired_players || []) {
-      scanTransfers(rp.name, rp.career_stats?.transfers || []);
+      scanTransfersAndLoans(rp.name, rp.career_stats?.transfers || [], rp.career_stats?.loan_spells);
     }
 
     arrivals.sort((a, b) => b.season - a.season || b.val - a.val);
@@ -5593,7 +5625,7 @@ export function ClubDetailBody({
                   <div className="mt-2 divide-y divide-white/5 text-xs">
                     {(showAllTransfers ? block.rows : block.rows.slice(0, 12)).map((tr, i) => {
                       const tierStep =
-                        tr.fromTier && tr.toTier && tr.fromTier !== tr.toTier
+                        tr.otherClub !== 'Free Agency' && tr.fromTier && tr.toTier && tr.fromTier !== tr.toTier
                           ? tr.fromTier > tr.toTier
                             ? '↑ T2→T1'
                             : '↓ T1→T2'
@@ -5610,13 +5642,17 @@ export function ClubDetailBody({
                             </button>
                             <div className="text-[11px] text-slate-400 truncate">
                               {tr.season} ({tr.window || 'Summer'}) · {block.dir}{' '}
-                              <button
-                                type="button"
-                                onClick={() => onInspect({ kind: 'club', name: tr.otherClub })}
-                                className="text-sky-400 hover:underline"
-                              >
-                                {tr.otherClub}
-                              </button>
+                              {tr.otherClub === 'Free Agency' ? (
+                                <span className="text-slate-300">Free Agency</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onInspect({ kind: 'club', name: tr.otherClub })}
+                                  className="text-sky-400 hover:underline"
+                                >
+                                  {tr.otherClub}
+                                </button>
+                              )}
                               {tierStep && (
                                 <span
                                   className={`ml-1.5 font-mono text-[10px] ${
@@ -5631,10 +5667,22 @@ export function ClubDetailBody({
                           <div className="text-right font-mono tabular-nums shrink-0">
                             <div
                               className={`font-semibold ${
-                                tr.isFree || tr.feePaid === 0 ? 'text-emerald-400' : 'text-amber-400'
+                                tr.isLoan
+                                  ? 'text-sky-400'
+                                  : tr.isRelease
+                                  ? 'text-slate-400'
+                                  : tr.isFree || tr.feePaid === 0
+                                  ? 'text-emerald-400'
+                                  : 'text-amber-400'
                               }`}
                             >
-                              {tr.isFree || tr.feePaid === 0
+                              {tr.isLoan
+                                ? tr.feePaid && tr.feePaid > 0
+                                  ? `Loan ($${tr.feePaid.toFixed(1)}M)`
+                                  : 'Loan'
+                                : tr.isRelease
+                                ? 'Released'
+                                : tr.isFree || tr.feePaid === 0
                                 ? 'Free (Bosman)'
                                 : formatMarketValue(tr.val)}
                             </div>

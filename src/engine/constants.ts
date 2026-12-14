@@ -1005,7 +1005,7 @@ export const MIN_DEPTH: Record<string, number> = {
   ST: 1,
 };
 
-export const MAX_SQUAD_BUY = 25;
+export const MAX_SQUAD_BUY = 28;
 
 export const LEAGUES_CLUBS: Record<
   string,

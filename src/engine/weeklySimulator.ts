@@ -109,13 +109,18 @@ import {
 import { RNG } from './rng';
 import {
   adjustMorale,
+  ageAndCleanFreeAgents,
+  countSeasonClubDeals,
   currentMatchweekPlayedPlayers,
+  ensureFreeAgentPool,
   evaluateRetirement,
   evaluateTransferTerms,
   executeTransferMove,
   extractHattricks,
+  finalizeTransferWindowTargets,
   generateFixtures,
   generateNewgen,
+  getClubSeasonDealTargets,
   gkCurve,
   isOneClubLoyal,
   isStandardChampionsCup,
@@ -129,6 +134,7 @@ import {
   runTransferWindow,
   simulateMatch,
   starterAvg,
+  trimOverWageSquadsBeforeWindow,
   type TransferValuationQuote,
 } from './simulator';
 import {
@@ -1312,6 +1318,8 @@ export function initializeLiveSeason(
   seedClubHistoricRivalries(state.players);
   ensureUniverseLeadership(state.players);
   resetSeasonInternationalStatsForNewSeason(state);
+  state.free_agents = state.free_agents || [];
+  ensureFreeAgentPool(state.players, state.free_agents, season, rng, 150, state.retired_players);
 
   const preSeasonInDebt: Record<string, boolean> = {};
   for (const [lgCode, lg] of Object.entries(state.players)) {
@@ -1728,16 +1736,27 @@ export function simulateSingleWeek(
   if (windowState?.open) {
     const touched = new Set<Club>();
     const isSummer = windowState.windowName === 'Summer';
+    const freeAgents = (state.free_agents = state.free_agents || []);
+    ensureFreeAgentPool(db, freeAgents, season, rng, 150, state.retired_players);
     if (nextWeek === SUMMER_WINDOW_START || nextWeek === WINTER_WINDOW_START) {
       live.preAgreedExecutedThisWindow = 0;
     }
+    if (nextWeek === SUMMER_WINDOW_START) {
+      trimOverWageSquadsBeforeWindow(db, freeAgents, season, 'Summer', {
+        touchedClubsOut: touched,
+      });
+    }
     const maxMovesThisWeek = windowState.isDeadlineDay
       ? isSummer
-        ? 55
-        : 20
+        ? 280
+        : 150
       : isSummer
-      ? 22
-      : 10;
+      ? 115
+      : 65;
+    const windowProgressFraction = isSummer
+      ? [0.25, 0.42, 0.58, 0.72, 0.85, 0.94, 1.0][Math.max(0, Math.min(6, nextWeek - SUMMER_WINDOW_START))] ?? 1.0
+      : [0.35, 0.62, 0.84, 1.0][Math.max(0, Math.min(3, nextWeek - WINTER_WINDOW_START))] ?? 1.0;
+    const maxClubArrivalsThisCall = windowState.isDeadlineDay ? 99 : 2;
     const minKeep = isSummer ? 18 : 19;
     const beforeRejCount = live.rejectedTransfers.length;
 
@@ -1765,11 +1784,13 @@ export function simulateSingleWeek(
 
       target.pending_transfer = null;
       if (target.career_ending_injury || target.retiring_at_contract_end || target.loan_info?.active) continue;
-      if ((target.career_stats?.transfers || []).some((t) => t.season === season)) continue;
+      if ((target.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) continue;
       if (sellerFound.club.players.length <= minKeep || buyerFound.club.players.length >= 28) continue;
 
       const minPosDepth = PRE_AGREE_MIN_DEPTH[target.position] ?? 1;
-      const posCount = sellerFound.club.players.filter((p) => p.position === target.position).length;
+      const posCount = sellerFound.club.players.filter(
+        (p) => p.position === target.position && (target.position !== 'GK' || !p.loan_info?.active)
+      ).length;
       if (posCount <= minPosDepth) continue;
 
       const sTier = getLeagueTier(sellerFound.lg, db[sellerFound.lg]);
@@ -1839,6 +1860,33 @@ export function simulateSingleWeek(
     live.preAgreedTransfers = remainingPending;
     live.preAgreedExecutedThisWindow = (live.preAgreedExecutedThisWindow || 0) + executedPreAgreed;
 
+    const pushTransferNews = (ev: {
+      player: Player;
+      from: string;
+      fromLg: string;
+      to: string;
+      toLg: string;
+      feeM: number;
+      isFreeAgent: boolean;
+      wageK: number;
+    }) => {
+      const isMarquee = ev.feeM >= 15 || ev.player.overall >= 82 || (ev.isFreeAgent && ev.player.overall >= 77);
+      weekNews.push({
+        id: `tx_${season}_${nextWeek}_${playerKey(ev.player)}`,
+        week: nextWeek,
+        season,
+        category: 'transfer',
+        importance: isMarquee || windowState.isDeadlineDay ? 'major' : 'standard',
+        title: ev.isFreeAgent
+          ? `Free Transfer: ${ev.player.name} joins ${ev.to}`
+          : `${windowState.isDeadlineDay ? 'Deadline Deal: ' : ''}${ev.player.name} signs for ${ev.to} ($${ev.feeM.toFixed(1)}M)`,
+        detail: `${ev.player.position} (${ev.player.overall} OVR, ${ev.player.age}yo) moves from ${ev.from} (${ev.fromLg}) to ${ev.to} (${ev.toLg}) on $${ev.wageK}K/wk.`,
+        entityType: 'player',
+        entityName: ev.player.name,
+        secondaryClub: ev.to,
+      });
+    };
+
     const remainingCap = Math.max(0, maxMovesThisWeek - executedPreAgreed);
     if (remainingCap > 0) {
       runTransferWindow(
@@ -1849,22 +1897,13 @@ export function simulateSingleWeek(
         remainingCap,
         live.rejectedTransfers,
         touched,
-        (ev) => {
-          const isMarquee = ev.feeM >= 15 || ev.player.overall >= 82 || (ev.isFreeAgent && ev.player.overall >= 77);
-          weekNews.push({
-            id: `tx_${season}_${nextWeek}_${playerKey(ev.player)}`,
-            week: nextWeek,
-            season,
-            category: 'transfer',
-            importance: isMarquee || windowState.isDeadlineDay ? 'major' : 'standard',
-            title: ev.isFreeAgent
-              ? `Free Transfer: ${ev.player.name} joins ${ev.to}`
-              : `${windowState.isDeadlineDay ? 'Deadline Deal: ' : ''}${ev.player.name} signs for ${ev.to} ($${ev.feeM.toFixed(1)}M)`,
-            detail: `${ev.player.position} (${ev.player.overall} OVR, ${ev.player.age}yo) moves from ${ev.from} (${ev.fromLg}) to ${ev.to} (${ev.toLg}) on $${ev.wageK}K/wk.`,
-            entityType: 'player',
-            entityName: ev.player.name,
-            secondaryClub: ev.to,
-          });
+        pushTransferNews,
+        {
+          freeAgents,
+          retiredPlayers: state.retired_players,
+          maxClubArrivalsThisCall,
+          windowProgressFraction,
+          reserveLoanSlots: true,
         }
       );
     }
@@ -1891,20 +1930,67 @@ export function simulateSingleWeek(
       });
     }
 
+    const dealsBeforeLoans = countSeasonClubDeals(db, season, freeAgents, state.retired_players);
+    const remainingArrivalsByClub = new Map<string, number>();
+    const maxLoansInByClub = new Map<string, number>();
+    const promotedClubNames = new Set<string>();
+    for (const lgInfo of Object.values(db)) {
+      for (const [cname, club] of Object.entries(lgInfo.clubs)) {
+        const targets = getClubSeasonDealTargets(cname, club, season);
+        const deal = dealsBeforeLoans.get(cname);
+        const curArr = deal?.arrivals ?? 0;
+        const winTarget = isSummer ? targets.summerArrivalsTarget : targets.totalArrivalsTarget;
+        const progressCap = windowState.isDeadlineDay
+          ? winTarget
+          : Math.max(curArr, Math.ceil(winTarget * windowProgressFraction));
+        remainingArrivalsByClub.set(cname, Math.max(0, progressCap - curArr));
+        maxLoansInByClub.set(cname, Math.max(0, targets.maxLoansInSeason - (deal?.loansIn ?? 0)));
+        if (targets.isPromoted) promotedClubNames.add(cname);
+      }
+    }
+
     runLoanMarketWindow(db, season, windowState.windowName, nextWeek, rng, {
       maxLoans: isSummer
         ? windowState.isDeadlineDay
-          ? 8
-          : 4
+          ? 140
+          : 50
         : windowState.isDeadlineDay
-        ? 5
-        : 3,
+        ? 70
+        : 30,
+      maxPerClubThisCall: windowState.isDeadlineDay ? 4 : 2,
       seasonLoansLog: live.seasonLoans,
       touchedClubsOut: touched,
       onLoanExecuted: (ev) => {
         weekNews.push(buildLoanNewsEvent(ev, season, nextWeek));
       },
+      remainingArrivalsByClub,
+      maxLoansInByClub,
+      promotedClubNames,
     });
+
+    if (windowState.isDeadlineDay) {
+      finalizeTransferWindowTargets(db, freeAgents, season, windowState.windowName, rng, {
+        retiredPlayers: state.retired_players,
+        touchedClubsOut: touched,
+        onTransferExecuted: pushTransferNews,
+        onPlayerReleased: (ev) => {
+          if (ev.player.overall >= 74) {
+            weekNews.push({
+              id: `rel_${season}_${nextWeek}_${playerKey(ev.player)}`,
+              week: nextWeek,
+              season,
+              category: 'transfer',
+              importance: 'standard',
+              title: `Released: ${ev.player.name} departs ${ev.from}`,
+              detail: `${ev.player.position} (${ev.player.overall} OVR, ${ev.player.age}yo) exits ${ev.from} for Free Agency.`,
+              entityType: 'player',
+              entityName: ev.player.name,
+              secondaryClub: ev.from,
+            });
+          }
+        },
+      });
+    }
 
     // On Summer Deadline Day close, remaining unpoached 0-yr free agents sign 1-year survival extensions
     if (isSummer && windowState.isDeadlineDay) {
@@ -1996,10 +2082,13 @@ export function simulateSingleWeek(
     const targetList = isTargetingWinter
       ? (live.preAgreedTransfers = live.preAgreedTransfers || [])
       : (live.nextSummerPreAgreed = live.nextSummerPreAgreed || []);
-    const seasonCap = isTargetingWinter ? 14 : 30;
-    const maxPerWeek = isTargetingWinter ? 2 : 3;
+    const seasonCap = isTargetingWinter ? 24 : 55;
+    const maxPerWeek = isTargetingWinter ? 4 : 6;
 
     if (targetList.length < seasonCap) {
+      const dealsNow = isTargetingWinter
+        ? countSeasonClubDeals(db, season, state.free_agents, state.retired_players)
+        : null;
       const allClubsList: Array<{ lg: string; cname: string; club: Club; tier: 1 | 2 }> = [];
       for (const [lgCode, lgInfo] of Object.entries(db)) {
         const tier = getLeagueTier(lgCode, lgInfo);
@@ -2017,12 +2106,17 @@ export function simulateSingleWeek(
       }
 
       let agreedThisWeek = 0;
-      const buyerSlice = allClubsList.slice(0, Math.min(allClubsList.length, 28));
+      const buyerSlice = allClubsList.slice(0, Math.min(allClubsList.length, 36));
       for (const buyerEntry of buyerSlice) {
         if (agreedThisWeek >= maxPerWeek || targetList.length >= seasonCap) break;
-        const maxClubIn = isTargetingWinter ? 1 : 2;
+        const targets = getClubSeasonDealTargets(buyerEntry.cname, buyerEntry.club, effectiveSeason);
+        const maxClubIn = isTargetingWinter
+          ? Math.min(2, Math.max(0, targets.totalArrivalsTarget - (dealsNow?.get(buyerEntry.cname)?.arrivals ?? 0)))
+          : targets.isPromoted
+          ? 4
+          : 3;
         if ((pendingInByClub[buyerEntry.cname] || 0) >= maxClubIn) continue;
-        if (buyerEntry.club.players.length >= 27) continue;
+        if (buyerEntry.club.players.length >= 28) continue;
 
         const bStarters = starterAvg(buyerEntry.club.players);
         const weakestPos = Object.entries(bStarters).sort((a, b) => a[1] - b[1])[0]?.[0];
@@ -2039,7 +2133,7 @@ export function simulateSingleWeek(
 
         const sellerSample = allClubsList.filter((s) => s.club !== buyerEntry.club).slice(0, 32);
         for (const sellerEntry of sellerSample) {
-          const maxClubOut = isTargetingWinter ? 2 : 3;
+          const maxClubOut = isTargetingWinter ? 3 : 4;
           if ((pendingOutByClub[sellerEntry.cname] || 0) >= maxClubOut) continue;
           if (sellerEntry.club.players.length - (pendingOutByClub[sellerEntry.cname] || 0) <= 19) continue;
 
@@ -2062,7 +2156,10 @@ export function simulateSingleWeek(
             }
 
             const posDepth = sellerEntry.club.players.filter(
-              (sp) => sp.position === p.position && !sp.pending_transfer
+              (sp) =>
+                sp.position === p.position &&
+                !sp.pending_transfer &&
+                (p.position !== 'GK' || !sp.loan_info?.active)
             ).length;
             if (posDepth <= (PRE_AGREE_MIN_DEPTH[p.position] ?? 1)) continue;
 
@@ -3913,7 +4010,15 @@ export function simulateSingleWeek(
               const isStrained = Boolean(
                 fin && (fin.weekly_wage_bill > fin.wage_budget || fin.balance < (isTier2 ? 1.5 : 4.0))
               );
-              if (!isStrained && rng.random() < 0.72) {
+              const renewProb =
+                p.squad_role === 'Key' || p.squad_role === 'Star'
+                  ? 0.68
+                  : p.squad_role === 'Youngster' || p.squad_role === 'Generational'
+                  ? 0.66
+                  : p.age >= 30
+                  ? 0.42
+                  : 0.50;
+              if (!isStrained && rng.random() < renewProb) {
                 p.contract_years_remaining = rng.randint(2, 4);
                 p.weekly_wage = Math.max(isTier2 ? 2 : 3, Math.round(marketWage * rng.uniform(0.96, 1.1)));
                 recalculatePlayerMarketValue(p);
@@ -4095,7 +4200,7 @@ export function simulateSingleWeek(
       Object.values(lg.clubs).flatMap((c) =>
         (c.players || []).flatMap((p) =>
           (p.career_stats?.transfers || [])
-            .filter((t) => t.season === season)
+            .filter((t) => t.season === season && t.from !== 'Free Agency' && t.to !== 'Free Agency')
             .map((t) => ({
               season: t.season,
               player: p.name,
@@ -4233,11 +4338,19 @@ export function startNextSeasonFromWeek52(
       club.reputation = Math.round(clampFloat((club.reputation ?? 2.6) + 0.25, 1.4, 5.0) * 100) / 100;
       adjustMorale(club, +4.0);
       if (club.finances) {
-        club.finances.league_wealth_tier = getLeagueWealthTier(pr.tier1, t1Info);
-        const lastRev = club.finances.financial_history?.[club.finances.financial_history.length - 1]?.total_revenue;
-        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, club.finances.league_wealth_tier, lastRev);
-        club.finances.transfer_budget = nextBudgets.transfer_budget;
-        club.finances.wage_budget = nextBudgets.wage_budget;
+        const t1Wealth = getLeagueWealthTier(pr.tier1, t1Info);
+        club.finances.league_wealth_tier = t1Wealth;
+        const promoBalanceFloor = Math.round(18 * t1Wealth * 10) / 10;
+        if (club.finances.balance < promoBalanceFloor) {
+          club.finances.balance = promoBalanceFloor;
+        }
+        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players || [], t1Wealth);
+        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, t1Wealth, undefined, club.board?.culture);
+        club.finances.transfer_budget = Math.max(nextBudgets.transfer_budget, Math.round(16 * t1Wealth * 10) / 10);
+        club.finances.wage_budget = Math.max(
+          nextBudgets.wage_budget,
+          Math.round(Math.max(club.finances.weekly_wage_bill * 1.42, 160 * t1Wealth))
+        );
       }
       t1Info.clubs[cname] = club;
     }
@@ -4266,8 +4379,10 @@ export function startNextSeasonFromWeek52(
   }
 
   // 2. Roll up season stats into career stats, increment player ages +1, reset seasonal counters
+  const freeAgents = (state.free_agents = state.free_agents || []);
   const usedNames = new Set<string>();
   for (const rp of state.retired_players || []) if (rp.name) usedNames.add(rp.name);
+  for (const fa of freeAgents) if (fa.name) usedNames.add(fa.name);
   for (const m of state.manager_pool || []) if (m.name) usedNames.add(m.name);
   for (const m of state.retired_managers || []) if (m.name) usedNames.add(m.name);
   for (const lg of Object.values(db)) {
@@ -4336,6 +4451,7 @@ export function startNextSeasonFromWeek52(
     }
   }
 
+  ageAndCleanFreeAgents(freeAgents, state.retired_players, nextSeason, rng);
   progressAndRetireReserves(state, nextSeason, rng);
 
   // 3. Youth Academy Newgen Intake for upcoming season
@@ -4347,7 +4463,7 @@ export function startNextSeasonFromWeek52(
       const academy = club.academy_rating ?? 0.6;
       const clubId = club.id || 'LEGACY';
       const current = club.players;
-      const targetSize = Math.max(20, club.squad_size || 20);
+      const targetSize = Math.max(22, club.squad_size || 22);
       const posCount: Record<string, number> = {};
       for (const p of current) posCount[p.position] = (posCount[p.position] || 0) + 1;
       const squadPosCounts: Record<string, number> = {};
@@ -4360,12 +4476,11 @@ export function startNextSeasonFromWeek52(
         club.board?.culture === 'ACADEMY_FACTORY' ||
         club.manager?.season_plan?.financialStance === 'ACADEMY_PIPELINE' ||
         effAcademy >= 80;
-      const extraIntakes = isAcademyPipelineClub
-        ? club.board?.culture === 'ACADEMY_FACTORY' && effAcademy >= 84
-          ? 2
-          : 1
-        : 0;
-      const academyTargetSize = Math.min(24, Math.max(targetSize, current.length + extraIntakes));
+      const baseIntakes = isAcademyPipelineClub ? 3 : 2;
+      const academyTargetSize = Math.min(
+        isAcademyPipelineClub ? 26 : 25,
+        Math.max(targetSize, current.length + baseIntakes)
+      );
 
       while (current.length < academyTargetSize || forced.length > 0) {
         totalNewgens++;
@@ -4399,6 +4514,8 @@ export function startNextSeasonFromWeek52(
       }
     }
   }
+
+  ensureFreeAgentPool(db, freeAgents, nextSeason, rng, 150, state.retired_players);
 
   const carriedPreAgreed = (state.live_season?.nextSummerPreAgreed || []).filter(
     (t) => t.effectiveSeason === nextSeason

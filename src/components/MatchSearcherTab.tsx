@@ -178,8 +178,8 @@ export function MatchSearcherTab({
     };
   }, [saveId, targetYears, currentYear, matchesDb, rescanNonce]);
 
-  // Autocomplete lists (clubs + nations + active + retired + scanned historical participants)
-  const { teamSuggestions, playerSuggestions } = useMemo(() => {
+  // Autocomplete lists (base clubs/nations/players memoized from state; historical archive names merged once scan completes)
+  const { baseTeams, basePlayers } = useMemo(() => {
     const teamSet = new Set<string>();
     const playerSet = new Set<string>();
 
@@ -195,17 +195,64 @@ export function MatchSearcherTab({
       for (const rp of nat.reserve_players || []) playerSet.add(rp.name);
     }
     for (const rp of state.retired_players || []) playerSet.add(rp.name);
-    for (const e of indexedMatches) {
-      teamSet.add(e.home);
-      teamSet.add(e.away);
-      for (const pname of e.story.playerPerfMap.keys()) playerSet.add(pname);
-    }
 
+    return { baseTeams: teamSet, basePlayers: playerSet };
+  }, [state.players, state.nations, state.retired_players]);
+
+  const { teamSuggestions, playerSuggestions } = useMemo(() => {
+    const teamSet = new Set<string>(baseTeams);
+    const playerSet = new Set<string>(basePlayers);
+    if (!scanning) {
+      for (const e of indexedMatches) {
+        teamSet.add(e.home);
+        teamSet.add(e.away);
+        for (const pname of e.story.playerPerfMap.keys()) playerSet.add(pname);
+      }
+    }
     return {
       teamSuggestions: Array.from(teamSet).sort(),
       playerSuggestions: Array.from(playerSet).sort(),
     };
-  }, [state.players, state.nations, state.retired_players, indexedMatches]);
+  }, [baseTeams, basePlayers, indexedMatches, scanning]);
+
+  const visibleTeamOptions = useMemo(() => {
+    const q = deferredQuery.teamQuery.trim().toLowerCase();
+    if (!q) return teamSuggestions.slice(0, 60);
+    const out: string[] = [];
+    for (const name of teamSuggestions) {
+      if (name.toLowerCase().includes(q)) {
+        out.push(name);
+        if (out.length >= 60) break;
+      }
+    }
+    return out;
+  }, [teamSuggestions, deferredQuery.teamQuery]);
+
+  const visibleOppOptions = useMemo(() => {
+    const q = deferredQuery.opponentQuery.trim().toLowerCase();
+    if (!q) return teamSuggestions.slice(0, 60);
+    const out: string[] = [];
+    for (const name of teamSuggestions) {
+      if (name.toLowerCase().includes(q)) {
+        out.push(name);
+        if (out.length >= 60) break;
+      }
+    }
+    return out;
+  }, [teamSuggestions, deferredQuery.opponentQuery]);
+
+  const visiblePlayerOptions = useMemo(() => {
+    const q = deferredQuery.playerCond.playerQuery.trim().toLowerCase();
+    if (!q) return playerSuggestions.slice(0, 60);
+    const out: string[] = [];
+    for (const name of playerSuggestions) {
+      if (name.toLowerCase().includes(q)) {
+        out.push(name);
+        if (out.length >= 60) break;
+      }
+    }
+    return out;
+  }, [playerSuggestions, deferredQuery.playerCond.playerQuery]);
 
   const searchHits = useMemo<MatchSearchHit[]>(() => {
     return evaluateMatchSearch(indexedMatches, deferredQuery, state, clubLeagueLookup);
@@ -531,7 +578,7 @@ export function MatchSearcherTab({
             <div className="relative">
               <input
                 type="text"
-                list="gcff-match-teams-list"
+                list="gcff-match-opp-list"
                 value={query.opponentQuery}
                 onChange={(e) => updateQuery({ opponentQuery: e.target.value })}
                 placeholder="Opponent (e.g. Argentina)"
@@ -835,14 +882,19 @@ export function MatchSearcherTab({
         </div>
       </div>
 
-      {/* Autocomplete Datalists */}
+      {/* Autocomplete Datalists (capped to 60 filtered options to avoid DOM bloat) */}
       <datalist id="gcff-match-teams-list">
-        {teamSuggestions.map((name) => (
+        {visibleTeamOptions.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      <datalist id="gcff-match-opp-list">
+        {visibleOppOptions.map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
       <datalist id="gcff-match-players-list">
-        {playerSuggestions.map((name) => (
+        {visiblePlayerOptions.map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
