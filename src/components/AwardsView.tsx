@@ -119,11 +119,31 @@ export function AwardsView({
     () => (tab === 'past_winners' ? getSecondChampionsCupPastWinners(state) : []),
     [tab, state]
   );
-  const miscAwards = useMemo(() => computeMiscAwards(state), [state]);
+  const miscAwards = useMemo(() => (tab === 'misc' ? computeMiscAwards(state) : []), [tab, state]);
   const loanMarketRoi = useMemo(
     () => (tab === 'transfers' ? computeLoanAndMarketRoi(state, digest) : null),
     [tab, state, digest]
   );
+
+  const LIST_PAGE_SIZE = 60;
+  const [transfersPage, setTransfersPage] = useState(1);
+  const [loansPage, setLoansPage] = useState(1);
+  const [rejectedPage, setRejectedPage] = useState(1);
+  const [retirementsPage, setRetirementsPage] = useState(1);
+  const [injuriesPage, setInjuriesPage] = useState(1);
+  const [milestonesPage, setMilestonesPage] = useState(1);
+
+  useEffect(() => {
+    setTransfersPage(1);
+    setLoansPage(1);
+    setRejectedPage(1);
+  }, [deferredTransferSearch, transferFilter, transferTierFilter, loanStatusFilter, digest.year]);
+
+  useEffect(() => {
+    setRetirementsPage(1);
+    setInjuriesPage(1);
+    setMilestonesPage(1);
+  }, [digest.year]);
 
   const extraAwards = useMemo(() => {
     if (tab !== 'tots') {
@@ -196,8 +216,8 @@ export function AwardsView({
         return false;
       }
       if (transferFilter === 'veteran' && t.age_at_transfer < 34) return false;
-      const fromTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
-      const toTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+      const fromTier = t.from_lg === 'FA' ? undefined : t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+      const toTier = t.to_lg === 'FA' ? undefined : t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
       if (transferTierFilter === 'step_up' && !(fromTier === 2 && toTier === 1)) return false;
       if (transferTierFilter === 'tier2' && fromTier !== 2 && toTier !== 2) return false;
       if (q) {
@@ -211,6 +231,89 @@ export function AwardsView({
       return true;
     });
   }, [tab, digest.thisSeasonTransfers, transferFilter, transferTierFilter, deferredTransferSearch, state.players]);
+
+  const loansLedger = useMemo(() => {
+    if (tab !== 'transfers') {
+      return {
+        totalCount: 0,
+        activeCount: 0,
+        returnedCount: 0,
+        optionExercisedCount: 0,
+        avgWageSplit: 0,
+        filtered: [] as NonNullable<YearbookDigest['thisSeasonLoans']>,
+      };
+    }
+    const rawLoans = digest.thisSeasonLoans || state.live_season?.seasonLoans || [];
+    if (rawLoans.length === 0) {
+      return {
+        totalCount: 0,
+        activeCount: 0,
+        returnedCount: 0,
+        optionExercisedCount: 0,
+        avgWageSplit: 0,
+        filtered: [] as typeof rawLoans,
+      };
+    }
+    const enrichedLoanMap = new Map(
+      (loanMarketRoi?.topLoans || []).map((entry) => [entry.loan.id, entry.loan])
+    );
+    const seasonLoans = rawLoans.map((l) => enrichedLoanMap.get(l.id) || l);
+    const q = deferredTransferSearch.trim().toLowerCase();
+    let activeCount = 0;
+    let returnedCount = 0;
+    let optionExercisedCount = 0;
+    let wageSum = 0;
+    const filtered: typeof seasonLoans = [];
+    for (const l of seasonLoans) {
+      if (l.status === 'ACTIVE') activeCount++;
+      else if (l.status === 'RETURNED' || l.status === 'RECALLED') returnedCount++;
+      else if (l.status === 'OPTION_EXERCISED') optionExercisedCount++;
+      const w = l.wageSplitPct || 0;
+      wageSum += w <= 1 ? Math.round(w * 100) : Math.round(w);
+
+      if (loanStatusFilter !== 'ALL' && l.status !== loanStatusFilter) continue;
+      if (
+        q &&
+        !l.playerName.toLowerCase().includes(q) &&
+        !l.from.toLowerCase().includes(q) &&
+        !l.to.toLowerCase().includes(q) &&
+        !l.position.toLowerCase().includes(q) &&
+        !(l.reason || '').toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      filtered.push(l);
+    }
+    return {
+      totalCount: seasonLoans.length,
+      activeCount,
+      returnedCount,
+      optionExercisedCount,
+      avgWageSplit: Math.round(wageSum / Math.max(1, seasonLoans.length)),
+      filtered,
+    };
+  }, [tab, digest.thisSeasonLoans, state.live_season?.seasonLoans, loanMarketRoi, deferredTransferSearch, loanStatusFilter]);
+
+  const filteredRejectedTransfers = useMemo(() => {
+    if (tab !== 'transfers') return [];
+    const list = digest.rejectedTransfers || [];
+    const q = deferredTransferSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (r) =>
+        r.player_name.toLowerCase().includes(q) ||
+        r.from.toLowerCase().includes(q) ||
+        r.to.toLowerCase().includes(q) ||
+        r.reason.toLowerCase().includes(q)
+    );
+  }, [tab, digest.rejectedTransfers, deferredTransferSearch]);
+
+  const sortedRetirements = useMemo(() => {
+    if (tab !== 'medical') return [];
+    return [...digest.retiredThisYear].sort(
+      (a, b) => b.career_ballon_dor_wins - a.career_ballon_dor_wins || b.career_goals - a.career_goals
+    );
+  }, [tab, digest.retiredThisYear]);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 px-6 py-8">
@@ -1839,21 +1942,29 @@ export function AwardsView({
                           </div>
                         </td>
                         <td className="py-2">
-                          <button
-                            type="button"
-                            onClick={() => onInspect({ kind: 'club', name: pt.from, league: pt.fromLg })}
-                            className="text-slate-300 hover:text-amber-400 hover:underline"
-                          >
-                            {pt.from} ({pt.fromLg})
-                          </button>{' '}
+                          {pt.from === 'Free Agency' || pt.fromLg === 'FA' ? (
+                            <span className="text-slate-300">Free Agency</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: pt.from, league: pt.fromLg })}
+                              className="text-slate-300 hover:text-amber-400 hover:underline"
+                            >
+                              {pt.from} ({pt.fromLg})
+                            </button>
+                          )}{' '}
                           <span className="text-slate-500">→</span>{' '}
-                          <button
-                            type="button"
-                            onClick={() => onInspect({ kind: 'club', name: pt.to, league: pt.toLg })}
-                            className="font-medium text-sky-300 hover:text-amber-400 hover:underline"
-                          >
-                            {pt.to} ({pt.toLg})
-                          </button>
+                          {pt.to === 'Free Agency' || pt.toLg === 'FA' ? (
+                            <span className="text-slate-300">Free Agency</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onInspect({ kind: 'club', name: pt.to, league: pt.toLg })}
+                              className="font-medium text-sky-300 hover:text-amber-400 hover:underline"
+                            >
+                              {pt.to} ({pt.toLg})
+                            </button>
+                          )}
                         </td>
                         <td className="py-2 font-mono text-amber-300">
                           {pt.effectiveWindow} S{pt.effectiveSeason}
@@ -1873,38 +1984,19 @@ export function AwardsView({
           )}
 
           {/* Loan Deals Ledger */}
-          {(() => {
-            const rawLoans = digest.thisSeasonLoans || state.live_season?.seasonLoans || [];
-            if (rawLoans.length === 0) return null;
-            const enrichedLoanMap = new Map(
-              (loanMarketRoi?.topLoans || []).map((entry) => [entry.loan.id, entry.loan])
+          {loansLedger.totalCount > 0 && (() => {
+            const loanTotalPages = Math.max(1, Math.ceil(loansLedger.filtered.length / LIST_PAGE_SIZE));
+            const safeLoanPage = Math.min(loansPage, loanTotalPages);
+            const pagedLoans = loansLedger.filtered.slice(
+              (safeLoanPage - 1) * LIST_PAGE_SIZE,
+              safeLoanPage * LIST_PAGE_SIZE
             );
-            const seasonLoans = rawLoans.map((l) => enrichedLoanMap.get(l.id) || l);
-            const q = deferredTransferSearch.trim().toLowerCase();
-            const activeCount = seasonLoans.filter((l) => l.status === 'ACTIVE').length;
-            const returnedCount = seasonLoans.filter((l) => l.status === 'RETURNED' || l.status === 'RECALLED').length;
-            const optionExercisedCount = seasonLoans.filter((l) => l.status === 'OPTION_EXERCISED').length;
-            const toWagePct = (w: number) => (w <= 1 ? Math.round(w * 100) : Math.round(w));
-            const avgWageSplit = Math.round(
-              seasonLoans.reduce((s, l) => s + toWagePct(l.wageSplitPct || 0), 0) / Math.max(1, seasonLoans.length)
-            );
-            const filteredLoans = seasonLoans.filter((l) => {
-              if (loanStatusFilter !== 'ALL' && l.status !== loanStatusFilter) return false;
-              if (!q) return true;
-              return (
-                l.playerName.toLowerCase().includes(q) ||
-                l.from.toLowerCase().includes(q) ||
-                l.to.toLowerCase().includes(q) ||
-                l.position.toLowerCase().includes(q) ||
-                (l.reason || '').toLowerCase().includes(q)
-              );
-            });
             return (
               <section className="rounded-lg border border-emerald-400/25 bg-[#121824] p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                   <div>
                     <h2 className="font-display text-base font-semibold text-emerald-300">
-                      Loan Deals — Season {digest.year} ({filteredLoans.length}/{seasonLoans.length})
+                      Loan Deals — Season {digest.year} ({loansLedger.filtered.length}/{loansLedger.totalCount})
                     </h2>
                     <p className="text-[11px] text-slate-400">
                       Development, depth &amp; austerity loans with wage splits, loan fees, option-to-buy clauses &amp; OVR growth
@@ -1931,21 +2023,21 @@ export function AwardsView({
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
                   <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
                     <div className="text-[10px] uppercase text-slate-500">Total Loans</div>
-                    <div className="font-mono text-base font-bold text-slate-100 tabular-nums">{seasonLoans.length}</div>
+                    <div className="font-mono text-base font-bold text-slate-100 tabular-nums">{loansLedger.totalCount}</div>
                   </div>
                   <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
                     <div className="text-[10px] uppercase text-slate-500">Active</div>
-                    <div className="font-mono text-base font-bold text-emerald-300 tabular-nums">{activeCount}</div>
+                    <div className="font-mono text-base font-bold text-emerald-300 tabular-nums">{loansLedger.activeCount}</div>
                   </div>
                   <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
                     <div className="text-[10px] uppercase text-slate-500">Returned / Permanent</div>
                     <div className="font-mono text-base font-bold text-amber-300 tabular-nums">
-                      {returnedCount} / {optionExercisedCount}
+                      {loansLedger.returnedCount} / {loansLedger.optionExercisedCount}
                     </div>
                   </div>
                   <div className="rounded border border-white/10 bg-[#0B0F17]/70 px-3 py-2">
                     <div className="text-[10px] uppercase text-slate-500">Avg Wage Paid</div>
-                    <div className="font-mono text-base font-bold text-sky-300 tabular-nums">{avgWageSplit}%</div>
+                    <div className="font-mono text-base font-bold text-sky-300 tabular-nums">{loansLedger.avgWageSplit}%</div>
                   </div>
                 </div>
 
@@ -1962,14 +2054,14 @@ export function AwardsView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
-                      {filteredLoans.length === 0 ? (
+                      {pagedLoans.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-6 text-center text-slate-500">
                             No loans match the active filter.
                           </td>
                         </tr>
                       ) : (
-                        filteredLoans.map((l) => (
+                        pagedLoans.map((l) => (
                           <tr key={l.id} className="hover:bg-white/[0.04]">
                             <td className="py-2 pr-2">
                               <button
@@ -2053,6 +2145,35 @@ export function AwardsView({
                     </tbody>
                   </table>
                 </div>
+
+                {loansLedger.filtered.length > LIST_PAGE_SIZE && (
+                  <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-xs text-slate-400">
+                    <span className="font-mono tabular-nums">
+                      Showing {(safeLoanPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeLoanPage * LIST_PAGE_SIZE, loansLedger.filtered.length)} of {loansLedger.filtered.length}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safeLoanPage <= 1}
+                        onClick={() => setLoansPage((p) => Math.max(1, p - 1))}
+                        className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                      >
+                        Prev
+                      </button>
+                      <span className="font-mono tabular-nums px-1.5 text-slate-300">
+                        {safeLoanPage} / {loanTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeLoanPage >= loanTotalPages}
+                        onClick={() => setLoansPage((p) => Math.min(loanTotalPages, p + 1))}
+                        className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             );
           })()}
@@ -2123,100 +2244,161 @@ export function AwardsView({
               <p className="py-8 text-center text-xs text-slate-500">
                 No transfers match this category in Season {digest.year}.
               </p>
-            ) : (
-              <div className="mt-3 max-h-[620px] overflow-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-[#121824]">
-                    <tr className="border-b border-white/10 text-slate-400">
-                      <th className="py-2">Player</th>
-                      <th className="py-2">Window</th>
-                      <th className="py-2">Move</th>
-                      <th className="py-2 text-right">OVR</th>
-                      <th className="py-2 text-right">Fee / Terms</th>
-                      <th className="py-2 text-right">Prev Season</th>
-                      <th className="py-2 text-right">Career at Move</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {filteredTransfers.map((t, idx) => (
-                      <tr
-                        key={`${t.player_name}_${idx}`}
-                        onClick={() =>
-                          onInspect({
-                            kind: 'player',
-                            name: t.player_name,
-                            club: t.current_club,
-                            league: t.current_league,
-                          })
-                        }
-                        className="cursor-pointer hover:bg-white/[0.04]"
-                      >
-                        <td className="py-2.5">
-                          <div className="font-semibold text-slate-100">{t.player_name}</div>
-                          <div className="text-[11px] text-slate-400">
-                            {t.player_pos} · {t.age_at_transfer}yo
-                            {t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× BdO` : ''}
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-slate-400">{t.window || 'Summer'}</td>
-                        <td className="py-2.5 text-slate-200">
-                          {(() => {
-                            const fTier = t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
-                            const tTier = t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
-                            return (
-                              <>
-                                {t.from}{' '}
-                                <span className="text-slate-500">
-                                  ({t.from_lg} · T{fTier})
-                                </span>{' '}
-                                → <span className="text-amber-400">{t.to}</span>{' '}
-                                <span className="text-slate-500">
-                                  ({t.to_lg} · T{tTier})
-                                </span>
-                                {fTier === 2 && tTier === 1 && (
-                                  <span className="ml-1.5 font-mono text-[10px] text-emerald-400">
-                                    ↑ Step Up
-                                  </span>
-                                )}
-                              </>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums font-semibold">
-                          {t.overall_at_transfer}
-                        </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums">
-                          <div
-                            className={
-                              t.is_free_agent || t.fee_paid === 0
-                                ? 'font-semibold text-emerald-400'
-                                : 'font-semibold text-amber-300'
+            ) : (() => {
+              const transferTotalPages = Math.max(1, Math.ceil(filteredTransfers.length / LIST_PAGE_SIZE));
+              const safeTransferPage = Math.min(transfersPage, transferTotalPages);
+              const pagedTransfers = filteredTransfers.slice(
+                (safeTransferPage - 1) * LIST_PAGE_SIZE,
+                safeTransferPage * LIST_PAGE_SIZE
+              );
+              return (
+                <>
+                  <div className="mt-3 max-h-[620px] overflow-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 z-10 bg-[#121824]">
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2">Player</th>
+                          <th className="py-2">Window</th>
+                          <th className="py-2">Move</th>
+                          <th className="py-2 text-right">OVR</th>
+                          <th className="py-2 text-right">Fee / Terms</th>
+                          <th className="py-2 text-right">Prev Season</th>
+                          <th className="py-2 text-right">Career at Move</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {pagedTransfers.map((t, idx) => (
+                          <tr
+                            key={`${t.player_name}_${(safeTransferPage - 1) * LIST_PAGE_SIZE + idx}`}
+                            onClick={() =>
+                              onInspect({
+                                kind: 'player',
+                                name: t.player_name,
+                                club: t.current_club,
+                                league: t.current_league,
+                              })
                             }
+                            className="cursor-pointer hover:bg-white/[0.04]"
                           >
-                            {t.is_free_agent || t.fee_paid === 0
-                              ? 'Free (Bosman)'
-                              : t.fee_paid != null
-                              ? `$${t.fee_paid.toFixed(1)}M`
-                              : formatMarketValue(t.market_value_at_transfer)}
-                          </div>
-                          <div className="text-[11px] text-slate-400">
-                            {t.wage_agreed ? `$${t.wage_agreed}K/wk · ` : ''}
-                            Val {formatMarketValue(t.market_value_at_transfer)}
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
-                          {t.prev_goals}G {t.prev_assists}A
-                          {t.prev_rating > 0 ? ` · ${t.prev_rating}` : ''}
-                        </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-400">
-                          {t.career_apps_at_transfer} apps · {t.career_goals_at_transfer}G
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                            <td className="py-2.5">
+                              <div className="font-semibold text-slate-100">{t.player_name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {t.player_pos} · {t.age_at_transfer}yo
+                                {t.bdor_wins_at_transfer > 0 ? ` · ${t.bdor_wins_at_transfer}× BdO` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2.5 text-slate-400">{t.window || 'Summer'}</td>
+                            <td className="py-2.5 text-slate-200">
+                              {(() => {
+                                const fromFA = t.from === 'Free Agency' || t.from_lg === 'FA';
+                                const toFA = t.to === 'Free Agency' || t.to_lg === 'FA';
+                                const fTier = fromFA ? undefined : t.from_tier ?? getLeagueTier(t.from_lg, state.players?.[t.from_lg]);
+                                const tTier = toFA ? undefined : t.to_tier ?? getLeagueTier(t.to_lg, state.players?.[t.to_lg]);
+                                return (
+                                  <>
+                                    {t.from}
+                                    {!fromFA && (
+                                      <>
+                                        {' '}
+                                        <span className="text-slate-500">
+                                          ({t.from_lg} · T{fTier})
+                                        </span>
+                                      </>
+                                    )}{' '}
+                                    → <span className={toFA ? 'text-slate-300' : 'text-amber-400'}>{t.to}</span>
+                                    {!toFA && (
+                                      <>
+                                        {' '}
+                                        <span className="text-slate-500">
+                                          ({t.to_lg} · T{tTier})
+                                        </span>
+                                      </>
+                                    )}
+                                    {fTier === 2 && tTier === 1 && (
+                                      <span className="ml-1.5 font-mono text-[10px] text-emerald-400">
+                                        ↑ Step Up
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                            </td>
+                            <td className="py-2.5 text-right font-mono tabular-nums font-semibold">
+                              {t.overall_at_transfer}
+                            </td>
+                            <td className="py-2.5 text-right font-mono tabular-nums">
+                              {(() => {
+                                const isRelease = Boolean(t.kind === 'release' || t.to === 'Free Agency');
+                                return (
+                                  <>
+                                    <div
+                                      className={
+                                        isRelease
+                                          ? 'font-semibold text-slate-400'
+                                          : t.is_free_agent || t.fee_paid === 0
+                                          ? 'font-semibold text-emerald-400'
+                                          : 'font-semibold text-amber-300'
+                                      }
+                                    >
+                                      {isRelease
+                                        ? 'Released'
+                                        : t.is_free_agent || t.fee_paid === 0
+                                        ? 'Free (Bosman)'
+                                        : t.fee_paid != null
+                                        ? `$${t.fee_paid.toFixed(1)}M`
+                                        : formatMarketValue(t.market_value_at_transfer)}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {t.wage_agreed && !isRelease ? `$${t.wage_agreed}K/wk · ` : ''}
+                                      Val {formatMarketValue(t.market_value_at_transfer)}
+                                    </div>
+                                  </>
+                                );
+                              })()}
+                            </td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
+                              {t.prev_goals}G {t.prev_assists}A
+                              {t.prev_rating > 0 ? ` · ${t.prev_rating}` : ''}
+                            </td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-slate-400">
+                              {t.career_apps_at_transfer} apps · {t.career_goals_at_transfer}G
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filteredTransfers.length > LIST_PAGE_SIZE && (
+                    <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-xs text-slate-400">
+                      <span className="font-mono tabular-nums">
+                        Showing {(safeTransferPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeTransferPage * LIST_PAGE_SIZE, filteredTransfers.length)} of {filteredTransfers.length}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeTransferPage <= 1}
+                          onClick={() => setTransfersPage((p) => Math.max(1, p - 1))}
+                          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                        >
+                          Prev
+                        </button>
+                        <span className="font-mono tabular-nums px-1.5 text-slate-300">
+                          {safeTransferPage} / {transferTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeTransferPage >= transferTotalPages}
+                          onClick={() => setTransfersPage((p) => Math.min(transferTotalPages, p + 1))}
+                          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </section>
 
           {/* Rejected Bids & Failed Moves */}
@@ -2224,7 +2406,7 @@ export function AwardsView({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-100">
-                  Rejected Bids &amp; Failed Moves ({(digest.rejectedTransfers || []).length})
+                  Rejected Bids &amp; Failed Moves ({filteredRejectedTransfers.length})
                 </h2>
                 <p className="text-xs text-slate-400">
                   Transfer approaches blocked by club valuations, untouchable statuses, FFP budgets, or player demands
@@ -2232,61 +2414,88 @@ export function AwardsView({
               </div>
             </div>
 
-            {!digest.rejectedTransfers || digest.rejectedTransfers.length === 0 ? (
+            {filteredRejectedTransfers.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">
                 No failed transfer negotiations logged in Season {digest.year}.
               </p>
-            ) : (
-              <div className="mt-3 max-h-[420px] overflow-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-[#121824]">
-                    <tr className="border-b border-white/10 text-slate-400">
-                      <th className="py-2">Player</th>
-                      <th className="py-2">Window</th>
-                      <th className="py-2">Attempted Move</th>
-                      <th className="py-2 text-right">Offered vs. Valuation</th>
-                      <th className="py-2 pl-4">Collapse Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {digest.rejectedTransfers
-                      .filter((r) => {
-                        const q = transferSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          r.player_name.toLowerCase().includes(q) ||
-                          r.from.toLowerCase().includes(q) ||
-                          r.to.toLowerCase().includes(q) ||
-                          r.reason.toLowerCase().includes(q)
-                        );
-                      })
-                      .map((r, idx) => (
-                        <tr
-                          key={`${r.player_name}_${r.to}_${idx}`}
-                          onClick={() => onInspect({ kind: 'player', name: r.player_name, club: r.from })}
-                          className="cursor-pointer hover:bg-white/[0.04]"
-                        >
-                          <td className="py-2.5">
-                            <div className="font-semibold text-slate-100">{r.player_name}</div>
-                            <div className="font-mono text-[11px] text-slate-400 tabular-nums">
-                              {r.player_pos} · {r.player_ovr} OVR
-                            </div>
-                          </td>
-                          <td className="py-2.5 text-slate-400">{r.window}</td>
-                          <td className="py-2.5 text-slate-200">
-                            {r.from} → <span className="text-sky-300">{r.to}</span>
-                          </td>
-                          <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
-                            ${r.offered_fee.toFixed(1)}M{' '}
-                            <span className="text-slate-500">vs ${r.valuation.toFixed(1)}M</span>
-                          </td>
-                          <td className="py-2.5 pl-4 text-rose-300">{r.reason}</td>
+            ) : (() => {
+              const rejTotalPages = Math.max(1, Math.ceil(filteredRejectedTransfers.length / LIST_PAGE_SIZE));
+              const safeRejPage = Math.min(rejectedPage, rejTotalPages);
+              const pagedRejected = filteredRejectedTransfers.slice(
+                (safeRejPage - 1) * LIST_PAGE_SIZE,
+                safeRejPage * LIST_PAGE_SIZE
+              );
+              return (
+                <>
+                  <div className="mt-3 max-h-[420px] overflow-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 z-10 bg-[#121824]">
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2">Player</th>
+                          <th className="py-2">Window</th>
+                          <th className="py-2">Attempted Move</th>
+                          <th className="py-2 text-right">Offered vs. Valuation</th>
+                          <th className="py-2 pl-4">Collapse Reason</th>
                         </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {pagedRejected.map((r, idx) => (
+                          <tr
+                            key={`${r.player_name}_${r.to}_${(safeRejPage - 1) * LIST_PAGE_SIZE + idx}`}
+                            onClick={() => onInspect({ kind: 'player', name: r.player_name, club: r.from })}
+                            className="cursor-pointer hover:bg-white/[0.04]"
+                          >
+                            <td className="py-2.5">
+                              <div className="font-semibold text-slate-100">{r.player_name}</div>
+                              <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                {r.player_pos} · {r.player_ovr} OVR
+                              </div>
+                            </td>
+                            <td className="py-2.5 text-slate-400">{r.window}</td>
+                            <td className="py-2.5 text-slate-200">
+                              {r.from} → <span className="text-sky-300">{r.to}</span>
+                            </td>
+                            <td className="py-2.5 text-right font-mono tabular-nums text-slate-300">
+                              ${r.offered_fee.toFixed(1)}M{' '}
+                              <span className="text-slate-500">vs ${r.valuation.toFixed(1)}M</span>
+                            </td>
+                            <td className="py-2.5 pl-4 text-rose-300">{r.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filteredRejectedTransfers.length > LIST_PAGE_SIZE && (
+                    <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-xs text-slate-400">
+                      <span className="font-mono tabular-nums">
+                        Showing {(safeRejPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeRejPage * LIST_PAGE_SIZE, filteredRejectedTransfers.length)} of {filteredRejectedTransfers.length}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeRejPage <= 1}
+                          onClick={() => setRejectedPage((p) => Math.max(1, p - 1))}
+                          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                        >
+                          Prev
+                        </button>
+                        <span className="font-mono tabular-nums px-1.5 text-slate-300">
+                          {safeRejPage} / {rejTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeRejPage >= rejTotalPages}
+                          onClick={() => setRejectedPage((p) => Math.min(rejTotalPages, p + 1))}
+                          className="rounded border border-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </section>
         </div>
       )}
@@ -2305,39 +2514,75 @@ export function AwardsView({
               </p>
               {digest.significantInjuries.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500">No significant injuries this season.</p>
-              ) : (
-                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
-                  {digest.significantInjuries.map((inj, idx) => (
-                    <button
-                      key={`${inj.name}_${idx}`}
-                      type="button"
-                      onClick={() =>
-                        onInspect({ kind: 'player', name: inj.name, club: inj.club, league: inj.league })
-                      }
-                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
-                          <span>{inj.name}</span>
-                          <span className="text-slate-400 font-normal">({inj.overall} OVR)</span>
-                          {inj.career_ending && (
-                            <span className="rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
-                              CAREER-ENDING
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {inj.club} · {inj.league} · {inj.competition}
-                          {inj.diagnosis ? ` · ${inj.diagnosis}` : ''}
+              ) : (() => {
+                const injTotalPages = Math.max(1, Math.ceil(digest.significantInjuries.length / LIST_PAGE_SIZE));
+                const safeInjPage = Math.min(injuriesPage, injTotalPages);
+                const pagedInjuries = digest.significantInjuries.slice(
+                  (safeInjPage - 1) * LIST_PAGE_SIZE,
+                  safeInjPage * LIST_PAGE_SIZE
+                );
+                return (
+                  <>
+                    <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                      {pagedInjuries.map((inj, idx) => (
+                        <button
+                          key={`${inj.name}_${(safeInjPage - 1) * LIST_PAGE_SIZE + idx}`}
+                          type="button"
+                          onClick={() =>
+                            onInspect({ kind: 'player', name: inj.name, club: inj.club, league: inj.league })
+                          }
+                          className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                              <span>{inj.name}</span>
+                              <span className="text-slate-400 font-normal">({inj.overall} OVR)</span>
+                              {inj.career_ending && (
+                                <span className="rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                                  CAREER-ENDING
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {inj.club} · {inj.league} · {inj.competition}
+                              {inj.diagnosis ? ` · ${inj.diagnosis}` : ''}
+                            </div>
+                          </div>
+                          <span className="font-mono font-semibold text-red-400 tabular-nums shrink-0">
+                            {inj.career_ending ? 'Career Over' : `${inj.weeks_out} wks`}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {digest.significantInjuries.length > LIST_PAGE_SIZE && (
+                      <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 text-xs text-slate-400">
+                        <span className="font-mono tabular-nums">
+                          {(safeInjPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeInjPage * LIST_PAGE_SIZE, digest.significantInjuries.length)} of {digest.significantInjuries.length}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeInjPage <= 1}
+                            onClick={() => setInjuriesPage((p) => Math.max(1, p - 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Prev
+                          </button>
+                          <span className="font-mono tabular-nums">{safeInjPage}/{injTotalPages}</span>
+                          <button
+                            type="button"
+                            disabled={safeInjPage >= injTotalPages}
+                            onClick={() => setInjuriesPage((p) => Math.min(injTotalPages, p + 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Next
+                          </button>
                         </div>
                       </div>
-                      <span className="font-mono font-semibold text-red-400 tabular-nums shrink-0">
-                        {inj.career_ending ? 'Career Over' : `${inj.weeks_out} wks`}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </>
+                );
+              })()}
             </section>
 
             {/* Career Milestones */}
@@ -2350,31 +2595,67 @@ export function AwardsView({
               </p>
               {digest.seasonMilestones.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500">No new milestones reached this season.</p>
-              ) : (
-                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
-                  {digest.seasonMilestones.map((m, idx) => (
-                    <button
-                      key={`${m.player}_${idx}`}
-                      type="button"
-                      onClick={() => onInspect({ kind: 'player', name: m.player, club: m.club })}
-                      className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-100">{m.player}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {m.club} · {m.age}yo
+              ) : (() => {
+                const msTotalPages = Math.max(1, Math.ceil(digest.seasonMilestones.length / LIST_PAGE_SIZE));
+                const safeMsPage = Math.min(milestonesPage, msTotalPages);
+                const pagedMilestones = digest.seasonMilestones.slice(
+                  (safeMsPage - 1) * LIST_PAGE_SIZE,
+                  safeMsPage * LIST_PAGE_SIZE
+                );
+                return (
+                  <>
+                    <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                      {pagedMilestones.map((m, idx) => (
+                        <button
+                          key={`${m.player}_${(safeMsPage - 1) * LIST_PAGE_SIZE + idx}`}
+                          type="button"
+                          onClick={() => onInspect({ kind: 'player', name: m.player, club: m.club })}
+                          className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                        >
+                          <div>
+                            <div className="font-semibold text-slate-100">{m.player}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {m.club} · {m.age}yo
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-medium text-amber-400">{m.milestone}</div>
+                            <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                              {m.value} {m.stat}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    {digest.seasonMilestones.length > LIST_PAGE_SIZE && (
+                      <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 text-xs text-slate-400">
+                        <span className="font-mono tabular-nums">
+                          {(safeMsPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeMsPage * LIST_PAGE_SIZE, digest.seasonMilestones.length)} of {digest.seasonMilestones.length}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeMsPage <= 1}
+                            onClick={() => setMilestonesPage((p) => Math.max(1, p - 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Prev
+                          </button>
+                          <span className="font-mono tabular-nums">{safeMsPage}/{msTotalPages}</span>
+                          <button
+                            type="button"
+                            disabled={safeMsPage >= msTotalPages}
+                            onClick={() => setMilestonesPage((p) => Math.min(msTotalPages, p + 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Next
+                          </button>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="font-medium text-amber-400">{m.milestone}</div>
-                        <div className="font-mono text-[11px] text-slate-400 tabular-nums">
-                          {m.value} {m.stat}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </>
+                );
+              })()}
             </section>
           </div>
 
@@ -2384,56 +2665,90 @@ export function AwardsView({
               <h2 className="font-display text-base font-semibold text-slate-100">
                 Final Whistle — Retired in {digest.year} ({digest.retiredThisYear.length})
               </h2>
-              {digest.retiredThisYear.length === 0 ? (
+              {sortedRetirements.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500">
                   No players retired this season (or season loaded from external save).
                 </p>
-              ) : (
-                <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
-                  {[...digest.retiredThisYear]
-                    .sort((a, b) => b.career_ballon_dor_wins - a.career_ballon_dor_wins || b.career_goals - a.career_goals)
-                    .map((r) => {
-                      const tag = getRetirementTag(r.retirement_reason);
-                      return (
-                        <button
-                          key={r.name}
-                          type="button"
-                          onClick={() =>
-                            onInspect({ kind: 'player', name: r.name, club: r.club, league: r.league, retired: true })
-                          }
-                          className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
-                              <span>{r.name}</span>
-                              {r.career_ballon_dor_wins > 0 && (
-                                <span className="text-amber-400">
-                                  ({r.career_ballon_dor_wins}× BdO)
-                                </span>
-                              )}
-                              {tag && (
-                                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${tag.cls}`}>
-                                  {tag.label}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {r.club} ({r.league}) · {r.position} · Age {r.age} · OVR {r.overall}
-                            </div>
-                            {r.retirement_detail && r.retirement_reason && r.retirement_reason !== 'NATURAL_AGE' && (
-                              <div className="text-[10px] text-slate-500 truncate">
-                                {r.retirement_detail}
+              ) : (() => {
+                const retTotalPages = Math.max(1, Math.ceil(sortedRetirements.length / LIST_PAGE_SIZE));
+                const safeRetPage = Math.min(retirementsPage, retTotalPages);
+                const pagedRetirements = sortedRetirements.slice(
+                  (safeRetPage - 1) * LIST_PAGE_SIZE,
+                  safeRetPage * LIST_PAGE_SIZE
+                );
+                return (
+                  <>
+                    <div className="mt-3 max-h-96 overflow-y-auto divide-y divide-white/5">
+                      {pagedRetirements.map((r) => {
+                        const tag = getRetirementTag(r.retirement_reason);
+                        return (
+                          <button
+                            key={r.name}
+                            type="button"
+                            onClick={() =>
+                              onInspect({ kind: 'player', name: r.name, club: r.club, league: r.league, retired: true })
+                            }
+                            className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-white/[0.04]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                                <span>{r.name}</span>
+                                {r.career_ballon_dor_wins > 0 && (
+                                  <span className="text-amber-400">
+                                    ({r.career_ballon_dor_wins}× BdO)
+                                  </span>
+                                )}
+                                {tag && (
+                                  <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${tag.cls}`}>
+                                    {tag.label}
+                                  </span>
+                                )}
                               </div>
-                            )}
-                          </div>
-                          <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums shrink-0">
-                            {r.career_apps} apps · {r.career_goals}G {r.career_assists}A
-                          </div>
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
+                              <div className="text-[11px] text-slate-400">
+                                {r.club} ({r.league}) · {r.position} · Age {r.age} · OVR {r.overall}
+                              </div>
+                              {r.retirement_detail && r.retirement_reason && r.retirement_reason !== 'NATURAL_AGE' && (
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  {r.retirement_detail}
+                                </div>
+                              )}
+                            </div>
+                            <div className="text-right font-mono text-[11px] text-slate-300 tabular-nums shrink-0">
+                              {r.career_apps} apps · {r.career_goals}G {r.career_assists}A
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {sortedRetirements.length > LIST_PAGE_SIZE && (
+                      <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 text-xs text-slate-400">
+                        <span className="font-mono tabular-nums">
+                          {(safeRetPage - 1) * LIST_PAGE_SIZE + 1}–{Math.min(safeRetPage * LIST_PAGE_SIZE, sortedRetirements.length)} of {sortedRetirements.length}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeRetPage <= 1}
+                            onClick={() => setRetirementsPage((p) => Math.max(1, p - 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Prev
+                          </button>
+                          <span className="font-mono tabular-nums">{safeRetPage}/{retTotalPages}</span>
+                          <button
+                            type="button"
+                            disabled={safeRetPage >= retTotalPages}
+                            onClick={() => setRetirementsPage((p) => Math.min(retTotalPages, p + 1))}
+                            className="rounded border border-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </section>
 
             {/* Farewell Watch 34+ */}

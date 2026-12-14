@@ -121,10 +121,15 @@ function computeNextThreshold(current: number, thresholds: number[]): number | n
   return null;
 }
 
+const milestoneWatchCache = new WeakMap<StateFile, MilestoneWatchReport>();
+
 export function computeMilestoneWatch(
   state: StateFile,
   _digest?: YearbookDigest | null
 ): MilestoneWatchReport {
+  const cachedReport = milestoneWatchCache.get(state);
+  if (cachedReport) return cachedReport;
+
   interface UnifiedCareerCandidate {
     id: string;
     name: string;
@@ -383,10 +388,12 @@ export function computeMilestoneWatch(
 
   imminentMilestones.sort((a, b) => b.priority - a.priority || a.remaining - b.remaining);
 
-  return {
+  const report: MilestoneWatchReport = {
     recordChases,
     imminentMilestones: imminentMilestones.slice(0, 120),
   };
+  milestoneWatchCache.set(state, report);
+  return report;
 }
 
 // ---------------------------------------------------------------------------
@@ -431,10 +438,17 @@ export interface RivalryAlmanacReport {
   fiercestPair: RivalryPairEntry | null;
 }
 
+const NULL_MATCHES_KEY = {};
+const rivalryAlmanacCache = new WeakMap<StateFile, WeakMap<object, RivalryAlmanacReport>>();
+
 export function computeRivalryAlmanac(
   state: StateFile,
   matchesDb: MatchesDatabase | null
 ): RivalryAlmanacReport {
+  const dbKey = (matchesDb as object | null) || NULL_MATCHES_KEY;
+  const cachedReport = rivalryAlmanacCache.get(state)?.get(dbKey);
+  if (cachedReport) return cachedReport;
+
   const clubLeagueMap = new Map<string, string>();
   for (const [lgCode, lgInfo] of Object.entries(state.players || {})) {
     for (const cname of Object.keys(lgInfo.clubs || {})) {
@@ -547,13 +561,20 @@ export function computeRivalryAlmanac(
   );
 
   const historicCount = pairs.filter((p) => p.isHistoric).length;
-  return {
+  const report: RivalryAlmanacReport = {
     pairs,
     seasonDerbies,
     historicCount,
     emergingCount: pairs.length - historicCount,
     fiercestPair: pairs[0] ?? null,
   };
+  let dbMap = rivalryAlmanacCache.get(state);
+  if (!dbMap) {
+    dbMap = new WeakMap();
+    rivalryAlmanacCache.set(state, dbMap);
+  }
+  dbMap.set(dbKey, report);
+  return report;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,11 +628,19 @@ export interface GoalDnaReport {
   iconicGoalsByType: Record<string, IconicGoalRecord[]>;
 }
 
+const NULL_DIGEST_KEY = {};
+const goalDnaReportCache = new WeakMap<StateFile, WeakMap<object, WeakMap<object, GoalDnaReport>>>();
+
 export function computeGoalDnaReport(
   state: StateFile,
   matchesDb: MatchesDatabase | null,
   digest?: YearbookDigest | null
 ): GoalDnaReport {
+  const dbKey = (matchesDb as object | null) || NULL_MATCHES_KEY;
+  const digKey = (digest as object | null | undefined) || NULL_DIGEST_KEY;
+  const cachedReport = goalDnaReportCache.get(state)?.get(dbKey)?.get(digKey);
+  if (cachedReport) return cachedReport;
+
   const seasonCounts: Record<string, number> = {};
   const careerCounts: Record<string, number> = {};
   const leagueTypeCounts: Record<string, { total: number; counts: Record<string, number> }> = {};
@@ -942,7 +971,7 @@ export function computeGoalDnaReport(
     list.sort((a, b) => b.puskasScore - a.puskasScore);
   }
 
-  return {
+  const report: GoalDnaReport = {
     seasonTotal,
     careerTotal,
     seasonBreakdown: toBreakdown(seasonCounts, seasonTotal),
@@ -952,6 +981,18 @@ export function computeGoalDnaReport(
     attemptLeadersByType,
     iconicGoalsByType,
   };
+  let byDb = goalDnaReportCache.get(state);
+  if (!byDb) {
+    byDb = new WeakMap();
+    goalDnaReportCache.set(state, byDb);
+  }
+  let byDig = byDb.get(dbKey);
+  if (!byDig) {
+    byDig = new WeakMap();
+    byDb.set(dbKey, byDig);
+  }
+  byDig.set(digKey, report);
+  return report;
 }
 
 // ---------------------------------------------------------------------------

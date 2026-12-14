@@ -5,9 +5,9 @@ export const MATCH_MINUTES = 90;
 export const EXTRA_TIME_MINUTES = 120;
 export const MAX_SUBSTITUTIONS = 5;
 
-export const HOME_SHOT_BOOST = 1.1;
-export const HOME_XG_BOOST = 1.05;
-export const HOME_POSSESSION = 1.5;
+export const HOME_SHOT_BOOST = 1.03;
+export const HOME_XG_BOOST = 1.015;
+export const HOME_POSSESSION = 0.5;
 export const SHOT_BASE = 11.2;
 export const SHOT_ATT_SLOPE = 0.05;
 export const SHOT_MID_SLOPE = 0.008;
@@ -1005,7 +1005,7 @@ export const MIN_DEPTH: Record<string, number> = {
   ST: 1,
 };
 
-export const MAX_SQUAD_BUY = 25;
+export const MAX_SQUAD_BUY = 28;
 
 export const LEAGUES_CLUBS: Record<
   string,

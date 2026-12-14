@@ -1,45 +1,12 @@
-import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type Auth,
-  type User,
-} from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.appdata'] as const;
 
-let firebaseApp: FirebaseApp | null = null;
-let firebaseAuth: Auth | null = null;
+export type User = any;
 
-function ensureAuth(): Auth {
-  if (!firebaseApp) {
-    firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-  }
-  if (!firebaseAuth) {
-    firebaseAuth = getAuth(firebaseApp);
-  }
-  return firebaseAuth;
-}
-
-function createGoogleProvider(): GoogleAuthProvider {
-  const provider = new GoogleAuthProvider();
-  for (const scope of SCOPES) {
-    provider.addScope(scope);
-  }
-  provider.setCustomParameters({
-    prompt: 'consent',
-    include_granted_scopes: 'true',
-  });
-  return provider;
-}
-
-// Access token MUST remain in memory only (never localStorage or sessionStorage).
 let cachedAccessToken: string | null = null;
-let isSigningIn = false;
+let currentUser: User | null = null;
+let authChangeListener: ((snapshot: GoogleAuthSnapshot) => void) | null = null;
 
 export interface GoogleAuthSnapshot {
   user: User | null;
@@ -47,61 +14,95 @@ export interface GoogleAuthSnapshot {
   needsReconnect: boolean;
 }
 
+declare global {
+  interface Window {
+    google?: any;
+  }
+}
+
 export function initGoogleAuth(
   onChange: (snapshot: GoogleAuthSnapshot) => void
 ): () => void {
-  const auth = ensureAuth();
-  return onAuthStateChanged(auth, (user) => {
-    if (!user) {
-      cachedAccessToken = null;
-      onChange({ user: null, accessToken: null, needsReconnect: false });
-      return;
+  authChangeListener = onChange;
+  onChange({ user: currentUser, accessToken: cachedAccessToken, needsReconnect: false });
+  return () => {
+    if (authChangeListener === onChange) {
+      authChangeListener = null;
     }
-    if (cachedAccessToken) {
-      onChange({ user, accessToken: cachedAccessToken, needsReconnect: false });
-    } else if (!isSigningIn) {
-      cachedAccessToken = null;
-      onChange({ user, accessToken: null, needsReconnect: true });
-    }
-  });
+  };
 }
 
-async function verifyGrantedDriveScope(accessToken: string): Promise<boolean> {
-  try {
-    const res = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`
-    );
-    if (!res.ok) return true; // Let actual Drive API call decide if tokeninfo fails transiently
-    const info = (await res.json()) as { scope?: string };
-    const granted = (info.scope || '').split(/\s+/);
-    return granted.includes('https://www.googleapis.com/auth/drive.appdata');
-  } catch {
-    return true;
+function notifyAuthChange(user: User | null, accessToken: string | null, needsReconnect = false) {
+  currentUser = user;
+  cachedAccessToken = accessToken;
+  if (authChangeListener) {
+    authChangeListener({ user, accessToken, needsReconnect });
   }
 }
 
 export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
-  const auth = ensureAuth();
-  const provider = createGoogleProvider();
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Google Drive permission was not granted. Please try signing in again.');
-    }
-    const hasScope = await verifyGrantedDriveScope(credential.accessToken);
-    if (!hasScope) {
-      cachedAccessToken = null;
-      throw new Error(
-        'Google Drive permission was not granted on the consent screen. Click Reconnect Google Drive and make sure the Google Drive app data checkbox is checked.'
-      );
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
+  const clientId = firebaseConfig.oAuthClientId;
+  if (!clientId) {
+    throw new Error('Google OAuth Client ID is not configured.');
   }
+
+  return new Promise((resolve, reject) => {
+    const loadGis = () => {
+      if (window.google?.accounts?.oauth2) {
+        requestToken();
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = () => requestToken();
+      script.onerror = () => reject(new Error('Failed to load Google Identity Services.'));
+      document.head.appendChild(script);
+    };
+
+    const requestToken = () => {
+      try {
+        const client = window.google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: SCOPES.join(' '),
+          callback: async (response: any) => {
+            if (response.error) {
+              reject(new Error(response.error_description || response.error));
+              return;
+            }
+            const accessToken = response.access_token;
+            if (!accessToken) {
+              reject(new Error('Failed to obtain Google access token.'));
+              return;
+            }
+            try {
+              const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${accessToken}` },
+              });
+              const profile = await res.json();
+              const user: User = {
+                uid: profile.sub || profile.email || 'google_user',
+                email: profile.email || null,
+                displayName: profile.name || null,
+                photoURL: profile.picture || null,
+              };
+              cachedAccessToken = accessToken;
+              notifyAuthChange(user, accessToken, false);
+              resolve({ user, accessToken });
+            } catch (err) {
+              reject(err);
+            }
+          },
+        });
+        client.requestAccessToken({ prompt: 'consent' });
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    loadGis();
+  });
 }
 
 export function getAccessToken(): string | null {
@@ -110,10 +111,11 @@ export function getAccessToken(): string | null {
 
 export function invalidateAccessToken(): void {
   cachedAccessToken = null;
+  notifyAuthChange(currentUser, null, true);
 }
 
 export async function logoutGoogle(): Promise<void> {
-  const auth = ensureAuth();
   cachedAccessToken = null;
-  await signOut(auth);
+  currentUser = null;
+  notifyAuthChange(null, null, false);
 }

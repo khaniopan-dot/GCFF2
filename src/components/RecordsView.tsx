@@ -2220,7 +2220,7 @@ export function RecordsView({
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {filteredGoals.map((g) => (
+                    {filteredGoals.slice(0, 80).map((g) => (
                       <div key={g.id} className="rounded-md border border-white/10 bg-[#0B0F17]/80 p-4 text-xs space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">

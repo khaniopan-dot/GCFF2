@@ -335,6 +335,8 @@ export interface CareerInternationalStats {
   allover_league_wins: number;
   tournament_trophies: number;
   call_up_history: InternationalCallUpEntry[];
+  goal_types?: Partial<Record<GoalType, number>>;
+  shot_types?: Partial<Record<GoalType, ShotTypeEntry>>;
 }
 
 export interface Player {
@@ -403,6 +405,8 @@ export interface Player {
   _milestones_seen?: Record<string, boolean>;
   _dev_acc?: number;
   retiring_at_contract_end?: boolean;
+  transfer_listed?: boolean;
+  transfer_list_reason?: string;
   loan_info?: PlayerLoanInfo | null;
   trait_trained_by?: Record<string, { club: string; season: number; week: number; quality: number }>;
   iconic_goals?: IconicGoalRecord[];
@@ -1004,6 +1008,7 @@ export interface Club {
   stadium: { name: string; capacity: number };
   manager: ClubManager;
   academy_rating: number;
+  academy_focus?: string;
   facilities?: ClubFacilities;
   abandoned_facilities?: Partial<Record<keyof ClubFacilities, boolean>>;
   coaches?: ClubCoach[]; // max 5
@@ -1576,6 +1581,7 @@ export interface StateFile {
     sim_mode?: 'weekly' | 'season';
   };
   players: Record<string, LeagueEntry>;
+  free_agents?: Player[];
   records: Record<string, AllTimeRecord>;
   history: SeasonHistoryEntry[];
   retired_players: RetiredPlayer[];

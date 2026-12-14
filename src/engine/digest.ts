@@ -632,8 +632,24 @@ export function buildYearbookDigest(
       }
     }
   }
-  const richestMove = thisSeasonTransfers.length
-    ? thisSeasonTransfers.reduce((best, cur) =>
+  for (const fa of state.free_agents || []) {
+    for (const t of fa.career_stats?.transfers || []) {
+      if (t.season === season) {
+        thisSeasonTransfers.push({
+          ...t,
+          player_name: fa.name,
+          player_pos: fa.position,
+          current_club: 'Free Agency',
+          current_league: 'FA',
+          career_bdor_wins_now: fa.career_stats?.ballon_dor_wins || 0,
+        });
+      }
+    }
+  }
+  const signedTransfers = thisSeasonTransfers.filter((t) => t.to !== 'Free Agency' && t.kind !== 'release');
+  const richestPool = signedTransfers.length ? signedTransfers : thisSeasonTransfers;
+  const richestMove = richestPool.length
+    ? richestPool.reduce((best, cur) =>
         (cur.market_value_at_transfer || 0) > (best.market_value_at_transfer || 0) ? cur : best
       )
     : null;

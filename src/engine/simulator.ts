@@ -6,6 +6,8 @@ import {
   EXTRA_TIME_MINUTES,
   FAST_DECLINE_ATTRS,
   FORMATIONS,
+  GEN_GK_ATTRS,
+  GEN_STYLE_MODS,
   GK_ATTRS,
   GK_TRAITS,
   HEIGHT_RANGE,
@@ -98,6 +100,7 @@ import {
   createInitialClubFinances,
   emptySeasonExpenses,
   emptySeasonRevenue,
+  generateFreeAgentPool,
   getMarketValuationBreakdown,
   marketValue,
   migrateState,
@@ -179,6 +182,7 @@ import type {
   PuskasContender,
   RejectedTransferRecord,
   RepChangeEntry,
+  RetiredPlayer,
   RetirementReason,
   SeasonAwardWinnersSummary,
   SeasonStats,
@@ -186,6 +190,7 @@ import type {
   StandingRow,
   StateFile,
   TacticalProfile,
+  TransferRecord,
   WorldCupData,
   WorldHealthStats,
   YearbookDigest,
@@ -661,12 +666,15 @@ function progressPlayer(
       (planWantsKeep ||
         p.overall >= (isTier2 ? 64 : 74) ||
         ['Generational', 'Star', 'Important', 'Starting'].includes(p.squad_role));
+    const isSquadDepthOrVet =
+      p.squad_role === 'Squad' || p.squad_role === 'Fringe' || p.age >= 29;
     const playerWantsToStay =
-      ((club?.morale ?? 75) >= 65 ? 0.72 : 0.45) +
+      ((club?.morale ?? 75) >= 65 ? 0.58 : 0.38) +
       (isOneClubLoyal(p, club || ({ reputation: rep } as Club)) ? 0.25 : 0) +
-      (playerPlan?.contractDirective === 'Lock Long-Term' ? 0.1 : 0);
+      (playerPlan?.contractDirective === 'Lock Long-Term' ? 0.14 : 0) -
+      (isSquadDepthOrVet ? 0.12 : 0);
 
-    if (canAffordRenewal && clubWantsRenewal && rng.random() < Math.min(0.94, playerWantsToStay)) {
+    if (canAffordRenewal && clubWantsRenewal && rng.random() < Math.min(0.92, Math.max(0.2, playerWantsToStay))) {
       p.contract_years_remaining =
         playerPlan?.contractDirective === 'Lock Long-Term' ? rng.randint(4, 5) : rng.randint(2, 4);
       p.weekly_wage = demandedWage;
@@ -689,6 +697,30 @@ function progressPlayer(
     } else if (p.contract_years_remaining <= 0) {
       // Deliberately stays at 0 -> enters Summer window as a Bosman $0 Free Agent!
       p.contract_years_remaining = 0;
+      p.transfer_listed = false;
+      p.transfer_list_reason = undefined;
+    } else if (p.contract_years_remaining === 1) {
+      // Refused extension or club wants to cash in before Bosman free -> talk & transfer-list valuable players; let low-value fringe expire
+      const valM = (p.market_value || 0) / 1_000_000;
+      const hasResaleValue = valM >= (isTier2 ? 2.5 : 10) && p.overall >= (isTier2 ? 64 : 74) && p.age <= 32;
+      if (hasResaleValue) {
+        p.transfer_listed = true;
+        p.transfer_list_reason = !clubWantsRenewal
+          ? 'Club Cash-In Before Expiry'
+          : 'Refused Extension — Listed for Cash-In';
+        p.morale_drivers = [
+          ...(p.morale_drivers || []).filter((d) => d.id !== 'transfer_listed'),
+          {
+            id: 'transfer_listed',
+            label: 'Transfer Listed After Talks',
+            delta: -2,
+            impact: 'negative',
+            detail: !clubWantsRenewal
+              ? 'Club opted to market player for a transfer fee rather than renew.'
+              : 'Declined contract extension to explore a move; club listed player to recoup value.',
+          },
+        ];
+      }
     }
   }
 
@@ -864,7 +896,26 @@ export function generateNewgen(
   clubObj?: Club,
   techBaseYear = DEFAULT_TECH_BASE_YEAR
 ): Player {
-  const pos = neededPos.length ? rng.choice(neededPos) : rng.choice(SQUAD_POSITIONS);
+  const academyStyle = clubObj?.academy_focus || clubObj?.playing_style || 'Balanced';
+  if (clubObj && !clubObj.academy_focus) clubObj.academy_focus = academyStyle;
+  const styleBiasSlots = new Set<string>(
+    academyStyle.includes('Wing')
+      ? ['LW', 'RW', 'LB', 'RB']
+      : academyStyle.includes('Tiki') || academyStyle.includes('Possession') || academyStyle.includes('Positional')
+      ? ['CM', 'CAM', 'CDM']
+      : academyStyle.includes('Catenaccio') || academyStyle.includes('Park') || academyStyle.includes('Low-Block')
+      ? ['CB', 'CDM', 'GK']
+      : academyStyle.includes('Counter')
+      ? ['ST', 'LW', 'RW']
+      : ['CB', 'CM', 'ST']
+  );
+  const styleMatchedNeeded = neededPos.filter((np) => styleBiasSlots.has(np));
+  const pos =
+    styleMatchedNeeded.length > 0 && rng.random() < 0.65
+      ? rng.choice(styleMatchedNeeded)
+      : neededPos.length
+      ? rng.choice(neededPos)
+      : rng.choice(SQUAD_POSITIONS);
   const age = rng.randint(16, 19);
 
   const canGenerational = allowGenerational && !isTier2;
@@ -951,6 +1002,15 @@ export function generateNewgen(
     Tempo: clamp(initial + rng.randint(-5, 5)),
     Moral: clamp(rng.randint(68, 86)),
   };
+
+  // Shape newgen attributes to reflect club's academy & tactical style focus
+  const styleMods = GEN_STYLE_MODS[academyStyle] || {};
+  const academyScale = academyScore >= 78 ? 1.0 : 0.78;
+  for (const [k, delta] of Object.entries(styleMods)) {
+    if (!(k in attrs)) continue;
+    if (isGk && !GEN_GK_ATTRS.has(k)) continue;
+    (attrs as Record<string, number>)[k] = clamp((attrs as Record<string, number>)[k] + Math.round(delta * academyScale));
+  }
 
   const nTr = rng.weightedChoice([1, 2, 3], [50, 35, 15]);
 
@@ -1044,6 +1104,331 @@ export function isOneClubLoyal(p: Player, club: Club): boolean {
   return loyalSoul && p.overall >= 75;
 }
 
+export interface ClubSeasonDealTargets {
+  isPromoted: boolean;
+  totalArrivalsTarget: number;
+  summerArrivalsTarget: number;
+  minDeparturesTarget: number;
+  maxLoansInSeason: number;
+  maxFreeAgentsInSeason: number;
+}
+
+export interface ClubDealCounts {
+  arrivals: number;
+  departures: number;
+  transfersIn: number;
+  transfersOut: number;
+  freeAgentsIn: number;
+  releasesOut: number;
+  loansIn: number;
+  loansOut: number;
+}
+
+export function isNewlyPromotedClub(club: Club, season: number): boolean {
+  return club.division_history?.[String(season - 1)]?.status === 'PROMOTED';
+}
+
+export function getClubSeasonDealTargets(
+  cname: string,
+  club: Club,
+  season: number
+): ClubSeasonDealTargets {
+  const isPromoted = isNewlyPromotedClub(club, season);
+  const h1 = hashPlayerId(`${cname}::${season}::arr`);
+  const h2 = hashPlayerId(`${cname}::${season}::win`);
+  const h3 = hashPlayerId(`${cname}::${season}::dep`);
+  const h4 = hashPlayerId(`${cname}::${season}::loan`);
+  const h5 = hashPlayerId(`${cname}::${season}::fa`);
+
+  if (isPromoted) {
+    const totalArrivalsTarget = 10 + (h1 % 3); // 10, 11, or 12
+    const winterShare = totalArrivalsTarget === 12 ? 3 : 2 + (h2 % 2); // 2 or 3
+    const summerArrivalsTarget = totalArrivalsTarget - winterShare; // 7, 8, or 9
+    const minDeparturesTarget = totalArrivalsTarget + 1 + (h3 % 3); // 11..14
+    const maxLoansInSeason = 3 + (h4 % 2); // 3..4
+    const maxFreeAgentsInSeason = 3 + (h5 % 2); // 3..4
+    return {
+      isPromoted,
+      totalArrivalsTarget,
+      summerArrivalsTarget,
+      minDeparturesTarget,
+      maxLoansInSeason,
+      maxFreeAgentsInSeason,
+    };
+  }
+
+  const totalArrivalsTarget = 6 + (h1 % 2); // 6 or 7
+  const winterShare = totalArrivalsTarget === 7 ? (h2 % 2 === 0 ? 2 : 1) : (h2 % 3 === 0 ? 2 : 1); // 1 or 2
+  const summerArrivalsTarget = totalArrivalsTarget - winterShare; // 4, 5, or 6
+  const minDeparturesTarget = totalArrivalsTarget + 1 + (h3 % 2); // 7..9
+  const maxLoansInSeason = 1 + (h4 % 2); // 1..2
+  const maxFreeAgentsInSeason = 2 + (h5 % 2); // 2..3
+  return {
+    isPromoted,
+    totalArrivalsTarget,
+    summerArrivalsTarget,
+    minDeparturesTarget,
+    maxLoansInSeason,
+    maxFreeAgentsInSeason,
+  };
+}
+
+export function countSeasonClubDeals(
+  db: Record<string, LeagueEntry>,
+  season: number,
+  freeAgents?: Player[],
+  retiredPlayers?: RetiredPlayer[]
+): Map<string, ClubDealCounts> {
+  const map = new Map<string, ClubDealCounts>();
+  const ensure = (cname: string): ClubDealCounts => {
+    let cur = map.get(cname);
+    if (!cur) {
+      cur = {
+        arrivals: 0,
+        departures: 0,
+        transfersIn: 0,
+        transfersOut: 0,
+        freeAgentsIn: 0,
+        releasesOut: 0,
+        loansIn: 0,
+        loansOut: 0,
+      };
+      map.set(cname, cur);
+    }
+    return cur;
+  };
+
+  for (const lg of Object.values(db)) {
+    for (const cname of Object.keys(lg.clubs || {})) {
+      ensure(cname);
+    }
+  }
+
+  const scanPlayer = (transfers?: TransferRecord[], loans?: LoanAgreementRecord[]) => {
+    const sameSeasonLoanPairs = new Set<string>();
+    for (const ls of loans || []) {
+      if (ls.season !== season) continue;
+      if (ls.from && ls.to) sameSeasonLoanPairs.add(`${ls.from}::${ls.to}`);
+      if (ls.to && ls.to !== 'Free Agency') {
+        const dst = ensure(ls.to);
+        dst.arrivals += 1;
+        dst.loansIn += 1;
+      }
+      if (ls.from && ls.from !== 'Free Agency') {
+        const src = ensure(ls.from);
+        src.departures += 1;
+        src.loansOut += 1;
+      }
+    }
+    for (const tr of transfers || []) {
+      if (tr.season !== season) continue;
+      if (tr.window === 'Loan Option' && sameSeasonLoanPairs.has(`${tr.from}::${tr.to}`)) {
+        continue;
+      }
+      if (tr.to && tr.to !== 'Free Agency') {
+        const dst = ensure(tr.to);
+        dst.arrivals += 1;
+        if (tr.is_free_agent) dst.freeAgentsIn += 1;
+        else dst.transfersIn += 1;
+      }
+      if (tr.from && tr.from !== 'Free Agency') {
+        const src = ensure(tr.from);
+        src.departures += 1;
+        if (tr.kind === 'release' || tr.to === 'Free Agency') src.releasesOut += 1;
+        else src.transfersOut += 1;
+      }
+    }
+  };
+
+  for (const lg of Object.values(db)) {
+    for (const club of Object.values(lg.clubs || {})) {
+      for (const p of club.players || []) {
+        scanPlayer(p.career_stats?.transfers, p.career_stats?.loan_spells);
+      }
+    }
+  }
+  for (const fa of freeAgents || []) {
+    scanPlayer(fa.career_stats?.transfers, fa.career_stats?.loan_spells);
+  }
+  for (const rp of retiredPlayers || []) {
+    if (rp.retired_year === season) {
+      scanPlayer(rp.career_stats?.transfers, rp.career_stats?.loan_spells);
+    }
+  }
+
+  return map;
+}
+
+export function ensureFreeAgentPool(
+  db: Record<string, LeagueEntry>,
+  freeAgents: Player[],
+  season: number,
+  rng: RNG,
+  minCount = 120,
+  retiredPlayers?: RetiredPlayer[]
+): void {
+  if (freeAgents.length >= minCount) return;
+  const usedNames = new Set<string>();
+  for (const lg of Object.values(db)) {
+    for (const club of Object.values(lg.clubs || {})) {
+      for (const p of club.players || []) usedNames.add(p.name);
+    }
+  }
+  for (const fa of freeAgents) usedNames.add(fa.name);
+  for (const rp of retiredPlayers || []) if (rp.name) usedNames.add(rp.name);
+  const needed = minCount - freeAgents.length;
+  const startIdx = freeAgents.length + Math.floor(rng.random() * 10000) + 1;
+  freeAgents.push(...generateFreeAgentPool(needed, season, rng, usedNames, startIdx));
+}
+
+export function ageAndCleanFreeAgents(
+  freeAgents: Player[],
+  retiredPlayers: RetiredPlayer[],
+  season: number,
+  rng: RNG,
+  maxPool = 220
+): void {
+  const survivors: Player[] = [];
+  for (const p of freeAgents) {
+    p.age += 1;
+    p.season_stats = blankSeasonStats();
+    p.previous_season_overall = p.overall;
+    p.contract_years_remaining = 0;
+    p.condition = 100;
+    p.sharpness = 75;
+    if (p.age >= 30) {
+      const decline = p.age >= 33 ? rng.randint(1, 3) : rng.random() < 0.6 ? 1 : 0;
+      p.overall = clamp(p.overall - decline, 48, 95);
+    }
+    p.squad_role = roleFor({ overall: p.overall, age: p.age, squad_role: p.squad_role, potential: p.potential });
+    recalculatePlayerMarketValue(p);
+
+    const lastTransferSeason = p.career_stats?.transfers?.[p.career_stats.transfers.length - 1]?.season ?? season - 2;
+    const unattachedSeasons = Math.max(1, season - lastTransferSeason);
+    const shouldRetire =
+      p.age >= 35 ||
+      p.overall < 57 ||
+      (p.age >= 32 && rng.random() < 0.55) ||
+      (unattachedSeasons >= 2 && p.overall < 68 && rng.random() < 0.65);
+
+    if (shouldRetire) {
+      const cw = careerWithSeason(p);
+      const peakOvr = Math.max(p.peak_overall ?? p.overall, p.overall);
+      retiredPlayers.push({
+        id: p.id,
+        name: p.name,
+        age_at_retirement: p.age,
+        club_at_retirement: 'Free Agency',
+        league_at_retirement: 'FA',
+        overall_at_retirement: p.overall,
+        peak_overall: peakOvr,
+        peak_overall_year: p.peak_overall_year,
+        peak_club: p.peak_club ?? 'Free Agency',
+        position: p.position,
+        nationality: p.nationality || 'England',
+        career_stats: cw,
+        retired_year: season,
+        retirement_reason: 'NATURAL_AGE',
+        retirement_detail: `Retired from free agency at age ${p.age}`,
+        internationalRetired: p.internationalRetired,
+        internationalRetiredYear: p.internationalRetiredYear,
+        internationalStats: p.internationalStats,
+      });
+    } else {
+      survivors.push(p);
+    }
+  }
+
+  survivors.sort((a, b) => b.overall - a.overall || a.age - b.age);
+  if (survivors.length > maxPool) {
+    const trimmed = survivors.splice(maxPool);
+    for (const p of trimmed) {
+      const cw = careerWithSeason(p);
+      retiredPlayers.push({
+        id: p.id,
+        name: p.name,
+        age_at_retirement: p.age,
+        club_at_retirement: 'Free Agency',
+        league_at_retirement: 'FA',
+        overall_at_retirement: p.overall,
+        peak_overall: Math.max(p.peak_overall ?? p.overall, p.overall),
+        peak_overall_year: p.peak_overall_year,
+        peak_club: p.peak_club ?? 'Free Agency',
+        position: p.position,
+        nationality: p.nationality || 'England',
+        career_stats: cw,
+        retired_year: season,
+        retirement_reason: 'NATURAL_AGE',
+        retirement_detail: `Stepped away from professional football at age ${p.age}`,
+        internationalRetired: p.internationalRetired,
+        internationalRetiredYear: p.internationalRetiredYear,
+        internationalStats: p.internationalStats,
+      });
+    }
+  }
+  freeAgents.length = 0;
+  freeAgents.push(...survivors);
+}
+
+export function releasePlayerToFreeAgency(
+  p: Player,
+  sLg: string,
+  sName: string,
+  club: Club,
+  freeAgents: Player[],
+  season: number,
+  windowName: string
+): boolean {
+  const idx = club.players.indexOf(p);
+  if (idx === -1) return false;
+  club.players.splice(idx, 1);
+
+  const prevS = p.season_stats || blankSeasonStats();
+  const prevR =
+    prevS.rating_count > 0 ? Math.round((prevS.rating_sum / prevS.rating_count) * 100) / 100 : 0.0;
+  const preVal = p.market_value;
+  const cw = careerWithSeason(p);
+
+  p.pending_transfer = null;
+  p.loan_info = undefined;
+  p.is_captain = false;
+  p.mentored_by = null;
+  p.contract_years_remaining = 0;
+  p.release_clause = null;
+  recalculatePlayerMarketValue(p);
+
+  p.career_stats = p.career_stats || blankCareerStats();
+  p.career_stats.transfers = p.career_stats.transfers || [];
+  p.career_stats.transfers.push({
+    season,
+    window: windowName,
+    kind: 'release',
+    from: sName,
+    from_lg: sLg,
+    from_tier: getLeagueTier(sLg),
+    to: 'Free Agency',
+    to_lg: 'FA',
+    fee_paid: 0,
+    wage_agreed: 0,
+    is_free_agent: true,
+    prev_goals: prevS.goals || 0,
+    prev_assists: prevS.assists || 0,
+    prev_rating: prevR,
+    age_at_transfer: p.age,
+    overall_at_transfer: p.overall,
+    market_value_at_transfer: preVal,
+    bdor_wins_at_transfer: p.career_stats.ballon_dor_wins || 0,
+    career_goals_at_transfer: cw.goals || 0,
+    career_apps_at_transfer: cw.apps || 0,
+  });
+
+  if (club.finances) {
+    club.finances.weekly_wage_bill = calculateSquadWageBill(club.players, club.finances.league_wealth_tier);
+  }
+  freeAgents.push(p);
+  return true;
+}
+
 export interface TransferValuationQuote {
   isFreeAgent: boolean;
   fairFeeM: number;
@@ -1065,10 +1450,11 @@ export function evaluateTransferTerms(
   bTier: 1 | 2 = getLeagueTier(bLg),
   valBreakdownOverride?: ReturnType<typeof getMarketValuationBreakdown>
 ): TransferValuationQuote {
+  const isUnattachedFA = sLg === 'FA';
   const bWealth = buyer.finances?.league_wealth_tier ?? getLeagueWealthTier(bLg);
-  const sWealth = seller.finances?.league_wealth_tier ?? getLeagueWealthTier(sLg);
+  const sWealth = isUnattachedFA ? bWealth : seller.finances?.league_wealth_tier ?? getLeagueWealthTier(sLg);
   const contractLeft = target.contract_years_remaining ?? 2;
-  const isFreeAgent = contractLeft <= 0;
+  const isFreeAgent = isUnattachedFA || contractLeft <= 0;
 
   // Use dynamic valuation (already incorporates form, contract term & seasonal momentum)
   const valBreakdown = valBreakdownOverride || getMarketValuationBreakdown(target);
@@ -1079,14 +1465,13 @@ export function evaluateTransferTerms(
 
   let fairFeeM = isFreeAgent ? 0 : dynamicValM;
   if (isExpiringBargain) {
-    // Sellers facing Bosman risk soften asking price unless untouchable rival
     fairFeeM *= 0.92;
   } else if (!isFreeAgent && isSurgingTalent && kind !== 'surplus') {
-    // Sellers demand a hot-form premium for surging in-form players
     fairFeeM *= 1.08;
   }
 
-  const isDirectRival = sLg === bLg && (seller.reputation ?? 3.5) >= 4.0 && (buyer.reputation ?? 3.5) >= 4.0;
+  const isDirectRival =
+    !isUnattachedFA && sLg === bLg && (seller.reputation ?? 3.5) >= 4.0 && (buyer.reputation ?? 3.5) >= 4.0;
   if (!isFreeAgent && isDirectRival) {
     fairFeeM *= 1.32;
   }
@@ -1096,15 +1481,19 @@ export function evaluateTransferTerms(
   fairFeeM = Math.round(fairFeeM * 10) / 10;
 
   const buyerStance = buyer.manager?.season_plan?.financialStance;
-  const sellerStance = seller.manager?.season_plan?.financialStance;
-  const sellerPlayerPlan = seller.manager?.season_plan?.playerPlans?.find(
-    (pp) => pp.playerId === target.id || pp.playerName === target.name
-  );
+  const sellerStance = isUnattachedFA ? undefined : seller.manager?.season_plan?.financialStance;
+  const sellerPlayerPlan = isUnattachedFA
+    ? undefined
+    : seller.manager?.season_plan?.playerPlans?.find(
+        (pp) => pp.playerId === target.id || pp.playerName === target.name
+      );
   const sellerWantsCashout =
-    sellerPlayerPlan?.action === 'SELL_HIGH' ||
-    sellerPlayerPlan?.action === 'EXPIRING_CASHOUT' ||
-    sellerPlayerPlan?.action === 'SURPLUS_OFFLOAD' ||
-    (sellerStance === 'ACADEMY_PIPELINE' && target.age >= 27 && sellerPlayerPlan?.action !== 'CORNERSTONE');
+    !isUnattachedFA &&
+    (Boolean(target.transfer_listed) ||
+      sellerPlayerPlan?.action === 'SELL_HIGH' ||
+      sellerPlayerPlan?.action === 'EXPIRING_CASHOUT' ||
+      sellerPlayerPlan?.action === 'SURPLUS_OFFLOAD' ||
+      (sellerStance === 'ACADEMY_PIPELINE' && target.age >= 27 && sellerPlayerPlan?.action !== 'CORNERSTONE'));
 
   let offeredFeeM = 0;
   if (!isFreeAgent) {
@@ -1131,13 +1520,15 @@ export function evaluateTransferTerms(
 
   const curWage = target.weekly_wage ?? calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, seller.reputation, sWealth);
   const destWage = calculateWeeklyWage(target.overall, target.squad_role || 'Squad', target.age || 24, buyer.reputation, bWealth);
-  const wageBoost = isFreeAgent ? 1.18 : isSurgingTalent ? 1.14 : kind === 'ambition' ? 1.1 : 1.04;
-  const movingToLowerTier = (bTier === 2 && sTier === 1) || bWealth < sWealth * 0.78;
-  const offeredWage = movingToLowerTier
+  const wageBoost = isFreeAgent ? (isUnattachedFA ? 1.04 : 1.16) : isSurgingTalent ? 1.14 : kind === 'ambition' ? 1.1 : 1.04;
+  const movingToLowerTier = !isUnattachedFA && ((bTier === 2 && sTier === 1) || bWealth < sWealth * 0.78);
+  const offeredWage = isUnattachedFA
+    ? Math.max(bTier === 2 ? 2 : 3, Math.round(destWage * rng.uniform(0.92, 1.06)))
+    : movingToLowerTier
     ? Math.max(bTier === 2 ? 2 : 3, Math.round(Math.min(Math.max(curWage * wageBoost, destWage), destWage * 1.25) * rng.uniform(0.95, 1.08)))
     : Math.max(bTier === 2 ? 2 : 3, Math.round(Math.max(curWage * wageBoost, destWage) * rng.uniform(0.95, 1.12)));
 
-  if (bTier === 2 && sTier === 1 && target.overall >= 78) {
+  if (!isUnattachedFA && bTier === 2 && sTier === 1 && target.overall >= 78) {
     return {
       isFreeAgent,
       fairFeeM,
@@ -1145,6 +1536,16 @@ export function evaluateTransferTerms(
       offeredWage,
       canAfford: false,
       rejectReason: 'Tier 2 Club Cannot Attract Tier 1 Star',
+    };
+  }
+  if (isUnattachedFA && bTier === 2 && target.overall >= 79) {
+    return {
+      isFreeAgent,
+      fairFeeM,
+      offeredFeeM,
+      offeredWage,
+      canAfford: false,
+      rejectReason: 'Tier 2 Club Cannot Attract Star Free Agent',
     };
   }
 
@@ -1166,16 +1567,19 @@ export function evaluateTransferTerms(
     const canUseCredit = (buyer.board?.ambition ?? 5) >= 6 && (bFin.consecutive_deficit_years || 0) === 0;
     const cashFloor =
       bFin.balance < 0
-        ? bTier === 2 ? 0 : 0
+        ? 0
         : buyerStance === 'STRATEGIC_UPGRADE'
-        ? bTier === 2 ? 2.5 : 8.0
+        ? bTier === 2 ? 2.0 : 6.0
         : canUseCredit
         ? -(bTier === 2 ? 2.5 : 7.5) * bWealth
-        : bTier === 2 ? 0.5 : 1.5;
+        : bTier === 2 ? 0.4 : 1.2;
     if (!isFreeAgent && (offeredFeeM > bFin.transfer_budget || bFin.balance - offeredFeeM < cashFloor)) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Transfer Budget Insufficient' };
     }
-    const maxAllowedFactor = (bFin.consecutive_deficit_years || 0) >= 1 ? 0.98 : 1.04;
+    const maxAllowedFactor =
+      isFreeAgent || kind === 'surplus'
+        ? (bFin.consecutive_deficit_years || 0) >= 1 ? 1.03 : 1.1
+        : (bFin.consecutive_deficit_years || 0) >= 1 ? 1.0 : 1.06;
     if (bFin.weekly_wage_bill + offeredWage > bFin.wage_budget * maxAllowedFactor) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Wage Budget Cap Reached' };
     }
@@ -1185,13 +1589,17 @@ export function evaluateTransferTerms(
     const sellerHealthy =
       !sFin || (sFin.balance > (sTier === 2 ? 7 : 20) && (sFin.consecutive_deficit_years || 0) === 0);
     const clauseTriggered = Boolean(target.release_clause && offeredFeeM >= target.release_clause);
+    const isStarOrGen = target.squad_role === 'Generational' || target.squad_role === 'Star';
+    const isUntouchableCore =
+      sellerPlayerPlan?.action === 'CORNERSTONE' || isOneClubLoyal(target, seller);
     if (
       sellerHealthy &&
       !sellerWantsCashout &&
-      (target.squad_role === 'Generational' || target.squad_role === 'Star') &&
+      !target.transfer_listed &&
       contractLeft >= 2 &&
       !clauseTriggered &&
-      offeredFeeM < fairFeeM * 1.24
+      ((isUntouchableCore && offeredFeeM < fairFeeM * 1.42) ||
+        (isStarOrGen && offeredFeeM < fairFeeM * 1.28))
     ) {
       return {
         isFreeAgent,
@@ -1220,16 +1628,17 @@ export function evaluateTransferTerms(
         rejectReason: 'In-Form Surge Premium Not Met',
       };
     }
-    const minAcceptRatio = isExpiringBargain || sellerWantsCashout ? 0.82 : 0.9;
+    const minAcceptRatio = target.transfer_listed ? 0.78 : isExpiringBargain || sellerWantsCashout ? 0.82 : 0.9;
     if (kind !== 'surplus' && offeredFeeM < fairFeeM * minAcceptRatio) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Fee Below Valuation' };
     }
-    if (isDirectRival && !clauseTriggered && offeredFeeM < fairFeeM * 1.1) {
+    if (isDirectRival && !target.transfer_listed && !clauseTriggered && offeredFeeM < fairFeeM * 1.1) {
       return { isFreeAgent, fairFeeM, offeredFeeM, offeredWage, canAfford: false, rejectReason: 'Direct Rival Refusal' };
     }
   }
 
   if (
+    !isUnattachedFA &&
     !(bTier === 1 && sTier === 2) &&
     (buyer.reputation ?? 3.5) < (seller.reputation ?? 3.5) - 0.65 &&
     offeredWage < curWage * 1.45 &&
@@ -1262,10 +1671,11 @@ export function executeTransferMove(
   kind: 'ambition' | 'surplus' | 'peer' | 'youth',
   rng: RNG,
   quote?: TransferValuationQuote,
-  sTier: 1 | 2 = getLeagueTier(sLg),
+  sTier: 1 | 2 = sLg === 'FA' ? 1 : getLeagueTier(sLg),
   bTier: 1 | 2 = getLeagueTier(bLg)
 ): boolean {
-  if ((target.career_stats?.transfers || []).some((t) => t.season === season)) return false;
+  if ((target.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) return false;
+  const isUnattachedFA = sLg === 'FA' || sName === 'Free Agency';
   const resolved = quote || evaluateTransferTerms(target, sLg, seller, bLg, buyer, kind, rng, sTier, bTier);
   if (!resolved.canAfford) return false;
 
@@ -1280,11 +1690,17 @@ export function executeTransferMove(
   buyer.players.push(target);
 
   adjustMorale(buyer, kind === 'ambition' ? +0.6 : kind === 'peer' ? +0.4 : +0.2);
-  adjustMorale(seller, kind === 'ambition' ? -0.5 : kind === 'peer' ? -0.3 : -0.1);
+  if (!isUnattachedFA) {
+    adjustMorale(seller, kind === 'ambition' ? -0.5 : kind === 'peer' ? -0.3 : -0.1);
+  }
 
-  target.contract_years_remaining = rng.randint(3, 5);
+  target.contract_years_remaining = isUnattachedFA ? rng.randint(2, 4) : rng.randint(3, 5);
   target.weekly_wage = resolved.offeredWage;
-  const repStep = (buyer.reputation ?? 3.5) - (seller.reputation ?? 3.5);
+  target.pending_transfer = null;
+  target.loan_info = undefined;
+  target.transfer_listed = false;
+  target.transfer_list_reason = undefined;
+  const repStep = isUnattachedFA ? 0.25 : (buyer.reputation ?? 3.5) - (seller.reputation ?? 3.5);
   const transferMoraleBoost = repStep >= 0.2 ? 4 : repStep >= -0.2 ? 2 : 0;
   if (transferMoraleBoost > 0) {
     target.attributes.Moral = clamp((target.attributes.Moral ?? 75) + transferMoraleBoost, 28, 99);
@@ -1292,10 +1708,12 @@ export function executeTransferMove(
       ...(target.morale_drivers || []).filter((d) => d.id !== 'fresh_transfer'),
       {
         id: 'fresh_transfer',
-        label: repStep >= 0.2 ? 'Ambitious Step-Up Move' : 'Fresh Club Challenge',
+        label: isUnattachedFA ? 'Free Agency Signing' : repStep >= 0.2 ? 'Ambitious Step-Up Move' : 'Fresh Club Challenge',
         delta: transferMoraleBoost,
         impact: 'positive',
-        detail: `Joined ${bName} from ${sName} (${windowName} ${season}) on $${resolved.offeredWage}K/wk.`,
+        detail: isUnattachedFA
+          ? `Signed for ${bName} as a free agent (${windowName} ${season}) on $${resolved.offeredWage}K/wk.`
+          : `Joined ${bName} from ${sName} (${windowName} ${season}) on $${resolved.offeredWage}K/wk.`,
       },
     ];
   }
@@ -1316,7 +1734,7 @@ export function executeTransferMove(
       Math.round((buyer.finances.season_expenses.transfer_fees + feeM) * 100) / 100;
     buyer.finances.weekly_wage_bill = calculateSquadWageBill(buyer.players, buyer.finances.league_wealth_tier);
   }
-  if (seller.finances) {
+  if (!isUnattachedFA && seller.finances) {
     seller.finances.balance = Math.round((seller.finances.balance + feeM) * 100) / 100;
     seller.finances.transfer_budget =
       Math.round((seller.finances.transfer_budget + feeM * 0.55) * 100) / 100;
@@ -1331,9 +1749,9 @@ export function executeTransferMove(
     season,
     window: windowName,
     kind,
-    from: sName,
-    from_lg: sLg,
-    from_tier: sTier,
+    from: isUnattachedFA ? 'Free Agency' : sName,
+    from_lg: isUnattachedFA ? 'FA' : sLg,
+    ...(isUnattachedFA ? {} : { from_tier: sTier }),
     to: bName,
     to_lg: bLg,
     to_tier: bTier,
@@ -1365,6 +1783,14 @@ export interface TransferExecutedEvent {
   kind: 'ambition' | 'surplus' | 'peer' | 'youth';
 }
 
+export interface TransferWindowOptions {
+  freeAgents?: Player[];
+  retiredPlayers?: RetiredPlayer[];
+  maxClubArrivalsThisCall?: number;
+  windowProgressFraction?: number;
+  reserveLoanSlots?: boolean;
+}
+
 export function runTransferWindow(
   db: Record<string, LeagueEntry>,
   season: number,
@@ -1373,9 +1799,10 @@ export function runTransferWindow(
   maxMoves?: number,
   rejectedLog?: RejectedTransferRecord[],
   touchedClubsOut?: Set<Club>,
-  onTransferExecuted?: (ev: TransferExecutedEvent) => void
+  onTransferExecuted?: (ev: TransferExecutedEvent) => void,
+  options?: TransferWindowOptions
 ): number {
-  // Ensure every player enters the window with fresh dynamic valuation (form, contract & momentum)
+  const freeAgents = options?.freeAgents;
   for (const lg of Object.values(db)) {
     for (const c of Object.values(lg.clubs)) {
       for (const p of c.players || []) {
@@ -1383,15 +1810,25 @@ export function runTransferWindow(
       }
     }
   }
+  for (const fa of freeAgents || []) {
+    recalculatePlayerMarketValue(fa);
+  }
+
   let moved = 0;
   const isSummer = windowName === 'Summer';
-  const minKeep = isSummer ? 18 : 19;
-  const maxBuysPerClub = isSummer ? 2 : 1;
-  const maxSellsPerClub = isSummer ? 4 : 2;
+  const minKeep = isSummer ? 19 : 20;
+  const maxSellsPerClub = isSummer ? 10 : 5;
+  const progressFraction = Math.max(0.15, Math.min(1.0, options?.windowProgressFraction ?? 1.0));
+  const maxClubArrivalsThisCall = options?.maxClubArrivalsThisCall ?? 99;
+  const reserveLoanSlots = options?.reserveLoanSlots ?? true;
+
   const movedKeys = new Set<string>();
   const buysCount: Record<string, number> = {};
   const sellsCount: Record<string, number> = {};
-  const tierOf = (lgCode: string): 1 | 2 => getLeagueTier(lgCode, db[lgCode]);
+  const tierOf = (lgCode: string): 1 | 2 => (lgCode === 'FA' ? 1 : getLeagueTier(lgCode, db[lgCode]));
+
+  const seasonDeals = countSeasonClubDeals(db, season, freeAgents, options?.retiredPlayers);
+  const targetsByClub = new Map<string, ClubSeasonDealTargets>();
 
   const recordRejection = (
     p: Player,
@@ -1399,7 +1836,7 @@ export function runTransferWindow(
     to: string,
     quote: TransferValuationQuote
   ) => {
-    if (!rejectedLog || rejectedLog.length >= 45 || p.overall < 76) return;
+    if (!rejectedLog || rejectedLog.length >= 60 || p.overall < 76) return;
     if (rejectedLog.some((r) => r.player_name === p.name && r.to === to && r.window === windowName)) return;
     rejectedLog.push({
       season,
@@ -1418,12 +1855,37 @@ export function runTransferWindow(
   const allClubsRaw: Array<{ lg: string; cname: string; club: Club; sortScore: number }> = [];
   for (const [lg, info] of Object.entries(db)) {
     for (const [cname, cinfo] of Object.entries(info.clubs)) {
-      const sortScore = cinfo.reputation + ((cinfo.morale ?? 75.0) - 75.0) * 0.04 + rng.uniform(-0.25, 0.25);
+      const targets = getClubSeasonDealTargets(cname, cinfo, season);
+      targetsByClub.set(cname, targets);
+      const promoBoost = targets.isPromoted ? 1.4 : 0;
+      const sortScore =
+        cinfo.reputation + promoBoost + ((cinfo.morale ?? 75.0) - 75.0) * 0.04 + rng.uniform(-0.25, 0.25);
       allClubsRaw.push({ lg, cname, club: cinfo, sortScore });
     }
   }
   allClubsRaw.sort((a, b) => b.sortScore - a.sortScore);
   const allClubs = allClubsRaw.map((x) => [x.lg, x.cname, x.club] as [string, string, Club]);
+
+  const remainingBuySlots = (cname: string, club: Club): number => {
+    if (club.players.length >= MAX_SQUAD_BUY) return 0;
+    const targets = targetsByClub.get(cname) || getClubSeasonDealTargets(cname, club, season);
+    const deal = seasonDeals.get(cname);
+    const curArrivals = deal?.arrivals ?? 0;
+    const curLoansIn = deal?.loansIn ?? 0;
+    const windowTarget = isSummer ? targets.summerArrivalsTarget : targets.totalArrivalsTarget;
+    const progressCap =
+      progressFraction >= 0.999 ? windowTarget : Math.max(curArrivals, Math.ceil(windowTarget * progressFraction));
+    const plannedLoansReserve = reserveLoanSlots
+      ? Math.min(
+          isSummer ? (targets.isPromoted ? 3 : 2) : targets.isPromoted ? 1 : 0,
+          Math.max(0, targets.maxLoansInSeason - curLoansIn)
+        )
+      : 0;
+    const transferCeiling = Math.max(curArrivals, Math.min(progressCap, windowTarget - plannedLoansReserve));
+    const bySeason = Math.max(0, transferCeiling - curArrivals);
+    const byCall = Math.max(0, maxClubArrivalsThisCall - (buysCount[cname] || 0));
+    return Math.min(bySeason, byCall);
+  };
 
   const starterRanksByClub = new Map<Club, Set<string>>();
   const starterAvgByClub = new Map<Club, Record<string, number>>();
@@ -1480,23 +1942,29 @@ export function runTransferWindow(
   };
 
   const canMoveOut = (sName: string, seller: Club, p: Player): boolean => {
+    if (sName === 'Free Agency') {
+      return !movedKeys.has(playerKey(p)) && !p.career_ending_injury;
+    }
     if (movedKeys.has(playerKey(p))) return false;
     if (p.pending_transfer || p.loan_info?.active) return false;
     if (p.career_ending_injury || (p.season_stats?.injured_weeks || 0) >= 20) return false;
     const isFree = (p.contract_years_remaining ?? 2) <= 0;
     const transfers = p.career_stats?.transfers || [];
     if (transfers.length > 0 && !isFree) {
-      const lastSeason = transfers[transfers.length - 1].season;
+      const lastTx = transfers[transfers.length - 1];
+      if (lastTx.season === season && lastTx.to !== 'Free Agency') return false;
       const isStarOrGen = p.squad_role === 'Generational' || p.squad_role === 'Star';
-      const minCooldown = isStarOrGen && (p.contract_years_remaining ?? 2) > 1 ? 3 : 2;
-      if (season - lastSeason < minCooldown) return false;
+      const minCooldown = isStarOrGen && (p.contract_years_remaining ?? 2) > 1 ? 2 : 1;
+      if (season - lastTx.season < minCooldown) return false;
     }
     if (seller.players.length <= minKeep) return false;
     if ((sellsCount[sName] || 0) >= maxSellsPerClub) return false;
     let depth = 0;
     const minReq = MIN_DEPTH[p.position] ?? 1;
+    const countOwnedOnly = p.position === 'GK';
     for (let i = 0; i < seller.players.length; i++) {
-      if (seller.players[i].position === p.position) {
+      const sp = seller.players[i];
+      if (sp.position === p.position && (!countOwnedOnly || !sp.loan_info?.active)) {
         depth++;
         if (depth > minReq) return true;
       }
@@ -1533,20 +2001,33 @@ export function runTransferWindow(
     );
     if (!success) return false;
     movedKeys.add(playerKey(p));
-    starterRanksByClub.delete(seller);
+    if (sName !== 'Free Agency') {
+      starterRanksByClub.delete(seller);
+      starterAvgByClub.delete(seller);
+      sellsCount[sName] = (sellsCount[sName] || 0) + 1;
+      const sDeal = seasonDeals.get(sName);
+      if (sDeal) {
+        sDeal.departures += 1;
+        sDeal.transfersOut += 1;
+      }
+      if (touchedClubsOut) touchedClubsOut.add(seller);
+    }
     starterRanksByClub.delete(buyer);
-    starterAvgByClub.delete(seller);
     starterAvgByClub.delete(buyer);
     valBreakdownByPlayer.delete(p);
-    if (touchedClubsOut) {
-      touchedClubsOut.add(seller);
-      touchedClubsOut.add(buyer);
-    }
+    if (touchedClubsOut) touchedClubsOut.add(buyer);
+
     buysCount[bName] = (buysCount[bName] || 0) + 1;
-    sellsCount[sName] = (sellsCount[sName] || 0) + 1;
+    const bDeal = seasonDeals.get(bName);
+    const lastTx = p.career_stats?.transfers?.[p.career_stats.transfers.length - 1];
+    const isFa = lastTx?.is_free_agent ?? quote?.isFreeAgent ?? false;
+    if (bDeal) {
+      bDeal.arrivals += 1;
+      if (isFa) bDeal.freeAgentsIn += 1;
+      else bDeal.transfersIn += 1;
+    }
     moved++;
     if (onTransferExecuted) {
-      const lastTx = p.career_stats?.transfers?.[p.career_stats.transfers.length - 1];
       onTransferExecuted({
         player: p,
         from: sName,
@@ -1554,7 +2035,7 @@ export function runTransferWindow(
         to: bName,
         toLg: bLg,
         feeM: lastTx?.fee_paid ?? quote?.offeredFeeM ?? 0,
-        isFreeAgent: lastTx?.is_free_agent ?? quote?.isFreeAgent ?? false,
+        isFreeAgent: isFa,
         wageK: lastTx?.wage_agreed ?? quote?.offeredWage ?? p.weekly_wage ?? 0,
         kind,
       });
@@ -1562,103 +2043,100 @@ export function runTransferWindow(
     return true;
   };
 
-  // 0) Bosman Free Agent Poaching (Summer primarily: contract_years_remaining === 0)
-  if (isSummer) {
-    const bosmanPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
-    for (const [sLg, sName, seller] of allClubs) {
-      for (const p of seller.players) {
-        if ((p.contract_years_remaining ?? 2) === 0 && p.overall >= 63) {
-          bosmanPool.push({ sLg, sName, seller, p });
-        }
-      }
-    }
-    bosmanPool.sort((a, b) => b.p.overall - a.p.overall);
-    for (const cand of bosmanPool) {
-      if (maxMoves !== undefined && moved >= maxMoves) break;
-      if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
-      const sTier = tierOf(cand.sLg);
-      const valInfo = getValInfo(cand.p);
-      let bestFreeDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
-      for (const [bLg, bName, buyer] of allClubs) {
-        if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
-        if ((buysCount[bName] || 0) >= maxBuysPerClub) continue;
-        const bTier = tierOf(bLg);
-        if (bTier === 1 && cand.p.overall < 71) continue;
-        if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
-        const bStarters = getStarterAvg(buyer);
-        const gain = cand.p.overall - (bStarters[cand.p.position] ?? 65);
-        if (gain < 0) continue;
-        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng, sTier, bTier, valInfo);
-        if (!quote.canAfford) {
-          if (gain >= 3) recordRejection(cand.p, cand.sName, bName, quote);
-          continue;
-        }
-        const formBonus = (valInfo.formMultiplier - 1.0) * 4.5 + (valInfo.momentumMultiplier - 1.0) * 3.0;
-        const score = gain * 2.0 + formBonus + ((buyer.reputation ?? 3.5) - (cand.seller.reputation ?? 3.5)) * 1.5 + rng.uniform(-1, 1);
-        if (!bestFreeDest || score > bestFreeDest.score) {
-          bestFreeDest = { bLg, bName, buyer, score, quote };
-        }
-      }
-      if (bestFreeDest) {
-        commitMove(cand.p, cand.sLg, cand.sName, cand.seller, bestFreeDest.bLg, bestFreeDest.bName, bestFreeDest.buyer, 'ambition', bestFreeDest.quote);
-      }
+  // Pre-index club players by position for fast lookup
+  const clubPlayersByPos: Record<string, Array<{ sLg: string; sName: string; seller: Club; p: Player }>> = {};
+  for (const [sLg, sName, seller] of allClubs) {
+    for (const p of seller.players) {
+      if (!clubPlayersByPos[p.position]) clubPlayersByPos[p.position] = [];
+      clubPlayersByPos[p.position].push({ sLg, sName, seller, p });
     }
   }
 
-  // 1) Ambition transfers: clubs upgrade weakest starter positions (up to 2 buys in Summer)
-  for (let pass = 0; pass < maxBuysPerClub; pass++) {
-    const buyers = [...allClubs];
-    if (pass > 0) rng.shuffle(buyers);
-    for (const [buyerLg, buyerName, buyer] of buyers) {
+  const computeStyleFitBonus = (player: Player, clubStyle?: string): number => {
+    const mods = GEN_STYLE_MODS[clubStyle || 'Balanced'];
+    if (!mods) return 0;
+    let fit = 0;
+    const attrs = player.attributes as Record<string, number>;
+    for (const [k, w] of Object.entries(mods)) {
+      if (k in attrs) fit += ((attrs[k] - 68) * w) / 95;
+    }
+    return Math.max(-1.2, Math.min(2.2, fit));
+  };
+
+  // 1) Ambition & Depth Paid Transfers: clubs execute primary paid targets BEFORE free-agent sweeps
+  const maxAmbitionPasses = isSummer ? 8 : 4;
+  const runAmbitionPasses = (passStart: number, passEnd: number) => {
+    for (let pass = passStart; pass < passEnd; pass++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
-      if ((buysCount[buyerName] || 0) >= maxBuysPerClub) continue;
-      if (pass > 0 && (buyer.morale ?? 75) >= 75 && rng.random() < 0.35) continue;
-      const squad = buyer.players;
-      if (squad.length >= MAX_SQUAD_BUY || !squad.length) continue;
+      const buyers = [...allClubs];
+      if (pass > 0) rng.shuffle(buyers);
+      if (pass <= 2) {
+        buyers.sort((a, b) => {
+          const ap = targetsByClub.get(a[1])?.isPromoted ? 1 : 0;
+          const bp = targetsByClub.get(b[1])?.isPromoted ? 1 : 0;
+          return bp - ap;
+        });
+      }
 
-      const bTier = tierOf(buyerLg);
-      const bPlan = buyer.manager?.season_plan;
-      const bStance = bPlan?.financialStance;
-      if (bStance === 'FFP_AUSTERITY' && pass > 0) continue;
+      for (const [buyerLg, buyerName, buyer] of buyers) {
+        if (maxMoves !== undefined && moved >= maxMoves) break;
+        if (remainingBuySlots(buyerName, buyer) <= 0) continue;
+        const squad = buyer.players;
+        if (squad.length >= MAX_SQUAD_BUY || !squad.length) continue;
 
-      const starters = getStarterAvg(buyer);
-      const weakPositions = Object.entries(starters)
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, 3)
-        .map(([pos]) => pos);
-      const plannedNeeds = (bPlan?.recruitmentPriorities || []).map((rp) => rp.position);
-      const combinedTargets = [...new Set([...plannedNeeds, ...weakPositions])];
-      const targetPos = combinedTargets[pass % Math.max(1, combinedTargets.length)] || 'ST';
-      const targetPriority = bPlan?.recruitmentPriorities?.find((rp) => rp.position === targetPos);
-      const priorityUrgencyBoost =
-        bStance === 'WARCHEST_PUSH'
-          ? targetPriority?.urgency === 'Critical' ? 2.8 : targetPriority?.urgency === 'High' ? 1.2 : 0.4
-          : targetPriority?.urgency === 'Critical' ? 1.4 : targetPriority?.urgency === 'High' ? 0.6 : 0;
-      const currentNeedOvr = starters[targetPos] ?? 70;
-      const hasBigWarchest =
-        (buyer.finances?.transfer_budget ?? 0) >= (bTier === 2 ? 6 : 26) || bStance === 'WARCHEST_PUSH';
-      const minOvrFloor =
-        bTier === 2
-          ? Math.max(62, Math.round(currentNeedOvr + (hasBigWarchest ? 0 : 1)))
-          : Math.max(71, Math.round(currentNeedOvr + (currentNeedOvr >= 82 || hasBigWarchest ? 0 : 1)));
+        const bTier = tierOf(buyerLg);
+        const bPlan = buyer.manager?.season_plan;
+        const bStance = bPlan?.financialStance;
+        const isDepthPass = pass >= 2;
+        if (bStance === 'FFP_AUSTERITY' && pass > 1 && (buyer.finances?.transfer_budget ?? 0) < (bTier === 2 ? 1.5 : 5)) {
+          continue;
+        }
 
-      let bestAffordable: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
-      let topRejected: { sName: string; p: Player; score: number; quote: TransferValuationQuote } | null = null;
+        const starters = getStarterAvg(buyer);
+        const posCounts: Record<string, number> = {};
+        for (const pl of squad) posCounts[pl.position] = (posCounts[pl.position] || 0) + 1;
+        const shallowPositions = Object.keys(STARTER_NEED)
+          .filter((pos) => (posCounts[pos] || 0) < (pos === 'CB' || pos === 'CM' || pos === 'ST' ? 3 : 2))
+          .sort((a, b) => (posCounts[a] || 0) - (posCounts[b] || 0));
+        const weakPositions = Object.entries(starters)
+          .sort((a, b) => a[1] - b[1])
+          .slice(0, 5)
+          .map(([pos]) => pos);
+        const criticalOrHighNeeds = (bPlan?.recruitmentPriorities || [])
+          .filter((rp) => rp.urgency === 'Critical' || rp.urgency === 'High')
+          .map((rp) => rp.position);
+        const plannedNeeds = (bPlan?.recruitmentPriorities || []).map((rp) => rp.position);
+        const combinedTargets = isDepthPass
+          ? [...new Set([...criticalOrHighNeeds, ...shallowPositions, ...weakPositions, ...plannedNeeds])]
+          : [...new Set([...criticalOrHighNeeds, ...plannedNeeds, ...weakPositions])];
+        const targetPos = combinedTargets[pass % Math.max(1, combinedTargets.length)] || 'ST';
+        const targetPriority = bPlan?.recruitmentPriorities?.find((rp) => rp.position === targetPos);
+        const priorityUrgencyBoost =
+          bStance === 'WARCHEST_PUSH'
+            ? targetPriority?.urgency === 'Critical' ? 3.2 : targetPriority?.urgency === 'High' ? 1.5 : 0.4
+            : targetPriority?.urgency === 'Critical' ? 1.8 : targetPriority?.urgency === 'High' ? 0.9 : 0;
+        const currentNeedOvr = starters[targetPos] ?? 70;
+        const hasBigWarchest =
+          (buyer.finances?.transfer_budget ?? 0) >= (bTier === 2 ? 6 : 24) || bStance === 'WARCHEST_PUSH';
+        const depthDrop = isDepthPass ? (targetsByClub.get(buyerName)?.isPromoted ? 4 : 3) : 0;
+        const minOvrFloor =
+          bTier === 2
+            ? Math.max(60, Math.round(currentNeedOvr - depthDrop + (hasBigWarchest || isDepthPass ? 0 : 1)))
+            : Math.max(67, Math.round(currentNeedOvr - depthDrop + (currentNeedOvr >= 82 || hasBigWarchest || isDepthPass ? 0 : 1)));
 
-      for (const [sLg, sName, seller] of allClubs) {
-        if (seller === buyer) continue;
-        const sTier = tierOf(sLg);
-        const allowT2ToT1 = bTier === 1 && sTier === 2;
-        const repGap = buyer.reputation - seller.reputation;
-        if (repGap < -0.25 && !allowT2ToT1) continue;
-        if (seller.players.length <= minKeep) continue;
+        let bestAffordable: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
+        let topRejected: { sName: string; p: Player; score: number; quote: TransferValuationQuote } | null = null;
 
-        const sellerStarters = buildStartersSet(seller);
-        const sellerStance = seller.manager?.season_plan?.financialStance;
-        const sellerPlans = getClubPlanMap(seller);
+        const posCandidates = clubPlayersByPos[targetPos] || [];
+        for (const cand of posCandidates) {
+          const { sLg, sName, seller, p } = cand;
+          if (seller === buyer) continue;
+          if (seller.players.length <= minKeep) continue;
+          const sTier = tierOf(sLg);
+          const allowT2ToT1 = bTier === 1 && sTier === 2;
+          const repGap = buyer.reputation - seller.reputation;
+          if (repGap < (isDepthPass ? -0.65 : -0.35) && !allowT2ToT1) continue;
 
-        for (const p of seller.players) {
-          if (p.position !== targetPos) continue;
           const isEliteProspect =
             hasBigWarchest &&
             bTier === 1 &&
@@ -1667,51 +2145,57 @@ export function runTransferWindow(
             p.overall >= Math.max(72, currentNeedOvr - 3);
           if (p.overall < minOvrFloor && !isEliteProspect) continue;
           if (!canMoveOut(sName, seller, p)) continue;
-          if (isOneClubLoyal(p, seller)) continue;
+          if (isOneClubLoyal(p, seller) && !p.transfer_listed) continue;
           if (allowT2ToT1) {
             const isExceptionalT2 =
-              p.overall >= 76 || (p.age <= 22 && (p.potential ?? p.overall) >= 84 && p.overall >= 71);
+              p.overall >= 74 || (p.age <= 23 && (p.potential ?? p.overall) >= 82 && p.overall >= 69);
             if (!isExceptionalT2) continue;
           }
           if (bTier === 2 && sTier === 1 && p.overall >= 78) continue;
 
+          const sellerStarters = buildStartersSet(seller);
+          const sellerStance = seller.manager?.season_plan?.financialStance;
+          const sellerPlans = getClubPlanMap(seller);
           const sellerPlan = sellerPlans.get(p.id) || sellerPlans.get(p.name);
           const isSellerStarter = sellerStarters.has(playerKey(p));
           const isPlannedSale =
+            Boolean(p.transfer_listed) ||
             sellerPlan?.action === 'SELL_HIGH' ||
             sellerPlan?.action === 'EXPIRING_CASHOUT' ||
             sellerPlan?.action === 'SURPLUS_OFFLOAD' ||
             (sellerStance === 'ACADEMY_PIPELINE' &&
               p.age >= 27 &&
               !isSellerStarter &&
-              p.market_value >= (sTier === 2 ? 3 : 14));
+              p.market_value >= (sTier === 2 ? 3 : 14) * 1_000_000);
           const isProtectedCore =
             sellerPlan?.action === 'CORNERSTONE' ||
             sellerPlan?.action === 'WONDERKID_FAST_TRACK' ||
             sellerPlan?.action === 'SUCCESSION_HEIR';
 
-          if (!allowT2ToT1 && repGap < 0.05 && isSellerStarter && !isPlannedSale) continue;
-          if (isProtectedCore && repGap < 0.7 && (p.contract_years_remaining ?? 2) > 1) continue;
+          if (!allowT2ToT1 && repGap < 0.05 && isSellerStarter && !isPlannedSale && !isDepthPass) continue;
+          // Allow occasional marquee attempts on protected stars when repGap >= 0.15 so star rejections get recorded cleanly
+          if (isProtectedCore && !p.transfer_listed && repGap < 0.15 && (p.contract_years_remaining ?? 2) > 1) continue;
           const contractLeft = p.contract_years_remaining ?? 2;
           const valInfo = getValInfo(p);
           const isHotSurge = valInfo.formMultiplier >= 1.1 || valInfo.momentumMultiplier >= 1.07;
-          if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.5 && isSellerStarter && !isHotSurge && !isPlannedSale) continue;
+          if (!allowT2ToT1 && contractLeft > 3 && repGap < 0.4 && isSellerStarter && !isHotSurge && !isPlannedSale) continue;
 
-          if (bStance === 'FFP_AUSTERITY' && (p.market_value > (bTier === 2 ? 1.5 : 5.0) * 1_000_000 || (p.weekly_wage ?? 20) > (bTier === 2 ? 14 : 45))) {
+          if (bStance === 'FFP_AUSTERITY' && (p.market_value > (bTier === 2 ? 2.0 : 7.0) * 1_000_000 || (p.weekly_wage ?? 20) > (bTier === 2 ? 16 : 50))) {
             continue;
           }
 
           const prevTransfers = p.career_stats?.transfers || [];
           const settledPenalty =
-            prevTransfers.length > 0 && season - prevTransfers[prevTransfers.length - 1].season === 2 ? -2.0 : 0;
+            prevTransfers.length > 0 && season - prevTransfers[prevTransfers.length - 1].season === 2 ? -1.5 : 0;
 
-          const bargainBoost = contractLeft <= 1 ? 3.2 : 0;
+          const bargainBoost = contractLeft <= 1 || p.transfer_listed ? 3.2 : 0;
           const surgeBoost = (valInfo.formMultiplier - 1.0) * 7.5 + (valInfo.momentumMultiplier - 1.0) * 5.0;
           const planSaleBonus =
-            isPlannedSale ? (sellerStance === 'ACADEMY_PIPELINE' || sellerStance === 'FFP_AUSTERITY' ? 3.8 : 2.6) : 0;
+            isPlannedSale ? (p.transfer_listed || sellerStance === 'ACADEMY_PIPELINE' || sellerStance === 'FFP_AUSTERITY' ? 3.8 : 2.6) : 0;
           const buyerYouthPref =
             bStance === 'ACADEMY_PIPELINE' ? (p.age <= 23 ? 2.5 : p.age >= 28 ? -3.5 : 0) : 0;
           const prospectPotentialBonus = isEliteProspect ? ((p.potential ?? p.overall) - currentNeedOvr) * 0.9 : 0;
+          const styleFitBonus = computeStyleFitBonus(p, buyer.playing_style || buyer.academy_focus);
 
           const score =
             (p.overall - currentNeedOvr) * 2.0 +
@@ -1722,13 +2206,15 @@ export function runTransferWindow(
             planSaleBonus +
             buyerYouthPref +
             priorityUrgencyBoost +
-            (isSellerStarter ? 0 : 2.2) +
-            repGap * 1.5 +
+            styleFitBonus +
+            (isSellerStarter ? 0 : 2.4) +
+            repGap * 1.4 +
             (allowT2ToT1 ? 2.5 : 0) +
             settledPenalty +
-            rng.uniform(-1.5, 1.5);
+            rng.uniform(-1.2, 1.2);
 
-          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'ambition', rng, sTier, bTier, valInfo);
+          const kind = isDepthPass && !isSellerStarter ? 'surplus' : 'ambition';
+          const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, kind, rng, sTier, bTier, valInfo);
           if (!quote.canAfford) {
             if (!topRejected || score > topRejected.score) {
               topRejected = { sName, p, score, quote };
@@ -1739,57 +2225,130 @@ export function runTransferWindow(
             bestAffordable = { sLg, sName, seller, p, score, quote };
           }
         }
-      }
 
-      if (topRejected && (!bestAffordable || topRejected.score > bestAffordable.score + 1.5)) {
-        recordRejection(topRejected.p, topRejected.sName, buyerName, topRejected.quote);
+        if (topRejected && (!bestAffordable || topRejected.score > bestAffordable.score + 1.5)) {
+          recordRejection(topRejected.p, topRejected.sName, buyerName, topRejected.quote);
+        }
+        if (!bestAffordable) continue;
+        commitMove(
+          bestAffordable.p,
+          bestAffordable.sLg,
+          bestAffordable.sName,
+          bestAffordable.seller,
+          buyerLg,
+          buyerName,
+          buyer,
+          'ambition',
+          bestAffordable.quote
+        );
       }
-      if (!bestAffordable) continue;
-      commitMove(
-        bestAffordable.p,
-        bestAffordable.sLg,
-        bestAffordable.sName,
-        bestAffordable.seller,
-        buyerLg,
-        buyerName,
-        buyer,
-        'ambition',
-        bestAffordable.quote
-      );
+    }
+  };
+
+  runAmbitionPasses(0, isSummer ? 3 : 2);
+
+  // 1b) Bosman & Unattached Free Agent Signings (contract_years_remaining === 0 or state.free_agents)
+  {
+    const virtualFaSeller = freeAgents
+      ? ({ id: 'FA', reputation: 3.1, morale: 75, players: freeAgents } as unknown as Club)
+      : null;
+    const bosmanPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
+    for (const [sLg, sName, seller] of allClubs) {
+      for (const p of seller.players) {
+        if ((p.contract_years_remaining ?? 2) === 0 && p.overall >= 60) {
+          bosmanPool.push({ sLg, sName, seller, p });
+        }
+      }
+    }
+    if (virtualFaSeller && freeAgents?.length) {
+      for (const p of freeAgents) {
+        if (p.overall >= 58) {
+          bosmanPool.push({ sLg: 'FA', sName: 'Free Agency', seller: virtualFaSeller, p });
+        }
+      }
+    }
+    bosmanPool.sort((a, b) => b.p.overall - a.p.overall);
+    for (const cand of bosmanPool) {
+      if (maxMoves !== undefined && moved >= maxMoves) break;
+      if (!canMoveOut(cand.sName, cand.seller, cand.p)) continue;
+      const isUnattachedFA = cand.sLg === 'FA';
+      const sTier = isUnattachedFA ? 1 : tierOf(cand.sLg);
+      const valInfo = getValInfo(cand.p);
+      let bestFreeDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
+      for (const [bLg, bName, buyer] of allClubs) {
+        if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
+        if (remainingBuySlots(bName, buyer) <= 0) continue;
+        const targets = targetsByClub.get(bName)!;
+        const curFaIn = seasonDeals.get(bName)?.freeAgentsIn ?? 0;
+        const faCapThisWindow = Math.max(1, targets.maxFreeAgentsInSeason - (isSummer ? 1 : 0));
+        if (curFaIn >= faCapThisWindow) continue;
+        const bTier = tierOf(bLg);
+        if (bTier === 1 && cand.p.overall < 67) continue;
+        if (bTier === 2 && (isUnattachedFA ? cand.p.overall >= 79 : sTier === 1 && cand.p.overall >= 78)) continue;
+        const bStarters = getStarterAvg(buyer);
+        const gain = cand.p.overall - (bStarters[cand.p.position] ?? 65);
+        const minGain = targets.isPromoted ? -4 : -2;
+        if (gain < minGain) continue;
+        const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'ambition', rng, sTier, bTier, valInfo);
+        if (!quote.canAfford) {
+          if (!isUnattachedFA && gain >= 3) recordRejection(cand.p, cand.sName, bName, quote);
+          continue;
+        }
+        const formBonus = (valInfo.formMultiplier - 1.0) * 4.5 + (valInfo.momentumMultiplier - 1.0) * 3.0;
+        const promoBonus = targets.isPromoted ? 2.5 : 0;
+        const score =
+          gain * 2.0 +
+          formBonus +
+          promoBonus +
+          ((buyer.reputation ?? 3.5) - (cand.seller.reputation ?? 3.2)) * 1.2 +
+          rng.uniform(-1, 1);
+        if (!bestFreeDest || score > bestFreeDest.score) {
+          bestFreeDest = { bLg, bName, buyer, score, quote };
+        }
+      }
+      if (bestFreeDest) {
+        commitMove(cand.p, cand.sLg, cand.sName, cand.seller, bestFreeDest.bLg, bestFreeDest.bName, bestFreeDest.buyer, 'ambition', bestFreeDest.quote);
+      }
     }
   }
 
+  runAmbitionPasses(isSummer ? 3 : 2, maxAmbitionPasses);
+
   // 2) Peer / Prime Churn: comparable-tier clubs sign prime players wanting a fresh challenge
-  const peerLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 12) : isSummer ? 40 : 12;
+  const peerLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, isSummer ? 55 : 28) : isSummer ? 220 : 85;
   let peerMoves = 0;
   const peerBuyers = [...allClubs];
   rng.shuffle(peerBuyers);
   for (const [buyerLg, buyerName, buyer] of peerBuyers) {
     if (maxMoves !== undefined && moved >= maxMoves) break;
     if (peerMoves >= peerLimit) break;
-    if (buyer.players.length >= MAX_SQUAD_BUY) continue;
-    if ((buysCount[buyerName] || 0) >= maxBuysPerClub) continue;
+    if (remainingBuySlots(buyerName, buyer) <= 0) continue;
     if (buyer.manager?.season_plan?.financialStance === 'FFP_AUSTERITY') continue;
 
     const bTier = tierOf(buyerLg);
-    const peerMinOvr = bTier === 2 ? 63 : 72;
+    const peerMinOvr = bTier === 2 ? 61 : 70;
     const bStarters = getStarterAvg(buyer);
-    let bestPeer: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
-    for (const [sLg, sName, seller] of allClubs) {
-      if (seller === buyer) continue;
-      const sTier = tierOf(sLg);
-      if (Math.abs(buyer.reputation - seller.reputation) > 0.85) continue;
-      if (seller.players.length <= minKeep) continue;
+    const peerPositions = Object.entries(bStarters)
+      .sort((a, b) => a[1] - b[1])
+      .slice(0, 4)
+      .map(([pos]) => pos);
 
-      for (const p of seller.players) {
+    let bestPeer: { sLg: string; sName: string; seller: Club; p: Player; score: number; quote: TransferValuationQuote } | null = null;
+    for (const targetPos of peerPositions) {
+      for (const cand of clubPlayersByPos[targetPos] || []) {
+        const { sLg, sName, seller, p } = cand;
+        if (seller === buyer) continue;
+        const sTier = tierOf(sLg);
+        if (Math.abs(buyer.reputation - seller.reputation) > 0.95) continue;
+        if (seller.players.length <= minKeep) continue;
         if (bTier === 2 && sTier === 1 && p.overall >= 78) continue;
-        if (p.age < 22 || p.age > 31 || p.overall < peerMinOvr) continue;
+        if (p.age < 22 || p.age > 32 || p.overall < peerMinOvr) continue;
         const gain = p.overall - (bStarters[p.position] ?? 65);
-        if (gain < -1) continue;
+        if (gain < -3) continue;
         if (!canMoveOut(sName, seller, p)) continue;
         if (isOneClubLoyal(p, seller)) continue;
         const contractLeft = p.contract_years_remaining ?? 2;
-        if (contractLeft > 3 && rng.random() > 0.35) continue;
+        if (contractLeft > 3 && rng.random() > 0.6) continue;
         const valInfo = getValInfo(p);
         const quote = evaluateTransferTerms(p, sLg, seller, buyerLg, buyer, 'peer', rng, sTier, bTier, valInfo);
         if (!quote.canAfford) {
@@ -1812,13 +2371,13 @@ export function runTransferWindow(
   }
 
   // 3) Young Prospect Mobility: U23 rotation players seek first-team football at smaller/mid-tier clubs
-  const youthLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, 10) : isSummer ? 30 : 10;
+  const youthLimit = maxMoves !== undefined ? Math.min(maxMoves - moved, isSummer ? 35 : 18) : isSummer ? 150 : 55;
   let youthMoves = 0;
   const youthPool: Array<{ sLg: string; sName: string; seller: Club; p: Player }> = [];
   for (const [sLg, sName, seller] of allClubs) {
     const sellerStarters = buildStartersSet(seller);
     for (const p of seller.players) {
-      if (p.age <= 23 && p.overall >= 65 && p.overall <= 83 && !sellerStarters.has(playerKey(p))) {
+      if (p.age <= 24 && p.overall >= 62 && p.overall <= 83 && !sellerStarters.has(playerKey(p))) {
         youthPool.push({ sLg, sName, seller, p });
       }
     }
@@ -1835,13 +2394,14 @@ export function runTransferWindow(
     let bestDest: { bLg: string; bName: string; buyer: Club; score: number; quote: TransferValuationQuote } | null = null;
     for (const [bLg, bName, buyer] of allClubs) {
       if (buyer === cand.seller || buyer.players.length >= MAX_SQUAD_BUY) continue;
-      if ((buysCount[bName] || 0) >= maxBuysPerClub) continue;
-      if (buyer.reputation > cand.seller.reputation + 0.1) continue;
+      if (remainingBuySlots(bName, buyer) <= 0) continue;
+      if (buyer.reputation > cand.seller.reputation + 0.25) continue;
       const bTier = tierOf(bLg);
       if (bTier === 2 && sTier === 1 && cand.p.overall >= 78) continue;
+      if (bTier === 1 && cand.p.overall < 67) continue;
       const bStarters = getStarterAvg(buyer);
       const gain = cand.p.overall - (bStarters[cand.p.position] ?? 55);
-      if (gain < -1) continue;
+      if (gain < -3) continue;
       const quote = evaluateTransferTerms(cand.p, cand.sLg, cand.seller, bLg, buyer, 'youth', rng, sTier, bTier, valInfo);
       if (!quote.canAfford) continue;
       const bargainBoost = (cand.p.contract_years_remaining ?? 2) <= 1 ? 1.5 : 0;
@@ -1857,17 +2417,23 @@ export function runTransferWindow(
     }
   }
 
-  // 4) Trickle-down surplus & planned asset monetization: clubs >= 20 players, FFP austerity, or Academy Pipeline peak-asset sales
-  const donors = allClubs.filter(
-    ([, , c]) =>
+  // 4) Trickle-down surplus & promoted-club clearouts: sell non-core depth to clubs still seeking arrivals
+  const donors = allClubs.filter(([, cname, c]) => {
+    const deal = seasonDeals.get(cname);
+    const needDepartures = (deal?.departures ?? 0) <= (deal?.arrivals ?? 0);
+    return (
       c.players.length >= 20 ||
+      needDepartures ||
+      targetsByClub.get(cname)?.isPromoted ||
       c.manager?.season_plan?.financialStance === 'FFP_AUSTERITY' ||
       (c.manager?.season_plan?.financialStance === 'ACADEMY_PIPELINE' && c.players.length >= 19) ||
       (c.finances?.consecutive_deficit_years || 0) >= 1 ||
       (c.finances ? c.finances.weekly_wage_bill > c.finances.wage_budget * 1.02 || c.finances.balance < 1.5 : false)
-  );
+    );
+  });
   rng.shuffle(donors);
   for (const [sLg, sName, seller] of donors) {
+    if ((sellsCount[sName] || 0) >= maxSellsPerClub) continue;
     const sellerStance = seller.manager?.season_plan?.financialStance;
     const isOverBudget = Boolean(
       seller.finances &&
@@ -1875,12 +2441,16 @@ export function runTransferWindow(
           (seller.finances.consecutive_deficit_years || 0) >= 1 ||
           seller.finances.balance < 1.5)
     );
-    const outgoingPasses =
-      isSummer && (seller.players.length >= 22 || isOverBudget || sellerStance === 'FFP_AUSTERITY') ? 2 : 1;
+    const isPromoted = targetsByClub.get(sName)?.isPromoted ?? false;
+    const outgoingPasses = isSummer
+      ? isPromoted || seller.players.length >= 23 || isOverBudget || sellerStance === 'FFP_AUSTERITY'
+        ? 4
+        : 2
+      : 2;
     const sTier = tierOf(sLg);
     for (let op = 0; op < outgoingPasses; op++) {
       if (maxMoves !== undefined && moved >= maxMoves) break;
-      if (seller.players.length <= minKeep) break;
+      if (seller.players.length <= minKeep || (sellsCount[sName] || 0) >= maxSellsPerClub) break;
 
       const sellerStarters = buildStartersSet(seller);
       const sellerPlanMap = getClubPlanMap(seller);
@@ -1889,48 +2459,64 @@ export function runTransferWindow(
         (seller.finances?.consecutive_deficit_years || 0) >= 1 ||
         Boolean(seller.finances && seller.finances.weekly_wage_bill > seller.finances.wage_budget * 1.02);
       const isPipelineSeller = sellerStance === 'ACADEMY_PIPELINE';
+      const minCashOutM = sTier === 2 ? 0.9 : 3.5;
+
       const cands = seller.players.filter((p) => {
         if (!canMoveOut(sName, seller, p)) return false;
         const plan = sellerPlanMap.get(p.id) || sellerPlanMap.get(p.name);
-        if (plan?.action === 'WONDERKID_FAST_TRACK' || plan?.action === 'SUCCESSION_HEIR' || plan?.action === 'CORNERSTONE') {
+        if (!p.transfer_listed && (plan?.action === 'WONDERKID_FAST_TRACK' || plan?.action === 'SUCCESSION_HEIR' || plan?.action === 'CORNERSTONE')) {
           return false;
         }
-        if (plan?.action === 'SELL_HIGH' || plan?.action === 'EXPIRING_CASHOUT' || plan?.action === 'SURPLUS_OFFLOAD') {
+        if (p.transfer_listed || plan?.action === 'SELL_HIGH' || plan?.action === 'EXPIRING_CASHOUT' || plan?.action === 'SURPLUS_OFFLOAD') {
           return true;
+        }
+        // Let truly low-value expiring deadwood wind down their contract instead of forcing pointless transfers
+        const valM = (p.market_value || 0) / 1_000_000;
+        if ((p.contract_years_remaining ?? 1) <= 1 && valM < minCashOutM && !inFFP) {
+          return false;
         }
         const isStarter = sellerStarters.has(playerKey(p));
         if (!isStarter) return true;
         if (inFFP && p.overall >= (sTier === 2 ? 66 : 76) && !isOneClubLoyal(p, seller)) return true;
-        if (isPipelineSeller && p.age >= 27 && p.market_value >= (sTier === 2 ? 3 : 15) && !isOneClubLoyal(p, seller)) return true;
-        return p.age >= 32 && (p.contract_years_remaining ?? 1) <= 2 && !isOneClubLoyal(p, seller);
+        if (isPipelineSeller && p.age >= 27 && valM >= (sTier === 2 ? 3 : 15) && !isOneClubLoyal(p, seller)) return true;
+        return p.age >= 31 && (p.contract_years_remaining ?? 1) <= 2 && !isOneClubLoyal(p, seller);
       });
       if (!cands.length) break;
 
       const plannedOut = cands.filter((p) => {
         const a = (sellerPlanMap.get(p.id) || sellerPlanMap.get(p.name))?.action;
-        return a === 'SELL_HIGH' || a === 'EXPIRING_CASHOUT' || a === 'SURPLUS_OFFLOAD';
+        return Boolean(p.transfer_listed) || a === 'SELL_HIGH' || a === 'EXPIRING_CASHOUT' || a === 'SURPLUS_OFFLOAD';
       });
-      const expOrVet = cands.filter((p) => (p.contract_years_remaining ?? 1) <= 2 || p.age >= 30);
+      const expOrVet = cands.filter((p) => (p.contract_years_remaining ?? 1) <= 2 || p.age >= 29);
       const pool = plannedOut.length ? plannedOut : inFFP ? cands : expOrVet.length ? expOrVet : cands;
-      const player = inFFP
-        ? [...pool].sort((a, b) => (b.weekly_wage || 0) - (a.weekly_wage || 0))[0]
-        : isPipelineSeller
-        ? [...pool].sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0]
-        : rng.choice([...pool].sort((a, b) => b.overall - a.overall).slice(0, 3));
+      const scoredPool = [...pool].sort((a, b) => {
+        const aListed = a.transfer_listed ? 1 : 0;
+        const bListed = b.transfer_listed ? 1 : 0;
+        if (aListed !== bListed) return bListed - aListed;
+        if (inFFP) return (b.weekly_wage || 0) - (a.weekly_wage || 0);
+        if (isPipelineSeller) return (b.market_value || 0) - (a.market_value || 0);
+        // Prioritize highest surplus market value or excess wage earners over random selection
+        const aUtilityVal = ((a.market_value || 0) / 1_000_000) + (a.weekly_wage || 0) * 0.15;
+        const bUtilityVal = ((b.market_value || 0) / 1_000_000) + (b.weekly_wage || 0) * 0.15;
+        return bUtilityVal - aUtilityVal;
+      });
+      const player = scoredPool[0];
 
       const pValInfo = getValInfo(player);
       let best: { score: number; bLg: string; bName: string; b: Club; quote: TransferValuationQuote } | null = null;
       for (const [bLg, bName, b] of allClubs) {
         if (b === seller || b.players.length >= MAX_SQUAD_BUY) continue;
-        if (b.reputation > seller.reputation + 0.25) continue;
+        if (remainingBuySlots(bName, b) <= 0) continue;
+        if (b.reputation > seller.reputation + 0.35) continue;
         const bTier = tierOf(bLg);
         if (bTier === 2 && sTier === 1 && player.overall >= 78) continue;
         const bStarters = getStarterAvg(b);
         const gain = player.overall - (bStarters[player.position] ?? 55);
-        if (gain < 0) continue;
+        if (gain < -4) continue;
         const quote = evaluateTransferTerms(player, sLg, seller, bLg, b, 'surplus', rng, sTier, bTier, pValInfo);
         if (!quote.canAfford) continue;
-        const score = gain - Math.abs(seller.reputation - b.reputation) * 1.5 + rng.uniform(-1.5, 1.5);
+        const needBonus = (b.manager?.season_plan?.recruitmentPriorities || []).some((rp) => rp.position === player.position) ? 1.8 : 0;
+        const score = gain + needBonus + computeStyleFitBonus(player, b.playing_style || b.academy_focus) - Math.abs(seller.reputation - b.reputation) * 1.3 + rng.uniform(-1.0, 1.0);
         if (!best || score > best.score) {
           best = { score, bLg, bName, b, quote };
         }
@@ -1941,6 +2527,381 @@ export function runTransferWindow(
   }
 
   return moved;
+}
+
+export function finalizeTransferWindowTargets(
+  db: Record<string, LeagueEntry>,
+  freeAgents: Player[],
+  season: number,
+  windowName: 'Summer' | 'Winter',
+  rng: RNG,
+  options?: {
+    retiredPlayers?: RetiredPlayer[];
+    touchedClubsOut?: Set<Club>;
+    onTransferExecuted?: (ev: TransferExecutedEvent) => void;
+    onPlayerReleased?: (ev: { player: Player; from: string; fromLg: string }) => void;
+  }
+): { freeAgentsSigned: number; surplusReleased: number } {
+  ensureFreeAgentPool(db, freeAgents, season, rng, 140, options?.retiredPlayers);
+  const isSummer = windowName === 'Summer';
+  const deals = countSeasonClubDeals(db, season, freeAgents, options?.retiredPlayers);
+  let freeAgentsSigned = 0;
+  let surplusReleased = 0;
+
+  const allClubs: Array<{ lg: string; cname: string; club: Club; tier: 1 | 2; targets: ClubSeasonDealTargets }> = [];
+  for (const [lg, info] of Object.entries(db)) {
+    const tier = getLeagueTier(lg, info);
+    for (const [cname, club] of Object.entries(info.clubs || {})) {
+      allClubs.push({
+        lg,
+        cname,
+        club,
+        tier,
+        targets: getClubSeasonDealTargets(cname, club, season),
+      });
+    }
+  }
+
+  const pickReleaseCandidate = (club: Club, allowLowDepthOutfield = false, forceOutfield = false): Player | null => {
+    const posCounts: Record<string, number> = {};
+    const ownedPosCounts: Record<string, number> = {};
+    const starters = new Set<string>();
+    const byPos: Record<string, Player[]> = {};
+    for (const pl of club.players) {
+      posCounts[pl.position] = (posCounts[pl.position] || 0) + 1;
+      if (!pl.loan_info?.active) {
+        ownedPosCounts[pl.position] = (ownedPosCounts[pl.position] || 0) + 1;
+      }
+      if (!byPos[pl.position]) byPos[pl.position] = [];
+      byPos[pl.position].push(pl);
+    }
+    for (const [pos, list] of Object.entries(byPos)) {
+      list.sort((a, b) => b.overall - a.overall);
+      const need = STARTER_NEED[pos] ?? 1;
+      for (const sp of list.slice(0, need)) starters.add(playerKey(sp));
+    }
+
+    const candidates = club.players.filter((p) => {
+      if (p.loan_info?.active || p.pending_transfer || p.is_captain || p.career_ending_injury) return false;
+      if ((p.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) {
+        return false;
+      }
+      const ownedCount = ownedPosCounts[p.position] || 0;
+      if (p.position === 'GK') return ownedCount > 2;
+      const count = posCounts[p.position] || 0;
+      const minPos = MIN_DEPTH[p.position] ?? 1;
+      if (!allowLowDepthOutfield) return count > minPos;
+      if (!forceOutfield) return count >= 2 || (!starters.has(playerKey(p)) && count > 1);
+      return true;
+    });
+    if (!candidates.length) return null;
+
+    candidates.sort((a, b) => {
+      const aStarter = starters.has(playerKey(a)) ? 1 : 0;
+      const bStarter = starters.has(playerKey(b)) ? 1 : 0;
+      if (aStarter !== bStarter) return aStarter - bStarter;
+      // Avoid releasing valuable transfer-listed players for free when low-value deadwood exists
+      const aListed = a.transfer_listed ? 1 : 0;
+      const bListed = b.transfer_listed ? 1 : 0;
+      if (aListed !== bListed) return aListed - bListed;
+      const aExp = (a.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
+      const bExp = (b.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
+      if (aExp !== bExp) return aExp - bExp;
+      const aWage = a.weekly_wage || 0;
+      const bWage = b.weekly_wage || 0;
+      const aValBoost = (a.market_value || 0) / 1_000_000 * 0.45;
+      const bValBoost = (b.market_value || 0) / 1_000_000 * 0.45;
+      const aScore = a.overall * 0.72 + (a.potential ?? a.overall) * 0.28 + aValBoost - (a.age >= 29 ? 3.5 : 0) - aWage * 0.04;
+      const bScore = b.overall * 0.72 + (b.potential ?? b.overall) * 0.28 + bValBoost - (b.age >= 29 ? 3.5 : 0) - bWage * 0.04;
+      return aScore - bScore;
+    });
+    return candidates[0] || null;
+  };
+
+  // Pre-trim overly large, high-wage, or arrival-needy squads BEFORE signing free agents
+  for (const entry of allClubs) {
+    const deal = deals.get(entry.cname)!;
+    const fin = entry.club.finances;
+    const targetArr = isSummer ? entry.targets.summerArrivalsTarget : entry.targets.totalArrivalsTarget;
+    const deficit = Math.max(0, targetArr - deal.arrivals);
+    const desiredPreSignCap = Math.max(19, 23 - Math.min(4, deficit));
+    while (entry.club.players.length > 19) {
+      const overWage = Boolean(fin && fin.weekly_wage_bill > fin.wage_budget * 0.98);
+      const overDesiredCap = entry.club.players.length > desiredPreSignCap;
+      if (!overWage && !overDesiredCap) break;
+      if (deal.departures >= entry.targets.minDeparturesTarget && entry.club.players.length <= 23 && !overWage) break;
+      let cand = pickReleaseCandidate(entry.club, false);
+      if (!cand && overWage) cand = pickReleaseCandidate(entry.club, true);
+      if (!cand) break;
+      if (releasePlayerToFreeAgency(cand, entry.lg, entry.cname, entry.club, freeAgents, season, windowName)) {
+        deal.departures += 1;
+        deal.releasesOut += 1;
+        surplusReleased++;
+        options?.touchedClubsOut?.add(entry.club);
+        options?.onPlayerReleased?.({ player: cand, from: entry.cname, fromLg: entry.lg });
+      } else {
+        break;
+      }
+    }
+  }
+
+  // 1) Fill remaining arrival deficit (promoted: 10-12 season / 7-9 summer, established: 6-7 season / 4-6 summer) via Free Agency
+  const faVirtualSeller = { id: 'FA', reputation: 3.0, morale: 75, players: freeAgents } as unknown as Club;
+  allClubs.sort((a, b) => {
+    if (a.targets.isPromoted !== b.targets.isPromoted) return a.targets.isPromoted ? -1 : 1;
+    const aTarget = isSummer ? a.targets.summerArrivalsTarget : a.targets.totalArrivalsTarget;
+    const bTarget = isSummer ? b.targets.summerArrivalsTarget : b.targets.totalArrivalsTarget;
+    const aDef = aTarget - (deals.get(a.cname)?.arrivals ?? 0);
+    const bDef = bTarget - (deals.get(b.cname)?.arrivals ?? 0);
+    return bDef - aDef;
+  });
+
+  for (const entry of allClubs) {
+    const deal = deals.get(entry.cname)!;
+    const targetArr = isSummer ? entry.targets.summerArrivalsTarget : entry.targets.totalArrivalsTarget;
+    if (deal.arrivals >= targetArr) continue;
+
+    let guard = 0;
+    while (deal.arrivals < targetArr && entry.club.players.length < MAX_SQUAD_BUY && guard < 10) {
+      guard++;
+      ensureFreeAgentPool(db, freeAgents, season, rng, 100, options?.retiredPlayers);
+      const bStarters = starterAvg(entry.club.players);
+      const posCounts: Record<string, number> = {};
+      for (const pl of entry.club.players) posCounts[pl.position] = (posCounts[pl.position] || 0) + 1;
+      const desiredOrder = Object.keys(STARTER_NEED).sort((a, b) => {
+        const countDiff = (posCounts[a] || 0) - (posCounts[b] || 0);
+        if (countDiff !== 0) return countDiff;
+        return (bStarters[a] ?? 65) - (bStarters[b] ?? 65);
+      });
+
+      const fin = entry.club.finances;
+      const tierFloor = entry.tier === 2 ? 2 : 3;
+      let chosen: { p: Player; quote: TransferValuationQuote } | null = null;
+      for (const passMode of [0, 1, 2] as const) {
+        const wantedPos = new Set(passMode === 0 ? desiredOrder.slice(0, 4) : desiredOrder);
+        let bestScore = -1e9;
+        for (const fa of freeAgents) {
+          if (!wantedPos.has(fa.position)) continue;
+          if ((fa.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) continue;
+          if (entry.tier === 1 && fa.overall < (passMode === 0 ? 66 : 61)) continue;
+          if (entry.tier === 2 && fa.overall >= 79) continue;
+          const baseQuote = evaluateTransferTerms(
+            fa,
+            'FA',
+            faVirtualSeller,
+            entry.lg,
+            entry.club,
+            'ambition',
+            rng,
+            entry.tier,
+            entry.tier
+          );
+          let offeredWage = baseQuote.offeredWage;
+          let wageOk = baseQuote.canAfford;
+          if (!wageOk && passMode >= 1 && fin) {
+            const avail = Math.round(fin.wage_budget * (passMode === 1 ? 1.18 : 1.32) - fin.weekly_wage_bill);
+            if (avail >= tierFloor) {
+              offeredWage = Math.max(tierFloor, Math.min(baseQuote.offeredWage, avail));
+              wageOk = true;
+            } else if (passMode === 2 && entry.club.players.length < 24) {
+              // Squad-minimum emergency contract when club has a short roster or restructuring
+              offeredWage = Math.max(tierFloor, Math.round((fin.wage_budget || 200) * 0.03));
+              wageOk = true;
+            }
+          }
+          if (!wageOk) continue;
+
+          const finalQuote: TransferValuationQuote = baseQuote.canAfford
+            ? baseQuote
+            : { ...baseQuote, offeredWage, canAfford: true };
+
+          const needPosBonus = desiredOrder.indexOf(fa.position) <= 2 ? 3.5 : 0;
+          const score =
+            fa.overall - (bStarters[fa.position] ?? 65) + needPosBonus + (fa.age <= 26 ? 1.5 : 0) + rng.uniform(-1, 1);
+          if (score > bestScore) {
+            bestScore = score;
+            chosen = { p: fa, quote: finalQuote };
+          }
+        }
+        if (chosen) break;
+      }
+
+      if (!chosen) break;
+      const ok = executeTransferMove(
+        chosen.p,
+        'FA',
+        'Free Agency',
+        faVirtualSeller,
+        entry.lg,
+        entry.cname,
+        entry.club,
+        season,
+        windowName,
+        'ambition',
+        rng,
+        chosen.quote,
+        entry.tier,
+        entry.tier
+      );
+      if (!ok) break;
+      deal.arrivals += 1;
+      deal.freeAgentsIn += 1;
+      freeAgentsSigned++;
+      options?.touchedClubsOut?.add(entry.club);
+      if (options?.onTransferExecuted) {
+        const lastTx = chosen.p.career_stats?.transfers?.[chosen.p.career_stats.transfers.length - 1];
+        options.onTransferExecuted({
+          player: chosen.p,
+          from: 'Free Agency',
+          fromLg: 'FA',
+          to: entry.cname,
+          toLg: entry.lg,
+          feeM: 0,
+          isFreeAgent: true,
+          wageK: lastTx?.wage_agreed ?? chosen.quote.offeredWage,
+          kind: 'ambition',
+        });
+      }
+    }
+  }
+
+  // 2) Ensure Departures > Arrivals (and keep squad sizes healthy) via Free Agency releases
+  for (const entry of allClubs) {
+    const deal = deals.get(entry.cname)!;
+    const minDep = Math.max(
+      deal.arrivals + 1,
+      isSummer ? Math.min(entry.targets.minDeparturesTarget, deal.arrivals + 2) : entry.targets.minDeparturesTarget
+    );
+    while (deal.departures < minDep || entry.club.players.length > 25) {
+      const minSqFloor = deal.departures <= deal.arrivals ? 18 : 19;
+      if (entry.club.players.length <= minSqFloor) break;
+      let cand = pickReleaseCandidate(entry.club, false, false);
+      if (!cand) cand = pickReleaseCandidate(entry.club, true, false);
+      if (!cand && deal.departures <= deal.arrivals) cand = pickReleaseCandidate(entry.club, true, true);
+      if (!cand) break;
+      if (releasePlayerToFreeAgency(cand, entry.lg, entry.cname, entry.club, freeAgents, season, windowName)) {
+        deal.departures += 1;
+        deal.releasesOut += 1;
+        surplusReleased++;
+        options?.touchedClubsOut?.add(entry.club);
+        options?.onPlayerReleased?.({ player: cand, from: entry.cname, fromLg: entry.lg });
+      } else {
+        break;
+      }
+    }
+  }
+
+  // Keep freeAgents bounded to realistic market size while always preserving current-season release audit records
+  if (freeAgents.length > 280) {
+    const hasCurrentSeasonMove = (p: Player) =>
+      (p.career_stats?.transfers || []).some((t) => t.season === season) ||
+      (p.career_stats?.loan_spells || []).some((ls) => ls.season === season);
+    freeAgents.sort((a, b) => {
+      const aMove = hasCurrentSeasonMove(a) ? 1 : 0;
+      const bMove = hasCurrentSeasonMove(b) ? 1 : 0;
+      if (aMove !== bMove) return bMove - aMove;
+      return b.overall - a.overall || a.age - b.age;
+    });
+    const excess = freeAgents.splice(280);
+    if (options?.retiredPlayers) {
+      for (const p of excess) {
+        if (hasCurrentSeasonMove(p) || (p.career_stats?.apps || 0) > 0 || (p.peak_overall ?? p.overall) >= 72) {
+          options.retiredPlayers.push({
+            id: p.id,
+            name: p.name,
+            age_at_retirement: p.age,
+            club_at_retirement: 'Free Agency',
+            league_at_retirement: 'FA',
+            overall_at_retirement: p.overall,
+            peak_overall: Math.max(p.peak_overall ?? p.overall, p.overall),
+            peak_overall_year: p.peak_overall_year,
+            peak_club: p.peak_club ?? 'Free Agency',
+            position: p.position,
+            nationality: p.nationality || 'England',
+            career_stats: careerWithSeason(p),
+            retired_year: season,
+            retirement_reason: 'NATURAL_AGE',
+            retirement_detail: `Retired from free agency at age ${p.age}`,
+            internationalRetired: p.internationalRetired,
+            internationalRetiredYear: p.internationalRetiredYear,
+            internationalStats: p.internationalStats,
+          });
+        }
+      }
+    }
+  }
+
+  return { freeAgentsSigned, surplusReleased };
+}
+
+export function trimOverWageSquadsBeforeWindow(
+  db: Record<string, LeagueEntry>,
+  freeAgents: Player[],
+  season: number,
+  windowName: 'Summer' | 'Winter',
+  options?: {
+    touchedClubsOut?: Set<Club>;
+    onPlayerReleased?: (ev: { player: Player; from: string; fromLg: string }) => void;
+  }
+): number {
+  let released = 0;
+  for (const [lg, info] of Object.entries(db)) {
+    for (const [cname, club] of Object.entries(info.clubs || {})) {
+      const fin = club.finances;
+      const targets = getClubSeasonDealTargets(cname, club, season);
+      const maxInitialCap = targets.isPromoted ? 21 : 23;
+      let trimsLeft = targets.isPromoted ? 4 : 3;
+      while (trimsLeft > 0 && club.players.length > 20) {
+        const overWage = Boolean(fin && fin.weekly_wage_bill > fin.wage_budget * 0.98);
+        const overRoster = club.players.length > maxInitialCap;
+        if (!overWage && !overRoster) break;
+
+        const posCounts: Record<string, number> = {};
+        const ownedPosCounts: Record<string, number> = {};
+        const byPos: Record<string, Player[]> = {};
+        const starters = new Set<string>();
+        for (const pl of club.players) {
+          posCounts[pl.position] = (posCounts[pl.position] || 0) + 1;
+          if (!pl.loan_info?.active) ownedPosCounts[pl.position] = (ownedPosCounts[pl.position] || 0) + 1;
+          if (!byPos[pl.position]) byPos[pl.position] = [];
+          byPos[pl.position].push(pl);
+        }
+        for (const [pos, list] of Object.entries(byPos)) {
+          list.sort((a, b) => b.overall - a.overall);
+          const need = STARTER_NEED[pos] ?? 1;
+          for (const sp of list.slice(0, need)) starters.add(playerKey(sp));
+        }
+        const cands = club.players.filter((p) => {
+          if (p.loan_info?.active || p.pending_transfer || p.is_captain || p.career_ending_injury) return false;
+          if (starters.has(playerKey(p))) return false;
+          if ((p.career_stats?.transfers || []).some((t) => t.season === season && t.to !== 'Free Agency')) return false;
+          if (p.position === 'GK') return (ownedPosCounts.GK || 0) > 2;
+          return (posCounts[p.position] || 0) > (MIN_DEPTH[p.position] ?? 1);
+        });
+        if (!cands.length) break;
+        cands.sort((a, b) => {
+          const aExp = (a.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
+          const bExp = (b.contract_years_remaining ?? 2) <= 0 ? 0 : 1;
+          if (aExp !== bExp) return aExp - bExp;
+          if (overWage) {
+            return (b.weekly_wage || 0) - (a.weekly_wage || 0) || a.overall - b.overall;
+          }
+          return a.overall - b.overall;
+        });
+        const chosen = cands[0];
+        if (!chosen) break;
+        if (releasePlayerToFreeAgency(chosen, lg, cname, club, freeAgents, season, windowName)) {
+          released++;
+          trimsLeft--;
+          options?.touchedClubsOut?.add(club);
+          options?.onPlayerReleased?.({ player: chosen, from: cname, fromLg: lg });
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  return released;
 }
 
 function getPlayerSlotRole(
@@ -2457,7 +3418,7 @@ function unitRating(
         (attrs.Composure ?? 60) * 0.18 +
         (attrs.Heading ?? 60) * 0.18;
     }
-    value += ((attrs.Moral ?? 75) - 75) * 0.04;
+    value += ((attrs.Moral ?? 75) - 75) * 0.025;
     value -= slotFitPenalty(p, slot);
     if ((p.season_stats?.injured_weeks || 0) > 0) value -= 4.0;
     if (staminaMap) {
@@ -2489,7 +3450,7 @@ function goalkeeperRating(gk: Player | null | undefined): number {
     (attrs.Reflexes ?? attrs.Goalkeeping ?? 60) * 0.34 +
     (attrs.Composure ?? 60) * 0.14 +
     (attrs.Jumping_Reach ?? 60) * 0.08 +
-    ((attrs.Moral ?? 75) - 75) * 0.04;
+    ((attrs.Moral ?? 75) - 75) * 0.025;
   const traits = gk.traits || [];
   if (traits.includes('One-on-One Wall') || traits.includes('Reflex Cat')) val += 2.5;
   if (traits.includes('Commanding Presence')) val += 1.5;
@@ -2517,7 +3478,7 @@ function calcStrengths(
   const modAtt = (styleMod?.att ?? 0) + (managerBonus?.att ?? 0);
   const modMid = (styleMod?.mid ?? 0) + (managerBonus?.mid ?? 0);
   const modDef = (styleMod?.def ?? 0) + (managerBonus?.def ?? 0);
-  const moraleShift = (morale - 75.0) * 0.08;
+  const moraleShift = (morale - 75.0) * 0.035;
 
   let gk: Player | undefined;
   const attPairs: Array<[string, Player]> = [];
@@ -4519,6 +5480,12 @@ export function simulateMatch(
       ci.yellow_cards += entry.yellow;
       ci.red_cards += entry.red;
       ci.xg = Math.round(((ci.xg || 0) + entry.xg) * 1000) / 1000;
+      ci.goal_types = ci.goal_types || {};
+      for (const [gt, cnt] of Object.entries(entry.goal_types || {}) as Array<[GoalType, number]>) {
+        if (cnt > 0) ci.goal_types[gt] = (ci.goal_types[gt] || 0) + cnt;
+      }
+      ci.shot_types = ci.shot_types || {};
+      mergeShotTypeMaps(ci.shot_types, entry.shot_types || {});
       if (p.position === 'GK') {
         ci.saves += entry.saves;
         ci.goals_conceded += entry.conceded;
@@ -4766,16 +5733,16 @@ export function simulateMatch(
   if (decidedOnPens) {
     const winnerSide = result.winner === homeName ? 'H' : 'A';
     const loserShield = winnerSide === 'H' ? aLossShield : hLossShield;
-    adjustMorale(winnerSide === 'H' ? hInfo : aInfo, +1.5 * derbyMoraleMult);
-    adjustMorale(winnerSide === 'H' ? aInfo : hInfo, Math.min(-0.4, (-1.2 + loserShield) * derbyMoraleMult));
+    adjustMorale(winnerSide === 'H' ? hInfo : aInfo, +1.0 * derbyMoraleMult);
+    adjustMorale(winnerSide === 'H' ? aInfo : hInfo, Math.min(-0.3, (-0.8 + loserShield) * derbyMoraleMult));
   } else if (homeGoals > awayGoals) {
-    const boost = homeGoals - awayGoals >= 3 ? 0.7 : 0.0;
-    adjustMorale(hInfo, (+1.8 + boost) * derbyMoraleMult);
-    adjustMorale(aInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + aLossShield) * derbyMoraleMult));
+    const boost = homeGoals - awayGoals >= 3 ? 0.35 : 0.0;
+    adjustMorale(hInfo, (+1.1 + boost) * derbyMoraleMult);
+    adjustMorale(aInfo, Math.min(-0.4 * moraleScale, (-0.9 - boost + aLossShield) * derbyMoraleMult));
   } else if (awayGoals > homeGoals) {
-    const boost = awayGoals - homeGoals >= 3 ? 0.7 : 0.0;
-    adjustMorale(aInfo, (+2.0 + boost) * derbyMoraleMult);
-    adjustMorale(hInfo, Math.min(-0.5 * moraleScale, (-1.5 - boost + hLossShield) * derbyMoraleMult));
+    const boost = awayGoals - homeGoals >= 3 ? 0.35 : 0.0;
+    adjustMorale(aInfo, (+1.2 + boost) * derbyMoraleMult);
+    adjustMorale(hInfo, Math.min(-0.4 * moraleScale, (-0.9 - boost + hLossShield) * derbyMoraleMult));
   } else {
     adjustMorale(hInfo, +0.1 * moraleScale);
     adjustMorale(aInfo, +0.1 * moraleScale);
@@ -4991,6 +5958,7 @@ export function simulateSeason(
   const allTimeRecords = state.records;
   const history = state.history;
   const retiredPlayers = state.retired_players;
+  const freeAgents: Player[] = (state.free_agents = state.free_agents || []);
   const clubHistories = state.club_histories;
 
   currentMatchweekPlayedPlayers.clear();
@@ -5029,6 +5997,7 @@ export function simulateSeason(
 
   const usedNames = new Set<string>();
   for (const rp of retiredPlayers) if (rp.name) usedNames.add(rp.name);
+  for (const fa of freeAgents) if (fa.name) usedNames.add(fa.name);
   for (const m of state.manager_pool || []) if (m.name) usedNames.add(m.name);
   for (const m of state.retired_managers || []) if (m.name) usedNames.add(m.name);
   for (const lg of Object.values(db)) {
@@ -5152,6 +6121,7 @@ export function simulateSeason(
     }
   }
 
+  ageAndCleanFreeAgents(freeAgents, retiredPlayers, season, rng);
   const internationalRetirements = processInternationalRetirements(state, season, rng);
 
   let activeGenerationalCount = 0;
@@ -5171,7 +6141,7 @@ export function simulateSeason(
     const academy = club.academy_rating ?? 0.6;
     const clubId = club.id || 'LEGACY';
     const current = club.players;
-    const targetSize = Math.max(20, club.squad_size || 20);
+    const targetSize = Math.max(22, club.squad_size || 22);
     const posCount: Record<string, number> = {};
     for (const p of current) posCount[p.position] = (posCount[p.position] || 0) + 1;
 
@@ -5186,18 +6156,17 @@ export function simulateSeason(
     const forced: string[] = Array.from({ length: Math.max(0, 2 - (posCount.GK || 0)) }, () => 'GK');
     const isTier2Club = isTier2League(lgCode, db[lgCode]);
 
-    // Academy Pipeline / Strong Academy clubs actively promote 1-2 U20 intakes even above base squad size
+    // Every club promotes 2 academy graduates each season (3 for Academy Pipeline / Strong Academy clubs)
     const effAcademy = getEffectiveFacilityLevel(club, 'academy', season, techBaseYear);
     const isAcademyPipelineClub =
       club.board?.culture === 'ACADEMY_FACTORY' ||
       club.manager?.season_plan?.financialStance === 'ACADEMY_PIPELINE' ||
       effAcademy >= 80;
-    const extraIntakes = isAcademyPipelineClub
-      ? club.board?.culture === 'ACADEMY_FACTORY' && effAcademy >= 84
-        ? 2
-        : 1
-      : 0;
-    const academyTargetSize = Math.min(24, Math.max(targetSize, current.length + extraIntakes));
+    const baseIntakes = isAcademyPipelineClub ? 3 : 2;
+    const academyTargetSize = Math.min(
+      isAcademyPipelineClub ? 26 : 25,
+      Math.max(targetSize, current.length + baseIntakes)
+    );
 
     while (current.length < academyTargetSize || forced.length > 0) {
       totalNewgens++;
@@ -5234,15 +6203,49 @@ export function simulateSeason(
   // Re-sync club captains & U21 mentorships after retirements & youth intake, and build blueprints
   ensureUniverseLeadership(db);
   buildAllClubBlueprints(state, season, undefined, techBaseYear);
+  ensureFreeAgentPool(db, freeAgents, season, rng, 150, retiredPlayers);
 
   onProgress?.('Summer Transfer Window', 16);
   const rejectedTransfers: RejectedTransferRecord[] = [];
   const seasonLoans: LoanAgreementRecord[] = [];
   const summerTouchedClubs = new Set<Club>();
-  runTransferWindow(db, season, rng, 'Summer', undefined, rejectedTransfers, summerTouchedClubs);
+  const summerPromotedClubNames = new Set<string>();
+  const maxLoansInByClub = new Map<string, number>();
+  for (const lg of Object.values(db)) {
+    for (const [cname, club] of Object.entries(lg.clubs)) {
+      const targets = getClubSeasonDealTargets(cname, club, season);
+      if (targets.isPromoted) summerPromotedClubNames.add(cname);
+      maxLoansInByClub.set(cname, targets.maxLoansInSeason);
+    }
+  }
+  trimOverWageSquadsBeforeWindow(db, freeAgents, season, 'Summer', {
+    touchedClubsOut: summerTouchedClubs,
+  });
+  runTransferWindow(db, season, rng, 'Summer', undefined, rejectedTransfers, summerTouchedClubs, undefined, {
+    freeAgents,
+    retiredPlayers,
+    reserveLoanSlots: true,
+  });
+  const summerDealsAfterTx = countSeasonClubDeals(db, season, freeAgents, retiredPlayers);
+  const summerLoanRemainingArrivals = new Map<string, number>();
+  for (const lg of Object.values(db)) {
+    for (const [cname, club] of Object.entries(lg.clubs)) {
+      const targets = getClubSeasonDealTargets(cname, club, season);
+      const curArr = summerDealsAfterTx.get(cname)?.arrivals ?? 0;
+      summerLoanRemainingArrivals.set(cname, Math.max(0, targets.summerArrivalsTarget - curArr));
+    }
+  }
   runLoanMarketWindow(db, season, 'Summer', 6, rng, {
-    maxLoans: 26,
+    maxLoans: 340,
+    maxPerClubThisCall: 4,
     seasonLoansLog: seasonLoans,
+    touchedClubsOut: summerTouchedClubs,
+    remainingArrivalsByClub: summerLoanRemainingArrivals,
+    maxLoansInByClub,
+    promotedClubNames: summerPromotedClubNames,
+  });
+  finalizeTransferWindowTargets(db, freeAgents, season, 'Summer', rng, {
+    retiredPlayers,
     touchedClubsOut: summerTouchedClubs,
   });
 
@@ -5438,10 +6441,33 @@ export function simulateSeason(
         seasonLoansLog: seasonLoans,
         touchedClubsOut: winterTouched,
       });
-      runTransferWindow(db, season, rng, 'Winter', 38, rejectedTransfers, winterTouched);
+      runTransferWindow(db, season, rng, 'Winter', undefined, rejectedTransfers, winterTouched, undefined, {
+        freeAgents,
+        retiredPlayers,
+        reserveLoanSlots: true,
+      });
+      const winterDealsAfterTx = countSeasonClubDeals(db, season, freeAgents, retiredPlayers);
+      const winterLoanRemainingArrivals = new Map<string, number>();
+      const winterLoanCaps = new Map<string, number>();
+      for (const lg of Object.values(db)) {
+        for (const [cname, club] of Object.entries(lg.clubs)) {
+          const targets = getClubSeasonDealTargets(cname, club, season);
+          const d = winterDealsAfterTx.get(cname);
+          winterLoanRemainingArrivals.set(cname, Math.max(0, targets.totalArrivalsTarget - (d?.arrivals ?? 0)));
+          winterLoanCaps.set(cname, Math.max(0, targets.maxLoansInSeason - (d?.loansIn ?? 0)));
+        }
+      }
       runLoanMarketWindow(db, season, 'Winter', 22, rng, {
-        maxLoans: 16,
+        maxLoans: 150,
+        maxPerClubThisCall: 2,
         seasonLoansLog: seasonLoans,
+        touchedClubsOut: winterTouched,
+        remainingArrivalsByClub: winterLoanRemainingArrivals,
+        maxLoansInByClub: winterLoanCaps,
+        promotedClubNames: summerPromotedClubNames,
+      });
+      finalizeTransferWindowTargets(db, freeAgents, season, 'Winter', rng, {
+        retiredPlayers,
         touchedClubsOut: winterTouched,
       });
       for (const c of winterTouched) {
@@ -7221,9 +8247,16 @@ export function simulateSeason(
         for (const p of c.players) {
           ovrs.push(p.overall);
           ages.push(p.age);
-          nTr += (p.career_stats?.transfers || []).filter((t) => t.season === season).length;
+          nTr += (p.career_stats?.transfers || []).filter(
+            (t) => t.season === season && t.to !== 'Free Agency'
+          ).length;
         }
       }
+    }
+    for (const fa of freeAgents) {
+      nTr += (fa.career_stats?.transfers || []).filter(
+        (t) => t.season === season && t.to !== 'Free Agency'
+      ).length;
     }
     const sumOvr = ovrs.reduce((s, v) => s + v, 0);
     const sumAge = ages.reduce((s, v) => s + v, 0);
@@ -7714,7 +8747,7 @@ export function simulateSeason(
   // Evolve dynamic rivalries from tight title races, Champions Cup knockouts & marquee transfers
   const seasonTransfersForRivalries = allActive.flatMap(({ player }) =>
     (player.career_stats?.transfers || [])
-      .filter((t) => t.season === season)
+      .filter((t) => t.season === season && t.from !== 'Free Agency' && t.to !== 'Free Agency')
       .map((t) => ({
         season: t.season,
         player: player.name,
@@ -7763,6 +8796,7 @@ export function simulateSeason(
       records: allTimeRecords,
       history,
       retired_players: retiredPlayers,
+      free_agents: freeAgents,
       club_histories: clubHistories,
       cups: state.cups,
       custom_formations: state.custom_formations,
@@ -7909,6 +8943,7 @@ export function simulateSeason(
     records: allTimeRecords,
     history,
     retired_players: retiredPlayers,
+    free_agents: freeAgents,
     club_histories: clubHistories,
     cups: state.cups,
     custom_formations: state.custom_formations,
@@ -7952,11 +8987,20 @@ export function simulateSeason(
       club.reputation = Math.round(clampFloat((club.reputation ?? 2.6) + 0.25, 1.4, 5.0) * 100) / 100;
       adjustMorale(club, +4.0);
       if (club.finances) {
-        club.finances.league_wealth_tier = getLeagueWealthTier(pr.tier1, t1Info);
-        const lastRev = club.finances.financial_history?.[club.finances.financial_history.length - 1]?.total_revenue;
-        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, club.finances.league_wealth_tier, lastRev);
-        club.finances.transfer_budget = nextBudgets.transfer_budget;
-        club.finances.wage_budget = nextBudgets.wage_budget;
+        const t1Wealth = getLeagueWealthTier(pr.tier1, t1Info);
+        club.finances.league_wealth_tier = t1Wealth;
+        // Tier-1 promotion solidarity/broadcast advance & Tier-1 budget reset (without Tier-2 lastRev drag)
+        const promoBalanceFloor = Math.round(18 * t1Wealth * 10) / 10;
+        if (club.finances.balance < promoBalanceFloor) {
+          club.finances.balance = promoBalanceFloor;
+        }
+        club.finances.weekly_wage_bill = calculateSquadWageBill(club.players || [], t1Wealth);
+        const nextBudgets = computeDynamicBudgets(club.finances, club.reputation, t1Wealth, undefined, club.board?.culture);
+        club.finances.transfer_budget = Math.max(nextBudgets.transfer_budget, Math.round(16 * t1Wealth * 10) / 10);
+        club.finances.wage_budget = Math.max(
+          nextBudgets.wage_budget,
+          Math.round(Math.max(club.finances.weekly_wage_bill * 1.42, 160 * t1Wealth))
+        );
       }
       t1Info.clubs[cname] = club;
     }

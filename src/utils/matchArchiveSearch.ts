@@ -207,12 +207,19 @@ const SPECTACLE_GOAL_TYPES = new Set<GoalType>([
 
 const INTL_COMP_KINDS = new Set(['world_cup', 'nations_league', 'allover_league']);
 
+const normCache = new Map<string, string>();
+
 function normStr(s: string): string {
-  return s
+  const hit = normCache.get(s);
+  if (hit !== undefined) return hit;
+  const out = s
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+  if (normCache.size > 25000) normCache.clear();
+  normCache.set(s, out);
+  return out;
 }
 
 function inferIsKnockout(compKind: IndexedArchiveMatch['compKind'], stage: string, m: MatchResult): boolean {
@@ -716,23 +723,29 @@ export async function loadArchiveMatchesForYears(params: {
 
   // Always check active in-memory season first for instant feedback
   if (currentMatchesDb && sortedYears.includes(currentYear)) {
-    const indexed = indexMatchesFromDb(currentMatchesDb, currentYear);
-    setCachedArchiveYear(saveId, currentYear, indexed);
-    collected.push(...indexed);
+    let curEntries = getCachedArchiveYear(saveId, currentYear);
+    if (!curEntries) {
+      curEntries = indexMatchesFromDb(currentMatchesDb, currentYear);
+      setCachedArchiveYear(saveId, currentYear, curEntries);
+    }
+    collected.push(...curEntries);
     visited.add(currentYear);
-    onProgress?.(
-      {
-        scanned: visited.size,
-        total,
-        currentYear,
-        totalIndexed: collected.length,
-        done: visited.size >= sortedYears.length,
-      },
-      [...collected]
-    );
+    if (sortedYears.length > 1) {
+      onProgress?.(
+        {
+          scanned: visited.size,
+          total,
+          currentYear,
+          totalIndexed: collected.length,
+          done: visited.size >= sortedYears.length,
+        },
+        [...collected]
+      );
+    }
   }
 
-  let loopCount = 0;
+  let lastEmitMs = Date.now();
+  let uncachedLoaded = 0;
   for (const yr of sortedYears) {
     if (signal?.aborted) break;
     if (visited.has(yr)) continue;
@@ -747,6 +760,7 @@ export async function loadArchiveMatchesForYears(params: {
       } else {
         yrEntries = [];
       }
+      uncachedLoaded++;
     }
 
     visited.add(yr);
@@ -754,16 +768,17 @@ export async function loadArchiveMatchesForYears(params: {
       collected.push(...yrEntries);
     }
 
-    loopCount++;
-    const shouldEmit = loopCount % 3 === 0 || visited.size === sortedYears.length;
-    if (shouldEmit) {
+    const now = Date.now();
+    const isDone = visited.size === sortedYears.length;
+    if (!isDone && uncachedLoaded > 0 && now - lastEmitMs >= 90) {
+      lastEmitMs = now;
       onProgress?.(
         {
           scanned: visited.size,
           total,
           currentYear: yr,
           totalIndexed: collected.length,
-          done: visited.size >= sortedYears.length,
+          done: false,
         },
         [...collected]
       );
