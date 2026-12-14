@@ -56,6 +56,113 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
+async function compressToGzipBytes(data: unknown): Promise<Uint8Array> {
+  const jsonText = JSON.stringify(data);
+  if (typeof CompressionStream === 'undefined') {
+    return new TextEncoder().encode(jsonText);
+  }
+  const stream = new Blob([jsonText], { type: 'application/json' })
+    .stream()
+    .pipeThrough(new CompressionStream('gzip'));
+  const buffer = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+async function decompressGzipBytes<T>(bytes: Uint8Array): Promise<T> {
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (isGzip && typeof DecompressionStream !== 'undefined') {
+    const stream = new Blob([bytes as unknown as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    return JSON.parse(text) as T;
+  }
+  const text = new TextDecoder().decode(bytes);
+  return JSON.parse(text) as T;
+}
+
+async function compressSeasonPayload(bundle: SeasonBundle): Promise<Uint8Array> {
+  return compressToGzipBytes({
+    state: bundle.state,
+    matchesDb: bundle.matchesDb,
+    digest: bundle.digest,
+    yearbookText: bundle.yearbookText,
+    seasonTalk: bundle.seasonTalk,
+    updatedAt: bundle.updatedAt,
+  });
+}
+
+function parseSeasonBundleRecord(
+  rec: SeasonBundle | { saveId: string; year: number; updatedAt?: string; _compressed?: Uint8Array }
+): Promise<SeasonBundle> {
+  if ('_compressed' in rec && rec._compressed) {
+    const rawBytes = rec._compressed instanceof Uint8Array ? rec._compressed : new Uint8Array(rec._compressed);
+    return decompressGzipBytes<Omit<SeasonBundle, 'saveId' | 'year'>>(rawBytes).then((payload) => ({
+      saveId: rec.saveId,
+      year: rec.year,
+      ...payload,
+    }));
+  }
+  return Promise.resolve(rec as SeasonBundle);
+}
+
+async function compressAndStoreSeasonLegacy(saveId: string, year: number, bundle: SeasonBundle): Promise<void> {
+  try {
+    const compressed = await compressSeasonPayload(bundle);
+    const db = await openDb();
+    const tx = db.transaction(SEASONS_STORE, 'readwrite');
+    tx.objectStore(SEASONS_STORE).put({
+      saveId,
+      year,
+      updatedAt: bundle.updatedAt || new Date().toISOString(),
+      _compressed: compressed,
+    });
+  } catch {
+    // Non-critical background storage optimization
+  }
+}
+
+let hasCleanedUpStaleWeeks = false;
+async function backgroundCleanupStaleWeeks(db: IDBDatabase): Promise<void> {
+  if (hasCleanedUpStaleWeeks) return;
+  hasCleanedUpStaleWeeks = true;
+  try {
+    const tx = db.transaction([SAVES_STORE, WEEKS_STORE], 'readwrite');
+    const savesStore = tx.objectStore(SAVES_STORE);
+    const weeksStore = tx.objectStore(WEEKS_STORE);
+    const bySaveYear = weeksStore.index('bySaveYear');
+    const savesReq = savesStore.getAll();
+    savesReq.onsuccess = () => {
+      const saves = (savesReq.result as SaveSlot[]) || [];
+      for (const slot of saves) {
+        if (slot.years && slot.years.length > 2) {
+          const pruneYears = slot.years.slice(0, slot.years.length - 2);
+          let modified = false;
+          const weeksByYear = { ...(slot.weeksByYear || {}) };
+          for (const py of pruneYears) {
+            if (weeksByYear[py]) {
+              delete weeksByYear[py];
+              modified = true;
+            }
+            const cReq = bySaveYear.openCursor(IDBKeyRange.only([slot.id, py]));
+            cReq.onsuccess = () => {
+              const c = cReq.result;
+              if (c) {
+                c.delete();
+                c.continue();
+              }
+            };
+          }
+          if (modified) {
+            slot.weeksByYear = weeksByYear;
+            savesStore.put(slot);
+          }
+        }
+      }
+    };
+  } catch {
+    // Non-critical background maintenance
+  }
+}
+
 // In-memory LRU cache of prepared SeasonBundles keyed by `${saveId}::${year}`
 const seasonCache = new Map<string, SeasonBundle>();
 const weekCache = new Map<string, SeasonBundle>();
@@ -146,6 +253,7 @@ export function setActiveSaveId(id: string | null): void {
 
 export async function listSaves(): Promise<SaveSlot[]> {
   const db = await openDb();
+  void backgroundCleanupStaleWeeks(db);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(SAVES_STORE, 'readonly');
     const store = tx.objectStore(SAVES_STORE);
@@ -166,6 +274,10 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
     bundle.state.meta.backfill_version = CURRENT_BACKFILL_VERSION;
   }
   const wk = bundle.state?.live_season?.currentWeek ?? bundle.state?.meta?.currentWeek;
+
+  const compressedSeason = await compressSeasonPayload(bundle);
+  const compressedWeek = wk !== undefined ? await compressToGzipBytes(bundle) : null;
+
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');
     const savesStore = tx.objectStore(SAVES_STORE);
@@ -185,6 +297,24 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
         wSet.add(wk);
         weeksByYear[bundle.year] = Array.from(wSet).sort((a, b) => a - b);
       }
+
+      // Auto-prune weekly snapshots older than recent 2 seasons to prevent unneeded storage bloat
+      if (years.length > 2) {
+        const pruneYears = years.slice(0, years.length - 2);
+        const bySaveYear = weeksStore.index('bySaveYear');
+        for (const py of pruneYears) {
+          delete weeksByYear[py];
+          const cursorReq = bySaveYear.openCursor(IDBKeyRange.only([saveId, py]));
+          cursorReq.onsuccess = () => {
+            const c = cursorReq.result;
+            if (c) {
+              c.delete();
+              c.continue();
+            }
+          };
+        }
+      }
+
       const seasonUpdatedAt: Record<number, string> = {
         ...(existing?.seasonUpdatedAt || {}),
         [bundle.year]: bundle.updatedAt || now,
@@ -201,9 +331,14 @@ export async function saveSeasonBundle(saveName: string, saveId: string, bundle:
         updatedAt: now,
       };
       savesStore.put(slot);
-      seasonsStore.put(bundle);
-      if (wk !== undefined) {
-        weeksStore.put({ saveId, year: bundle.year, week: wk, bundle });
+      seasonsStore.put({
+        saveId,
+        year: bundle.year,
+        updatedAt: bundle.updatedAt || now,
+        _compressed: compressedSeason,
+      });
+      if (wk !== undefined && compressedWeek) {
+        weeksStore.put({ saveId, year: bundle.year, week: wk, _compressed: compressedWeek });
       }
       tx.oncomplete = () => {
         verifiedBundles.add(bundle);
@@ -233,6 +368,21 @@ export async function saveWeekSnapshotsBatch(
     finalBundle.state?.meta?.currentWeek ??
     (snapshots.length ? snapshots[snapshots.length - 1].week : 0);
 
+  const compressedFinalSeason = await compressSeasonPayload(finalBundle);
+  const compressedFinalWeek = await compressToGzipBytes(finalBundle);
+  const compressedSnapshots = await Promise.all(
+    snapshots.map(async (s) => {
+      if (s.bundle.state?.meta && s.bundle.state.meta.backfill_version === undefined) {
+        s.bundle.state.meta.backfill_version = CURRENT_BACKFILL_VERSION;
+      }
+      return {
+        week: s.week,
+        bundle: s.bundle,
+        _compressed: await compressToGzipBytes(s.bundle),
+      };
+    })
+  );
+
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');
     const savesStore = tx.objectStore(SAVES_STORE);
@@ -253,9 +403,9 @@ export async function saveWeekSnapshotsBatch(
       wSet.add(finalWk);
       weeksByYear[year] = Array.from(wSet).sort((a, b) => a - b);
 
-      // Keep detailed weekly snapshots for recent 3 seasons to avoid excessive IndexedDB bloat
-      if (years.length > 3) {
-        const pruneYears = years.slice(0, years.length - 3);
+      // Keep detailed weekly snapshots for recent 2 seasons to avoid excessive IndexedDB bloat
+      if (years.length > 2) {
+        const pruneYears = years.slice(0, years.length - 2);
         const bySaveYear = weeksStore.index('bySaveYear');
         for (const py of pruneYears) {
           delete weeksByYear[py];
@@ -286,14 +436,16 @@ export async function saveWeekSnapshotsBatch(
         updatedAt: now,
       };
       savesStore.put(slot);
-      seasonsStore.put(finalBundle);
-      for (const s of snapshots) {
-        if (s.bundle.state?.meta && s.bundle.state.meta.backfill_version === undefined) {
-          s.bundle.state.meta.backfill_version = CURRENT_BACKFILL_VERSION;
-        }
-        weeksStore.put({ saveId, year, week: s.week, bundle: s.bundle });
+      seasonsStore.put({
+        saveId,
+        year,
+        updatedAt: finalBundle.updatedAt || now,
+        _compressed: compressedFinalSeason,
+      });
+      for (const s of compressedSnapshots) {
+        weeksStore.put({ saveId, year, week: s.week, _compressed: s._compressed });
       }
-      weeksStore.put({ saveId, year, week: finalWk, bundle: finalBundle });
+      weeksStore.put({ saveId, year, week: finalWk, _compressed: compressedFinalWeek });
 
       tx.oncomplete = () => {
         verifiedBundles.add(finalBundle);
@@ -322,9 +474,23 @@ export async function loadWeekSnapshot(
   const fromWeeks = await new Promise<SeasonBundle | null>((resolve, reject) => {
     const tx = db.transaction(WEEKS_STORE, 'readonly');
     const req = tx.objectStore(WEEKS_STORE).get([saveId, year, week]);
-    req.onsuccess = () => {
-      const rec = req.result as { bundle?: SeasonBundle } | undefined;
-      resolve(rec?.bundle || null);
+    req.onsuccess = async () => {
+      try {
+        const rec = req.result as { bundle?: SeasonBundle; _compressed?: Uint8Array } | undefined;
+        if (!rec) {
+          resolve(null);
+          return;
+        }
+        if (rec._compressed) {
+          const rawBytes = rec._compressed instanceof Uint8Array ? rec._compressed : new Uint8Array(rec._compressed);
+          const b = await decompressGzipBytes<SeasonBundle>(rawBytes);
+          resolve(b);
+          return;
+        }
+        resolve(rec.bundle || null);
+      } catch (err) {
+        reject(err);
+      }
     };
     req.onerror = () => reject(req.error);
   });
@@ -369,6 +535,12 @@ export async function truncateWeeksAfter(
       if (wkNum > keepThroughWeek) weekCache.delete(key);
     }
   }
+
+  const [compressedSeason, compressedWeek] = await Promise.all([
+    compressSeasonPayload(restoredBundle),
+    compressToGzipBytes(restoredBundle),
+  ]);
+
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');
     const savesStore = tx.objectStore(SAVES_STORE);
@@ -419,8 +591,18 @@ export async function truncateWeeksAfter(
         updatedAt: now,
       };
       savesStore.put(slot);
-      seasonsStore.put(restoredBundle);
-      weeksStore.put({ saveId, year, week: keepThroughWeek, bundle: restoredBundle });
+      seasonsStore.put({
+        saveId,
+        year,
+        updatedAt: restoredBundle.updatedAt || now,
+        _compressed: compressedSeason,
+      });
+      weeksStore.put({
+        saveId,
+        year,
+        week: keepThroughWeek,
+        _compressed: compressedWeek,
+      });
       tx.oncomplete = () => {
         setCachedSeasonBundle(saveId, restoredBundle);
         setCachedWeekBundle(saveId, year, keepThroughWeek, restoredBundle);
@@ -464,13 +646,27 @@ export async function loadSeasonBundle(saveId: string, year: number): Promise<Se
   if (cached) return cached;
 
   const db = await openDb();
-  return new Promise((resolve, reject) => {
+  const rawRecord = await new Promise<
+    SeasonBundle | { saveId: string; year: number; updatedAt?: string; _compressed?: Uint8Array } | null
+  >((resolve, reject) => {
     const tx = db.transaction(SEASONS_STORE, 'readonly');
     const store = tx.objectStore(SEASONS_STORE);
     const req = store.get([saveId, year]);
-    req.onsuccess = () => resolve((req.result as SeasonBundle) || null);
+    req.onsuccess = () => resolve((req.result as any) || null);
     req.onerror = () => reject(req.error);
   });
+
+  if (!rawRecord) return null;
+
+  const bundle = await parseSeasonBundleRecord(rawRecord);
+  setCachedSeasonBundle(saveId, bundle);
+
+  // If this was an old uncompressed record, quietly re-compress in background to free storage
+  if (!('_compressed' in rawRecord)) {
+    void compressAndStoreSeasonLegacy(saveId, year, bundle);
+  }
+
+  return bundle;
 }
 
 export async function saveSeasonBundleRaw(
@@ -481,6 +677,10 @@ export async function saveSeasonBundleRaw(
 ): Promise<SaveSlot> {
   const db = await openDb();
   const wk = bundle.state?.live_season?.currentWeek ?? bundle.state?.meta?.currentWeek;
+  const [compressedSeason, compressedWeek] = await Promise.all([
+    compressSeasonPayload({ ...bundle, saveId }),
+    wk !== undefined ? compressToGzipBytes({ ...bundle, saveId }) : Promise.resolve(null),
+  ]);
   return new Promise((resolve, reject) => {
     const tx = db.transaction([SAVES_STORE, SEASONS_STORE, WEEKS_STORE], 'readwrite');
     const savesStore = tx.objectStore(SAVES_STORE);
@@ -520,9 +720,19 @@ export async function saveSeasonBundleRaw(
         updatedAt: remoteSlot?.updatedAt || existing?.updatedAt || now,
       };
       savesStore.put(slot);
-      seasonsStore.put({ ...bundle, saveId });
-      if (wk !== undefined) {
-        weeksStore.put({ saveId, year: bundle.year, week: wk, bundle: { ...bundle, saveId } });
+      seasonsStore.put({
+        saveId,
+        year: bundle.year,
+        updatedAt: bundle.updatedAt || now,
+        _compressed: compressedSeason,
+      });
+      if (wk !== undefined && compressedWeek) {
+        weeksStore.put({
+          saveId,
+          year: bundle.year,
+          week: wk,
+          _compressed: compressedWeek,
+        });
       }
       tx.oncomplete = () => {
         setCachedSeasonBundle(saveId, { ...bundle, saveId });
@@ -569,17 +779,21 @@ export async function upsertSaveSlotMetadata(remoteSlot: SaveSlot): Promise<Save
 
 export async function loadAllSeasonsForSave(saveId: string): Promise<SeasonBundle[]> {
   const db = await openDb();
-  return new Promise((resolve, reject) => {
+  const rawList = await new Promise<any[]>((resolve, reject) => {
     const tx = db.transaction(SEASONS_STORE, 'readonly');
     const store = tx.objectStore(SEASONS_STORE);
     const idx = store.index('bySave');
     const req = idx.getAll(IDBKeyRange.only(saveId));
-    req.onsuccess = () => {
-      const list = ((req.result as SeasonBundle[]) || []).sort((a, b) => a.year - b.year);
-      resolve(list);
-    };
+    req.onsuccess = () => resolve((req.result as any[]) || []);
     req.onerror = () => reject(req.error);
   });
+
+  const parsed = await Promise.all(rawList.map((r) => parseSeasonBundleRecord(r)));
+  parsed.sort((a, b) => a.year - b.year);
+  for (const b of parsed) {
+    setCachedSeasonBundle(saveId, b);
+  }
+  return parsed;
 }
 
 interface TrackedPeakInfo {

@@ -312,7 +312,19 @@ export function createInitialNationsMap(season = 2026, rngInput?: RNG): Record<s
 }
 
 export function careerWithSeason(p: Player): CareerStats {
-  const c: CareerStats = { ...(p.career_stats || blankCareerStats()) };
+  const baseCareer = p.career_stats || blankCareerStats();
+  const c: CareerStats = {
+    ...baseCareer,
+    goal_types: baseCareer.goal_types ? { ...baseCareer.goal_types } : {},
+    shot_types: baseCareer.shot_types
+      ? Object.fromEntries(
+          Object.entries(baseCareer.shot_types).map(([k, v]) => [
+            k,
+            Array.isArray(v) ? [...v] : v,
+          ])
+        )
+      : {},
+  };
   const s = p.season_stats || blankSeasonStats();
   c.apps = (c.apps || 0) + (s.apps || 0);
   c.starts = (c.starts || 0) + (s.starts || 0);

@@ -14,14 +14,91 @@ export interface GenerationRelease {
   upcomingRoadmap?: GenerationHighlight[];
 }
 
-export const CURRENT_GENERATION = 'Gen-13';
+export const CURRENT_GENERATION = 'Gen-14';
 
 export const GENERATION_CHANGELOG: GenerationRelease[] = [
   {
-    generation: 'Gen-13',
-    title: '13th Generation: Puskas Goal of the Year Award, Advanced Loan System & Expanded Goal Types',
+    generation: 'Gen-14',
+    title: '14th Generation: Intelligent Transfer AI, High-Velocity Squad Building, Cloud Sync & High-Performance Storage',
     releasedLabel: 'Current Generation',
     isCurrent: true,
+    summary:
+      'Generation 14 elevates GCFF Studio with intelligent transfer market AI and strategic squad building, realistic transfer volumes with newly promoted club influxes, seamless Google Drive cloud backups, international integration in career goals and shot DNA, calibrated matchday home advantage, and an ultra-compressed IndexedDB storage engine cutting browser footprint by 75–85%.',
+    liveFeatures: [
+      {
+        area: 'Intelligent Transfer AI & Strategic Squad Building',
+        summary:
+          'Clubs now make smart roster evaluations: selling surplus quality players when holding heavy positional depth to raise funds or trim wages (e.g. selling an extra striker to buy a required centre-back), protecting indispensable franchise stars by rejecting bids, and strategically transfer-listing players whose contracts run down rather than losing them on a free transfer.',
+      },
+      {
+        area: 'Realistic Transfer Velocity & Promoted Club Influx',
+        summary:
+          'Calibrated market activity across windows: newly promoted clubs aggressively retool with 10–12 arrivals per season, while established clubs average 6–7 signings, with balanced departures incorporating permanent deals, loans, and free-agent captures.',
+      },
+      {
+        area: 'Google Drive Cloud Sync & Private AppData Backups',
+        summary:
+          'Direct Google Drive integration providing transparent cloud backup and cross-device restoration to your private Drive AppData folder, with compressed uploads and automatic sync alongside browser-local IndexedDB saves.',
+      },
+      {
+        area: 'International Goals & Expanded Career Shot DNA',
+        summary:
+          'Full integration of international match statistics and goal classifications into player career profiles, displaying global goal and attempt rates across Headers, Volleys, Curlers, Solo Runs, Free Kicks, Bicycle Kicks, and Tap-Ins.',
+      },
+      {
+        area: 'Calibrated Match Engine & Balanced Home Advantage',
+        summary:
+          'Rebalanced match simulation physics to eliminate excessive home-win inflation, establishing realistic European football home/away win splits while preserving authentic crowd atmosphere, rivalry tension, and morale momentum.',
+      },
+      {
+        area: '80% IndexedDB Storage Reduction & Stream Compression',
+        summary:
+          'Native gzip stream compression for season bundles, match databases, and weekly snapshots slashing browser disk usage by 75–85% with zero data loss, paired with automated pruning of stale mid-season snapshots from older years.',
+      },
+      {
+        area: 'Engine Smoothness & Lag Elimination Across Data Hubs',
+        summary:
+          'Major performance optimizations across Shots DNA, Transfers & Retirements, and the Matches Database with LRU memory caching and accelerated data pipelines for instant browsing.',
+      },
+    ],
+    highlights: [
+      {
+        area: 'Smart Transfer AI & Star Protection',
+        summary:
+          'Clubs intelligently manage depth, sell surplus stars for needed roles, and protect franchise players from poaching.',
+      },
+      {
+        area: 'Promoted Influx & High-Velocity Deals',
+        summary:
+          '10–12 arrivals for newly promoted clubs and 6–7 for established clubs across permanent, loan, and free transfers.',
+      },
+      {
+        area: 'Google Drive Cloud Sync',
+        summary:
+          'Secure, private cloud backups directly in your Google Drive AppData folder with instant multi-device restore.',
+      },
+      {
+        area: 'International Shot DNA',
+        summary:
+          'Career goals by type now fully incorporate international appearances, finishes, and shot classification metrics.',
+      },
+      {
+        area: 'Calibrated Home Advantage',
+        summary:
+          'Realistic match engine physics balancing home/away win probabilities with natural stadium atmosphere.',
+      },
+      {
+        area: 'Ultra-Compact Storage Engine',
+        summary:
+          'Browser IndexedDB storage footprint reduced by ~80% via native gzip compression and intelligent snapshot pruning.',
+      },
+    ],
+  },
+  {
+    generation: 'Gen-13',
+    title: '13th Generation: Puskas Goal of the Year Award, Advanced Loan System & Expanded Goal Types',
+    releasedLabel: 'Completed Milestone',
+    isCurrent: false,
     summary:
       'Generation 13 introduces prestigious Puskas Goal of the Year awards recognizing stunning long-range strikes, acrobatic volleys, and solo wonder goals; an advanced club loan system supporting loan fees, wage sharing, and optional/mandatory purchase clauses; and an enriched match engine with expanded goal classifications and detailed commentary text.',
     liveFeatures: [

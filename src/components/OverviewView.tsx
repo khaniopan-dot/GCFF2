@@ -55,6 +55,7 @@ import {
 } from '../utils/universeObservatory';
 import { formatWeekTag, getLeagueMwWeekMap } from '../utils/matchWeekHelpers';
 import { buildTrackRadar, type TrackRadarCategory } from '../utils/trackRadar';
+import { CURRENT_GENERATION } from '../data/changelog';
 
 interface OverviewViewProps {
   state: StateFile;
@@ -2587,7 +2588,7 @@ export function OverviewView({
                   Universe Observatory: Milestones, Derbies &amp; Goal DNA
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Players closing in on career landmarks, fiercest derby storylines, and Gen-13 finishing styles across the world
+                  Players closing in on career landmarks, fiercest derby storylines, and {CURRENT_GENERATION} finishing styles across the world
                 </p>
               </div>
             </div>
